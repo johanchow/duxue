@@ -90,7 +90,7 @@ def turn(
 
 
 def execute_turn(
-    body, request, response, principal, db, *, plan=False, skill_hint=None
+    body, request, response, principal, db, *, plan=False, skill_hint=None, requested_skills=()
 ):
     from app.application.commands import workspace_documents
     from app.application.workflows import education_workspace
@@ -111,6 +111,7 @@ def execute_turn(
             or past.attachments != body.attachment_keys
             or past.mode != body.mode
             or past.reply.get("skill_hint") != skill_hint
+            or tuple(past.reply.get("requested_skills", ())) != requested_skills
             or past.generation != thread.history_generation
         ):
             raise HTTPException(409, "turn no longer matches request")
@@ -183,7 +184,7 @@ def execute_turn(
                     bank_lookup=lookup,
                 )
 
-            if plan and thread_id and not state.get("handoff"):
+            if plan and thread_id and (requested_skills or not state.get("handoff")):
                 composite = run_adult_composite_turn(
                     role=role,
                     owner=principal.user_id,
@@ -193,6 +194,7 @@ def execute_turn(
                     previous=previous,
                     invoke_domain=domain_reply,
                     skill_hint=skill_hint,
+                    requested_skills=requested_skills,
                 )
                 documents = composite.documents
                 if not documents:
@@ -284,6 +286,8 @@ def execute_turn(
                                     answer["courseware_prompt"] = composite.courseware_prompt
                             if composite.partial_failure_note:
                                 answer["partial_failure"] = True
+                    if requested_skills:
+                        answer = {**answer, "requested_skills": list(requested_skills)}
                     if skill_hint:
                         answer = {**answer, "skill_hint": skill_hint}
                     row.version += 1

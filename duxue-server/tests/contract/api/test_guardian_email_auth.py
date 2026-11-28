@@ -29,7 +29,10 @@ def test_registration_and_login_require_single_use_email_code(client, db):
         next_code = _send(client, mail)
         logged_in = client.post("/auth/login", json={"email": "parent@example.com", "code": next_code})
         assert logged_in.status_code == 200, logged_in.text
-        assert logged_in.json()["refresh_token"]
+        refresh = {"refresh_token": logged_in.json()["refresh_token"]}
+        assert client.post("/auth/logout", json=refresh).status_code == 204
+        assert client.post("/auth/logout", json=refresh).status_code == 204
+        assert client.post("/auth/refresh", json=refresh).status_code == 401
         assert client.post("/auth/login", json={"email": "parent@example.com", "code": next_code}).status_code == 400
 
 

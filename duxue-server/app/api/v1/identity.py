@@ -173,6 +173,15 @@ def refresh(body: RefreshRequest, db: Session = Depends(get_db)) -> TokenPair:
     return _tokens(db, guardian)
 
 
+@router.post("/auth/logout", status_code=204)
+def logout_guardian(body: RefreshRequest, db: Session = Depends(get_db)):
+    db.query(RefreshToken).filter_by(token_hash=token_hash(body.refresh_token)).update(
+        {RefreshToken.revoked: True}, synchronize_session=False
+    )
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.post("/ward-auth/refresh", response_model=TokenPair)
 def refresh_ward(body: RefreshRequest, db: Session = Depends(get_db)) -> TokenPair:
     row = db.query(WardRefreshToken).filter(

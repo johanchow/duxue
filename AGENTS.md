@@ -28,7 +28,7 @@
 
 ---
 
-## 二、四端组成与目录结构
+## 二、系统组成与目录结构
 
 ```
 duxue/                          # 项目根目录
@@ -36,6 +36,7 @@ duxue/                          # 项目根目录
 ├── duxue-gateway/              # 标准摄像头采集网关（Go，待家庭现场验收）
 ├── duxue-app/                  # 读学App：Guardian 端（Flutter）
 │   └── docs/
+├── duxue-web/                  # Guardian 教师工作台（Next.js）
 ├── duxue-admin/                # Admin Web：运营后台（待建设）
 └── duxue-server/               # 服务端：FastAPI + Celery + OSS
     └── docs/
@@ -45,6 +46,7 @@ duxue/                          # 项目根目录
 |----|------|------|--------|
 | 读学Eye | 标准摄像头 + `duxue-gateway/` | 共享网关采图与上传 | ONVIF / RTSP · Go · FFmpeg · SQLite · OSS |
 | 读学App | `duxue-app/` | Guardian 端，查看报告 | Flutter · Riverpod · fl_chart |
+| Guardian Web | `duxue-web/` | 教师备课、批改与授课 | Next.js · React · TypeScript |
 | Admin Web | `duxue-admin/` | 运营后台，机构管理 | 待定 |
 | Server | `duxue-server/` | REST API · AI 推理编排 · 数据存储 | FastAPI · PostgreSQL · Celery · OSS |
 
@@ -66,6 +68,10 @@ duxue/                          # 项目根目录
 | 摄像设备接入与操作手册 | [`docs/camera-setup-guide.md`](docs/camera-setup-guide.md) | 标准摄像头采购、机位指引、家庭单机实验步骤与验收 |
 | 全系统技术架构概览 | [`docs/technical/ARCHITECTURE.md`](docs/technical/ARCHITECTURE.md) | 四端分工、领域模型（限界上下文）、会话即时分析管线、Guardian-Ward 绑定与权限模型 |
 | 可观测性方案 | [`docs/observability.md`](docs/observability.md) | 三端日志/链路/指标统一方案，Grafana + Loki + Tempo |
+
+### Guardian Web
+
+教师工作台的启动、会话部署与浏览器验收见 [Web README](duxue-web/README.md)。
 
 ### 服务端（duxue-server）
 

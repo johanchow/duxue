@@ -1,0 +1,45 @@
+// Exact path shapes prevent using the Guardian session to reach unrelated APIs.
+const id = '[0-9a-fA-F-]{36}';
+const paths: Record<string, string[]> = {
+  GET: [
+    'wards',
+    'reports/daily',
+    'evaluation/evening-reports',
+    'guardian-members',
+    `wards/${id}/devices`,
+    'v1/conversations',
+    `v1/conversations/${id}/messages`,
+    `v1/conversations/${id}/ward-summary`,
+    `v1/conversations/${id}/messages/${id}/images/[0-3]`,
+    'v1/artifacts',
+    `v1/artifacts/${id}`,
+    `v1/artifacts/${id}/images/[0-3]`,
+    `guardian/courseware/${id}(/status|/photos)?`,
+  ],
+  POST: [
+    'wards',
+    `wards/${id}/(devices/invite|login-invite|guardian-invites)`,
+    `guardian-invites/${id}/accept`,
+    'v1/conversations',
+    'v1/agent/turns',
+    'guardian/courseware',
+    `guardian/courseware/${id}/(revisions|undo|redo|save)`,
+    `v1/artifacts/${id}/commands`,
+  ],
+  DELETE: [
+    `v1/artifacts/${id}`,
+    `guardian/courseware/${id}`,
+    `wards/${id}/guardian-members/(me|${id})`,
+    `wards/${id}/guardian-invites/${id}`,
+  ],
+  PATCH: [
+    `v1/artifacts/${id}`,
+    `guardian/courseware/${id}`,
+    `v1/conversations/${id}`,
+  ],
+};
+export function allowed(method: string, path: string) {
+  return (paths[method] || []).some((pattern) =>
+    new RegExp('^' + pattern + '$').test(path),
+  );
+}

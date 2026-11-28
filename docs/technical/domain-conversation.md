@@ -194,6 +194,8 @@ sequenceDiagram
 | 用户取消在途长任务 | User/API intent | `POST /v1/agent/runs/{id}/cancel` | `CancelAgentRun` | 更新 Redis 取消标志 | `AgentRunCancelled` | 终止后续模型/工具调用 | 幂等返回 `200`，已提交数据不回滚 |
 | Study 推送卡壳求助邀请 | Cross-domain event | Outbox Consumer (`HelpOfferReady.v1`) | `PresentHelpOffer` | 追加 `help_offer` 信封至活跃 Ward 线程 | `HelpOfferPresented` | Outbox 发 `HelpOfferPresented.v1` → `Study` | 幂等键 `offer_id + version`；不抢占正在进行的答疑回复权 |
 
+Guardian Web 的 `POST /v1/agent/turns` 支持可选 `requested_artifacts`，可选值为 `grading_report`、`lesson_pack`、`interactive_courseware`。有选择时要求已授权的成人工作对话、`guardian_explain` 模式，与单一 `skill_hint` 互斥。按批改、练习、课件交付顺序复用已加载 Skill 与核验门禁；课件返回制作指令后，宿主以该轮消息 ID 幂等启动制作并读取实际版本。缺省或空集合沿用自主规划。重复提交同一命令时校验所选交付物一致。
+
 ### 3.3 Complete Command Cards（覆盖全部写命令）
 
 #### 1. `CreateConversationThread`
