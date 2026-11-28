@@ -1,30 +1,28 @@
+import TaskIllustration from './TaskIllustration';
 import { useEffect, useRef, useState } from 'react';
 import { api, turn } from './api';
 import { Artifact, Data, Resource, Rich } from './Artifact';
 import Family from './Family';
+import { APP_DOWNLOAD_URL } from './Landing';
 const tasks = [
   {
     title: '综合创作',
     hint: '',
-    desc: '组合教学任务与图文讲解',
     prompt: '描述教学目标，或上传材料开始创作…',
   },
   {
     title: '备课出题',
     hint: 'edu.lesson_pack',
-    desc: '教案、讲义与变式练习',
     prompt: '例如：为初二学生设计勾股定理讲义，附两道巩固题',
   },
   {
     title: '作业批改',
     hint: 'edu.worksheet_grading',
-    desc: '多页作业与逐题诊断',
     prompt: '上传作业原页，说明希望重点检查的题目…',
   },
   {
     title: '互动课件',
     hint: 'edu.interactive_courseware',
-    desc: '动态讲解与课堂演示',
     prompt: '输入题目，说明希望演示的过程…',
   },
 ];
@@ -285,7 +283,7 @@ export default function Workspace({ logout }: { logout: () => Promise<void> }) {
         <div className="brand">
           <b>读</b> 读学
         </div>
-        <small>教师工作空间</small>
+        <small>教师与家长工作台</small>
         {['工作台', '资源库', '孩子与家庭'].map((s, i) => (
           <button
             className={section === s ? 'active' : ''}
@@ -311,6 +309,14 @@ export default function Workspace({ logout }: { logout: () => Promise<void> }) {
             </button>
           ))}
         </div>
+        <a
+          className="nav-app-link"
+          href={APP_DOWNLOAD_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          下载读学 App ↗
+        </a>
         <button onClick={() => logout().catch(fail)}>退出登录</button>
       </aside>
       <main className={resource ? 'desk split' : 'desk'}>
@@ -365,9 +371,8 @@ export default function Workspace({ logout }: { logout: () => Promise<void> }) {
                     className={task === i ? 'chosen' : ''}
                     onClick={() => setTask(i)}
                   >
-                    <i>{['✧', '▧', '✓', '▷'][i]}</i>
+                    <TaskIllustration task={i} />
                     <strong>{t.title}</strong>
-                    <small>{t.desc}</small>
                   </button>
                 ))}
               </div>

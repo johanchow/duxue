@@ -1,4 +1,4 @@
-# 读学 Guardian 教师工作台
+# 读学工作台（教师与家长端）
 
 使用 Node 22.21.1 与 npm。先按 [Server README](../duxue-server/README.md) 启动 FastAPI，再在本目录运行：
 

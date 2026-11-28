@@ -83,7 +83,22 @@ try {
     throw new Error('Unexpected route ' + path);
   });
   await page.goto(url);
-  await page.getByRole('button', { name: '首次使用？注册账号' }).click();
+  await page.getByRole('heading', { name: '读学教学工作台' }).waitFor();
+  assert(
+    (await page.getByRole('link', { name: /下载读学 App/ }).count()) >= 2,
+    'app download links missing',
+  );
+  await page.locator('.hero-photo').evaluate((img) => img.decode());
+  assert.equal(await page.locator('.feature-strip .task-art').count(), 3);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.getByRole('button', { name: '登录工作台' }).isVisible());
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('tab', { name: '注册账号' }).click();
   await page.getByLabel('邮箱', { exact: true }).fill('teacher@example.test');
   await page.getByLabel('显示名称').fill('测试老师');
   await page.getByLabel('邮箱验证码').fill('123456');
@@ -121,6 +136,12 @@ try {
   );
   await page.getByRole('button', { name: '退出登录' }).click();
   await page.getByRole('button', { name: '登录工作台' }).waitFor();
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    'mobile landing overflow',
+  );
   assert.deepEqual(errors, []);
   console.log(
     '通过：身份入口、复合任务、资源重开、数学排版、可旋转预置图、两种静态降级、投屏、全课件打印、手机布局和退出。',

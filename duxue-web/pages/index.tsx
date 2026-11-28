@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../src/api';
+import Landing from '../src/Landing';
 import Workspace from '../src/Workspace';
+
 export default function Home() {
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
@@ -71,7 +73,12 @@ export default function Home() {
       setBusy(false);
     }
   }
-  if (ready === null) return <main>正在打开工作台…</main>;
+  if (ready === null)
+    return (
+      <main className="loading-screen">
+        <span>正在打开读学工作台…</span>
+      </main>
+    );
   if (ready)
     return (
       <Workspace
@@ -83,85 +90,23 @@ export default function Home() {
       />
     );
   return (
-    <div className="login">
-      <aside className="cover">
-        <strong>读 学</strong>
-        <div className="cover-art" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
-        <h1>教师工作台</h1>
-        <p>备课创作 · 作业批改 · 互动课件</p>
-      </aside>
-      <main>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit(false);
-          }}
-        >
-          <small>读学 Guardian</small>
-          <h1>{register ? '创建账号' : '欢迎回来'}</h1>
-          <p>使用与读学 App 相同的邮箱。</p>
-          <label>
-            邮箱
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          {register && (
-            <label>
-              显示名称
-              <input
-                required
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-          )}
-          <label>
-            邮箱验证码
-            <span className="row">
-              <input
-                required
-                pattern="[0-9]{6}"
-                maxLength={6}
-                autoComplete="one-time-code"
-                inputMode="numeric"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-              <button
-                type="button"
-                disabled={busy || wait > 0 || !email}
-                onClick={() => submit(true)}
-              >
-                {wait ? wait + ' 秒后重发' : '获取验证码'}
-              </button>
-            </span>
-          </label>
-          <p role="status">{msg}</p>
-          <button className="primary wide" disabled={busy}>
-            {register ? '注册并进入工作台' : '登录工作台'}
-          </button>
-          <button
-            type="button"
-            className="link wide"
-            onClick={() => {
-              setRegister(!register);
-              setMsg('');
-            }}
-          >
-            {register ? '已有账号？登录' : '首次使用？注册账号'}
-          </button>
-        </form>
-      </main>
-    </div>
+    <Landing
+      register={register}
+      email={email}
+      code={code}
+      name={name}
+      msg={msg}
+      busy={busy}
+      wait={wait}
+      onEmailChange={setEmail}
+      onCodeChange={setCode}
+      onNameChange={setName}
+      onToggleRegister={(next) => {
+        setRegister(next);
+        setMsg('');
+      }}
+      onSendCode={() => submit(true)}
+      onSubmit={() => submit(false)}
+    />
   );
 }
