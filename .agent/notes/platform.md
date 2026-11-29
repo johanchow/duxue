@@ -228,3 +228,5 @@
 - 2026-11-28，修复 Server CI PostgreSQL 集成测试顺序依赖：模块级导入的 postgres_url/migrated_engine 在设置 TEST_GATEWAY_DATABASE_URL 时复用同一库，保存课件测试遗留成人对话，后续 Sprint/答疑凭证初始化回退迁移42被数据保护拒绝。本机以同一配置先复现4项 setup ERROR，再改为每模块独立临时数据库并在退出时清理；共享入口库保持不动，生产迁移保护不变。新增真实PG回归验证数据/Alembic状态隔离、并存临时库及异常退出清理。相关10 passed，本地临时实例模式2 passed；启用共享入口地址与重建Go网关的服务端全量1538 passed / 3 skipped、3 subtests passed（本机PG14.19，GitHub PG16需提交后复跑），Ruff与diff检查通过。无临时库泄漏，停止自建测试实例，未修改业务联调库。权限与使用边界见[数据库测试说明](../../duxue-server/README.md#数据库与联调验收)；红绿与全量日志在 ignored duxue-server/var/qa/ci-postgres-isolation-20261128/。asyncio fixture scope 警告不是本次失败原因，未扩展修复范围。
 
 - 本地系统 Python 启动 main.py 时，Uvicorn 的重载子进程会继承解释器，可能找不到只装在项目虚拟环境中的 PNVS SDK。启动器现在先切入同目录的 .venv；已激活的虚拟环境沿用原解释器。安装依赖和直接启动 Uvicorn 的命令见 [Server README](../../duxue-server/README.md)。
+
+- Guardian Web 的浏览器 CI 固定 Ubuntu 24.04。Playwright 1.56.1 在 Ubuntu 26.04 缺少 Chromium 系统依赖清单，升级 runner 前须用锁定版本验证安装和浏览器回归。
