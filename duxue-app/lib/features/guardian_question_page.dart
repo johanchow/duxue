@@ -33,7 +33,6 @@ class _PerspectiveSession {
   List<Uint8List> pendingPictures = const [];
   List<String>? retryKeys;
   String? retryStartToken;
-  String? skillHint;
   bool busy = false, expired = false;
   int generation = 0;
   ConversationTurn? timing;
@@ -47,7 +46,6 @@ class _PerspectiveSession {
     stateToken = null;
     commandId = null;
     commandPayload = null;
-    skillHint = null;
     error = null;
     pendingQuestion = null;
     stages.clear();
@@ -71,6 +69,20 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
   static const _studentMode = 'student_guide';
   static const _mentorMode = 'guardian_explain';
   static const _exampleQuestion = '3/4 和 2/3 哪个大？';
+  static const _mentorStarters = <({String label, String prompt})>[
+    (
+      label: '备一节勾股定理讲义',
+      prompt: '为初二学生备一节 15 分钟的勾股定理复习讲义，附 2 道巩固变式题。',
+    ),
+    (
+      label: '把难题做成互动课件',
+      prompt: '把直角三角形勾股定理做成可拖拽边长的动态互动课件，方便讲解。',
+    ),
+    (
+      label: '创作「二十四节气」记忆儿歌',
+      prompt: '帮我给小学三年级创作一首《二十四节气》韵律记忆儿歌，带拍手节奏和记忆要点。',
+    ),
+  ];
 
   final input = TextEditingController();
   final focus = FocusNode();
@@ -372,7 +384,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
         if (_threadId == threadId && mode == targetMode) _bottom(onlyIfNearBottom: true);
         setState(() => session.stages.add(ReplyStage.preparing));
       }
-      final payload = jsonEncode([content, attachmentKeys, startToken, session.skillHint]);
+      final payload = jsonEncode([content, attachmentKeys, startToken]);
       if (session.commandPayload != payload) {
         session.commandPayload = payload;
         session.commandId = null;
@@ -383,7 +395,6 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
             threadId: targetMode == _mentorMode ? threadId : null,
             commandId: session.commandId ??= DateTime.now().microsecondsSinceEpoch.toString(),
             attachmentKeys: attachmentKeys,
-            skillHint: session.skillHint,
             mode: targetMode,
             onStage: (stage) {
               final nextStage = ReplyStage.fromWire(stage);
@@ -401,7 +412,6 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
       if (!mounted || epoch != session.generation) return;
       if (_threadId == threadId && mode == targetMode) _bottom(onlyIfNearBottom: true);
       setState(() {
-        session.skillHint = null;
         session.messages.add({
           'role': 'user',
           'turn_id': response['turn_id'],
@@ -569,29 +579,56 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
             if (session.messages.isEmpty &&
                 !session.busy &&
                 session.error == null) ...[
-              if (isMentor)
-                Wrap(spacing: 8, children: [
-                  for (final option in const {'edu.worksheet_grading':'整页批改','edu.lesson_pack':'备课与变式题'}.entries)
-                    ChoiceChip(label: Text(option.value), selected: session.skillHint == option.key,
-                      onSelected:(selected) => setState(() {session.skillHint = selected ? option.key : null;})),
-                ]),
               const SizedBox(height: 24),
               Text(
                   isMentor
-                      ? '拍一道题，或说出题目，看看导师怎么完整讲解。'
+                      ? '说说你想做什么，或拍张照片开始。'
                       : '拍一道题，或说出题目，看看 AI 怎么一步步引导孩子。',
                   style: Theme.of(context).textTheme.titleLarge),
               if (!keyboard && session.pictures.isEmpty) ...[
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: session.expired
-                        ? null
-                        : () => _send(_exampleQuestion),
-                    child: const Text('用一道示例题'),
+                const SizedBox(height: 14),
+                if (isMentor)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ActionChip(
+                        label: const Text('用一道示例题'),
+                        onPressed: session.expired
+                            ? null
+                            : () => _send(_exampleQuestion),
+                      ),
+                      for (final starter in _mentorStarters)
+                        ActionChip(
+                          label: Text(starter.label),
+                          onPressed: session.expired
+                              ? null
+                              : () {
+                                  setState(() {
+                                    keyboard = true;
+                                    session.draftText = starter.prompt;
+                                    input.value = TextEditingValue(
+                                      text: starter.prompt,
+                                      selection: TextSelection.collapsed(
+                                        offset: starter.prompt.length,
+                                      ),
+                                    );
+                                  });
+                                  focus.requestFocus();
+                                },
+                        ),
+                    ],
+                  )
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: session.expired
+                          ? null
+                          : () => _send(_exampleQuestion),
+                      child: const Text('用一道示例题'),
+                    ),
                   ),
-                ),
               ],
             ],
             for (var index = 0; index < session.messages.length; index++)
@@ -686,7 +723,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
                           textInputAction: TextInputAction.newline,
                           decoration: InputDecoration(
                               hintText:
-                                  isMentor ? '输入题目，直接看完整思路与解答' : '输入你的问题',
+                                  isMentor ? '输入备课、批改、出题或创作需求' : '输入你的问题',
                               counterText: '',
                               isDense: true))),
                   IconButton(
@@ -714,10 +751,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
                       onVoiceFinal: _send,
                       onPickImage: _pick,
                       helperText: session.pictures.isEmpty
-                          ? (isMentor
-                              ? '轻点打字 · 按住说题看完整解析'
-                              : '轻点打字 · 按住说话')
-                          : '轻点打字，或按住说说想问什么',
+                          ? '轻点打字 · 按住说话'
+                          : '轻点打字，或按住说说想做什么',
                       onTap: () {
                         setState(() => keyboard = true);
                         focus.requestFocus();

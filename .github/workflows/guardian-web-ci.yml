@@ -1,0 +1,28 @@
+name: Guardian Web CI
+on:
+  push:
+    paths: ['duxue-web/**', '.github/workflows/guardian-web-ci.yml']
+  pull_request:
+    paths: ['duxue-web/**', '.github/workflows/guardian-web-ci.yml']
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: duxue-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: duxue-web/.nvmrc
+          cache: npm
+          cache-dependency-path: duxue-web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm start > /tmp/guardian-web-ci.log 2>&1 &
+          trap 'kill $!' EXIT
+          curl --retry 15 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:3031/ > /dev/null
+          CHROME_CHANNEL=chromium npm run test:browser

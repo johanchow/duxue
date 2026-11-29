@@ -1,4 +1,4 @@
-"""Email-addressed invitations to the same Guardian–Ward access relationship."""
+"""Contact-addressed invitations to the same Guardian–Ward access relationship."""
 
 from datetime import timedelta
 from typing import Annotated
@@ -6,8 +6,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.orm import Session
 
+from app.api.contact import contact
 from app.api.deps import Principal, current_guardian
-from app.api.schemas import EmailCodeRequest
+from app.api.schemas import ContactRequest
 from app.infrastructure.persistence.database import get_db
 from app.infrastructure.persistence.models import (
     Guardian,
@@ -63,7 +64,7 @@ def _pending(db):
 
 
 def _invitation(row):
-    return {"id": row.id, "email": row.email, "expires_at": row.expires_at}
+    return {"id": row.id, ("email" if "@" in row.email else "phone"): row.email, "expires_at": row.expires_at}
 
 
 @router.get("/guardian-members")
@@ -104,7 +105,7 @@ def overview(
                 "can_manage": can_manage,
                 "can_leave": owner is not None and not can_manage,
                 "members": [
-                    {"id": m.id, "name": m.name, "email": m.email} for m in members
+                    {"id": m.id, "name": m.name, **({"email": m.email} if m.email else {"phone": m.phone})} for m in members
                 ],
                 "pending": [
                     _invitation(i) for i in _pending(db).filter_by(ward_id=ward.id)
@@ -114,7 +115,7 @@ def overview(
             }
         )
     incoming = []
-    for invitation in _pending(db).filter_by(email=guardian.email):
+    for invitation in _pending(db).filter(GuardianWardInvite.email.in_([guardian.email, guardian.phone])):
         ward = db.get(Ward, invitation.ward_id)
         inviter = (
             db.get(Guardian, ward.owner_guardian_id) if ward.owner_guardian_id else None
@@ -133,22 +134,20 @@ def overview(
 @router.post("/wards/{ward_id}/guardian-invites", status_code=201)
 def invite(
     ward_id: UuidPath,
-    body: EmailCodeRequest,
+    body: ContactRequest,
     principal: Annotated[Principal, Depends(current_guardian)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    from .identity import _email
-
     ward = require_ward_creator(db, principal.user_id, ward_id)
-    email = _email(body.email)
-    if email == db.get(Guardian, principal.user_id).email:
+    kind, email = contact(body)
+    if email == getattr(db.get(Guardian, principal.user_id), kind):
         raise HTTPException(422, "cannot invite yourself")
     if (
         db.query(GuardianWard.id)
         .join(Guardian)
         .filter(
             GuardianWard.ward_id == ward_id,
-            Guardian.email == email,
+            getattr(Guardian, kind) == email,
         )
         .first()
     ):
@@ -170,16 +169,17 @@ def accept(
     principal: Annotated[Principal, Depends(current_guardian)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    email = db.get(Guardian, principal.user_id).email
+    guardian = db.get(Guardian, principal.user_id)
+    recipient = GuardianWardInvite.email.in_([guardian.email, guardian.phone])
     row = (
-        db.query(GuardianWardInvite).filter_by(id=invite_id, email=email).one_or_none()
+        db.query(GuardianWardInvite).filter_by(id=invite_id).filter(recipient).one_or_none()
     )
     if row is None:
         raise HTTPException(404, "invitation not found")
     ward = _ward(db, row.ward_id)
     row = (
         db.query(GuardianWardInvite)
-        .filter_by(id=invite_id, email=email)
+        .filter_by(id=invite_id).filter(recipient)
         .populate_existing()
         .one_or_none()
     )
@@ -216,9 +216,8 @@ def _remove(db, ward_id, guardian_id):
     if guardian is not None:
         db.query(GuardianWardInvite).filter_by(
             ward_id=ward_id,
-            email=guardian.email,
             accepted_at=None,
-        ).delete()
+        ).filter(GuardianWardInvite.email.in_([guardian.email, guardian.phone])).delete()
     db.query(GuardianWard).filter_by(ward_id=ward_id, guardian_id=guardian_id).delete()
     db.commit()
 

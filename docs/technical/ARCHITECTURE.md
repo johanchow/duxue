@@ -15,7 +15,8 @@
     ├─ JPEG 预签名直传 → OSS
     └─ 绑定 / 帧元数据 / 心跳 → 读学服务端
 
-读学 App（Ward / Guardian / Teacher·Coach）& 未来 Web 教师工作台 ─ REST/SSE → 读学服务端
+读学 App（Ward / Guardian / Teacher·Coach） ─ REST/SSE → 读学服务端
+Guardian 教师 Web ─ 同源 Next.js 会话适配 ─ REST/SSE → 读学服务端
 内部运营后台（Admin） ─ HTTPS → 读学服务端
 读学服务端：FastAPI + PostgreSQL + Redis + Celery + OSS + AI（EduAgent / ProblemSolving / MathStage）
 ```
@@ -23,7 +24,8 @@
 | 端 / 模块 | 实现位置 | 职责与关键设计 |
 |---|---|---|
 | **读学Eye：摄像头与共享采集网关** | 标准摄像头 + Go `duxue-gateway/` | 局域网采图、持久缓存、OSS 直传；配置与验收唯一维护于 [采集设计](design-gateway.md) |
-| **读学App（及未来 Web 工作台）** | `duxue-app/` | **Ward 端**：安静首页 + 可选 Sprint + `1:N` 多对话教育通用 Agent（作业启发答疑 + 自由画图/故事探索与「我的作品」）；**Teacher / Coach / Guardian 成人端**：晚间分口径汇总报告（含解题凭证与创作足迹）+ `1:N` 多对话教育通用 Agent 工作台（批改诊断、动态课件、备课与自验出题、「我的资源库」）；协议终端无关，预留 Web 工作台同源接入 |
+| **读学App** | `duxue-app/` | **Ward 端**：安静首页 + 可选 Sprint + `1:N` 多对话教育通用 Agent（作业启发答疑 + 自由画图/故事探索与「我的作品」）；**Teacher / Coach / Guardian 成人端**：晚间分口径汇总报告（含解题凭证与创作足迹）+ `1:N` 多对话教育通用 Agent 工作台（批改诊断、动态课件、备课与自验出题、「我的资源库」）；与 Guardian Web 共用服务端契约 |
+| **Guardian Web** | `duxue-web/` | 教师桌面工作台，浏览器会话与运行方式见 [Web README](../../duxue-web/README.md) |
 | **Server** | `duxue-server/` | 接入鉴权、L0 行为分析、`Conversation` 多对话与 `EduAgentOrchestrator`（`RolePolicy`）、`ProblemSolving` 确定性核验内核、`Tutoring` 作业强护栏、`ArtifactWorkspace` 多形态版本化产物、晚间客观报告与记忆底座 |
 | **Admin** | `duxue-admin/` | Workflow / Agent / Skill / Gate / Tool 唯一可编辑配置源、离线评测聚合与隔离调试，见 [管理台设计](design-admin.md) |
 
@@ -38,7 +40,7 @@ graph TB
     subgraph CLIENTS["客户端层（物理职责分离 · 协议终端无关）"]
         CAM["读学Eye<br/>（标准摄像头 + 本地共享采集网关）"]
         APP_W["读学App · 学生模式（Ward）<br/>（安静首页 · 可选 Sprint · 多对话启发学习/自由创作 · 我的作品）"]
-        APP_A["读学App & 未来 Web 工作台 · 成人模式（Teacher / Coach / Guardian）<br/>（晚间分口径报告 · 多对话教育通用 Agent · MathStage · 我的资源库）"]
+        APP_A["读学App & Guardian Web 工作台 · 成人模式（Teacher / Coach / Guardian）<br/>（晚间分口径报告 · 多对话教育通用 Agent · MathStage · 我的资源库）"]
         ADMIN["内部运营后台（Admin）<br/>（配置唯一事实源 · 离线评测 · 隔离调试）"]
     end
 

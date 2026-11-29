@@ -56,3 +56,4 @@ opentelemetry-instrumentation-httpx>=0.50b0
 # Optional in-process LLM tracing. Disabled unless LANGFUSE_ENABLED=true.
 langfuse>=5.0.2,<6.0.0
 structlog>=24.4.0
+alibabacloud-dypnsapi20170525==2.0.0

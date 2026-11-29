@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { allowed } from '../src/routes.ts';
+const id = '00000000-0000-0000-0000-000000000001';
+test('only explicitly routed methods and resources receive a Guardian session', () => {
+  for (const path of [
+    'admin',
+    'ward-auth/bind',
+    'auth/refresh',
+    'v1/agent/../admin',
+    '//example.com',
+    'v1/artifacts?other=1',
+  ])
+    assert.equal(allowed('POST', path), false);
+  assert.equal(allowed('GET', 'v1/artifacts/' + id + '/images/0'), true);
+  assert.equal(allowed('DELETE', 'v1/artifacts'), false);
+  assert.equal(allowed('POST', 'v1/agent/turns'), true);
+  assert.equal(allowed('GET', 'v1/agent/turns'), false);
+});
+
+import { clientAddress } from '../src/client-address.ts';
+test('auth rate limits follow the verified client address', () => {
+  assert.equal(
+    clientAddress('192.0.2.3', '192.0.2.55', '127.0.0.1'),
+    '192.0.2.3',
+  );
+  assert.equal(
+    clientAddress('127.0.0.1', '192.0.2.55', '127.0.0.1'),
+    '192.0.2.55',
+  );
+  assert.equal(clientAddress('127.0.0.1', 'invalid', '127.0.0.1'), '127.0.0.1');
+});

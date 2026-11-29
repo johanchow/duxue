@@ -1,8 +1,10 @@
 """Saved educational artifacts owned by the signed-in account."""
 
+import base64
+import binascii
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, current_guardian_or_ward, get_db
@@ -35,7 +37,7 @@ def library(
 
 
 class DocumentCommand(BaseModel):
-    action: Literal["save", "revise", "undo", "redo"]
+    action: Literal["save", "revise", "undo", "redo", "rename"]
     command_id: str = Field(min_length=1, max_length=128)
     expected_revision: int = Field(ge=1)
     instruction: str = Field(default="", max_length=2400)
@@ -58,6 +60,34 @@ def document(
     )
 
 
+@router.get("/{artifact_id}/images/{index}")
+def source_page(
+    artifact_id: UUID,
+    index: int,
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    row = workspace_documents.owned(db, actor.user_id, artifact_id)
+    photos = row.photos or []
+    if not 0 <= index < len(photos) or not photos[index]:
+        raise HTTPException(404, "原页不可用")
+    header, _, encoded = photos[index].partition(",")
+    media_types = {
+        f"data:image/{kind};base64": f"image/{kind}" for kind in ("jpeg", "png", "webp")
+    }
+    if header not in media_types:
+        raise HTTPException(404, "原页不可用")
+    try:
+        image = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(404, "原页不可用") from None
+    return Response(
+        image,
+        media_type=media_types[header],
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @router.post("/{artifact_id}/commands")
 def change(
     artifact_id: UUID,
@@ -66,3 +96,38 @@ def change(
     db: Session = Depends(get_db),
 ):
     return workspace_documents.change(db, actor.user_id, artifact_id, body)
+
+
+class LibraryCommand(BaseModel):
+    command_id: str = Field(min_length=1, max_length=128)
+    expected_state_revision: int = Field(ge=1)
+    title: str = Field(default="", max_length=80)
+
+
+@router.patch("/{artifact_id}")
+def rename_document(
+    artifact_id: UUID,
+    body: LibraryCommand,
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    command = DocumentCommand(
+        action="rename",
+        instruction=body.title,
+        command_id=body.command_id,
+        expected_revision=body.expected_state_revision,
+    )
+    return workspace_documents.change(db, actor.user_id, artifact_id, command)
+
+
+@router.delete("/{artifact_id}", status_code=204)
+def delete_document(
+    artifact_id: UUID,
+    body: LibraryCommand,
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    workspace_documents.delete_saved(
+        db, actor.user_id, artifact_id, body.expected_state_revision
+    )
+    return Response(status_code=204)

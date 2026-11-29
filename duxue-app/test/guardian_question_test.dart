@@ -513,4 +513,29 @@ void main() {
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
         '学生草稿');
   });
+
+  testWidgets(
+      'mentor empty state hides mode chips and offers quick-fill starters',
+      (tester) async {
+    final api = _Api();
+    await _home(tester, api);
+    await _tab(tester, '问答');
+
+    expect(find.text('整页批改'), findsNothing);
+    expect(find.text('备课与变式题'), findsNothing);
+    expect(find.text('备一节勾股定理讲义'), findsOneWidget);
+    expect(find.text('把难题做成互动课件'), findsOneWidget);
+    expect(find.text('创作「二十四节气」记忆儿歌'), findsOneWidget);
+
+    await tester.tap(find.text('备一节勾股定理讲义'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        contains('勾股定理'));
+    expect(api.turns, isEmpty);
+
+    await tester.tap(find.byTooltip('发送问题'));
+    await tester.pumpAndSettle();
+    expect(api.turns.single.mode, 'guardian_explain');
+    expect(find.text('备一节勾股定理讲义'), findsNothing);
+  });
 }

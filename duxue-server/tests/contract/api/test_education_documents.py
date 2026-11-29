@@ -59,7 +59,7 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
 
     monkeypatch.setattr(ws, "proposal", proposal)
     monkeypatch.setattr(ws, "verify", verify)
-    monkeypatch.setattr(ws, "_image", lambda owner, key: key)
+    monkeypatch.setattr(ws, "_image", lambda owner, key: "data:image/png;base64,YWJj")
     monkeypatch.setattr(
         "app.api.v1.guardian_experience.storage.exists", lambda key: True
     )
@@ -89,6 +89,31 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
     else:
         assert items[0]["status"] == "verified"
 
+    if keys:
+        combined = {
+            **body,
+            "command_id": "all-three",
+            "requested_artifacts": [
+                "interactive_courseware",
+                "lesson_pack",
+                "grading_report",
+            ],
+        }
+        del combined["skill_hint"]
+        answer = client.post(route, json=combined, headers=headers)
+        assert answer.status_code == 200, answer.text
+        assert [entry["artifact_type"] for entry in answer.json()["artifacts"]] == [
+            "grading_report",
+            "lesson_pack",
+        ]
+        assert answer.json()["recommend_courseware"]
+        assert "3+4" in answer.json()["courseware_prompt"]
+        assert (
+            client.post(route, json=combined, headers=headers).json() == answer.json()
+        )
+        combined["requested_artifacts"].pop()
+        assert client.post(route, json=combined, headers=headers).status_code == 409
+
     def command(action, rev, **kwargs):
         return client.post(
             url + "/commands",
@@ -110,12 +135,43 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
         client.delete("/v1/conversations/" + thread, headers=headers).status_code == 204
     )
     assert client.get(url, headers=headers).json()["saved"]
+    if keys:
+        image = client.get(url + "/images/0", headers=headers)
+        assert image.content == b"abc"
+        assert image.headers["content-type"] == "image/png"
+        assert client.get(url + "/images/-1", headers=headers).status_code == 404
+        other = create_guardian(db)
+        db.commit()
+        other_headers = {
+            "Authorization": "Bearer "
+            + create_access_token(user_id=other.id, role="guardian")
+        }
+        assert client.get(url + "/images/0", headers=other_headers).status_code in {
+            403,
+            404,
+        }
     library = client.get(
         "/v1/artifacts", params={"artifact_type": kind}, headers=headers
     ).json()
     assert [i["artifact_id"] for i in library["items"]] == [
         response.json()["artifact_id"]
     ]
+
+    mutation = dict(command_id="rename", title="课堂资料", expected_state_revision=5)
+    renamed = client.patch(url, headers=headers, json=mutation)
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "课堂资料"
+    assert client.patch(url, headers=headers, json=mutation).json() == renamed.json()
+    assert (
+        client.request("DELETE", url, headers=headers, json=mutation).status_code == 409
+    )
+    mutation.update(command_id="delete", expected_state_revision=6)
+    for _ in range(2):
+        assert (
+            client.request("DELETE", url, headers=headers, json=mutation).status_code
+            == 204
+        )
+    assert client.get(url + "/images/0", headers=headers).status_code == 404
 
 
 def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
@@ -375,7 +431,7 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
     monkeypatch.setattr(ws, "choose_skill", choose)
     monkeypatch.setattr(ws, "proposal", proposal)
     monkeypatch.setattr(ws, "verify", lambda stem: {"1": "7"} if stem == "3+4" else {})
-    monkeypatch.setattr(ws, "_image", lambda owner, key: key)
+    monkeypatch.setattr(ws, "_image", lambda owner, key: "data:image/png;base64,YWJj")
     monkeypatch.setattr(
         "app.api.v1.guardian_experience.storage.exists", lambda key: True
     )
@@ -442,7 +498,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
 
     monkeypatch.setattr(ws, "proposal", base_proposal)
     monkeypatch.setattr(ws, "verify", lambda stem: {"1": "7"})
-    monkeypatch.setattr(ws, "_image", lambda owner, key: key)
+    monkeypatch.setattr(ws, "_image", lambda owner, key: "data:image/png;base64,YWJj")
     monkeypatch.setattr(
         "app.api.v1.guardian_experience.storage.exists", lambda key: True
     )

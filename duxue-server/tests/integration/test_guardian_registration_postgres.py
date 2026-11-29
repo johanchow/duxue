@@ -1,0 +1,36 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
+
+from fastapi import HTTPException, Request
+from sqlalchemy.orm import sessionmaker
+
+from app.api.schemas import RegisterRequest
+from app.api.v1.identity import _send, register
+from app.infrastructure.persistence.models import Guardian
+from tests.integration.test_gateway_postgres import migrated_engine, postgres_url  # noqa: F401
+
+
+def test_concurrent_phone_registration_redeems_code_once(migrated_engine):
+    sessions = sessionmaker(bind=migrated_engine)
+    request = Request({"type": "http", "client": ("127.0.0.1", 1234)})
+    body = RegisterRequest(phone="13800138000", name="Parent", code="123456")
+    start = Barrier(2)
+
+    def redeem(_):
+        with sessions() as db:
+            start.wait(timeout=10)
+            try:
+                register(body, request, db)
+            except HTTPException as error:
+                return error.status_code
+            return 201
+
+    with sessions() as db, patch("app.api.v1.identity.pnvs.send"):
+        _send("+8613800138000", request, db)
+    with patch("app.api.v1.identity.pnvs.verify", return_value=True) as verify:
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            assert sorted(workers.map(redeem, range(2))) == [201, 400]
+        verify.assert_called_once()
+    with sessions() as db:
+        assert db.query(Guardian).filter_by(phone="+8613800138000").count() == 1

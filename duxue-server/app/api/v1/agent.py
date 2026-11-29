@@ -45,6 +45,41 @@ def run_turn(
     if "message" in payload and "content" not in payload:
         payload["content"] = payload.pop("message")
     hint = payload.pop("skill_hint", None)
+    requested = payload.pop("requested_artifacts", [])
+    artifact_skills = {
+        "grading_report": "edu.worksheet_grading",
+        "lesson_pack": "edu.lesson_pack",
+        "interactive_courseware": "edu.interactive_courseware",
+    }
+    if (
+        not isinstance(requested, list)
+        or any(
+            not isinstance(kind, str) or kind not in artifact_skills
+            for kind in requested
+        )
+        or len(set(requested)) != len(requested)
+    ):
+        raise HTTPException(422, "无效的交付类型")
+    selected = tuple(
+        skill for kind, skill in artifact_skills.items() if kind in requested
+    )
+    if selected:
+        if actor.role == "ward":
+            raise HTTPException(403, "成人工作台专属操作")
+        if (
+            hint
+            or not payload.get("thread_id")
+            or payload.get("mode") != "guardian_explain"
+        ):
+            raise HTTPException(422, "选择交付物需要成人工作对话")
+        policy = evaluate_role_policy(
+            role=normalize_role(actor.role), context_ward_bound=False
+        )
+        _, skills = build_default_registries()
+        if not set(selected).issubset(
+            entry["id"] for entry in skills.visible_catalog(policy)
+        ):
+            raise HTTPException(403, "skill not permitted")
     if hint is not None:
         policy = evaluate_role_policy(
             role=normalize_role(actor.role), context_ward_bound=False
@@ -72,7 +107,7 @@ def run_turn(
         raise RequestValidationError(error.errors(include_context=False)) from error
     if ward:
         return companion_turn(turn, request, response, actor, db)
-    return execute_turn(turn, request, response, actor, db, plan=True, skill_hint=hint)
+    return execute_turn(turn, request, response, actor, db, plan=True, skill_hint=hint, requested_skills=selected)
 
 
 @router.get("/threads/{thread_id}/results/{command_id}")

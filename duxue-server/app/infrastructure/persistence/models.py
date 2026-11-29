@@ -42,10 +42,13 @@ class User(Base):
 
 class Guardian(Base):
     __tablename__ = "user_guardians"
-    __table_args__ = (CheckConstraint("role IN ('admin', 'guardian')", name="ck_guardian_role"),)
+    __table_args__ = (CheckConstraint("role IN ('admin', 'guardian')", name="ck_guardian_role"),
+        UniqueConstraint("phone", name="uq_guardian_phone"),
+        CheckConstraint("email IS NOT NULL OR phone IS NOT NULL", name="ck_guardian_contact"),)
     id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    phone: Mapped[str | None] = mapped_column(String(16))
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     role: Mapped[str] = mapped_column(String(20), default="guardian")
 
 

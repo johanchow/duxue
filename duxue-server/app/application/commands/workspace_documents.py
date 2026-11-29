@@ -111,7 +111,7 @@ def view(db, row):
     data = artifact_workspace.view(db, row)
     version = data.pop("pages")
     blocks = version["blocks"]
-    data["title"] = version["title"]
+    data["title"] = row.payload.get("library_title") or version["title"]
     return {
         **data,
         "blocks": blocks,
@@ -163,7 +163,11 @@ def change(db, owner, artifact_id, body):
         if receipt:
             return receipt.result
         blocks = {"title": doc.title, "blocks": doc.blocks}
-    artifact_workspace.apply(db, row, body.action, blocks)
+    if body.action == "rename":
+        artifact_workspace.rename_saved(db, row, body.instruction)
+        row.payload = {**row.payload, "library_title": row.title}
+    else:
+        artifact_workspace.apply(db, row, body.action, blocks)
     row.expires_at = None if row.saved else now() + TEMPORARY_LIFETIME
     result = view(db, row)
     row.title = result["title"]
@@ -174,3 +178,15 @@ def change(db, owner, artifact_id, body):
     )
     db.commit()
     return result
+
+def delete_saved(db, owner, artifact_id, expected_revision):
+    try:
+        row = owned(db, owner, artifact_id, lock=True)
+    except HTTPException as error:
+        if error.status_code == 404:
+            return
+        raise
+    if row.revision != expected_revision:
+        raise HTTPException(409, "资源版本已更新")
+    artifact_workspace.delete_saved(db, row)
+    db.commit()

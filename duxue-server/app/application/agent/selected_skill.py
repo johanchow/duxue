@@ -218,6 +218,7 @@ def run_adult_composite_turn(
     invoke_domain,
     skill_hint=None,
     initial_choice=None,
+    requested_skills=(),
     max_skills: int = MAX_SKILLS_PER_TURN,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
@@ -341,7 +342,27 @@ def run_adult_composite_turn(
             summary_content = domain_reply["content"]
             return _respond()
 
-        if skill_hint:
+        if requested_skills:
+            if len(completed_steps) >= len(requested_skills):
+                summary_content = _default_summary()
+                return _respond()
+            target = requested_skills[len(completed_steps)]
+            sub_goal = message
+            if target == "edu.interactive_courseware":
+                # Carry only checked corrections from this turn into the teaching handoff.
+                corrections = [
+                    item["stem"]
+                    for step in completed_steps
+                    for item in step["summary"].get("wrong_items", [])
+                ]
+                if corrections:
+                    sub_goal = (
+                        message[:1200]
+                        + "\n已核验的错题：\n"
+                        + "\n".join(corrections)[:1100]
+                    )
+            action = "run_skill"
+        elif skill_hint:
             if completed_steps:
                 summary_content = (
                     domain_reply["content"]
@@ -453,7 +474,7 @@ def run_adult_composite_turn(
                     },
                 }
             )
-            if skill_hint or len(executed_skills) >= max_skills:
+            if skill_hint or requested_skills or len(executed_skills) >= max_skills:
                 summary_content = _default_summary()
                 return _respond()
             # Ask planner in the next step whether additional skills remain or to finish.

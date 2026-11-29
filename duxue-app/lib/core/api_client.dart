@@ -187,14 +187,21 @@ class ApiClient {
     }
   }
 
-  Future<void> sendEmailCode(String email) async {
-    await dio.post('/auth/email-code/send', data: {'email': email});
+  Map<String, String> _contact(String value) =>
+      {value.contains('@') ? 'email' : 'phone': value.trim()};
+
+  Future<void> bindContact(String value, String code) async {
+    await dio.post('/auth/contact/bind', data: {..._contact(value), 'code': code});
+  }
+
+  Future<void> sendVerificationCode(String email) async {
+    await dio.post(email.contains('@') ? '/auth/email-code/send' : '/auth/sms-code/send', data: _contact(email));
   }
 
   Future<void> login(String email, String code) async {
     final response = await dio.post(
       '/auth/login',
-      data: {'email': email, 'code': code},
+      data: {..._contact(email), 'code': code},
     );
     await tokens.save(
       response.data['access_token'],
@@ -205,7 +212,7 @@ class ApiClient {
   Future<void> register(String name, String email, String code) async {
     final response = await dio.post(
       '/auth/register',
-      data: {'name': name, 'email': email, 'code': code},
+      data: {'name': name, ..._contact(email), 'code': code},
     );
     await tokens.save(
       response.data['access_token'],
@@ -231,7 +238,7 @@ class ApiClient {
       (await dio.get<Map<String, dynamic>>('/guardian-members')).data!;
 
   Future<void> inviteGuardian(String wardId, String email) async {
-    await dio.post('/wards/$wardId/guardian-invites', data: {'email': email});
+    await dio.post('/wards/$wardId/guardian-invites', data: _contact(email));
   }
 
   Future<void> acceptGuardianInvite(String id) async {

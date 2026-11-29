@@ -1,4 +1,5 @@
 import 'observation_setup.dart';
+import 'login_page.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -213,6 +214,8 @@ class _WardListPageState extends ConsumerState<WardListPage> {
                 leading: CircleAvatar(child: Icon(Icons.person)),
                 title: Text('家长账号'),
                 subtitle: Text('管理账号与家庭'))),
+        ListTile(title: const Text('绑定登录方式'), onTap: () => Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const LoginPage(bindContact: true)))),
         const SectionLabel('家庭'),
         AppCard(
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
