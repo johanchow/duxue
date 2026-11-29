@@ -168,6 +168,13 @@ def test_tutor_turn_gateway_strips_image_review_only_when_no_images(monkeypatch)
     assert captured[1].thinking_budget == 1536
     assert "[image-review.v1]" in captured[1].prompt.text
 
+    gw.complete(
+        envelope={"image_review_phase": "response", "_thinking_effort": "off"},
+        instruction="根据已核验报告生成反馈", current_images=[], recent_utterances=[],
+    )
+    assert captured[-1].operation == "tutor_feedback"
+    assert captured[-1].thinking_effort == "off"
+
 
 def test_tutoring_workflow_skips_history_image_read_and_selector_when_none(monkeypatch):
     seen_budgets: list[int] = []

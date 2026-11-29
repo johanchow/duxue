@@ -99,3 +99,31 @@ def test_unrepairable_svg_drops_bad_visual_and_delivers_approved_text_when_unreq
     assert result.vetting.visual is None
     assert result.vetting.failure is None
     assert result.vetting.verdict is not None
+
+
+def test_missing_visual_backup_does_not_start_after_turn_deadline(monkeypatch):
+    import app.application.workflows.tutor_loop as loop
+
+    monkeypatch.setenv('TUTOR_TURN_DEADLINE_SECONDS', '1')
+    elapsed = [0.0]
+    monkeypatch.setattr(loop.time, 'monotonic', lambda: elapsed[0])
+
+    class SlowRedraw(StaticTutorModel):
+        def complete(self, **kwargs):
+            result = super().complete(**kwargs)
+            if len(self.calls) == 2:
+                elapsed[0] = 2.0
+            return result
+
+    primary = SlowRedraw(tutor_raw(), tutor_raw())
+    backup = StaticTutorModel(tutor_raw(visual=SEGMENT))
+    result = run_tutor_turn(
+        primary, {}, '{}', [], [],
+        TutorToolbox(None, tutoring_session_id=None, problem=None, task_title=None,
+                     task_active=False, window=[]),
+        permit=PROTECTED, leak_judge=StaticVisualLeakJudge(result={'leaks': False, 'visual_need': 'requested'}),
+        task_title=None, problem_summary='{}', backup_model=backup,
+    )
+    assert len(primary.calls) == 2
+    assert backup.calls == []
+    assert result.vetting.failure == 'visual_unavailable'

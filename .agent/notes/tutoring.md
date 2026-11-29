@@ -386,3 +386,11 @@
 - 2026-11-27 提交统一thinking_effort及明确违规才拦截的剩余实现：配置契约、主备Agent/Gate、Admin显示编辑、逐层envelope均收口到抽象档位，保留历史发布读取兼容；已与分支现有JSON语法修复和按模型能力启用json_object两笔提交合并验证。服务端全量1585 passed / 4 skipped、3 subtests passed，Admin72测试及typecheck通过，修改Python Ruff F/E9/I和git diff检查通过。仅提交代码/迁移脚本/相关文档，未推送或发布生产；其他任务笔记与私有评测原图不混入。
 
 - 修订只读诊断：课件 826afb96… 的请求 6478008e… 在 2026-11-27 18:50（上海）进入 revision_failed 通用异常分支，实际仍 v2。相同 v2 与“2，3重复了，删掉其中一个”在当前配置下隔离内存重放成功，未写业务课件。失败原异常堆栈未取得，不能判定模型、配置或网络根因。
+
+- 2026-11-29，针对 trace `ddf228eb220ab6fa9f7c2056bdee7cf9` 修复补图路径：先红后绿证明缺图重试原先重新带像素/medium进入逐题核验，现复用本轮独立审核通过的 ImageReview，固定报告并走 response 阶段思考上限；新正文/图仍过出口审核，失败不替换旧的已审候选。另复现并修复缺图备用调用忽略55秒总截止时间，旧拓扑与compact拓扑均覆盖。输入图/输出图语义仍由独立Judge裁决，不做关键词扫描。唯一行为边界见[主动视觉交付](../../docs/technical/domain-tutoring.md#93-主动视觉交付闭环)。
+- 配置通过 `scripts/upgrade_visual_request.py` 从测试 Admin rev22 增量写入 rev23（draft `46cdcc97-bd1c-4008-a715-c25feee873b9`，digest `4bccacdf4b2106a592c0c05f0e2c919c92e0a796e018c4920cefbc69264ac786`），仅修改Tutor/Judge通用边界规则，不改模型槽或思考档位。Admin回读、8000实际加载回执一致；真实Qwen Judge三条合成图片请求正确区分普通批改not_needed与显式画图requested（1.78–2.19秒），证据在 ignored `duxue-server/var/qa/visual-request-20261129/`。未重放原始21题照片，未证明首次批改43秒已缩短；DeepSeek low/medium同映射provider low，未作无效档位修改。未发布生产/提交。
+  收尾：最终服务端全量1548 passed / 4 skipped、3 subtests passed（146.76秒），专项323 passed；修改Python的Ruff F/E9/I与git diff --check通过。四项skip不称为已执行验收，原始图片端到端延迟仍待复测。
+
+- 2026-11-29 后续按用户要求把报告转反馈阶段固定为 `_thinking_effort=off`（替代原low上限），模型观测名改为 `tutoring.feedback.generate`；证据审核模型观测名改为 `tutoring.image_review.verify`，保留原Workflow节点/Agent配置身份以免伪造新节点。medium来源链为旧intent的thinking=default→normalize_thinking_effort默认medium→Coordinator turn→Tutoring envelope；回放继承原值，不是再次判断难度。前置证据审核与末尾正文审核对象不同，末尾math/text重复范围本轮未合并。
+- 同原图rev23单次回放新trace `e905f98f2f80bc5a973222144fbf3e7b` 已Langfuse回读：feedback新名称可见、thinking_effort=off/enable_thinking=false、无reasoning token、2.268秒（前次同阶段5.398秒）；evidence新名称可见。总73.05秒，首轮44.866秒后还有18.694秒结构重试，不能声称端到端提速。该次报告变为21题全对（前次19对2错），独立审核放行但模型判题不一致仍是质量风险，关闭反馈思考不代表首阶段或判题质量已验收。不再重抽结果，原始产物在ignored `duxue-server/var/qa/trace-ddf228eb-feedback-off-20261129/`。
+  收尾：最终服务端全量1550 passed / 4 skipped、3 subtests passed；阶段命名、输出思考及导出白名单专项86 passed，修改Python Ruff F/E9/I与diff检查通过。未改Admin配置、未提交或发布。

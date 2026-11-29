@@ -147,6 +147,8 @@ class QwenTutorTurnGateway:
         env = envelope if isinstance(envelope, dict) else {}
         actor = env.get("actor") if isinstance(env.get("actor"), dict) else {}
         grade_stage = actor.get("grade_stage")
+        if env.get("image_review_phase") == "response":
+            spec = replace(spec, operation="tutor_feedback")
         if isinstance(getattr(spec, "prompt", None), PromptTemplate):
             prompt_text = spec.prompt.text
             if not has_images or env.get("image_review_phase") == "response":
@@ -264,6 +266,8 @@ class QwenLeakJudge:
             component_id,
             system_fragments,
         )
+        if phase == "evidence":
+            spec = replace(spec, operation="tutor_evidence_review")
         try:
             payload = components.invoke_json_component(
                 spec=spec,

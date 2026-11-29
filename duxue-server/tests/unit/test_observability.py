@@ -357,7 +357,6 @@ def test_agent_input_text_is_capped_in_grafana(caplog, monkeypatch):
 
 
 def test_audit_file_joins_input_model_output_and_result_by_trace_id(tmp_path, monkeypatch):
-    from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
 
     from app.infrastructure.observability.telemetry import record_tutor_turn_result
@@ -504,3 +503,14 @@ def test_companion_turn_audits_validation_failure_without_ward_text(caplog, monk
     assert telemetry["companion.has_thread"] is True
     assert uttered not in str(telemetry)
     db.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize('name', ['tutoring.feedback.generate', 'tutoring.image_review.verify'])
+def test_named_tutoring_stages_are_exported_to_langfuse(name):
+    from types import SimpleNamespace
+
+    from app.infrastructure.observability.telemetry import _should_export_to_langfuse
+    span = SimpleNamespace(name=name, instrumentation_scope=SimpleNamespace(name='duxue.model'))
+    assert _should_export_to_langfuse(span)
+    span.instrumentation_scope.name = 'untrusted.instrumentation'
+    assert not _should_export_to_langfuse(span)

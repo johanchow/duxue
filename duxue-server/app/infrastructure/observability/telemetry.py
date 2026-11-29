@@ -37,9 +37,14 @@ _run_id: ContextVar[str | None] = ContextVar("duxue_run_id", default=None)
 _agent_parent_span: ContextVar[Any] = ContextVar("duxue_agent_parent_span", default=None)
 _agent_turn_span: ContextVar[trace.Span | None] = ContextVar("duxue_agent_turn_span", default=None)
 _pending_subgoal: ContextVar[dict[str, Any] | None] = ContextVar("duxue_pending_subgoal", default=None)
+_MODEL_PHASE_NAMES = {
+    "tutor_feedback": "tutoring.feedback.generate",
+    "tutor_evidence_review": "tutoring.image_review.verify",
+}
 _LANGFUSE_SPANS = frozenset({
     "agent.turn", "agent.route", "agent.workflow", "agent.node", "agent.skill",
     "agent.tool", "agent.check", "llm.request", "agent.execution",
+    *_MODEL_PHASE_NAMES.values(),
 })
 # These attributes are generated from code-owned enums/counters. Never export
 # arbitrary event payloads from an application span to Langfuse.
@@ -74,7 +79,7 @@ def _langfuse_enabled() -> bool:
 def _should_export_to_langfuse(span: Any) -> bool:
     """Export only application spans whose payloads are controlled here."""
     scope = getattr(getattr(span, "instrumentation_scope", None), "name", None)
-    return (span.name == "llm.request" and scope == "duxue.model") or (
+    return (span.name in {"llm.request", *_MODEL_PHASE_NAMES.values()} and scope == "duxue.model") or (
         span.name in _LANGFUSE_SPANS - {"llm.request"} and scope == "duxue.agent"
     )
 
@@ -809,7 +814,8 @@ def model_call_span(*, operation: str, model: str, agent_type: str | None = None
     }), **workflow_attrs}
     from app.agent_specs.execution_trace import observe_model
     with trace.get_tracer("duxue.model").start_as_current_span(
-        "llm.request", attributes=attrs, record_exception=False, set_status_on_exception=False,
+        _MODEL_PHASE_NAMES.get(operation, "llm.request"), attributes=attrs,
+        record_exception=False, set_status_on_exception=False,
     ) as span, observe_model(component_id, span, input=input_payload, model=model) as model_event:
         if input_payload is not None:
             set_observation_payload(span, input=input_payload)
