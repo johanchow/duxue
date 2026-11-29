@@ -12,6 +12,7 @@ export default function Home() {
     [msg, setMsg] = useState(''),
     [busy, setBusy] = useState(false),
     [wait, setWait] = useState(0);
+  const [binding, setBinding] = useState(false);
   const tabId = useRef('');
   useEffect(() => {
     tabId.current = crypto.randomUUID();
@@ -20,6 +21,7 @@ export default function Home() {
       .catch(() => setReady(false));
     const end = () => {
       setReady(false);
+      setBinding(false);
       setRegister(false);
       setCode('');
       setEmail('');
@@ -49,21 +51,24 @@ export default function Home() {
     channel.close();
   }
   async function submit(send: boolean) {
+    const value = email.trim();
+    const contact = value.includes("@") ? { email: value } : { phone: value };
     setBusy(true);
     setMsg('');
     try {
       if (send) {
-        await api('auth/email-code/send', 'POST', { email });
+        await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', contact);
         setCode('');
         setWait(60);
         setMsg('验证码已发送，10 分钟内有效。');
       } else {
         await api(
-          'auth/' + (register ? 'register' : 'login'),
+          binding ? 'auth/contact/bind' : 'auth/' + (register ? 'register' : 'login'),
           'POST',
-          register ? { email, name, code } : { email, code },
+          register && !binding ? { ...contact, name, code } : { ...contact, code },
         );
         setCode('');
+        setBinding(false);
         setReady(true);
         notifyTabs();
       }
@@ -79,9 +84,10 @@ export default function Home() {
         <span>正在打开读学工作台…</span>
       </main>
     );
-  if (ready)
+  if (ready && !binding)
     return (
       <Workspace
+        bind={() => { setBinding(true); setRegister(false); setEmail(''); setCode(''); setWait(0); setMsg(''); }}
         logout={async () => {
           await api('logout', 'POST');
           window.dispatchEvent(new Event('session-ended'));
@@ -91,6 +97,8 @@ export default function Home() {
     );
   return (
     <Landing
+      binding={binding}
+      cancel={() => setBinding(false)}
       register={register}
       email={email}
       code={code}
@@ -98,7 +106,7 @@ export default function Home() {
       msg={msg}
       busy={busy}
       wait={wait}
-      onEmailChange={setEmail}
+      onEmailChange={value => {setEmail(value); setCode(''); setWait(0); setMsg('');}}
       onCodeChange={setCode}
       onNameChange={setName}
       onToggleRegister={(next) => {

@@ -174,7 +174,7 @@ export default function Family({ changed }: { changed: () => Promise<void> }) {
           <h3>家庭共管</h3>
           {child.members?.map((m: Data) => (
             <p key={m.id}>
-              {m.name} · {m.email}{' '}
+              {m.name} · {(m.email || m.phone)}{' '}
               <button
                 disabled={busy}
                 onClick={() =>
@@ -190,7 +190,7 @@ export default function Family({ changed }: { changed: () => Promise<void> }) {
           ))}
           {child.pending?.map((m: Data) => (
             <p key={m.id}>
-              {m.email} · 待接受{' '}
+              {(m.email || m.phone)} · 待接受{' '}
               <button
                 disabled={busy}
                 onClick={() =>
@@ -221,13 +221,13 @@ export default function Family({ changed }: { changed: () => Promise<void> }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                action('wards/' + id + '/guardian-invites', { email });
+                action('wards/' + id + '/guardian-invites', email.includes('@') ? { email } : { phone: email });
               }}
             >
               <label>
                 邀请家庭成员
                 <input
-                  type="email"
+                  type="text" placeholder="邮箱或手机号"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}

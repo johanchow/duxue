@@ -99,3 +99,61 @@ def test_verification_failures_are_limited_across_challenges(client):
         response = client.post("/auth/login", json={"email": "unknown@example.com", "code": "123456"})
         assert response.status_code == 400
     assert client.post("/auth/login", json={"email": "unknown@example.com", "code": "123456"}).status_code == 429
+
+
+def test_phone_registration_binding_and_addressed_invitation(client, db):
+    phone = {"phone": "13800138000"}
+    proof = {**phone, "code": "123456"}
+    with patch("app.api.v1.identity.pnvs.send") as sms, patch(
+        "app.api.v1.identity.pnvs.verify", return_value=True
+    ) as verify, patch("app.api.v1.identity.send_email_code") as mail:
+        assert client.post("/auth/sms-code/send", json=phone).status_code == 202
+        sms.assert_called_once_with("+8613800138000")
+        assert client.post("/auth/sms-code/send", json=phone).status_code == 429
+        assert client.post("/auth/login", json=proof).status_code == 404
+        registered = client.post("/auth/register", json={**proof, "name": "Parent"})
+        assert registered.status_code == 201, registered.text
+        verify.assert_called_once_with("+8613800138000", "123456")
+        assert client.post("/auth/login", json=proof).status_code == 400
+        account = db.query(Guardian).one()
+        assert account.email is None and account.phone == "+8613800138000"
+        headers = {"Authorization": "Bearer " + registered.json()["access_token"]}
+        assert client.get("/wards", headers=headers).json() == []
+        email = "second@example.com"
+        code = _send(client, mail, email)
+        assert client.post("/auth/contact/bind", headers=headers, json={"email": email, "code": code}).status_code == 204
+        db.refresh(account)
+        assert account.email == email and db.query(Guardian).count() == 1
+        owner = "owner@example.com"
+        owner_token = client.post("/auth/register", json={"email": owner, "code": _send(client, mail, owner), "name": "Owner"}).json()["access_token"]
+        owner_headers = {"Authorization": "Bearer " + owner_token}
+        ward = client.post("/wards", headers=owner_headers, json={"display_name": "Child", "grade_stage": "primary"}).json()
+        invite = client.post(f"/wards/{ward['id']}/guardian-invites", headers=owner_headers, json=phone).json()
+        path = f"/guardian-invites/{invite['id']}/accept"
+        assert client.post(path, headers=owner_headers).status_code == 404
+        assert client.get("/guardian-members", headers=headers).json()["incoming"][0]["phone"] == account.phone
+        assert client.post(path, headers=headers).status_code == 204
+        assert client.get("/wards", headers=headers).json()[0]["id"] == ward["id"]
+        db.query(EmailAuthChallenge).filter_by(email=account.phone).one().created_at = now() - timedelta(seconds=61)
+        db.commit()
+        assert client.post("/auth/sms-code/send", json=phone).status_code == 202
+        assert client.post("/auth/contact/bind", headers=owner_headers, json=proof).status_code == 409
+
+
+def test_phone_requires_exactly_one_identifier_and_live_verification(client, db):
+    phone = {"phone": "13900139000"}
+    proof = {**phone, "code": "654321"}
+    assert client.post("/auth/login", json={**proof, "email": "other@example.com"}).status_code == 422
+    assert client.post("/auth/sms-code/send", json={"phone": "123"}).status_code == 422
+    with patch("app.api.v1.identity.pnvs.send", side_effect=OSError):
+        assert client.post("/auth/sms-code/send", json=phone).status_code == 503
+        assert db.query(EmailAuthChallenge).count() == 0
+    with patch("app.api.v1.identity.pnvs.send"):
+        assert client.post("/auth/sms-code/send", json=phone).status_code == 202
+    with patch("app.api.v1.identity.pnvs.verify", side_effect=OSError):
+        assert client.post("/auth/login", json=proof).status_code == 503
+    with patch("app.api.v1.identity.pnvs.verify", return_value=False) as verify:
+        for _ in range(6):
+            assert client.post("/auth/register", json={**proof, "name": "Parent"}).status_code == 400
+        assert verify.call_count == 5
+    assert db.query(Guardian).count() == 0

@@ -5,6 +5,8 @@ export const APP_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_APP_DOWNLOAD_URL || 'https://download.duxuelai.xyz/';
 
 type LandingProps = {
+  binding: boolean;
+  cancel: () => void;
   register: boolean;
   email: string;
   code: string;
@@ -21,6 +23,7 @@ type LandingProps = {
 };
 
 export default function Landing({
+  binding, cancel,
   register,
   email,
   code,
@@ -94,40 +97,40 @@ export default function Landing({
             </div>
             <div className="auth-column">
               <div className="auth-card">
-                <div className="auth-tabs" role="tablist" aria-label="账号入口">
+                {!binding && <div className="auth-tabs" role="tablist" aria-label="账号入口">
                   <button
                     type="button"
-                    role="tab"
+                    role="tab" disabled={busy}
                     aria-selected={!register}
                     className={!register ? 'active' : ''}
                     onClick={() => onToggleRegister(false)}
                   >
-                    邮箱登录
+                    验证码登录
                   </button>
                   <button
                     type="button"
-                    role="tab"
+                    role="tab" disabled={busy}
                     aria-selected={register}
                     className={register ? 'active' : ''}
                     onClick={() => onToggleRegister(true)}
                   >
                     注册账号
                   </button>
-                </div>
+                </div>}
 
                 <form onSubmit={handleFormSubmit} className="auth-form">
                   <div className="auth-head">
-                    <h2>{register ? '创建读学账号' : '登录读学工作台'}</h2>
-                    <p>可用读学 App 的邮箱登录。</p>
+                    <h2>{binding ? '绑定另一种登录方式' : register ? '创建读学账号' : '登录读学工作台'}</h2>
+                    <p>邮箱或中国大陆手机号均可使用，与读学 App 共用账号。</p>
                   </div>
 
                   <label>
-                    邮箱
+                    邮箱或手机号
                     <input
-                      type="email"
+                      type="text" disabled={busy}
                       required
-                      autoComplete="email"
-                      placeholder="name@example.com"
+                      autoComplete="username"
+                      placeholder="输入邮箱或手机号"
                       value={email}
                       onChange={(e) => onEmailChange(e.target.value)}
                     />
@@ -147,7 +150,7 @@ export default function Landing({
                   )}
 
                   <label>
-                    邮箱验证码
+                    验证码
                     <span className="row">
                       <input
                         required
@@ -177,8 +180,9 @@ export default function Landing({
                   )}
 
                   <button className="primary wide auth-submit" disabled={busy}>
-                    {register ? '注册并进入工作台' : '登录工作台'}
+                    {binding ? '确认绑定' : register ? '注册并进入工作台' : '登录工作台'}
                   </button>
+                  {binding && <button type="button" disabled={busy} onClick={cancel}>返回工作台</button>}
                 </form>
               </div>
             </div>

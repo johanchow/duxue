@@ -15,9 +15,9 @@ export async function api(path: string, method = 'GET', body?: unknown) {
     const message = typeof detail === 'string' ? detail : detail?.message;
     throw new Error(
       message === 'account not found'
-        ? '该邮箱尚未注册，可使用当前验证码注册。'
-        : message === 'email already registered'
-          ? '该邮箱已有账号，请登录。'
+        ? '该联系方式尚未注册，可使用当前验证码注册。'
+        : message === 'email already registered' || message === 'phone already registered'
+          ? '该联系方式已有账号，请登录。'
           : message ||
             (
               {

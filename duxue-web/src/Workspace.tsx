@@ -31,7 +31,7 @@ const kinds: Data = {
   grading_report: '批改诊断',
   interactive_courseware: '互动课件',
 };
-export default function Workspace({ logout }: { logout: () => Promise<void> }) {
+export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
@@ -317,6 +317,7 @@ export default function Workspace({ logout }: { logout: () => Promise<void> }) {
         >
           下载读学 App ↗
         </a>
+        <button onClick={bind}>绑定登录方式</button>
         <button onClick={() => logout().catch(fail)}>退出登录</button>
       </aside>
       <main className={resource ? 'desk split' : 'desk'}>

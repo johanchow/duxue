@@ -11,24 +11,24 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class RegisterRequest(BaseModel):
+class ContactRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
+
+    @model_validator(mode="after")
+    def one_contact(self):
+        if (self.email is None) == (self.phone is None):
+            raise ValueError("provide either email or phone")
+        return self
+
+
+class LoginRequest(ContactRequest):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class RegisterRequest(LoginRequest):
     name: str = Field(min_length=1, max_length=100)
-    email: str
-    code: str = Field(pattern=r"^[0-9]{6}$")
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, value: str) -> str:
-        if "@" not in value or value.startswith("@") or value.endswith("@"):
-            raise ValueError("invalid email")
-        return value
-
-
-class LoginRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    email: str
-    code: str = Field(pattern=r"^[0-9]{6}$")
 
 
 class EmailCodeRequest(BaseModel):

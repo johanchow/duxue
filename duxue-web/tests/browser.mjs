@@ -42,7 +42,12 @@ try {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
     const reply = (json, status = 200) => route.fulfill({ status, json });
-    if (path === 'auth/register') {
+    if (path === 'auth/sms-code/send') {
+      assert.deepEqual(route.request().postDataJSON(), {phone: '13800138000'});
+      return reply({}, 202);
+    }
+    if (path === 'auth/register' || path === 'auth/login') {
+      assert.equal(route.request().postDataJSON()[path.endsWith('login') ? 'phone' : 'email'], path.endsWith('login') ? '13800138000' : 'teacher@example.test');
       authenticated = true;
       return reply({ authenticated });
     }
@@ -99,9 +104,9 @@ try {
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('tab', { name: '注册账号' }).click();
-  await page.getByLabel('邮箱', { exact: true }).fill('teacher@example.test');
+  await page.getByLabel('邮箱或手机号', { exact: true }).fill('teacher@example.test');
   await page.getByLabel('显示名称').fill('测试老师');
-  await page.getByLabel('邮箱验证码').fill('123456');
+  await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
   await page.getByLabel('批改诊断', { exact: true }).check();
@@ -142,6 +147,12 @@ try {
     ),
     'mobile landing overflow',
   );
+  await page.getByLabel('邮箱或手机号', {exact: true}).fill('13800138000');
+  await page.getByRole('button', {name:'获取验证码'}).click();
+  await page.getByText('验证码已发送，10 分钟内有效。').waitFor();
+  await page.getByPlaceholder('6 位数字验证码').fill('123456');
+  await page.getByRole('button', {name:'登录工作台'}).click();
+  await page.getByText('今天准备教什么？').waitFor();
   assert.deepEqual(errors, []);
   console.log(
     '通过：身份入口、复合任务、资源重开、数学排版、可旋转预置图、两种静态降级、投屏、全课件打印、手机布局和退出。',

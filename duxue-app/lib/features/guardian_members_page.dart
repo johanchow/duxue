@@ -65,7 +65,7 @@ class _GuardianMembersPageState extends ConsumerState<GuardianMembersPage> {
             keyboardType: TextInputType.emailAddress,
             autocorrect: false,
             onChanged: (text) => email = text.trim(),
-            decoration: const InputDecoration(labelText: '对方的登录邮箱'),
+            decoration: const InputDecoration(labelText: '对方的邮箱或手机号'),
           ),
         ]),
         actions: [
@@ -79,7 +79,7 @@ class _GuardianMembersPageState extends ConsumerState<GuardianMembersPage> {
     );
     if (address == null || !mounted) return;
     if (address.isEmpty) {
-      showMessage(context, '请输入对方的登录邮箱');
+      showMessage(context, '请输入对方的邮箱或手机号');
       return;
     }
     await _change(() => ref.read(apiProvider).inviteGuardian(id, address));
@@ -142,7 +142,7 @@ class _GuardianMembersPageState extends ConsumerState<GuardianMembersPage> {
             for (final member in ward['members'] as List)
               ListTile(
                 title: Text(member['name'] as String),
-                subtitle: Text(member['email'] as String),
+                subtitle: Text((member['email'] ?? member['phone']) as String),
                 trailing: TextButton(
                   onPressed: _busy
                       ? null
@@ -158,7 +158,7 @@ class _GuardianMembersPageState extends ConsumerState<GuardianMembersPage> {
               ),
             for (final item in ward['pending'] as List)
               ListTile(
-                title: Text(item['email'] as String),
+                title: Text((item['email'] ?? item['phone']) as String),
                 subtitle: const Text('待接受 · 邀请 24 小时有效'),
                 trailing: TextButton(
                   onPressed: _busy

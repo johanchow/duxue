@@ -9,11 +9,14 @@
 # 只读验收：未应用全部迁移时返回非零退出码
 .venv/bin/alembic current --check-heads
 
+# 首次安装或依赖更新后
+.venv/bin/python -m pip install -r requirements.txt
+
 # 推荐启动方式
-python main.py
+.venv/bin/python main.py
 
 # 等价
-python -m uvicorn app.bootstrap.app:app --reload --host 0.0.0.0 --port 8000
+.venv/bin/python -m uvicorn app.bootstrap.app:app --reload --host 0.0.0.0 --port 8000
 
 python -m unittest tests.test_e2e -v
 ```

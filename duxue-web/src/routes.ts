@@ -17,6 +17,7 @@ const paths: Record<string, string[]> = {
     `guardian/courseware/${id}(/status|/photos)?`,
   ],
   POST: [
+    'auth/contact/bind',
     'wards',
     `wards/${id}/(devices/invite|login-invite|guardian-invites)`,
     `guardian-invites/${id}/accept`,

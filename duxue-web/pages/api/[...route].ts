@@ -80,7 +80,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   });
   if (
     method === 'POST' &&
-    ['auth/login', 'auth/register', 'auth/email-code/send'].includes(path)
+    ['auth/login', 'auth/register', 'auth/email-code/send', 'auth/sms-code/send'].includes(path)
   ) {
     const address = clientAddress(
       req.socket.remoteAddress,
