@@ -109,9 +109,12 @@ try {
   await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
-  await page.getByLabel('批改诊断', { exact: true }).check();
-  await page.getByLabel('教学任务').fill('检查两页作业');
+  assert.equal(await page.getByText('综合创作').count(), 0);
+  assert.equal(await page.getByLabel('关联学生上下文').count(), 0);
   assert(await page.getByRole('button', { name: '开始生成 ↗' }).isDisabled());
+  await page.getByRole('button', { name: /备一节勾股定理讲义/ }).click();
+  assert((await page.getByLabel('教学任务').inputValue()).includes('勾股定理'));
+  assert(await page.getByRole('button', { name: '开始生成 ↗' }).isEnabled());
   await page.getByRole('button', { name: /▤资源库/ }).click();
   await page.getByRole('button', { name: /立体几何/ }).click();
   const stage = page.locator('.paper > figure');

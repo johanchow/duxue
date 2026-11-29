@@ -1,29 +1,32 @@
-import TaskIllustration from './TaskIllustration';
 import { useEffect, useRef, useState } from 'react';
 import { api, turn } from './api';
 import { Artifact, Data, Resource, Rich } from './Artifact';
 import Family from './Family';
 import { APP_DOWNLOAD_URL } from './Landing';
-const tasks = [
+const starters = [
   {
-    title: '综合创作',
-    hint: '',
-    prompt: '描述教学目标，或上传材料开始创作…',
+    title: '批改作业并诊断错因',
+    tag: '批改诊断',
+    desc: '上传作业照片，逐题核验手写步骤与错因',
+    prompt: '帮我批改这些作业，标出错题原因和需要人工复核的地方。',
   },
   {
-    title: '备课出题',
-    hint: 'edu.lesson_pack',
-    prompt: '例如：为初二学生设计勾股定理讲义，附两道巩固题',
+    title: '备一节勾股定理讲义',
+    tag: '教案与练习',
+    desc: '生成微专题教案，并附带自验巩固变式题',
+    prompt: '为初二学生备一节 15 分钟的勾股定理复习讲义，附 2 道巩固变式题。',
   },
   {
-    title: '作业批改',
-    hint: 'edu.worksheet_grading',
-    prompt: '上传作业原页，说明希望重点检查的题目…',
+    title: '把难题做成互动课件',
+    tag: '互动课件',
+    desc: '分步演示数理过程，支持全屏投屏与局部修订',
+    prompt: '把直角三角形勾股定理做成可拖拽边长的动态互动课件，方便课堂讲解。',
   },
   {
-    title: '互动课件',
-    hint: 'edu.interactive_courseware',
-    prompt: '输入题目，说明希望演示的过程…',
+    title: '创作「二十四节气」记忆儿歌',
+    tag: '自由创作',
+    desc: '画原理图、写歌、做闪卡或小实验，直接描述即可',
+    prompt: '帮我给小学三年级创作一首《二十四节气》韵律记忆儿歌，带拍手节奏和记忆要点。',
   },
 ];
 const kinds: Data = {
@@ -36,8 +39,6 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
     [messages, setMessages] = useState<Data[]>([]),
-    [task, setTask] = useState(0),
-    [outputs, setOutputs] = useState<string[]>([]),
     [draft, setDraft] = useState(''),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
@@ -45,11 +46,9 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     [filter, setFilter] = useState(''),
     [pending, setPending] = useState<Record<string, string>>({}),
     [creating, setCreating] = useState(false),
-    [error, setError] = useState(''),
-    [wards, setWards] = useState<Data[]>([]),
-    [ward, setWard] = useState(''),
-    [summary, setSummary] = useState<Data>();
+    [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null),
+    promptInput = useRef<HTMLTextAreaElement>(null),
     generation = useRef(0),
     alive = useRef(true);
   const active = useRef({ id: tid, section });
@@ -57,12 +56,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
   const attempts = useRef(
     new Map<string, { signature: string; command: string; keys: string[] }>(),
   );
-  const drafts = useRef(
-    new Map<
-      string,
-      { text: string; files: File[]; task: number; outputs: string[] }
-    >(),
-  );
+  const drafts = useRef(new Map<string, { text: string; files: File[] }>());
   const busy = creating || !!pending[tid],
     progress = pending[tid] || '准备材料';
   const fail = (e: unknown) => setError((e as Error).message);
@@ -83,23 +77,19 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
   }
   async function open(id: string) {
     const n = ++generation.current;
-    if (tid) drafts.current.set(tid, { text: draft, files, task, outputs });
+    if (tid) drafts.current.set(tid, { text: draft, files });
     const saved = id ? drafts.current.get(id) : undefined;
     setTid(id);
     setResource(undefined);
     setMessages([]);
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
-    setTask(saved?.task || 0);
-    setOutputs(saved?.outputs || []);
-    setWard('');
     setError('');
     sectionSet('工作台');
     if (id) {
       const m = await api('v1/conversations/' + id + '/messages');
       if (n === generation.current) {
         setMessages(m.items);
-        setWard(m.context_ward_id || '');
       }
     }
   }
@@ -114,26 +104,10 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       })
       .catch(fail);
     refresh().catch(fail);
-    api('wards').then(setWards).catch(fail);
     return () => {
       alive.current = false;
     };
   }, []);
-  useEffect(() => {
-    let live = true;
-    setSummary(undefined);
-    if (ward && tid)
-      api('v1/conversations/' + tid + '/ward-summary')
-        .then((s) => {
-          if (live && s.ward_id === ward) setSummary(s);
-        })
-        .catch((e) => {
-          if (live) fail(e);
-        });
-    return () => {
-      live = false;
-    };
-  }, [ward, tid]);
   function add(input: File[]) {
     if (
       input.some(
@@ -186,7 +160,6 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       if (!id) {
         const t = await api('v1/conversations', 'POST', {
           title: '新对话',
-          context_ward_id: ward || null,
         });
         id = t.thread_id;
         active.current.id = id;
@@ -198,8 +171,6 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       const signature = JSON.stringify([
         id,
         draft,
-        task,
-        outputs,
         files.map((f) => [f.name, f.size, f.lastModified]),
       ]);
       let pending = attempts.current.get(id);
@@ -213,7 +184,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       }
       if (!alive.current) return;
       const keys = pending.keys,
-        content = draft.trim() || tasks[task].title;
+        content = draft.trim() || '请处理上传的教学材料';
       status('已提交，正在处理');
       const answer = await turn(
         {
@@ -222,9 +193,6 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
           mode: 'guardian_explain',
           content,
           attachment_keys: keys,
-          ...(task
-            ? { skill_hint: tasks[task].hint }
-            : { requested_artifacts: outputs }),
         },
         status,
       );
@@ -243,7 +211,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       attempts.current.delete(id);
       drafts.current.delete(id);
       if (!alive.current) return;
-      if (task === 3 || answer.recommend_courseware)
+      if (answer.recommend_courseware)
         await course(
           { ...answer, thread_id: id },
           keys,
@@ -332,7 +300,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
         {error && <p role="alert">{error}</p>}
         <div className="workbody">
           {section === '孩子与家庭' ? (
-            <Family changed={() => api('wards').then(setWards)} />
+            <Family changed={async () => {}} />
           ) : section === '资源库' ? (
             <>
               <h1>我的资源库</h1>
@@ -352,7 +320,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                   .filter((r) => !filter || r.artifact_type === filter)
                   .map((r) => (
                     <button key={r.artifact_id} onClick={() => setResource(r)}>
-                      <small>{kinds[r.artifact_type]}</small>
+                      <small>{kinds[r.artifact_type] || '教学资源'}</small>
                       <h3>{r.title}</h3>
                     </button>
                   ))}
@@ -363,58 +331,13 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
             </>
           ) : (
             <>
-              <h1>{messages.length ? '工作对话' : '今天准备教什么？'}</h1>
-              <div className="cards">
-                {tasks.map((t, i) => (
-                  <button
-                    disabled={busy}
-                    key={t.title}
-                    className={task === i ? 'chosen' : ''}
-                    onClick={() => setTask(i)}
-                  >
-                    <TaskIllustration task={i} />
-                    <strong>{t.title}</strong>
-                  </button>
-                ))}
-              </div>
-              {task === 0 && (
-                <fieldset className="deliverables">
-                  <legend>交付物（可多选，留空由读学判断）</legend>
-                  {Object.entries(kinds).map(([key, label]) => (
-                    <label key={key}>
-                      <input
-                        type="checkbox"
-                        checked={outputs.includes(key)}
-                        disabled={busy}
-                        onChange={(e) =>
-                          setOutputs((old) =>
-                            e.target.checked
-                              ? [...old, key]
-                              : old.filter((o) => o !== key),
-                          )
-                        }
-                      />
-                      {String(label)}
-                    </label>
-                  ))}
-                </fieldset>
-              )}
-              {summary && (
-                <details className="context">
-                  <summary>查看已关联学生的只读学情</summary>
-                  {summary.recent_learning_events.length ? (
-                    summary.recent_learning_events.map(
-                      (event: Data, i: number) => (
-                        <p key={i}>
-                          {event.summary || '学习记录'} ·{' '}
-                          {new Date(event.occurred_at).toLocaleDateString()}
-                        </p>
-                      ),
-                    )
-                  ) : (
-                    <p>暂无可见学习记录。</p>
-                  )}
-                </details>
+              {messages.length === 0 ? (
+                <div className="work-hero">
+                  <h1>今天准备教什么？</h1>
+                  <p>直接描述教学需求或上传材料，读学自动规划并生成对应教学资源。</p>
+                </div>
+              ) : (
+                <h1>工作对话</h1>
               )}
               <div className="conversation">
                 {messages.map((m, i) => {
@@ -495,6 +418,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                 }}
               >
                 <textarea
+                  ref={promptInput}
                   aria-label="教学任务"
                   maxLength={2400}
                   value={draft}
@@ -506,7 +430,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                     }
                   }}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={tasks[task].prompt}
+                  placeholder="说说你想做什么——批改作业、备课出题、做动态课件、画原理图或写记忆儿歌…"
                 />
                 {files.map((f, i) => (
                   <div key={i} className="row">
@@ -547,53 +471,39 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                     disabled={busy}
                     onClick={() => fileInput.current?.click()}
                   >
-                    ＋ 添加材料
+                    ＋ 上传材料
                   </button>
-                  {wards.length > 0 && (
-                    <select
-                      aria-label="关联学生上下文"
-                      disabled={busy}
-                      value={ward}
-                      onChange={async (e) => {
-                        const value = e.target.value;
-                        try {
-                          if (tid)
-                            await api(
-                              'v1/conversations/' + tid,
-                              'PATCH',
-                              value
-                                ? { context_ward_id: value }
-                                : { clear_context_ward: true },
-                            );
-                          setWard(value);
-                        } catch (err) {
-                          fail(err);
-                        }
-                      }}
-                    >
-                      <option value="">不关联学生</option>
-                      {wards.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.display_name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
                   <button
                     className="primary send"
-                    disabled={
-                      busy ||
-                      (!draft.trim() && !files.length) ||
-                      ((task === 2 ||
-                        (task === 0 && outputs.includes('grading_report'))) &&
-                        !files.length)
-                    }
+                    disabled={busy || (!draft.trim() && !files.length)}
                     onClick={send}
                   >
                     {busy ? progress : '开始生成 ↗'}
                   </button>
                 </div>
               </div>
+              {messages.length === 0 && (
+                <div className="starters" aria-label="快捷示例">
+                  {starters.map((s) => (
+                    <button
+                      type="button"
+                      className="starter"
+                      key={s.title}
+                      disabled={busy}
+                      onClick={() => {
+                        setDraft(s.prompt);
+                        promptInput.current?.focus();
+                      }}
+                    >
+                      <div className="starter-head">
+                        <strong>{s.title}</strong>
+                        <span className="starter-tag">{s.tag}</span>
+                      </div>
+                      <small>{s.desc}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -603,12 +513,12 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
             resource={resource}
             close={() => setResource(undefined)}
             refresh={() => refresh().catch(fail)}
-            derive={(prompt, course, material) => {
+            derive={(prompt, _course, material) => {
               if (section === '资源库') open('').catch(fail);
               else nav('工作台');
               setFiles(material ? [material] : []);
-              setTask(course ? 3 : 1);
               setDraft(prompt);
+              promptInput.current?.focus();
             }}
           />
         )}
