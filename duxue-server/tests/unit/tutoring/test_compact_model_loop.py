@@ -274,3 +274,19 @@ def test_compact_loop_visual_only_repair_locks_approved_text(compact_catalog, db
     assert res.vetting.candidate.content == approved_content
     actions = [e["node_id"].split(".")[-1] for e in trace.events if e["kind"] == "action" and e["node_id"].split(".")[-1] in {"primary", "repair", "finish"}]
     assert actions == ["primary", "repair", "finish"]
+
+
+def test_compact_redraw_reuses_verified_worksheet(compact_catalog):
+    from tests.unit.study.test_image_review import (
+        test_missing_visual_retry_reuses_verified_report_without_reading_pixels_again,
+    )
+    with use_definitions(compact_catalog):
+        test_missing_visual_retry_reuses_verified_report_without_reading_pixels_again('requested')
+
+
+def test_compact_redraw_backup_respects_deadline(compact_catalog, monkeypatch):
+    from tests.unit.tutoring.test_visual_delivery import (
+        test_missing_visual_backup_does_not_start_after_turn_deadline,
+    )
+    with use_definitions(compact_catalog):
+        test_missing_visual_backup_does_not_start_after_turn_deadline(monkeypatch)

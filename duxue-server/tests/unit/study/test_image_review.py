@@ -296,3 +296,37 @@ def test_text_only_turn_does_not_enter_the_image_evidence_phase():
                            task_title=None, problem_summary='{}')
     assert result.vetting.failure is None
     assert result.call.used_calls == 1
+
+
+@pytest.mark.parametrize("need", ["requested", "not_needed", "helpful"])
+def test_missing_visual_retry_reuses_verified_report_without_reading_pixels_again(need):
+    from app.agent_specs.image_refs import image_ref
+    from app.application.workflows.tutor_loop import run_tutor_turn
+    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
+    from tests.support.fakes import StaticTutorModel, StaticVisualLeakJudge
+    from tests.unit.tutoring.test_visual_vetting import SEGMENT
+    pixels = 'data:image/jpeg;base64,YQ=='
+    report = {'conclusion': 'all_correct', 'coverage': 'complete', 'questions': [
+        {'image_ref': image_ref(pixels), 'kind': 'other', 'location': '一1', 'task': '判断句子的主语',
+         'student_answer': '我', 'verdict': 'correct', 'basis': '主语识别正确'}]}
+    model = StaticTutorModel(tutor_raw(content='待核验', image_review=report),
+                             tutor_raw(content='这一题正确。'),
+                             tutor_raw(content='这一题正确。', visual=SEGMENT))
+    result = run_tutor_turn(model, {'_thinking_effort': 'medium'}, '{}', [], [pixels],
+                           TutorToolbox(None, tutoring_session_id=None, problem=None, task_title=None,
+                                        task_active=False, window=[]),
+                           permit=TutorPermitPolicy.permit(None),
+                           leak_judge=StaticVisualLeakJudge(result={'leaks': False, 'visual_need': need}),
+                           task_title=None, problem_summary='{}', judge_images=[pixels])
+    assert result.vetting.failure is None
+    if need != 'requested':
+        assert len(model.calls) == 2
+        assert result.vetting.candidate.content == '这一题正确。'
+        return
+    assert len(model.calls) == 3
+    redraw = model.calls[-1]
+    assert redraw['envelope']['image_review_phase'] == 'response'
+    assert redraw['current_images'] == []
+    assert redraw['envelope']['_thinking_effort'] == 'off'
+    assert result.vetting.candidate.image_review.questions[0].student_answer == '我'

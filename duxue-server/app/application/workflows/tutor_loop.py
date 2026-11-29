@@ -205,19 +205,9 @@ def call_tutor_model(
     observations: list[dict] = ([{"tool": "math", **record} for record in ledger.records.values()]
                                 if ledger is not None else [])
     if review_evidence is not None:
-        from app.infrastructure.ai.thinking_policy import (
-            VALID_THINKING_EFFORTS,
-            cap_thinking_effort,
-        )
-
         observations.append(_response_image_review_observation(envelope, review_evidence, ledger=ledger))
-        envelope = {**envelope, "image_review_phase": "response"}
-        if not envelope.get("_disable_thinking"):
-            current_effort = envelope.get("_thinking_effort")
-            if isinstance(current_effort, str) and current_effort in VALID_THINKING_EFFORTS:
-                envelope["_thinking_effort"] = cap_thinking_effort(current_effort, "low")  # type: ignore[arg-type]
-            else:
-                envelope["_thinking_effort"] = "low"
+        # This stage expresses independently verified facts; it does not solve again.
+        envelope = {**envelope, "image_review_phase": "response", "_thinking_effort": "off"}
         try:
             source, _ = json.JSONDecoder().raw_decode(instruction)
             instruction = json.dumps({key: source[key] for key in ('student_said', 'permit', 'expected_act') if key in source}, ensure_ascii=False)
@@ -1026,6 +1016,7 @@ def run_tutor_turn(
         current_model: TutorModelPort, kind: str, *, repair_error: str | None = None,
         preload_svg_guidelines: bool = False,
         approved_text_vetting: Vetting | None = None,
+        presentation_vetting: Vetting | None = None,
     ) -> tuple[ModelCall, Vetting | None]:
         transition("tutoring", "tutoring.model_loop" if kind == "primary" else "tutoring.exit_gate",
                    "tutoring.attempt", None if kind == "primary" else "retry")
@@ -1048,9 +1039,19 @@ def run_tutor_turn(
                         attempt_envelope["_thinking_effort"] = cap_thinking_effort(current_effort, "low")  # type: ignore[arg-type]
                     else:
                         attempt_envelope["_thinking_effort"] = "low"
+            # A redraw changes presentation, not the independently checked worksheet.
+            # Keep the verified report fixed and use the existing response-stage budget.
+            redraw_evidence = None
+            if kind in {"missing_visual_redraw", "visual_redraw"}:
+                previous = presentation_vetting or approved_text_vetting
+                if previous is not None and previous.failure is None:
+                    report = previous.candidate.image_review
+                    if report is not None and report._visual_review_passed:
+                        redraw_evidence = report
             proposal = call_tutor_model(
                 current_model, attempt_envelope, instruction, window, images, tools,
                 repair_error=repair_error, preload_svg_guidelines=preload_svg_guidelines,
+                review_evidence=redraw_evidence,
             )
             if proposal.candidate is not None:
                 transition("tutoring", "tutoring.attempt", "tutoring.exit_gate", "candidate")
@@ -1073,7 +1074,7 @@ def run_tutor_turn(
                 })
                 return proposal, None
             evidence = candidate.image_review if candidate is not None else None
-            if judge_images and evidence is not None:
+            if judge_images and evidence is not None and redraw_evidence is None:
                 if evidence.conclusion != "not_checking":
                     statuses = [q._calculation_status for q in evidence.questions if q.calculation]
                     if statuses and all(status in ("unavailable", "timeout", "resource_limit") for status in statuses):
@@ -1200,11 +1201,14 @@ def run_tutor_turn(
 
         # 2) Pure missing visual (approved text) -> redraw with SVG guidelines
         if review.failure is None and needs_missing(state):
+            if not _within_deadline():
+                return
             missing_prompt = _missing_visual_repair(review)
             proposal, checked = attempt(
                 model,
                 "missing_visual_redraw",
                 repair_error=missing_prompt,
+                presentation_vetting=review,
                 preload_svg_guidelines=True,
             )
             fixed = bool(
@@ -1216,11 +1220,12 @@ def run_tutor_turn(
             )
             if fixed:
                 state["call"], state["vetting"] = proposal, checked
-            elif backup_model is not None:
+            elif backup_model is not None and _within_deadline():
                 proposal_b, checked_b = attempt(
                     backup_model,
                     "missing_visual_redraw",
                     repair_error=missing_prompt,
+                    presentation_vetting=review,
                     preload_svg_guidelines=True,
                 )
                 if (
@@ -1289,8 +1294,12 @@ def run_tutor_turn(
             state["call"], state["vetting"] = proposal, checked
 
     def missing(state, current_model):
+        if not _within_deadline():
+            state["missing_fixed"] = False
+            return
         proposal, checked = attempt(
             current_model, "missing_visual_redraw", repair_error=state["missing_repair"],
+            presentation_vetting=state["vetting"],
             preload_svg_guidelines=True,
         )
         state["missing_fixed"] = bool(
