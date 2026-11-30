@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import base64
-from dataclasses import dataclass
-from functools import lru_cache
 import json
 import os
-from pathlib import Path
 import re
 import socket
-from typing import Sequence
+from collections.abc import Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three"})
 MAX_RAW_HTML_BYTES = 320_000
@@ -119,6 +118,7 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
   function boot(){
     post({ type: 'mathstage:ready' });
     emitSize();
+    setInterval(function(){ post({ type: 'mathstage:heartbeat' }); }, 1000);
     if (typeof ResizeObserver === 'function' && document.body) {
       new ResizeObserver(emitSize).observe(document.body);
     }
@@ -234,9 +234,10 @@ def apply_html_patches(
         if not isinstance(replace, str):
             errors.append(f"第 {idx} 条补丁缺少有效 replace 字符串")
             continue
-        if search not in updated:
+        matches = updated.count(search)
+        if matches != 1:
             snippet = search.strip().replace("\n", " ")[:60]
-            errors.append(f"第 {idx} 条补丁未命中原文: {snippet!r}")
+            errors.append(f"第 {idx} 条补丁必须唯一命中原文，实际 {matches} 处: {snippet!r}")
             continue
         updated = updated.replace(search, replace, 1)
     if errors:
@@ -280,7 +281,7 @@ def _prerun_via_socket(
         raw = b"".join(chunks).split(b"\n", 1)[0]
         data = json.loads(raw.decode("utf-8"))
         return SandboxPrerunResult(
-            passed=bool(data.get("passed")),
+            passed=data.get("passed") is True,
             errors=tuple(str(e) for e in (data.get("errors") or ())),
             screenshot_data_url=data.get("screenshot_data_url"),
             text_preview=str(data.get("text_preview") or ""),
@@ -317,79 +318,22 @@ def prerun_html_sandbox(
             capture_screenshot=capture_screenshot,
         )
 
-    from playwright.sync_api import sync_playwright
+    # Local development uses the same process watchdog as the dedicated UDS container.
+    from html_sandbox_executor.server import WarmChromiumWorker
 
-    errors: list[str] = []
-    screenshot_url: str | None = None
-    text_preview = ""
-
+    worker = WarmChromiumWorker()
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
-                    "--enable-unsafe-swiftshader",
-                ],
-            )
-            try:
-                context = browser.new_context(
-                    viewport={"width": 1024, "height": 680},
-                    java_script_enabled=True,
-                    offline=True,
-                )
-                context.route("**/*", lambda route: route.abort())
-                page = context.new_page()
-                page.on("pageerror", lambda exc: errors.append(f"JS 运行错误: {exc}"))
-                page.on(
-                    "console",
-                    lambda msg: errors.append(f"Console 错误: {msg.text}")
-                    if msg.type == "error"
-                    else None,
-                )
-                page.set_content(assembled, wait_until="load", timeout=timeout_ms)
-                page.wait_for_timeout(350)
-
-                health = page.evaluate(
-                    """() => {
-                      const body = document.body;
-                      if (!body) return { ok: false, reason: '缺少 document.body', text: '' };
-                      const text = (body.innerText || '').trim();
-                      const rect = body.getBoundingClientRect();
-                      const hasMedia = Array.from(document.querySelectorAll('canvas, svg')).some(el => {
-                        const r = el.getBoundingClientRect();
-                        return r.width > 8 && r.height > 8;
-                      });
-                      const ok = (rect.height > 20) && (text.length >= 6 || hasMedia);
-                      return { ok, reason: ok ? '' : '页面疑似白屏或无可见内容', text: text.slice(0, 240) };
-                    }"""
-                )
-                text_preview = str(health.get("text") or "")
-                if not health.get("ok"):
-                    errors.append(str(health.get("reason") or "页面渲染为空"))
-
-                if not errors and capture_screenshot:
-                    raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)
-                    screenshot_url = "data:image/jpeg;base64," + base64.b64encode(raw_jpg).decode("ascii")
-            finally:
-                browser.close()
-    except Exception as exc:  # noqa: BLE001
-        errors.append(f"沙箱预运行异常: {exc}")
-
-    if errors:
+        result = worker.evaluate({
+            "assembled_html": assembled,
+            "timeout_ms": timeout_ms,
+            "capture_screenshot": capture_screenshot,
+        }, timeout_seconds=max(timeout_ms / 1000.0 + 2.0, 3.0))
         return SandboxPrerunResult(
-            passed=False,
-            errors=tuple(errors[:8]),
-            text_preview=text_preview,
-            stage="browser_prerun",
+            passed=result.get("passed") is True,
+            errors=tuple(result.get("errors") or ()),
+            screenshot_data_url=result.get("screenshot_data_url"),
+            text_preview=result.get("text_preview", ""),
+            stage=result.get("stage", "browser_prerun"),
         )
-    return SandboxPrerunResult(
-        passed=True,
-        errors=(),
-        screenshot_data_url=screenshot_url,
-        text_preview=text_preview,
-        stage="ok",
-    )
+    finally:
+        worker.stop()

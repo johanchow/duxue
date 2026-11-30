@@ -37,7 +37,7 @@ class _ApiVerifier(ProblemVerificationPort):
     def solve_and_verify(self, *, prompt_text, attachment_keys, guardian_id):
         return VerificationBaseline.create(confidence="high", summary_answer="2√13", stem_text=prompt_text, final_answers=["2√13"])
 
-    def reverify_revision(self, *, baseline, instruction, draft_steps):
+    def reverify_revision(self, *, baseline, instruction, draft_steps, html_document=""):
         return True, baseline, "ok"
 
 
@@ -78,7 +78,7 @@ class _ApiDirector(PedagogicalDirectorPort):
 
 
 class _ApiJudge(PedagogicalJudgePort):
-    def review(self, *, prompt_text, baseline, draft):
+    def review(self, *, prompt_text, baseline, draft, screenshot_data_url=None, revision_instruction=None, previous_html=None):
         return PedagogicalJudgeResult(passed=True)
 
 
@@ -212,33 +212,29 @@ def test_courseware_baseline_uses_mentor_solver_and_resolved_images(monkeypatch)
 def test_courseware_generation_uses_configured_model_client(monkeypatch):
     from contextlib import nullcontext
 
+    from app.infrastructure.ai import components as configured_components
     from app.infrastructure.ai import mentor_courseware_adapters as adapters
-    from app.infrastructure.ai.components import ChatCompletionResult
 
     components = []
 
-    def resolve(component):
-        components.append(component)
-        return "configured-model"
-
     def complete(**params):
-        assert params["model"] == "configured-model"
-        return ChatCompletionResult(raw='{"steps":[{"step_id":"s1","title":"展开","action_what":"连接对角顶点"}]}')
+        components.append(params["spec"].component_id)
+        return {"html_document": "<h1>展开</h1>", "change_summary": "展开", "fallback_summary": "展开"}
 
     monkeypatch.setattr(adapters, "pin_release", nullcontext)
-    monkeypatch.setattr(adapters, "model_for", resolve)
-    monkeypatch.setattr(adapters, "complete_json_chat", complete)
+    monkeypatch.setattr(configured_components, "invoke_json_component", complete)
     baseline = VerificationBaseline.create(confidence="high", summary_answer="√5")
     draft = adapters.ModelDirectorAdapter().draft_initial(prompt_text="展开", baseline=baseline)
-    assert components == ["tutoring.turn"]
-    assert draft.steps[0].step_id == "s1"
+    assert components == ["mathstage.author"]
+    assert draft.html_document == "<h1>展开</h1>"
 
 
 def test_saved_courseware_survives_reopen_and_is_owner_private(monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
 
-    from app.infrastructure.persistence.artifact_tables import artifacts as coursewares, versions, receipts
+    from app.infrastructure.persistence.artifact_tables import artifacts as coursewares
+    from app.infrastructure.persistence.artifact_tables import receipts, versions
     from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     coursewares.create(engine)

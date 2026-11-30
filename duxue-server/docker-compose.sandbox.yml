@@ -8,6 +8,7 @@ services:
       dockerfile: html_sandbox_executor/Dockerfile
     network_mode: none
     read_only: true
+    init: true
     user: "10002:10002"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

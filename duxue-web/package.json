@@ -9,7 +9,8 @@
     "build": "next build",
     "start": "next start -p 3031",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:courseware:live": "node tests/courseware-core.mjs"
   },
   "dependencies": {
     "katex": "0.16.22",

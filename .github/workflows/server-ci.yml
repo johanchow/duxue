@@ -55,6 +55,8 @@ jobs:
           cache: pip
           cache-dependency-path: duxue-server/requirements*.txt
       - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Install Chromium for existing sandbox integration tests
+        run: python -m playwright install --with-deps chromium-headless-shell
       - uses: actions/setup-go@v5
         with:
           go-version-file: duxue-gateway/go.mod

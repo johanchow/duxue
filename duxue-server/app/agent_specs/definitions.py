@@ -266,6 +266,7 @@ class DefinitionCatalog:
                         "tutoring.candidate_exit",
                         "tutoring.visual",
                         "tutoring.output_safety",
+                        "mathstage.check_html",
                     }:
                         raise ValueError(f"{gate.id}: unknown Gate handler")
                     Draft202012Validator.check_schema(gate.input_schema)

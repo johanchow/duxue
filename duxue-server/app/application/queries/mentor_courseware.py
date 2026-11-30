@@ -45,6 +45,7 @@ class MentorCoursewareQueryService:
 
         cur = cw.current_version
         baseline = cw.current_baseline
+        production = self._status_store.get_status(courseware_id)
 
         verification_summary = (
             {
@@ -121,6 +122,7 @@ class MentorCoursewareQueryService:
             "active_revision_id": cw.active_revision.revision_id if cw.active_revision else None,
             "failure_reason": cw.failure_reason,
             "degraded_text": cw.degraded_text,
+            "production_status": production.to_dict() if production else None,
         }
 
     def get_status(self, *, courseware_id: UUID, guardian_id: UUID) -> dict[str, Any]:

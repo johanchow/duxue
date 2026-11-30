@@ -102,6 +102,7 @@ class ProblemVerificationPort(Protocol):
         baseline: VerificationBaseline,
         instruction: str,
         draft_steps: tuple[CoursewareStep, ...],
+        html_document: str = "",
     ) -> tuple[bool, VerificationBaseline | None, str]: ...
 
 
@@ -136,6 +137,9 @@ class PedagogicalJudgePort(Protocol):
         prompt_text: str,
         baseline: VerificationBaseline,
         draft: DirectorDraftResult,
+        screenshot_data_url: str | None = None,
+        revision_instruction: str | None = None,
+        previous_html: str | None = None,
     ) -> PedagogicalJudgeResult: ...
 
 

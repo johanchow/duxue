@@ -6,15 +6,15 @@ handlers, evaluates expressions, grants permissions or implements guardrails.
 
 from __future__ import annotations
 
-from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
-
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.agent_specs import mathstage
 from app.agent_specs.definitions import load_definitions
+from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
 from app.agent_specs.gaokao_contracts import WORKFLOWS as GAOKAO_WORKFLOWS
 from app.agent_specs.guardian_contracts import WORKFLOWS as GUARDIAN_MENTOR_WORKFLOWS
 from app.agent_specs.observation_contracts import WORKFLOWS as OBSERVATION_WORKFLOWS
@@ -172,7 +172,10 @@ class AgentSpec(BaseModel):
         if declared_checks != set(self.required_checks):
             raise ValueError(f"{self.id}: required checks list differs from nodes")
         for limit, value in self.limits.items():
-            if limit not in _MAX_LIMITS or value < 1 or value > _MAX_LIMITS[limit]:
+            ceiling = (mathstage.MAX_MODEL_CALLS
+                       if self.id == mathstage.FLOW and limit == "model_calls"
+                       else _MAX_LIMITS.get(limit, 0))
+            if value < 1 or value > ceiling:
                 raise ValueError(f"{self.id}: unsafe limit {limit}={value}")
         return self
 
@@ -289,11 +292,14 @@ class AgentCatalog:
                     raise ValueError("guardian mentor required review topology changed")
             if not mentor_parent and not mentor_staged and spec.id in GUARDIAN_MENTOR_WORKFLOWS and [n.ref for n in spec.nodes] != GUARDIAN_MENTOR_WORKFLOWS[spec.id]:
                 raise ValueError("guardian mentor required protocol node changed")
+            if spec.id == mathstage.FLOW:
+                mathstage.validate_safety(spec.model_dump(by_alias=True, exclude_defaults=True))
             registration = (
                 {'conditions': {'eligible','ineligible'} if spec.id == 'behavior-observation' else set(), 'handlers':set()}
                 if spec.id in OBSERVATION_WORKFLOWS or spec.id in GAOKAO_WORKFLOWS or spec.id in GUARDIAN_MENTOR_WORKFLOWS
                 else {"conditions": {"permitted", "denied"}, "handlers": set()} if spec.id == "ward-creative"
                 else {"conditions": set(), "handlers": set()} if spec.id in {u.replace(".", "-") for u in WORKSPACE_UNITS}
+                else mathstage.BINDINGS if spec.id == mathstage.FLOW
                 else bindings_for_release[spec.id]
             )
             if staged:
@@ -382,6 +388,8 @@ class AgentCatalog:
                         continue  # Shared solver agent reused across T1/T2 routes.
                     if mentor_staged and node.id == "guardian-mentor.recheck":
                         continue
+                    if spec.id == mathstage.FLOW and component_id in self._components:
+                        continue  # Repairs reuse the configured revision Agent; executing_node records the visit.
                     if component_id in self._components:
                         raise ValueError(f"component assigned to multiple nodes: {component_id}")
                     unit_kind, unit_id, unit_version = _node_unit(spec, node)
@@ -458,6 +466,8 @@ class AgentCatalog:
         if "edu.skill-planner" in load_definitions().units and "planning.intake" not in load_definitions().units:
             from app.agent_specs.education_workspace import RETIRED_WORKFLOWS
             expected -= RETIRED_WORKFLOWS
+        if mathstage.AUTHOR in load_definitions().units:
+            expected.add(mathstage.FLOW)
         expected.update(unit.replace(".", "-") for unit in UNITS if unit in load_definitions().units)
         if "ward.story-pages" in load_definitions().units:
             expected.add("ward-creative")

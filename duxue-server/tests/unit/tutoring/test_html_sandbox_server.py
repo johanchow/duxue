@@ -2,17 +2,38 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 import threading
 import time
+from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
+
+import pytest
 
 from app.infrastructure.media.html_sandbox import (
     assemble_sandbox_html,
     prerun_html_sandbox,
 )
-from html_sandbox_executor.server import HtmlSandboxServer
+from html_sandbox_executor.server import HtmlSandboxServer, WarmChromiumWorker
+
+
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
+@pytest.mark.parametrize("alive", [False, True])
+def test_discard_process_recovers_when_process_group_is_unavailable(monkeypatch, error, alive):
+    worker = WarmChromiumWorker()
+    process = Mock(pid=12345)
+    process.is_alive.return_value = alive
+    connection = Mock()
+    worker._process, worker._connection, worker._handled = process, connection, 7
+    monkeypatch.setattr("html_sandbox_executor.server.os.killpg", Mock(side_effect=error))
+
+    worker.stop()
+
+    connection.close.assert_called_once_with()
+    assert process.kill.call_count == int(alive)
+    process.join.assert_called_once_with(timeout=1.0)
+    process.close.assert_called_once_with()
+    assert (worker._process, worker._connection, worker._handled) == (None, None, 0)
 
 
 def test_assemble_injects_mathstage_bridge():
@@ -78,3 +99,21 @@ def test_warm_chromium_uds_server_handles_multiple_requests_and_errors(monkeypat
         server.server_close()
         thread.join(timeout=5.0)
         Path(sock_path).unlink(missing_ok=True)
+
+
+def test_hung_script_has_a_wall_clock_deadline_and_next_request_recovers():
+    worker = WarmChromiumWorker()
+    try:
+        started = time.monotonic()
+        result = worker.evaluate({
+            "assembled_html": "<h1>卡死测试</h1><script>setTimeout(() => { while(true) {} }, 20)</script>",
+            "timeout_ms": 1000, "capture_screenshot": False,
+        }, timeout_seconds=2.0)
+        assert result["passed"] is False
+        assert time.monotonic() - started < 5
+        recovered = worker.evaluate({
+            "assembled_html": "<h1>故障后正常请求</h1>", "timeout_ms": 4000, "capture_screenshot": False,
+        }, timeout_seconds=6.0)
+        assert recovered["passed"] is True, recovered
+    finally:
+        worker.stop()

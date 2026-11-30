@@ -55,6 +55,8 @@ export function Artifact({
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const stageSeenAt = useRef(0);
+  const stageReady = useRef(false);
   useEffect(() => {
     setStageHeight(null);
     setStageError('');
@@ -65,7 +67,10 @@ export function Artifact({
         return;
       const msg = e.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'mathstage:size' && Number.isFinite(msg.height)) {
+      if (msg.type === 'mathstage:ready' || msg.type === 'mathstage:heartbeat') {
+        stageReady.current = true;
+        stageSeenAt.current = Date.now();
+      } else if (msg.type === 'mathstage:size' && Number.isFinite(msg.height)) {
         const clamped = Math.max(480, Math.min(1200, Math.ceil(msg.height) + 24));
         setStageHeight(clamped);
       } else if (msg.type === 'mathstage:error') {
@@ -211,6 +216,28 @@ export function Artifact({
     htmlStage = curVer?.rendered_html || curVer?.html_document || '',
     hasCourseware = Boolean(htmlStage),
     controls = cw ? data?.history_controls : data;
+  useEffect(() => {
+    if (!cw || !htmlStage || stageError) return;
+    stageReady.current = false;
+    stageSeenAt.current = Date.now();
+    const check = () => {
+      if (document.hidden) {
+        stageSeenAt.current = Date.now();
+        return;
+      }
+      const limit = stageReady.current ? 7000 : 10000;
+      if (Date.now() - stageSeenAt.current > limit) {
+        setStageError(stageReady.current ? '互动舞台失去响应' : '互动舞台启动超时');
+      }
+    };
+    const resume = () => { stageSeenAt.current = Date.now(); };
+    const timer = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [cw, htmlStage, resource.artifact_id, data?.state_revision, stageError]);
   return (
     <section
       className={
@@ -279,9 +306,17 @@ export function Artifact({
               </button>
             )}
           </div>
+          {cw && curVer && data.production_status?.stage === 'failed' && (
+            <p role="alert">本次修订未完成，已保留原版本。{data.production_status.message}</p>
+          )}
           {cw ? (
             hasCourseware ? (
               <div className="mathstage-wrap">
+                {curVer?.verification_status !== 'verified' && (
+                  <p role="status" className="mathstage-verification">
+                    {curVer?.verification_status === 'unverified_custom' ? '自定义草稿，未核验' : '待人工复核'}
+                  </p>
+                )}
                 {curVer?.methodology_key && !presentation && (
                   <p className="mathstage-meta">
                     核心思路：{curVer.methodology_key}

@@ -9,7 +9,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.agent_specs import education_workspace, creative_work, blueprint_steps, reminder_policy, web_search
+from app.agent_specs import (
+    blueprint_steps,
+    creative_work,
+    education_workspace,
+    mathstage,
+    reminder_policy,
+    web_search,
+)
 from app.agent_specs.configuration import code_contract
 from app.agent_specs.definitions import DefinitionCatalog
 from app.agent_specs.gaokao_contracts import FILES as GAOKAO_FILES
@@ -47,6 +54,8 @@ def _bindings_for_files(files):
         result = {k:v for k,v in result.items() if k not in education_workspace.RETIRED_WORKFLOWS}
         if "gates/companion.scene-switch.json" not in files:
             result = {**result, "companion": {"conditions": set(), "handlers": {"decide"}}}
+    if mathstage.FILES <= set(files):
+        result = {**result, mathstage.FLOW: mathstage.BINDINGS}
     return result
 
 
@@ -183,6 +192,7 @@ def contract_compatibility(files: dict) -> str:
     has_mentor = GUARDIAN_MENTOR_FILES <= set(files)
     base_with_extensions = {
         **code_contract()["files"],
+        **(mathstage.contracts(files) if mathstage.FILES <= set(files) else {}),
         **({**creative_work.contracts(), creative_work.WORKFLOW_FILE: creative_work.workflow()} if creative_work.FILES <= set(files) else {}),
         **(education_workspace.contracts(files) if education_workspace.FILES <= set(files) else {}),
         **_intent_hints_contracts(files, code_contract()["files"]),
@@ -228,6 +238,9 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         if bundle["files"][creative_work.WORKFLOW_FILE] != creative_work.workflow():
             raise ValueError("mandatory Ward authorship gate changed")
     workspace = education_workspace.contracts(bundle["files"]) if education_workspace.FILES <= file_names else {}
+    stage = mathstage.contracts(bundle["files"]) if mathstage.FILES <= file_names else {}
+    contracts["files"].update(stage)
+    contracts["tool_authority"].update({name: [] for name in mathstage.MODELS} if stage else {})
     contracts["files"].update(workspace)
     contracts["tool_authority"].update({doc["id"]: [] for doc in workspace.values()})
     contracts["files"].update(creative)
@@ -272,7 +285,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     from app.application.agent.skill_catalog import configured_skills
     education_skills = configured_skills(bundle.get("files", {}))
     expected_files = (
-        set(code_contract()["files"]) | workflow_files | set(split_files) | set(creative) | set(workspace)
+        set(code_contract()["files"]) | workflow_files | set(split_files) | set(creative) | set(workspace) | set(stage)
         | (OBSERVATION_FILES if has_observation else set())
         | (GAOKAO_FILES if has_gaokao else set())
         | (GUARDIAN_MENTOR_FILES if has_mentor else set())
@@ -301,7 +314,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         if name == reminder_policy.FILE or name in education_skills:
             continue
         if not isinstance(doc, dict):
-            raise ValueError(f"{name}: malformed configuration")
+            raise ValueError(f"{name}: malformed configuration")  # noqa: TRY004 - stable Admin validation protocol
         if "version" in doc or any(
             "version" in model for model in doc.get("models", [])
         ):
@@ -369,6 +382,9 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         from app.agent_specs.definitions import use_definitions
         with use_definitions(catalog):
             catalog.workflow_catalog = AgentCatalog.from_directory(root)
+    if stage and ({m.name for m in catalog.units[mathstage.REVIEW].models} &
+                  {m.name for name in (mathstage.AUTHOR, mathstage.REVISE) for m in catalog.units[name].models}):
+        raise ValueError("MathStage Judge must be independent from generation models")
     if mentor_stage and ({m.name for m in catalog.units[MENTOR_REVIEW_ID].models} &
                         {m.name for uid in (MENTOR_EXPLAIN_ID, MENTOR_REPAIR_ID) if uid in catalog.units for m in catalog.units[uid].models}):
         raise ValueError("Guardian Judge must be independent from generation models")

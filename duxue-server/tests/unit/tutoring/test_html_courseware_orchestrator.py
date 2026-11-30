@@ -42,12 +42,12 @@ class _StubVerifier:
             final_answers=["322"],
         )
 
-    def reverify_revision(self, *, baseline, instruction, draft_steps):
+    def reverify_revision(self, *, baseline, instruction, draft_steps, html_document=""):
         return True, baseline, "ok"
 
 
 class _StubJudge:
-    def review(self, *, prompt_text, baseline, draft):
+    def review(self, *, prompt_text, baseline, draft, screenshot_data_url=None, revision_instruction=None, previous_html=None):
         return PedagogicalJudgeResult(passed=True)
 
 
