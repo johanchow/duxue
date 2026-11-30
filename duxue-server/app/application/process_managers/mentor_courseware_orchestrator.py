@@ -24,7 +24,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareStep,
 )
 from app.infrastructure.ai.tutoring_safety import LocalSafetyScreening
-from app.infrastructure.observability.telemetry import trace_agent_turn
+from app.infrastructure.observability.telemetry import set_agent_context, trace_agent_turn
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,9 @@ class MentorCoursewareOrchestrator:
 
     @configured_call
     @trace_agent_turn
-    def run_initial(self, courseware_id: UUID) -> None:
+    def run_initial(self, courseware_id: UUID, *, thread_id: str | None = None) -> None:
+        if thread_id:
+            set_agent_context(thread_id=thread_id)
         self._run(courseware_id)
 
     @configured_call
@@ -157,7 +159,10 @@ class MentorCoursewareOrchestrator:
         instruction: str,
         target_step_id: str | None = None,
         allow_unverified_override: bool = False,
+        thread_id: str | None = None,
     ) -> None:
+        if thread_id:
+            set_agent_context(thread_id=thread_id)
         self._run(
             courseware_id,
             revision_id=revision_id,

@@ -46,3 +46,5 @@ status: awaiting_acceptance
 - 本地截图与单个乘法样例不能保证所有学科、所有交互状态的教学正确性；容器 OS 隔离也不能由本地进程测试替代。
 
 - 用户追加审阅修复：MathStage 预算 6 覆盖两次沙箱修复与一次教学修复共存，其他流程上限不变、更低 Admin 预算仍生效；进程组尚未建立的 PermissionError 回退到单进程回收。新增 10 项参数化回归，先红后绿；本次未重复调用真实模型。
+
+- 追加本机入口恢复：用户确认使用 3031，实际 8000 原进程旧校验器拒绝 rev6 的 model_calls=6（validate 422 / catalog 503）。已用项目虚拟环境重启实际 API，catalog 与同草稿 validate 均 200，加载 rev6 与上述 digest；8000 保持运行。证据 runtime-catalog-recovered-8000.json；未自动重发用户任务，仍待用户确认实际生成。

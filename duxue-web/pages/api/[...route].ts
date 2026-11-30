@@ -131,6 +131,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         Authorization: 'Bearer ' + session.pair.access_token,
         'Content-Type': 'application/json',
         Accept: req.headers.accept || 'application/json',
+        ...(typeof req.headers.traceparent === 'string'
+          ? { traceparent: req.headers.traceparent }
+          : {}),
+        ...(typeof req.headers['x-duxue-thread-id'] === 'string'
+          ? { 'X-Duxue-Thread-Id': req.headers['x-duxue-thread-id'] }
+          : {}),
       },
       body: method === 'GET' ? undefined : JSON.stringify(body),
     });
@@ -171,6 +177,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     'Content-Type',
     response.headers.get('content-type') || 'application/json',
   );
+  const traceparent = response.headers.get('x-duxue-traceparent');
+  if (traceparent) res.setHeader('X-Duxue-Traceparent', traceparent);
   if (response.headers.get('content-type')?.startsWith('text/event-stream'))
     res.setHeader('X-Accel-Buffering', 'no');
   if (response.body)

@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { api } from './api';
+import { ProgressBanner } from './ProgressBanner';
 export type Data = Record<string, any>;
 export type Resource = {
   artifact_id: string;
@@ -31,11 +32,13 @@ export function Rich({ text }: { text?: string }) {
 }
 export function Artifact({
   resource,
+  threadId,
   close,
   refresh,
   derive,
 }: {
   resource: Resource;
+  threadId?: string;
   close: () => void;
   refresh: () => void;
   derive: (prompt: string, course: boolean, material?: File) => void;
@@ -51,7 +54,8 @@ export function Artifact({
     [epoch, setEpoch] = useState(0),
     [presentation, setPresentation] = useState(false),
     [stageHeight, setStageHeight] = useState<number | null>(null),
-    [stageError, setStageError] = useState('');
+    [stageError, setStageError] = useState(''),
+    [stageLog, setStageLog] = useState<Array<{ stage: string; message: string }>>([]);
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -61,6 +65,9 @@ export function Artifact({
     setStageHeight(null);
     setStageError('');
   }, [resource.artifact_id, data?.state_revision]);
+  useEffect(() => {
+    setStageLog([]);
+  }, [resource.artifact_id]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
@@ -94,12 +101,25 @@ export function Artifact({
         const d = await api(path);
         if (!live) return;
         setData(d);
-        if (
+        const inFlight =
           cw &&
           ((!d.current_version && !['failed', 'ready'].includes(d.status)) ||
-            d.active_revision_pending)
-        )
-          timer = setTimeout(load, 1800);
+            d.active_revision_pending);
+        if (inFlight) {
+          const ps = d.production_status;
+          const msg =
+            ps?.message ||
+            (d.active_revision_pending ? '正在修订互动课件…' : '正在准备制作互动课件…');
+          const st = ps?.stage || 'queued';
+          setStageLog((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.stage === st && last.message === msg) return prev;
+            return [...prev, { stage: st, message: msg }];
+          });
+          timer = setTimeout(load, 1200);
+        } else if (cw && d.status === 'ready' && !d.active_revision_pending) {
+          setStageLog([]);
+        }
       } catch (e) {
         if (live) setError((e as Error).message);
       }
@@ -135,6 +155,9 @@ export function Artifact({
                 }
               : {}),
           },
+          action === 'revise' && threadId
+            ? { 'X-Duxue-Thread-Id': threadId }
+            : undefined,
         );
       else
         await api(path + '/commands', 'POST', {
@@ -309,6 +332,15 @@ export function Artifact({
           {cw && curVer && data.production_status?.stage === 'failed' && (
             <p role="alert">本次修订未完成，已保留原版本。{data.production_status.message}</p>
           )}
+          {cw &&
+            stageLog.length > 0 &&
+            (data.active_revision_pending ||
+              (!hasCourseware && data.status !== 'failed')) && (
+              <ProgressBanner
+                current={stageLog[stageLog.length - 1].message}
+                recent={stageLog.slice(0, -1).map((e) => e.message)}
+              />
+            )}
           {cw ? (
             hasCourseware ? (
               <div className="mathstage-wrap">
@@ -360,13 +392,29 @@ export function Artifact({
                   />
                 )}
               </div>
-            ) : (
-              <p>
-                {data.status === 'failed'
-                  ? data.degraded_text || '课件生成失败，请调整要求再试。'
-                  : '正在制作互动课件（含沙箱预运行校验）…'}
-              </p>
-            )
+            ) : data.status === 'failed' ? (
+              <div className="courseware-failed" role="alert">
+                <strong>互动课件未能完成生成</strong>
+                <p>
+                  {(
+                    {
+                      pedagogical_review_failed:
+                        '独立教学审核未通过，请补充具体例题或明确演示要求后重试。',
+                      html_sandbox_failed:
+                        '生成的互动代码未通过离线沙箱预运行校验，请重试。',
+                      mathstage_budget_exhausted:
+                        '生成与自动修复已达次数上限，请精简需求后重试。',
+                      output_safety_blocked: '内容未通过安全审核，请调整描述后重试。',
+                    } as Data
+                  )[data.failure_reason] ||
+                    data.production_status?.message ||
+                    '课件生成失败，请调整要求后再试。'}
+                </p>
+                {data.degraded_text && (
+                  <p className="mathstage-meta">核验摘要：{data.degraded_text}</p>
+                )}
+              </div>
+            ) : null
           ) : (
             <div className={source ? 'review' : ''}>
               {source && (

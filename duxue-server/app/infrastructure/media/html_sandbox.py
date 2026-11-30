@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -216,11 +217,90 @@ def check_html_static_safety(html_document: str) -> list[str]:
     return violations
 
 
+def _common_leading_spaces(lines: Sequence[str]) -> str:
+    indents = [
+        len(ln) - len(ln.lstrip(" \t"))
+        for ln in lines
+        if ln.strip()
+    ]
+    if not indents:
+        return ""
+    min_indent = min(indents)
+    for ln in lines:
+        if ln.strip():
+            return ln[:min_indent]
+    return ""
+
+
+def _match_common_indent(document: str, search: str) -> tuple[int, int, str] | None:
+    """Fallback unique match tolerating ONLY a uniform shared left-indent shift across the block.
+
+    Preserves relative indentation, trailing spaces, blank lines, and <pre>/template literals.
+    Returns (char_start, char_end, target_common_indent) on unique match, else None.
+    """
+    doc_lines = document.splitlines(keepends=True)
+    search_lines = search.splitlines(keepends=False)
+    if not search_lines or len(search_lines) > len(doc_lines):
+        return None
+    norm_search = textwrap.dedent("\n".join(search_lines))
+    n = len(search_lines)
+    matches: list[tuple[int, int, str]] = []
+    for start in range(len(doc_lines) - n + 1):
+        window_raw = doc_lines[start : start + n]
+        window_no_nl = [ln.rstrip("\r\n") for ln in window_raw]
+        if textwrap.dedent("\n".join(window_no_nl)) == norm_search:
+            char_start = sum(len(x) for x in doc_lines[:start])
+            char_end = char_start + sum(len(x) for x in window_raw)
+            matches.append((char_start, char_end, _common_leading_spaces(window_no_nl)))
+            if len(matches) > 1:
+                return None
+    return matches[0] if len(matches) == 1 else None
+
+
+def extract_focus_hints(
+    html_document: str,
+    hint_text: str,
+    *,
+    radius: int = 15,
+    max_hints: int = 3,
+) -> list[str]:
+    """Extract compact line-range focus hints without duplicating HTML source code."""
+    if not html_document or not hint_text:
+        return []
+    lines = html_document.splitlines()
+    if not lines:
+        return []
+    hits: list[tuple[int, str]] = []
+    # Match :line:col (extracting ONLY line, never col), L123, or line 123.
+    for m in re.finditer(r"(?::(\d{1,5}):\d{1,5}\b|\b(?:L|line\s*)(\d{1,5})\b)", hint_text, re.IGNORECASE):
+        ln = int(m.group(1) or m.group(2))
+        if 1 <= ln <= len(lines):
+            hits.append((ln, f"行号 L{ln}"))
+    for m in re.finditer(r"`([A-Za-z_][A-Za-z0-9_$-]{2,40})`", hint_text):
+        ident = m.group(1)
+        for idx, line in enumerate(lines, start=1):
+            if ident in line:
+                hits.append((idx, f"标识符 `{ident}`"))
+                break
+    if not hits:
+        return []
+    seen_ranges: list[tuple[int, int, str]] = []
+    for ln, reason in sorted(hits, key=lambda x: x[0]):
+        lo, hi = max(1, ln - radius), min(len(lines), ln + radius)
+        if seen_ranges and lo <= seen_ranges[-1][1] + 4:
+            prev_lo, prev_hi, prev_reason = seen_ranges[-1]
+            merged_reason = prev_reason if reason in prev_reason else f"{prev_reason}、{reason}"
+            seen_ranges[-1] = (prev_lo, max(prev_hi, hi), merged_reason)
+        else:
+            seen_ranges.append((lo, hi, reason))
+    return [f"L{lo}-L{hi}（{reason}）" for lo, hi, reason in seen_ranges[:max_hints]]
+
+
 def apply_html_patches(
     html_document: str,
     patches: Sequence[dict[str, str]],
 ) -> tuple[str, list[str]]:
-    """Apply ordered search/replace patches atomically; return (patched_html, errors)."""
+    """Apply ordered search/replace patches atomically (exact unique match -> uniform common-indent unique match)."""
     if not patches:
         return html_document, ["补丁列表为空"]
     updated = html_document
@@ -235,11 +315,23 @@ def apply_html_patches(
             errors.append(f"第 {idx} 条补丁缺少有效 replace 字符串")
             continue
         matches = updated.count(search)
-        if matches != 1:
-            snippet = search.strip().replace("\n", " ")[:60]
-            errors.append(f"第 {idx} 条补丁必须唯一命中原文，实际 {matches} 处: {snippet!r}")
+        if matches == 1:
+            updated = updated.replace(search, replace, 1)
             continue
-        updated = updated.replace(search, replace, 1)
+        if matches == 0:
+            found = _match_common_indent(updated, search)
+            if found is not None:
+                start, end, target_indent = found
+                dedented_rep = textwrap.dedent(replace)
+                reindented = "\n".join(
+                    (target_indent + ln if ln.strip() else ln)
+                    for ln in dedented_rep.splitlines()
+                )
+                trailing_nl = "\n" if updated[start:end].endswith("\n") and not reindented.endswith("\n") else ""
+                updated = updated[:start] + reindented + trailing_nl + updated[end:]
+                continue
+        snippet = search.strip().replace("\n", " ")[:60]
+        errors.append(f"第 {idx} 条补丁必须唯一命中原文，实际 {matches} 处: {snippet!r}")
     if errors:
         return html_document, errors
     return updated, []

@@ -213,3 +213,29 @@ def test_model_director_adapter_applies_patches_without_dropping_sections(monkey
     assert "<section>步骤1</section>" in draft.html_document
     assert "<b style='color:red'>进位1</b>" in draft.html_document
     assert draft.is_visual_only is True
+
+
+def test_courseware_background_task_inherits_parent_traceparent():
+    from opentelemetry import trace
+    from starlette.requests import Request
+    from app.api.v1.guardian_courseware import _capture_trace_context, _run_with_trace
+
+    parent_trace_id = "10248324def9324f8cb9cbb103bfa975"
+    parent_span_id = "9a01526112345678"
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/guardian/courseware",
+        "headers": [(b"traceparent", f"00-{parent_trace_id}-{parent_span_id}-01".encode())],
+    }
+    ctx = _capture_trace_context(Request(scope))
+    observed = {}
+
+    def inner():
+        sc = trace.get_current_span().get_span_context()
+        observed["trace_id"] = format(sc.trace_id, "032x")
+        observed["span_id"] = format(sc.span_id, "016x")
+
+    _run_with_trace(ctx, inner)
+    assert observed["trace_id"] == parent_trace_id
+    assert observed["span_id"] == parent_span_id

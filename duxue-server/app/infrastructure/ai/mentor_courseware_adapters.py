@@ -30,6 +30,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
 )
 from app.infrastructure.media.html_sandbox import (
     apply_html_patches,
+    extract_focus_hints,
     normalize_runtime_libs,
     prerun_html_sandbox,
 )
@@ -262,19 +263,23 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         target_step_id: str | None = None,
         critique: str | None = None,
     ) -> DirectorDraftResult:
-        user_msg = json.dumps(
-            {
-                "task": "draft_localized_html_revision",
-                "instruction": instruction,
-                "target_step_id": target_step_id,
-                "critique": critique,
-                "current_html": current_version.html_document,
-                "current_runtime_libs": list(current_version.runtime_libs),
-                "current_methodology_key": current_version.methodology_key,
-                "verification_baseline": baseline.to_dict(),
-            },
-            ensure_ascii=False,
+        focus_hints = extract_focus_hints(
+            current_version.html_document,
+            critique or instruction,
         )
+        payload_dict: dict[str, Any] = {
+            "task": "draft_localized_html_revision",
+            "instruction": instruction,
+            "target_step_id": target_step_id,
+            "critique": critique,
+            "current_html": current_version.html_document,
+            "current_runtime_libs": list(current_version.runtime_libs),
+            "current_methodology_key": current_version.methodology_key,
+            "verification_baseline": baseline.to_dict(),
+        }
+        if focus_hints:
+            payload_dict["focus_hints"] = focus_hints
+        user_msg = json.dumps(payload_dict, ensure_ascii=False)
         data = _call_chat_json(
             component="mathstage.revise",
             model=self._model,
@@ -354,13 +359,75 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 model=self._model,
                 user=user_msg,
             )
-            if type(data.get("passed")) is not bool:
-                return PedagogicalJudgeResult(passed=False, issues=("judge_invalid_output",))
-            return PedagogicalJudgeResult(
-                passed=data["passed"],
-                critique=str(data.get("critique") or ""),
-                issues=tuple(str(i) for i in (data.get("issues") or ())),
-            )
+            return _interpret_judge_response(data)
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("PedagogicalJudge unavailable, rejecting candidate: %s", exc)
             return PedagogicalJudgeResult(passed=False, issues=("judge_unavailable",))
+
+
+_VALID_SEVERITIES = frozenset({"P0", "P1", "P2"})
+
+
+def _valid_finding(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    sev = str(item.get("severity") or "").upper()
+    if sev not in _VALID_SEVERITIES:
+        return False
+    return all(
+        isinstance(item.get(k), str) and bool(item[k].strip())
+        for k in ("location", "observed", "expected")
+    )
+
+
+def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
+    """Separate publication verdict from repair focus: validate all findings, keep all P0s, pass top 2 to repair."""
+    if type(data.get("passed")) is not bool:
+        return PedagogicalJudgeResult(passed=False, issues=("judge_invalid_output",))
+    raw_findings = data.get("findings")
+    if isinstance(raw_findings, list) and raw_findings:
+        if not all(_valid_finding(f) for f in raw_findings):
+            # Malformed findings must never upgrade a failed verdict to passed.
+            return PedagogicalJudgeResult(
+                passed=False if not data["passed"] else False,
+                critique=str(data.get("critique") or ""),
+                issues=("judge_invalid_findings",),
+            )
+        p0 = [f for f in raw_findings if str(f["severity"]).upper() == "P0"]
+        if not p0:
+            notes = tuple(
+                f"[{str(f['severity']).upper()}][{f['location'].strip()}] {f['observed'].strip()[:120]}"
+                for f in raw_findings
+            )
+            return PedagogicalJudgeResult(passed=True, critique="", issues=notes)
+        all_p0_issues = tuple(
+            f"[P0][{f['location'].strip()}] {f['observed'].strip()[:160]}"
+            for f in p0
+        )
+        top_p0 = p0[:2]
+        header = (
+            f"共发现 {len(p0)} 项 P0 问题，本轮优先精准修复前 {len(top_p0)} 项（保留其余正常模块与交互）："
+            if len(p0) > len(top_p0)
+            else "请仅精准修复以下核心 P0 问题（保留其余已正常运行的模块与交互）："
+        )
+        lines: list[str] = [header]
+        for idx, item in enumerate(top_p0, start=1):
+            cat = str(item.get("category") or "pedagogy").strip()
+            loc = item["location"].strip()
+            obs = item["observed"].strip()
+            exp = item["expected"].strip()
+            keep = str(item.get("do_not_break") or "").strip()
+            block = f"{idx}. [P0][{cat}] 定位：{loc}｜问题：{obs}｜预期：{exp}"
+            if keep:
+                block += f"｜勿破坏：{keep}"
+            lines.append(block)
+        return PedagogicalJudgeResult(
+            passed=False,
+            critique="\n".join(lines),
+            issues=all_p0_issues,
+        )
+    return PedagogicalJudgeResult(
+        passed=data["passed"],
+        critique=str(data.get("critique") or ""),
+        issues=tuple(str(i) for i in (data.get("issues") or ())),
+    )
