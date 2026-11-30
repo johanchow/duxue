@@ -1,5 +1,9 @@
 # 平台
 
+- 2026-11-30 MathStage 沙箱互动 HTML 课件升级（Phase 1）：互动课件由 P0-1 3 组件白名单升级为「整页自包含互动 HTML 舞台 + 离线 Three.js/KaTeX + Playwright 禁网预运行门禁 + 报错自动修复（最多 2 次）+ 精准 Patch 修订 + 独立常驻禁网 UDS 沙箱容器（`html_sandbox_executor` / `docker-compose.sandbox.yml`）+ `MathStageBridge` 双向受控桥接（`size`/`error`/`prompt`）+ Guardian Web `<iframe sandbox="allow-scripts">` 容器」。设计事实源见 [domain-artifact-workspace §6](../../docs/technical/domain-artifact-workspace.md) 与 [design-agent §4.4-4.5](../../docs/technical/design-agent.md)；服务端 27/27 单测与 UDS 集成测试、Web 构建/单测/Playwright 浏览器回归及真实 LLM 乘法竖式/3D 正方体截面实测通过。坑点：macOS `AF_UNIX` 路径有 104 字节上限，测试 UDS socket 需放短路径；`three@0.149.0` 保留 UMD `three.min.js` 可在 `iframe sandbox="allow-scripts"` 内零 CORS 离线运行。
+
+- 2026-11-29 工作台能力边界调研：本机 WorkBuddy 安装包包含可读 Harness JS 与提示词，入口为 `/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs` 和 `resources/plugins/workbuddy-builtin/welcomemode/work/prompt.tpl`；可定位 `doCheckPermission`、`doExecuteToolWithHooks`，工作模式允许直接 ImageGen，同时连接器写入提示词要求走对应 Skill。Claude Code 公开镜像 STRInGLab/claude（调研 commit `b9046ec2e40472911b2949fdc070b5fca0a9ae73`）中 `src/tools.ts` 并列注册 Edit/Write/Skill，`FileEditTool` 自行检查写权限与读后修改冲突，Skill 可注入上下文与工具许可。镜像来源完整性未经独立验证，本轮为静态阅读，未运行第三方代码；三层解耦仍为讨论建议，尚未变更产品设计或运行时。
+
 - 2026-11-18 用户授权正式 Admin 发布数学裁判修复，已以 R3 为基线发布 R4 并核验 5 个加载回执。范围、对照和实际限制见[正式发布记录](../../docs/deployment.md#2026-11-18-正式数学裁判配置发布)。
 
 - 2026-11-18 测试 Admin R13 `00127e13-4573-44bc-8e9f-a98eb21a0dde` 基于 R12，仅恢复 `tutoring.leak-judge` 的 `[math.v1]` 提示词。原样追加旧段落未通过真实用例，前置数学阶段及 `problem` 的对象／JSON 字符串解释后，概念结论为 true、错误计算为 false，诗句和分数均返回正文。权威校验及86项相关测试通过，受控事务发布与两个本地实例回执确认。真机分数 `f4e85ed0ea140b4f00b8111ede5a3fde` 7.583秒，诗句 `a4672c71254f46439400f43664698b92` 5.684秒。发布前分数有单次裁判65.381秒长尾。旧体验快照对比 R12 共50个同名文件（44相同、6不同）及4个新增；保留主模型和蓝图。后续需评估裁判长尾、导师数学工具/证据协议、带推理的选择题与按需配图，避免整包回滚。隔离证据在 ignored `duxue-server/var/guardian-judge-repair/`。
@@ -230,3 +234,19 @@
 - 本地系统 Python 启动 main.py 时，Uvicorn 的重载子进程会继承解释器，可能找不到只装在项目虚拟环境中的 PNVS SDK。启动器现在先切入同目录的 .venv；已激活的虚拟环境沿用原解释器。安装依赖和直接启动 Uvicorn 的命令见 [Server README](../../duxue-server/README.md)。
 
 - Guardian Web 的浏览器 CI 固定 Ubuntu 24.04。Playwright 1.56.1 在 Ubuntu 26.04 缺少 Chromium 系统依赖清单，升级 runner 前须用锁定版本验证安装和浏览器回归。
+
+- 2026-11-29，用户授权发布 test 全部 Admin 配置、同步 prod，并要求先从 `.env` 核对增量写入本地 `.env.prod` 再增量修改 ECS。test 草稿rev23发布为R17（`4da8d2ba-22c9-4764-9bd9-601a1e2acecd`）；生产在旧R7无工作草稿状态下，通过受控import-upgrade建立候选并正常API校验/发布R8（`0684af7a-deaa-4622-8830-dbbdfd414375`）。两端71逻辑文件完整包逐项回读一致、digest均 `4bccacdf4b2106a592c0c05f0e2c919c92e0a796e018c4920cefbc69264ac786`、无待发布草稿；本地8000加载test R17，正式实例已回执loaded R8。
+- 环境增量10项新增+1项变更：PNVS四项、AGENT_CONFIG_CHANNEL=release、MATH_ENGINE_MODE=socket、REDIS_DB=0、REDIS_URL空、摄像头OSS两个显式端点，以及ASR_MODEL切为与本地验证一致的message型号。生产摄像头bucket get_bucket_location实测深圳，端点用生产深圳值，不复制测试杭州端点；DB/Redis地址密码/库/前缀、JWT等原有生产值保留。先私有备份，再本地dotenv.set_key按项修改，ECS以旧文件SHA防并发、逐行替换/追加并保持所有无关行，原子替换后模式0600；解析值完全相同（OrderedDict行序可不同，比较须转dict）。备份与回读证据在ignored `duxue-server/var/deploy/admin-promotion-20261129/`，ECS原文件备份 `/root/duxue-promotion-20261129/server.env.before`。
+- ECS四业务容器重建后11项逐项inspect一致，API与Admin健康200、两Worker pong、生产发布回执成功。当前Server镜像5832752、Admin/executor镜像80f2871；最新main80f2871的Server流水线46236510279仍在执行测试，业务库现迁移50，phone迁移51由该流水线后续负责，不把配置发布当作最新main镜像及迁移已部署。生产旧保存登录密码失效，使用用户明确授权的prod连接为唯一现有admin建立审计留痕的30分钟运维会话，完成后已注销，不重置密码或更改角色；没有发送SMS/邮件或模型题目重放。
+
+- 2026-11-30 MathStage 分支只读验收审阅：相关服务端 27 项、Web 2 项单测、生产构建与现有 mock API 浏览器回归本轮通过，不能外推为真实端到端验收。隔离桩确认 Judge 拒绝（含无 critique）仍可发布 verified，Judge 异常适配器直接放行，Patch 未命中无替代全文时静默沿用原 HTML；修订路径未调用教学 Judge。旧 steps-only Web 展示、Flutter HTML 消费、Admin Workflow 托管及沙箱 CI/CD 接入尚需对照设计验收。沙箱墙钟强杀/恢复与宿主心跳需要独立故障测试；本轮未改业务代码、配置、部署或原有数据。
+
+- 2026-11-30 按用户授权开始 MathStage 审阅修复，明确不补旧测试课件兼容、不接入逐 PR/发布前 E2E，只验核心旅程。审核失败安全、最终修复稿复审、用户修订审核与实际 HTML 重新核验输入、Patch 唯一命中/原子失败、修订失败提示已实现；沙箱改为独立可强杀进程并由本地死循环→正常请求测试验证恢复，Web 注入真实 Bridge 心跳并验证启动/失联降级及来源隔离。边界见 [MathStage 设计](../../docs/technical/domain-artifact-workspace.md#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime)，范围选择与核心 feature map 见[进行中清单](../specs/mathstage-core-validation.md)。Docker 构建受既有代理 192.168.5.2:7890 拒绝连接阻塞，未改 Docker 代理或生产环境；App、Admin 草稿托管及真实模型/测试业务库验收权限已统一咨询，待答复后继续，不把固定 API 的 UI 回归当真实 E2E。
+  本轮最终 Server 全量 1578 passed / 4 skipped、3 subtests passed；新增门禁专项 16 项含 SQLite HTML 保存重开，Web 2 项单测、生产构建、实际 CSP/Bridge 浏览器回归及变更 Python Ruff 均通过。未运行付费模型、未改 Admin/业务库/CI/CD；剩余范围未验收，不归档进行中 spec。
+
+- 2026-11-30 用户确认 MathStage 本轮仅 Web、完成测试 Admin 托管并允许真实模型/测试业务库验收。现制作和修订均执行 `mathstage-courseware`，Prompt/模型参数只读同一 Admin 快照；代码按最终内容摘要强制预运行与独立审核，Judge 含实际截图及修订前 HTML/修改范围。真实核心三条旅程已通过；发现并修复首次生成错误继承答疑思考参数、迟到自动恢复覆盖资源库导航，以及低置信状态在 Web 缺少显式提示。配置身份、回读/加载、真实 PostgreSQL 保存与 Langfuse 根输出证据唯一记录在[验收清单](../specs/mathstage-core-validation.md)；手动入口与 feature map 见[Web 验收说明](../../duxue-web/tests/README.md)。最新样例低置信且面积图比例需人工复核，不把功能路径通过当教学质量全通过。最终 Server 1589 passed / 4 skipped、3 subtests passed，Admin 72 与 typecheck、Web 2 项单测/构建/浏览器回归及改动 Python Ruff 均通过。CI 仅补现有沙箱测试的 Chromium 安装，没有增加核心 E2E 自动运行作业。测试 Admin 页面用审计短期运维会话只读检查后已注销，未改密码/角色、未发布生产。实际 Docker 镜像仍受原代理连接失败阻塞，已咨询处理方式；spec 待用户验收，暂不归档。
+
+- 2026-11-30 MathStage 追加审阅修复：代码与测试 Admin 草稿同步将模型预算上限放宽至 6，以容纳已有两次沙箱修复、一次教学修复及最终复审；低配预算仍受尊重，其他 Workflow 保持原上限。`room_to_repair` 原本会提前拒绝修复，不能仅改 count_call；两处现共用同一有效预算。沙箱在子进程 setsid 前终止时，killpg 的 PermissionError 与 ProcessLookupError 均回退到存活子进程强杀，并 join/close。新增 10 项回归先红后绿；草稿身份与临时 API 加载回执见[验收清单](../specs/mathstage-core-validation.md)，仅修改目标预算，未重复调用真实模型或发布。原 8000 返回配置尚未加载 503，未改原进程；临时 8001 与 8011 验证后停止。
+  追加修复验证：服务端全量 1599 passed / 4 skipped、3 subtests passed；本次变更 Python Ruff 与 git diff --check 均通过。
+
+- MathStage 局部修订的沙箱修复和教学审稿修复都要向导演透传老师原始的 instruction 与 target_step_id；本轮门禁反馈单独走 critique，避免覆盖修改范围。

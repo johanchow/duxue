@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from unittest.mock import patch
+
 import pytest
 
 # The developer's .env may point to Grafana Cloud. Tests must never create
@@ -9,10 +10,12 @@ import pytest
 os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 
 import json
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
+
 from app.agent_specs import definitions as _definitions
 from app.agent_specs.catalog import AgentCatalog, AgentSpec
+from tests.support.mathstage import mathstage_test_configuration  # noqa: F401
 
 _TEST_ROOT = Path(__file__).parent / "fixtures/agent_specs"
 _TEST_SNAPSHOT = Path(__file__).parent / "fixtures/admin-release.json"
@@ -43,9 +46,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.infrastructure.persistence.database import Base, get_db
-from app.bootstrap.app import app
 from app.agent_specs.release_runtime import start_runtime
+from app.bootstrap.app import app
+from app.infrastructure.persistence.database import Base, get_db
 
 # Test catalogs are explicitly installed above, outside the business startup path.
 app.router.on_startup.remove(start_runtime)
@@ -87,6 +90,7 @@ def db_engine(request):
 def observation_pg_connection():
     """Isolate opt-in PostgreSQL regressions from every existing business row."""
     from uuid import uuid4
+
     from dotenv import dotenv_values
     from sqlalchemy import text
     from sqlalchemy.engine import make_url

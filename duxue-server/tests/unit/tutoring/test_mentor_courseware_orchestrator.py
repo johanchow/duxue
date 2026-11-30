@@ -49,7 +49,7 @@ class _StubVerifier(ProblemVerificationPort):
             final_answers=["2√13"],
         )
 
-    def reverify_revision(self, *, baseline, instruction, draft_steps):
+    def reverify_revision(self, *, baseline, instruction, draft_steps, html_document=""):
         self.reverify_calls += 1
         if not self.reverify_ok:
             return False, None, "引擎核验不通过"
@@ -121,7 +121,7 @@ class _StubJudge(PedagogicalJudgePort):
         self.fail_first = fail_first
         self.calls = 0
 
-    def review(self, *, prompt_text, baseline, draft):
+    def review(self, *, prompt_text, baseline, draft, screenshot_data_url=None, revision_instruction=None, previous_html=None):
         self.calls += 1
         if self.fail_first and self.calls == 1:
             return PedagogicalJudgeResult(passed=False, critique="s2 缺少思考依据")
@@ -155,7 +155,7 @@ def test_initial_flow_with_judge_repair_and_expression_revision_skips_solving():
 
     orch.run_initial(created.courseware_id)
     assert verifier.solve_calls == 1
-    assert judge.calls == 1
+    assert judge.calls == 2
     assert director.revision_calls == 1  # bounded 1 repair triggered by judge
 
     v1 = queries.get_view(courseware_id=created.courseware_id, guardian_id=g)

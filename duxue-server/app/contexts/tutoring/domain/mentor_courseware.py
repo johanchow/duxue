@@ -250,8 +250,12 @@ class CoursewareVersion:
     baseline_hash: str
     change_summary: str
     verification_status: VerificationStatus
-    steps: tuple[CoursewareStep, ...]
+    steps: tuple[CoursewareStep, ...] = ()
     methodology_key: str | None = None
+    html_document: str = ""
+    runtime_libs: tuple[str, ...] = ()
+    fallback_screenshot: str | None = None
+    fallback_summary: str = ""
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> dict[str, Any]:
@@ -263,6 +267,10 @@ class CoursewareVersion:
             "verification_status": self.verification_status,
             "methodology_key": self.methodology_key,
             "steps": [s.to_dict() for s in self.steps],
+            "html_document": self.html_document,
+            "runtime_libs": list(self.runtime_libs),
+            "fallback_screenshot": self.fallback_screenshot,
+            "fallback_summary": self.fallback_summary,
             "created_at": self.created_at,
         }
 
@@ -276,6 +284,10 @@ class CoursewareVersion:
             verification_status=raw["verification_status"],
             methodology_key=raw.get("methodology_key"),
             steps=tuple(CoursewareStep.from_dict(s) for s in (raw.get("steps") or ())),
+            html_document=str(raw.get("html_document") or ""),
+            runtime_libs=tuple(str(x) for x in (raw.get("runtime_libs") or ())),
+            fallback_screenshot=raw.get("fallback_screenshot"),
+            fallback_summary=str(raw.get("fallback_summary") or ""),
             created_at=str(raw.get("created_at") or datetime.now(timezone.utc).isoformat()),
         )
 
@@ -347,8 +359,8 @@ class CoursewareInvariantPolicy:
             raise CoursewareInvariantViolationError("missing_baseline", "发布课件版本前必须绑定不可变核验基线")
         if candidate.baseline_hash != baseline.baseline_hash:
             raise CoursewareInvariantViolationError("baseline_hash_mismatch", "候选版本的 baseline_hash 与目标核验基线不一致")
-        if not candidate.steps:
-            raise CoursewareInvariantViolationError("empty_steps", "课件至少包含一个教学步骤")
+        if not candidate.steps and not candidate.html_document.strip():
+            raise CoursewareInvariantViolationError("empty_steps", "课件至少包含互动 HTML 舞台或一个教学步骤")
 
         seen_ids: set[str] = set()
         for step in candidate.steps:
@@ -423,6 +435,10 @@ class CoursewareVersionPolicy:
             verification_status=new_version.verification_status,
             steps=new_version.steps,
             methodology_key=new_version.methodology_key,
+            html_document=new_version.html_document,
+            runtime_libs=new_version.runtime_libs,
+            fallback_screenshot=new_version.fallback_screenshot,
+            fallback_summary=new_version.fallback_summary,
             created_at=new_version.created_at,
         )
         trimmed.append(stamped)
@@ -656,6 +672,10 @@ class MentorCourseware:
             verification_status=effective_status,
             steps=candidate.steps,
             methodology_key=candidate.methodology_key,
+            html_document=candidate.html_document,
+            runtime_libs=candidate.runtime_libs,
+            fallback_screenshot=candidate.fallback_screenshot,
+            fallback_summary=candidate.fallback_summary,
             created_at=candidate.created_at,
         )
         new_versions, new_cursor, next_vno = CoursewareVersionPolicy.append_version(

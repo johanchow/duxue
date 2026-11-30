@@ -19,7 +19,7 @@ npm run test:browser
 npm start
 ```
 
-浏览器回归使用本机 Chrome 与已启动的 Web 服务。可以通过 `WEB_TEST_URL` 和 `CHROME_CHANNEL` 选择目标。浏览器回归固定接口响应以覆盖不兼容的课件、授课恢复、公式与打印。服务端契约测试见 [教学产物测试](../duxue-server/tests/contract/api/test_education_documents.py)。
+浏览器回归使用本机 Chrome 与已启动的 Web 服务。可以通过 `WEB_TEST_URL` 和 `CHROME_CHANNEL` 选择目标。测试通过 Python 3 调用同仓库服务端的实际 HTML 装配函数，验证 CSP、Bridge、步骤交互、消息来源隔离、异常/启动超时/心跳中断降级、授课恢复与打印；可用 `MATHSTAGE_PYTHON` 指定解释器。API 响应固定，因此本测试是 UI 回归，不代表真实生成与持久化 E2E。服务端契约测试见 [教学产物测试](../duxue-server/tests/contract/api/test_education_documents.py)。
 
 生产部署运行一个 Next.js Node 实例，经 HTTPS 反向代理，保留 Host，配置 `GUARDIAN_WEB_ORIGIN` 为浏览器访问的完整源。反向代理需支持长请求、流式响应和最多 10 MiB 的图片请求体。浏览器只持有 HttpOnly 会话标识。单个 Node 实例在内存中持有服务端令牌并串行续期；会话有效期一天，进程重启后重新登录。账号、工作对话和已保存资源持久化在 FastAPI 的业务库。扩至多个 Web 实例前需要共享会话存储。
 
@@ -29,4 +29,6 @@ npm start
 
 工作台采用单一通用输入框，直接描述教学需求或上传材料即可由 Agent 自主规划并生成教学资源；空对话时提供高频上手示例，进入对话后自动收起。查看批改页时可对照原卷，从一道错题继续创建练习或讲解课件。备课输出支持修订、撤销重做与选择是否打印参考答案。资源库按类型查找已保存资源，支持重开、重命名和删除。
 
-课件采用服务端核验的版本。支持的结构化预置图元由受信代码绘制，SVG 以图片载入；未知版本、图元和生成脚本使用审核后的图文。当前生产者对生成 JS 执行静态降级。对应的启用门禁见 [MathStage 设计](../docs/technical/domain-artifact-workspace.md#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime)。
+互动课件由服务端核验基线、HTML 沙箱预运行及独立教学审核后交付，Web 使用隔离 iframe 展示。启动超时、心跳中断或脚本异常时显示容器外的静态降级内容，可以重新加载。运行与审核边界见 [MathStage 设计](../docs/technical/domain-artifact-workspace.md#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime)。
+
+核心真实服务验证通过 `npm run test:courseware:live` 手动执行，覆盖生成交互、局部修订/撤销重做、保存重开，不接入 PR 或发布前 E2E。账号准备、环境要求、feature map 与证据格式见[手动验收](tests/README.md)。

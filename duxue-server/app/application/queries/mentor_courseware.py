@@ -13,6 +13,7 @@ from app.application.ports.mentor_courseware import (
     MentorCoursewareRepository,
     ProductionStatusStore,
 )
+from app.infrastructure.media.html_sandbox import assemble_sandbox_html
 
 
 class MentorCoursewareQueryService:
@@ -44,6 +45,7 @@ class MentorCoursewareQueryService:
 
         cur = cw.current_version
         baseline = cw.current_baseline
+        production = self._status_store.get_status(courseware_id)
 
         verification_summary = (
             {
@@ -66,6 +68,15 @@ class MentorCoursewareQueryService:
                 "change_summary": cur.change_summary,
                 "verification_status": cur.verification_status,
                 "methodology_key": cur.methodology_key,
+                "html_document": cur.html_document,
+                "rendered_html": (
+                    assemble_sandbox_html(cur.html_document, cur.runtime_libs)
+                    if cur.html_document.strip()
+                    else ""
+                ),
+                "runtime_libs": list(cur.runtime_libs),
+                "fallback_screenshot": cur.fallback_screenshot,
+                "fallback_summary": cur.fallback_summary,
                 "outline": [
                     {
                         "step_id": s.step_id,
@@ -111,6 +122,7 @@ class MentorCoursewareQueryService:
             "active_revision_id": cw.active_revision.revision_id if cw.active_revision else None,
             "failure_reason": cw.failure_reason,
             "degraded_text": cw.degraded_text,
+            "production_status": production.to_dict() if production else None,
         }
 
     def get_status(self, *, courseware_id: UUID, guardian_id: UUID) -> dict[str, Any]:

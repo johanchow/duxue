@@ -240,6 +240,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     }
   }
   function nav(s: string) {
+    ++generation.current;
     sectionSet(s);
     setResource(undefined);
     setError('');
@@ -319,7 +320,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                 {library
                   .filter((r) => !filter || r.artifact_type === filter)
                   .map((r) => (
-                    <button key={r.artifact_id} onClick={() => setResource(r)}>
+                    <button key={r.artifact_id} data-artifact-id={r.artifact_id} onClick={() => setResource(r)}>
                       <small>{kinds[r.artifact_type] || '教学资源'}</small>
                       <h3>{r.title}</h3>
                     </button>

@@ -55,3 +55,22 @@ cd duxue-server
 统一离线 runner 不再使用配置包中的旧 `evals.semantic-judge`，独立评分由 Langfuse 原生 Evaluator 承担；执行、快照与限制见[离线评测设计](../../docs/technical/eval-offline.md)。
 
 视觉需求边界升级：`python -m scripts.upgrade_visual_request <Admin导出> <候选输出>`，再按 Admin 的 `config:import-upgrade` 写入草稿并回读。它仅澄清输入照片与输出图的职责，不改模型或思考档位；运行边界见[主动视觉交付闭环](../../docs/technical/domain-tutoring.md#93-主动视觉交付闭环)。
+
+## MathStage 课件工作流
+
+`mathstage-courseware` 的初版/修订分支、沙箱修复回边和教学审核修复回边来自测试 Admin 的当前草稿。`mathstage.author`、`mathstage.revise`、`mathstage.review` 的 Prompt、模型与参数均由同一快照加载；编排器在整次制作或修订内固定快照。`media.script_sandbox_prerun` 是代码门禁。发布前代码再次检查最终内容的预运行/审核摘要，配置不得绕过；模型执行预算最多 6 次、沙箱修复最多 2 次、教学审稿修复最多 1 次。6 次可容纳首次生成、两次沙箱修复、首次审稿、一次教学修复与复审；Admin 可配置更低预算，重试前仍为修复与复审预留调用数。其他工作流的模型执行上限保持不变。
+
+在测试环境运行升级命令，再经现有 CLI 保存工作草稿，不自动发布：
+
+```sh
+# duxue-server；输出文件必须不存在
+.venv/bin/python scripts/upgrade_mathstage.py var/qa/mathstage-candidate.json
+# duxue-admin（Node 22）
+npm run config:import-upgrade -- ../duxue-server/var/qa/mathstage-candidate.json
+```
+
+升级器从当前 Admin 草稿或测试发布读取基线，携带 `migration_source` 做并发校验；保存后须重新回读 draft_id/revision/digest，并与业务 API 的 `/internal/agent-admin/catalog` 加载回执一致。代码不从升级脚本读取运行默认值。HTML 生成与修订使用独立的非思考模型参数，避免直接继承答疑思考预算；独立 Judge 同时接收完整候选、受限尺寸的实际截图，修订时还接收原 HTML 与修改要求。
+
+单测新夹具为从已保存测试草稿导出的 `tests/fixtures/mathstage-admin.json`，只在相关用例内固定使用，不能成为运行配置入口。手动真实核心验证见 [Web feature map](../../duxue-web/tests/README.md)。
+
+部署前还须将匹配配置发布到目标环境，并按 `docker-compose.sandbox.yml` 接入独立沙箱。当前测试草稿的回执和本地进程/UDS 验证不能代替生产配置发布或容器 OS 隔离验收。

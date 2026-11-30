@@ -6,8 +6,8 @@ checks; each explicit signature limits which evidence reaches a model.
 from __future__ import annotations
 
 import json
-from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
 
+from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
 from app.infrastructure.ai.utterance_window import (
     image_parts,
     user_content,
@@ -166,6 +166,7 @@ def guardian_mentor_explain(*, payload, recent_utterances=None, current_images=N
 
 
 BUILDERS = {
+    **{name + ".context": eval_grade for name in ("mathstage.author", "mathstage.revise", "mathstage.review")},
     **{name.replace("-", "_") + ".context": eval_grade for name in WORKSPACE_UNITS},
     "ward.story_pages.context": eval_grade,
     "ward.anti_ghostwriting.context": eval_grade,

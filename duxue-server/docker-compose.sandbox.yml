@@ -1,0 +1,42 @@
+# Merge with docker-compose.yml. Unix socket is the only communication channel.
+# Kernel-level network isolation (network_mode: none) + cgroups limits + zero secrets.
+services:
+  html-sandbox:
+    image: ${DUXUE_HTML_SANDBOX_IMAGE:-duxue-html-sandbox:local}
+    build:
+      context: .
+      dockerfile: html_sandbox_executor/Dockerfile
+    network_mode: none
+    read_only: true
+    init: true
+    user: "10002:10002"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 128
+    shm_size: 256m
+    tmpfs: ["/tmp:rw,nosuid,size=128m"]
+    volumes: ["html-sandbox-socket:/run/html-sandbox"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect('/run/html-sandbox/sandbox.sock'); s.close()"]
+      interval: 30s
+      timeout: 2s
+      retries: 3
+  api:
+    environment:
+      HTML_SANDBOX_SOCKET: /run/html-sandbox/sandbox.sock
+    volumes: ["html-sandbox-socket:/run/html-sandbox:ro"]
+    depends_on:
+      html-sandbox:
+        condition: service_healthy
+  worker:
+    environment:
+      HTML_SANDBOX_SOCKET: /run/html-sandbox/sandbox.sock
+    volumes: ["html-sandbox-socket:/run/html-sandbox:ro"]
+    depends_on:
+      html-sandbox:
+        condition: service_healthy
+volumes:
+  html-sandbox-socket:

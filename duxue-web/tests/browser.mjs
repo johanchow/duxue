@@ -1,6 +1,8 @@
 // Deterministic UI regression against the local Next server, including renderer failure paths.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 const url = process.env.WEB_TEST_URL || 'http://127.0.0.1:3031';
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || 'chrome',
@@ -11,32 +13,35 @@ try {
   });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const specs = [
-    {
-      kind: 'component_scene',
-      payload: { component: 'solid_geometry_3d', shape: 'cube' },
-    },
-    {
-      kind: 'component_scene',
-      payload: { component: 'geometry_2d', description: '非预置图元' },
-      static_fallback_text: '采用已审核的文字讲解',
-    },
-    {
-      kind: 'math_stage_script',
-      payload: { script: 'throw new Error("unreviewed script executed")' },
-      static_fallback_text: '脚本未通过端侧门禁',
-    },
-  ];
-  specs.push({
-    kind: 'component_scene',
-    payload: {
-      component: 'geometry_2d',
-      elements: [
-        { type: 'text', content: '三捆小棒' },
-        { type: 'rect', label: '整捆', count: 3, arrangement: 'horizontal' },
-      ],
-    },
-  });
+  const sampleRawHtml = `<!DOCTYPE html>
+  <html lang="zh-CN"><head><meta charset="UTF-8"><style>body{font-family:sans-serif;padding:20px;min-height:620px;}</style></head>
+  <body>
+    <h1>乘法竖式互动舞台</h1>
+    <p id="status">第 1 步：个位 4×23 = 92</p>
+    <button id="next">下一步演示</button>
+    <button id="crash">模拟运行异常</button>
+    <button id="silence">停止心跳</button>
+    <script>
+      document.getElementById('next').addEventListener('click', () => {
+        document.getElementById('status').textContent = '第 2 步：十位 10×23 = 230，合并 322';
+      });
+      document.getElementById('crash').addEventListener('click', () => {
+        throw new Error('模拟脚本异常');
+      });
+      document.getElementById('silence').addEventListener('click', () => {
+        const last = setInterval(() => {}, 1000);
+        for (let i = 1; i <= last; i++) clearInterval(i);
+      });
+    </script>
+  </body></html>`;
+  // Use the actual server assembly, including CSP and Bridge, instead of impersonating it.
+  const sampleHtml = execFileSync(
+    process.env.MATHSTAGE_PYTHON || 'python3',
+    ['-c', 'import sys; from app.infrastructure.media.html_sandbox import assemble_sandbox_html; print(assemble_sandbox_html(sys.stdin.read()))'],
+    { cwd: fileURLToPath(new URL('../../duxue-server', import.meta.url)), input: sampleRawHtml, encoding: 'utf8' },
+  );
+  let noBridge = false;
+  let delayedThreads = false;
   let authenticated = false;
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
   await page.route('**/api/**', async (route) => {
@@ -54,7 +59,14 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
-    if (path === 'v1/conversations') return reply({ items: [] });
+    if (path === 'v1/conversations') {
+      if (delayedThreads) {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        return reply({items: [{thread_id: id, title: '最近对话'}]});
+      }
+      return reply({ items: [] });
+    }
+    if (path === 'v1/conversations/' + id + '/messages') return reply({items: []});
     if (path === 'wards') return reply([]);
     if (path === 'v1/artifacts')
       return reply({
@@ -68,17 +80,17 @@ try {
       });
     if (path === 'guardian/courseware/' + id)
       return reply({
-        title: '立体几何',
+        title: '乘法竖式',
         status: 'ready',
         state_revision: 1,
         current_version: {
           version_no: 1,
-          steps: specs.map((visual_spec, i) => ({
-            step_id: 's' + i,
-            title: '步骤 ' + (i + 1),
-            action_what: '观察 $x^2$ 的变化。',
-            visual_spec,
-          })),
+          verification_status: 'low_confidence',
+          methodology_key: '拆位面积模型 + 进位动效',
+          change_summary: '初版互动课件',
+          rendered_html: noBridge ? '<h1>没有初始化桥接的课件</h1>' : sampleHtml,
+          fallback_summary: '23 × 14 = 322 分步演示',
+          steps: [],
         },
       });
     if (path === 'logout') {
@@ -117,24 +129,51 @@ try {
   assert(await page.getByRole('button', { name: '开始生成 ↗' }).isEnabled());
   await page.getByRole('button', { name: /▤资源库/ }).click();
   await page.getByRole('button', { name: /立体几何/ }).click();
-  const stage = page.locator('.paper > figure');
-  const angle = stage.getByRole('slider');
-  await angle.fill('70');
-  assert.equal(await angle.inputValue(), '70');
-  await page.getByRole('button', { name: '2 · 步骤 2' }).click();
-  await stage.getByText('采用已审核的文字讲解').waitFor();
-  assert.equal(await stage.getByRole('slider').count(), 0);
-  await page.getByRole('button', { name: '3 · 步骤 3' }).click();
-  await stage.getByText('脚本未通过端侧门禁').waitFor();
-  await page.getByRole('button', { name: '4 · 步骤 4' }).click();
-  await stage.getByRole('button', { name: '展开下一步' }).click();
-  assert.equal(await stage.locator('.counters i').count(), 3);
-  assert((await page.locator('.paper .katex').count()) > 0);
+  const frameEl = page.locator('iframe.mathstage-frame');
+  await frameEl.waitFor();
+  await page.getByText('待人工复核', {exact: true}).waitFor({timeout: 1500});
+  assert.equal(await frameEl.getAttribute('sandbox'), 'allow-scripts');
+  const frame = page.frameLocator('iframe.mathstage-frame');
+  await frame.getByText('第 1 步：个位 4×23 = 92').waitFor();
+  assert(await frame.locator('body').evaluate(() => {
+    try { void window.parent.document.body; return false; } catch { return true; }
+  }), 'sandbox must prevent access to the host document');
+  await frame.getByRole('button', { name: '下一步演示' }).click();
+  await frame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+  // A message from the host window cannot impersonate the active sandbox.
+  await page.evaluate(() => window.postMessage({type: 'mathstage:error', message: '伪造消息'}, '*'));
+  assert.equal(await page.locator('.mathstage-fallback').count(), 0);
+  // Verify MathStageBridge error fallback and recovery
+  await frame.getByRole('button', { name: '模拟运行异常' }).click();
+  await page.locator('.mathstage-fallback').getByText(/模拟脚本异常/).waitFor();
+  await page.getByRole('button', { name: '重新加载互动舞台' }).click();
+  await frameEl.waitFor();
+  await frame.getByRole('button', { name: '停止心跳' }).click();
+  await page.locator('.mathstage-fallback').getByText(/互动舞台失去响应/).waitFor({ timeout: 11000 });
+  await page.getByRole('button', { name: '重新加载互动舞台' }).click();
+  await frame.getByRole('button', { name: '下一步演示' }).click();
+  await frame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
   await page.getByRole('button', { name: '全屏授课' }).click();
   await page.getByRole('button', { name: '退出授课' }).click();
   await page.emulateMedia({ media: 'print' });
   assert(await page.locator('.printonly article').last().isVisible());
   await page.emulateMedia({ media: 'screen' });
+  noBridge = true;
+  await page.getByRole('button', { name: '关闭资源' }).click();
+  await page.getByRole('button', { name: /立体几何/ }).click();
+  await page.locator('.mathstage-fallback').getByText(/互动舞台启动超时/).waitFor({ timeout: 14000 });
+  noBridge = false;
+  await page.getByRole('button', { name: '重新加载互动舞台' }).click();
+  // Reloading reuses the loaded version, so reopening fetches the healthy test response.
+  await page.getByRole('button', { name: '关闭资源' }).click();
+  await page.getByRole('button', { name: /立体几何/ }).click();
+  await page.frameLocator('iframe.mathstage-frame').getByRole('button', {name: '下一步演示'}).waitFor();
+  delayedThreads = true;
+  await page.reload();
+  await page.getByRole('button', { name: /▤资源库/ }).click();
+  await page.getByRole('heading', {name: '我的资源库'}).waitFor();
+  await page.waitForTimeout(1000);
+  assert(await page.getByRole('heading', {name: '我的资源库'}).isVisible(), 'late conversation restore must not override resource navigation');
   await page.setViewportSize({ width: 390, height: 844 });
   assert(
     await page.evaluate(
@@ -156,9 +195,9 @@ try {
   await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', {name:'登录工作台'}).click();
   await page.getByText('今天准备教什么？').waitFor();
-  assert.deepEqual(errors, []);
+  assert.deepEqual(errors.filter(e => e !== '模拟脚本异常'), []);
   console.log(
-    '通过：身份入口、复合任务、资源重开、数学排版、可旋转预置图、两种静态降级、投屏、全课件打印、手机布局和退出。',
+    '通过：身份入口、资源重开、真实 CSP/Bridge、步骤交互、消息来源隔离、异常降级、启动超时、投屏、打印和手机布局。',
   );
 } finally {
   await browser.close();

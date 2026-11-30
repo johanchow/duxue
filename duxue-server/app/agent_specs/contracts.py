@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
 from jsonschema import Draft202012Validator
 
 from app.agent_specs.definitions import ModelUnit
+from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
+from app.agent_specs.mathstage import MODELS as MATHSTAGE_UNITS
 
 
 def validate_input(unit: ModelUnit, user: str | list[dict]) -> None:
@@ -42,10 +43,14 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
     if unit_id in {"behavior.visible-activity", "behavior.support-opportunity"}:
         from app.agent_specs.observation_contracts import IDS
         if unit_id == "behavior.visible-activity" and "RuleCell" in unit.output_schema.get("$defs", {}):
-            from app.contexts.behavior_analysis.domain.reminder_rules import RuleActivityResult
+            from app.contexts.behavior_analysis.domain.reminder_rules import (
+                RuleActivityResult,
+            )
             RuleActivityResult.model_validate(payload)
         else:
             IDS[unit_id].model_validate(payload)
+    elif unit_id in MATHSTAGE_UNITS:
+        MATHSTAGE_UNITS[unit_id].model_validate(payload)
     elif unit_id in WORKSPACE_UNITS:
         WORKSPACE_UNITS[unit_id].model_validate(payload)
     elif unit_id in {"ward.story-pages", "ward.anti_ghostwriting"}:
@@ -104,7 +109,7 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
 
 
 def has_python_contract(unit_id: str) -> bool:
-    return unit_id in WORKSPACE_UNITS or unit_id in {
+    return unit_id in MATHSTAGE_UNITS or unit_id in WORKSPACE_UNITS or unit_id in {
         "ward.story-pages", "ward.anti_ghostwriting",
         "behavior.visible-activity", "behavior.support-opportunity",
         "tutoring.stem-extract", "tutoring.stem-review",

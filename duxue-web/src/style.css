@@ -967,34 +967,36 @@ figure svg {
     grid-template-columns: 1fr;
   }
 }
-.count-diagram {
-  background: #f5f7f1;
-  border-radius: 8px;
-  padding: 16px;
-}
-.counters {
+.mathstage-wrap {
   display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 10px;
 }
-.counters i {
-  display: inline-block;
-  height: 30px;
-  background: #548671;
-  border-radius: 2px;
+.mathstage-meta {
+  margin: 0;
+  font-size: 13px;
+  color: #5b6660;
 }
-.counters .rect {
-  width: 18px;
+.mathstage-frame {
+  width: 100%;
+  height: 68vh;
+  min-height: 520px;
+  border: 1px solid #d9e1dc;
+  border-radius: 12px;
+  background: #fff;
 }
-.counters .line {
-  width: 3px;
+.paper.presenting .mathstage-frame,
+.paper:fullscreen .mathstage-frame {
+  height: calc(100vh - 130px);
+  min-height: 600px;
 }
-.unrevealed,
 .print-answer {
   display: none;
 }
 @media print {
-  .unrevealed,
+  .mathstage-wrap {
+    display: none;
+  }
   .paper.with-answers .print-answer {
     display: block;
   }
