@@ -56,6 +56,8 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-11-28 逐轮保护实施中。真实回复可能由旧答疑出口兜底，即使答疑正确也要单独核对每轮路由 trace 的 teaching_policy。测试草稿版本、评测和 Android 验收见[实施清单](../specs/ward-turn-homework-policy.md)。
 
 - 2026-11-28 双端按账户管理多对话。Ward 客户端只在选中线程内翻页，每次首次发送先取得线程 ID，切换时隔离迟到的 UI 更新。成人问答写回原线程前复核版本，已保存课件用来源回复的稳定 ID 关联。两类保存资产均可在删除来源对话后重开。
+
+- 2026-11-29 Web 乘法竖式只读排查：用户这轮产物 `16b07afd-ee16-42a4-8e7f-6fb14f69b819` 类型为 `interactive_courseware`，v1 落库仅有 s4/s5，v2 仅有 s4。初版审稿修复直接用返回步骤替换全文；局部修订的 `_prepare_steps` 只遍历新返回步骤，均存在丢失未修改步骤的路径。v1 geometry_2d 的 text/color、坐标数组与线段字段不符合 Web CountDiagram 协议；v2 新增 animations 也不在 Stage 支持范围，实际只能读 static_fallback_text，不能称为动画已交付。初版修复后未二次审稿、修订路径未调用 judge，仍可按 baseline.confidence 标 verified，核验状态不代表教学/交互有效。固定编辑器交接文案来自 selected_skill；Web 已自动提交课件却继续回显旧交接回复，启动又自动打开最近历史（该线程已有46+39测试），会造成未发消息也看到提示的观感。以上缺陷待修复；未修改历史消息、版本或 Admin 配置，浏览器工具因环境 sandboxPolicy 错误未能连接，本轮证据为真实业务库、Langfuse 与源码。
 - Android 真机验证了 Ward 语音新建两页绘本、指定页修改、撤销重做及冷启动重开。绘本页面块 ID 跨版本稳定，每个新版本保留完整快照。专注提醒按账户查正在进行的挑战及未完成题，作业代写判定先于绘本生成。流程和验收明细见[进行中清单](../specs/conversation-artifact-journeys.md)。
 
 - 2026-11-28 双端发送与断流恢复协议见 [Conversation §4.2](../../docs/technical/domain-conversation.md)。Sprint 偏题提示复用本轮意图模型的 `off_sprint_topic` 和当时的挑战 ID，执行前复查挑战仍活跃。与当轮教学保护各自判定。

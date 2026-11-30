@@ -10,7 +10,9 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from opentelemetry import context as otel_context, trace as otel_trace
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.deps import Principal, current_guardian
@@ -113,12 +115,32 @@ def _translate_error(exc: CoursewareDomainError) -> HTTPException:
     return HTTPException(400, {"code": exc.code, "message": exc.message})
 
 
+def _capture_trace_context(request: Request | None):
+    """Prefer the active server HTTP span context (already linked to inbound traceparent)."""
+    if otel_trace.get_current_span().get_span_context().is_valid:
+        return otel_context.get_current()
+    if request is not None:
+        tp = request.headers.get("traceparent")
+        if tp:
+            return TraceContextTextMapPropagator().extract({"traceparent": tp})
+    return otel_context.get_current()
+
+
+def _run_with_trace(ctx, fn, *args, **kwargs):
+    token = otel_context.attach(ctx)
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        otel_context.detach(token)
+
+
 @router.post("", status_code=202)
 def create_courseware(
     body: CreateCoursewareRequest,
     background_tasks: BackgroundTasks,
     principal: Annotated[Principal, Depends(current_guardian)],
     services: Annotated[tuple, Depends(get_courseware_services)],
+    request: Request = None,
 ):
     commands, _, orchestrator = services
     if body.prompt_text and _safety.blocks_input(text=body.prompt_text):
@@ -141,7 +163,15 @@ def create_courseware(
         raise _translate_error(exc) from exc
 
     if not res.idempotent_replay:
-        background_tasks.add_task(orchestrator.run_initial, res.courseware_id)
+        trace_ctx = _capture_trace_context(request)
+        thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
+        background_tasks.add_task(
+            _run_with_trace,
+            trace_ctx,
+            orchestrator.run_initial,
+            res.courseware_id,
+            thread_id=thread_id,
+        )
 
     return {
         "courseware_id": str(res.courseware_id),
@@ -251,6 +281,7 @@ def request_revision(
     background_tasks: BackgroundTasks,
     principal: Annotated[Principal, Depends(current_guardian)],
     services: Annotated[tuple, Depends(get_courseware_services)],
+    request: Request = None,
 ):
     commands, _, orchestrator = services
     if _safety.blocks_input(text=body.instruction):
@@ -273,7 +304,13 @@ def request_revision(
         raise _translate_error(exc) from exc
 
     if not res.idempotent_replay:
+        # Independent revisions start their own trace under the current HTTP span (or fresh),
+        # while still binding the conversation thread_id when available for session grouping.
+        trace_ctx = _capture_trace_context(None)
+        thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
         background_tasks.add_task(
+            _run_with_trace,
+            trace_ctx,
             orchestrator.run_revision,
             courseware_id=courseware_id,
             revision_id=res.revision_id,
@@ -282,6 +319,7 @@ def request_revision(
             instruction=body.instruction,
             target_step_id=body.target_step_id,
             allow_unverified_override=body.allow_unverified_override,
+            thread_id=thread_id,
         )
 
     return {

@@ -80,4 +80,7 @@ def expose_turn_trace(request: Request, response: Response) -> None:
         span.set_attribute("app.conversation.turn_id", turn_id.lower())
     context = span.get_span_context()
     if context.is_valid and context.trace_flags.sampled:
-        response.headers["X-Duxue-Trace-Id"] = format(context.trace_id, "032x")
+        trace_hex = format(context.trace_id, "032x")
+        span_hex = format(context.span_id, "016x")
+        response.headers["X-Duxue-Trace-Id"] = trace_hex
+        response.headers["X-Duxue-Traceparent"] = f"00-{trace_hex}-{span_hex}-01"

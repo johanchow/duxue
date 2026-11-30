@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, turn } from './api';
 import { Artifact, Data, Resource, Rich } from './Artifact';
+import { ProgressBanner } from './ProgressBanner';
 import Family from './Family';
 import { APP_DOWNLOAD_URL } from './Landing';
 const starters = [
@@ -45,6 +46,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     [library, setLibrary] = useState<Resource[]>([]),
     [filter, setFilter] = useState(''),
     [pending, setPending] = useState<Record<string, string>>({}),
+    [pendingLogs, setPendingLogs] = useState<Record<string, string[]>>({}),
     [creating, setCreating] = useState(false),
     [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null),
@@ -124,11 +126,21 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     setError('');
   }
   async function course(message: Data, keys: string[], prompt: string) {
-    const d = await api('guardian/courseware', 'POST', {
-      command_id: 'turn-' + message.message_id,
-      prompt_text: prompt.slice(0, 2400),
-      attachment_keys: keys,
-    });
+    const traceHeaders: Record<string, string> = {};
+    if (typeof message._traceparent === 'string' && message._traceparent)
+      traceHeaders.traceparent = message._traceparent;
+    if (typeof message.thread_id === 'string' && message.thread_id)
+      traceHeaders['X-Duxue-Thread-Id'] = message.thread_id;
+    const d = await api(
+      'guardian/courseware',
+      'POST',
+      {
+        command_id: 'turn-' + message.message_id,
+        prompt_text: prompt.slice(0, 2400),
+        attachment_keys: keys,
+      },
+      traceHeaders,
+    );
     if (
       active.current.id !== message.thread_id ||
       active.current.section !== '工作台'
@@ -151,8 +163,22 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     if (busy || (!draft.trim() && !files.length)) return;
     setError('');
     let id = tid;
-    const status = (value: string) =>
+    const status = (value: string) => {
       setPending((old) => ({ ...old, [id]: value }));
+      if (!value) {
+        setPendingLogs((old) => {
+          const next = { ...old };
+          delete next[id];
+          return next;
+        });
+      } else {
+        setPendingLogs((old) => {
+          const list = old[id] || [];
+          if (list[list.length - 1] === value) return old;
+          return { ...old, [id]: [...list, value] };
+        });
+      }
+    };
     const visible = () =>
       active.current.id === id && active.current.section === '工作台';
     try {
@@ -410,6 +436,12 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                   );
                 })}
               </div>
+              {busy && (
+                <ProgressBanner
+                  current={progress}
+                  recent={pendingLogs[tid] || []}
+                />
+              )}
               <div
                 className="composer"
                 onDragOver={(e) => e.preventDefault()}
@@ -512,6 +544,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
           <Artifact
             key={resource.artifact_id}
             resource={resource}
+            threadId={tid || undefined}
             close={() => setResource(undefined)}
             refresh={() => refresh().catch(fail)}
             derive={(prompt, _course, material) => {

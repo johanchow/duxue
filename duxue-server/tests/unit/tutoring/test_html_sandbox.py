@@ -6,6 +6,7 @@ from app.infrastructure.media.html_sandbox import (
     apply_html_patches,
     assemble_sandbox_html,
     check_html_static_safety,
+    extract_focus_hints,
     prerun_html_sandbox,
 )
 
@@ -131,3 +132,101 @@ def test_prerun_catches_js_runtime_error_and_blank_screen():
     res_blank = prerun_html_sandbox(blank, capture_screenshot=False)
     assert res_blank.passed is False
     assert any("白屏" in e for e in res_blank.errors)
+
+
+def test_apply_html_patches_common_indent_fallback_preserves_relative_indent():
+    original = (
+        "function buildVertical(a, b) {\n"
+        "    if (a > 0) {\n"
+        "        const col = 1 - j;\n"
+        "        return col;\n"
+        "    }\n"
+        "}\n"
+    )
+    # Uniform shared indent shift matches uniquely and re-indents replacement cleanly
+    patched, errors = apply_html_patches(
+        original,
+        [
+            {
+                "search": "if (a > 0) {\n    const col = 1 - j;\n    return col;\n}",
+                "replace": "if (a > 0) {\n    const col = totalCols - 2 - j;\n    return col;\n}",
+            }
+        ],
+    )
+    assert errors == []
+    assert "        const col = totalCols - 2 - j;\n" in patched
+
+    # Relative indentation difference (e.g. inside <pre> or template literal) must NOT match
+    pre_doc = "<pre>\n  2 3\n  × 1 4\n</pre>\n"
+    unchanged, errs = apply_html_patches(
+        pre_doc,
+        [{"search": "  2 3\n    × 1 4", "replace": "  23\n    ×14"}],
+    )
+    assert len(errs) == 1
+    assert unchanged == pre_doc
+
+    # Ambiguous duplicate lines must still be rejected
+    dup = "  const x = 1;\n    const x = 1;\n"
+    unchanged2, errs2 = apply_html_patches(dup, [{"search": "const x = 1;", "replace": "const x = 2;"}])
+    assert len(errs2) == 1
+    assert unchanged2 == dup
+
+
+def test_extract_focus_hints_parses_line_col_and_identifier_without_duplicating_source():
+    lines = [f"const line{i} = {i};" for i in range(1, 60)]
+    lines[29] = "function buildVertical(a, b) { return a * b; }"
+    html = "\n".join(lines)
+
+    hints_ident = extract_focus_hints(html, "请修改 `buildVertical` 函数里的列偏移逻辑", radius=2)
+    assert hints_ident == ["L28-L32（标识符 `buildVertical`）"]
+
+    # :45:12 must extract ONLY line 45, never column 12
+    hints_col = extract_focus_hints(html, "Uncaught ReferenceError at <anonymous>:45:12", radius=2)
+    assert hints_col == ["L43-L47（行号 L45）"]
+
+
+def test_interpret_judge_response_validates_findings_and_preserves_all_p0s():
+    from app.infrastructure.ai.mentor_courseware_adapters import _interpret_judge_response
+
+    # Malformed findings MUST NEVER upgrade a rejected verdict to passed
+    malformed = _interpret_judge_response({"passed": False, "findings": [{}]})
+    assert malformed.passed is False
+    assert "judge_invalid_findings" in malformed.issues
+
+    # Valid P1/P2 only -> passes without blocking
+    p1_only = _interpret_judge_response(
+        {
+            "passed": False,
+            "findings": [
+                {
+                    "severity": "P1",
+                    "category": "visual_alignment",
+                    "location": "L120",
+                    "observed": "大数自定义输入略显拥挤",
+                    "expected": "适当增加内边距",
+                }
+            ],
+        }
+    )
+    assert p1_only.passed is True
+
+    # 3 P0s + 1 P1 -> blocks, preserves ALL 3 P0s in issues, caps repair critique to top 2
+    mixed = _interpret_judge_response(
+        {
+            "passed": False,
+            "findings": [
+                {"severity": "P0", "category": "math_logic", "location": "buildVertical L30", "observed": "部分积未左移", "expected": "末位对齐十位", "do_not_break": "保留面积模型"},
+                {"severity": "P1", "category": "pedagogy", "location": "footer", "observed": "字号偏小", "expected": "调大字号"},
+                {"severity": "P0", "category": "interaction_bug", "location": "playBtn", "observed": "重播不重置进位", "expected": "重播清空状态"},
+                {"severity": "P0", "category": "visual_alignment", "location": "grid", "observed": "第三个P0应保留在issues", "expected": "次轮再修"},
+            ],
+        }
+    )
+    assert mixed.passed is False
+    assert len(mixed.issues) == 3
+    assert any("第三个P0应保留在issues" in i for i in mixed.issues)
+    assert "共发现 3 项 P0 问题" in mixed.critique
+    assert "部分积未左移" in mixed.critique
+    assert "重播不重置进位" in mixed.critique
+    assert "第三个P0应保留在issues" not in mixed.critique
+    assert "保留面积模型" in mixed.critique

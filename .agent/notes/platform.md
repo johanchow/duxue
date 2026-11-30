@@ -249,4 +249,7 @@
 - 2026-11-30 MathStage 追加审阅修复：代码与测试 Admin 草稿同步将模型预算上限放宽至 6，以容纳已有两次沙箱修复、一次教学修复及最终复审；低配预算仍受尊重，其他 Workflow 保持原上限。`room_to_repair` 原本会提前拒绝修复，不能仅改 count_call；两处现共用同一有效预算。沙箱在子进程 setsid 前终止时，killpg 的 PermissionError 与 ProcessLookupError 均回退到存活子进程强杀，并 join/close。新增 10 项回归先红后绿；草稿身份与临时 API 加载回执见[验收清单](../specs/mathstage-core-validation.md)，仅修改目标预算，未重复调用真实模型或发布。原 8000 返回配置尚未加载 503，未改原进程；临时 8001 与 8011 验证后停止。
   追加修复验证：服务端全量 1599 passed / 4 skipped、3 subtests passed；本次变更 Python Ruff 与 git diff --check 均通过。
 
+- 2026-11-30 用户反馈本机 3031 点击开始生成无效果。确认实际 8000 进程仍运行预算 4 的旧代码：当前 Admin rev6 提交其 validate 返回 422 unsafe limit model_calls=6，目录持续 503。此前只验证临时 8001 并保留故障 8000，遗漏恢复实际用户入口。本次优雅停止旧 PID4051，以项目虚拟环境重启实际 8000；目录及同草稿 validate 均 200，加载 rev6/digest e1f7c192…、预算 6，证据 runtime-catalog-recovered-8000.json。8000 保持运行，未自动重发用户任务、未改业务代码；按钮实际生成交付仍待用户重试确认。以后验收临时实例不能替代实际 Web 上游的恢复检查。
+
 - MathStage 局部修订的沙箱修复和教学审稿修复都要向导演透传老师原始的 instruction 与 target_step_id；本轮门禁反馈单独走 critique，避免覆盖修改范围。
+- 2026-11-30 MathStage 审稿/补丁/Web 体验加固：`_interpret_judge_response` 对 `findings` 严格结构校验（非法条目 fail-closed）、保留全部 P0 于 `issues`、单轮修复 `critique` 限前 2 条 P0；`apply_html_patches` 缩进回退收紧为整段共同缩进（保留 `<pre>`/模板字符串相对空白），`extract_focus_hints` 仅输出紧凑行范围定位依据并修正 `:行:列` 解析；Web `Workspace`/`Artifact` 共用轻量 `ProgressBanner` 展示进行中阶段与失败详情；测试 Admin 工作草稿 `gates/mathstage.review.json` 升级至 rev7（digest `26e58c41…`）明确 P0 阻塞与 P1 放行边界（未发布）。
