@@ -248,3 +248,5 @@
 
 - 2026-11-30 MathStage 追加审阅修复：代码与测试 Admin 草稿同步将模型预算上限放宽至 6，以容纳已有两次沙箱修复、一次教学修复及最终复审；低配预算仍受尊重，其他 Workflow 保持原上限。`room_to_repair` 原本会提前拒绝修复，不能仅改 count_call；两处现共用同一有效预算。沙箱在子进程 setsid 前终止时，killpg 的 PermissionError 与 ProcessLookupError 均回退到存活子进程强杀，并 join/close。新增 10 项回归先红后绿；草稿身份与临时 API 加载回执见[验收清单](../specs/mathstage-core-validation.md)，仅修改目标预算，未重复调用真实模型或发布。原 8000 返回配置尚未加载 503，未改原进程；临时 8001 与 8011 验证后停止。
   追加修复验证：服务端全量 1599 passed / 4 skipped、3 subtests passed；本次变更 Python Ruff 与 git diff --check 均通过。
+
+- MathStage 局部修订的沙箱修复和教学审稿修复都要向导演透传老师原始的 instruction 与 target_step_id；本轮门禁反馈单独走 critique，避免覆盖修改范围。

@@ -447,3 +447,45 @@ def test_html_version_snapshot_survives_save_and_fresh_repository_reopen():
         assert reopened.current_version.fallback_screenshot == screenshot
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("failed_gate", ["sandbox", "review"])
+def test_revision_repair_keeps_teacher_request_and_target_step(failed_gate):
+    cid, repo, _, commands, director, judge, renderer, _, orch = _setup()
+    orch.run_initial(cid)
+    courseware = repo.get(cid)
+    instruction = "只把第二步的进位标红"
+    target = "s2"
+    revision = commands.request_revision(
+        RequestCoursewareRevisionInput(
+            guardian_id=courseware.guardian_id,
+            courseware_id=cid,
+            command_id="revise",
+            instruction=instruction,
+            target_step_id=target,
+            base_version_no=1,
+            expected_state_revision=courseware.state_revision,
+        )
+    )
+    if failed_gate == "sandbox":
+        feedback = "重播时报错"
+        renderer.verify_html_stage.side_effect = [
+            HtmlSandboxCheckResult(False, errors=(feedback,)), HtmlSandboxCheckResult(True)
+        ]
+    else:
+        feedback = "进位位置错误"
+        judge.review.side_effect = [PedagogicalJudgeResult(False, feedback), PedagogicalJudgeResult(True)]
+
+    orch.run_revision(
+        courseware_id=cid,
+        revision_id=revision.revision_id,
+        base_version_no=1,
+        started_state_revision=revision.started_state_revision,
+        instruction=instruction,
+        target_step_id=target,
+    )
+    assert director.draft_revision.call_count == 2
+    repair = director.draft_revision.call_args.kwargs
+    assert repair["instruction"] == instruction
+    assert repair["target_step_id"] == target
+    assert feedback in repair["critique"]

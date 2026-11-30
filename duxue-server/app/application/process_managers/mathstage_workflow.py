@@ -155,7 +155,8 @@ def produce(
                 draft = owner._director.draft_revision(
                     current_version=current,
                     baseline=state["baseline"],
-                    instruction="精准修复审核报告的问题，保留未修改内容与交互",
+                    instruction=instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
+                    target_step_id=target_step_id,
                     critique=critique,
                 )
                 draft = replace(
