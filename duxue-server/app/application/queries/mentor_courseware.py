@@ -13,6 +13,7 @@ from app.application.ports.mentor_courseware import (
     MentorCoursewareRepository,
     ProductionStatusStore,
 )
+from app.infrastructure.media.html_sandbox import assemble_sandbox_html
 
 
 class MentorCoursewareQueryService:
@@ -66,6 +67,15 @@ class MentorCoursewareQueryService:
                 "change_summary": cur.change_summary,
                 "verification_status": cur.verification_status,
                 "methodology_key": cur.methodology_key,
+                "html_document": cur.html_document,
+                "rendered_html": (
+                    assemble_sandbox_html(cur.html_document, cur.runtime_libs)
+                    if cur.html_document.strip()
+                    else ""
+                ),
+                "runtime_libs": list(cur.runtime_libs),
+                "fallback_screenshot": cur.fallback_screenshot,
+                "fallback_summary": cur.fallback_summary,
                 "outline": [
                     {
                         "step_id": s.step_id,

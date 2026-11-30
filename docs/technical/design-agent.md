@@ -214,7 +214,9 @@ Tool 文件的 `kind` 固定为 `tool`，统一按 `duxue-server/agent_specs/sch
 - **静态工具**：可额外声明 `static_result` 对象，且必须使用 `handler_id: "tool.static_result"` 和 `access: "read"`（如 `tutoring.widget_guidelines`）。
 - **统一注册与执行管道（`ToolRegistry` & `ToolExecutor`）**：
   - 位于 Application 层共享装配基础设施（`duxue-server/app/application/agent/`，不属于任何业务 Domain）；各业务 Tool Handler 仍分散实现于各自领域的 `app/application/tools/<domain>.py`，于 Composition Root 启动期集中注册并校验与 Admin 快照 100% 对齐（缺实现或突破 `contracts.json` 角色上限时启动 fail-fast）；
-  - 所有 Tool 调用统一经 `ToolExecutor` 中间件执行：`RolePolicy 角色与绑定校验 → JSON Schema 入参校验 → 预算与超时隔离 → 统一 OTel/Langfuse agent.tool 埋点（含敏感脱敏） → 结构化错误码翻译`。
+  - **工具分级暴露（上下文节流）**：区分常驻基础工具（`agent.load_skill`、`web.search`、`math.compute` 等）与按需发现/挂载的原子能力工具（如生图/改图、音频/朗读、HTML 局部编辑等），避免长尾工具 Schema 撑爆首轮上下文；新增原子创作或编辑能力只需注册 Tool，无需穷举新建 Skill；
+  - **Tool 拦截器与三层护栏绑定**：所有 Tool 调用统一经 `ToolExecutor` 中间件执行：`RolePolicy 角色与绑定校验 → JSON Schema 入参校验 → Pre/Post 拦截器（通用底线 Gate） → 预算与超时隔离 → 统一 OTel/Langfuse agent.tool 埋点（含敏感脱敏） → 结构化错误码翻译`。其中跨场景通用底线 Gate 绑定在 **RolePolicy（角色上限）+ ToolExecutor 拦截器（按工具副作用类型强制触发，如 Ward 创作/写内容工具必过 `ward.anti_ghostwriting`、输出 HTML/JS 工具必过 `media.script_sandbox_prerun`）+ Domain 聚合不变量（如未过 `ProblemSolving` 核验禁标 `verified`）** 上，不再仅依赖是否命中某个 Skill 才生效；
+  - **两类 Gate 分工**：与“不通过即重试/修复”强耦合的业务 Gate（如 `tutoring.authority` / `tutoring.text-leak` / `tutoring.visual-leak`、课件异构名师审稿 Judge）继续留在各自 Admin Workflow 内部闭环，外层不重复审核；跨场景通用底线 Gate 由 `ToolExecutor` 与 Domain 聚合根兜底，确保任何路径（含 General Mode）都不可绕过。
   - **超时执行语义**：`timeout_ms` 建立本次调用的共享截止时间，内层模型预算只能缩短、不能延长外层预算；模型请求使用剩余时间并禁用 SDK 自动重试。无数据库会话的只读 Handler 在有界线程池中执行，等待超时返回 `tool_error/tool_timeout`，丢弃迟到结果；未退出的调用继续占用容量，容量耗尽返回 `tool_capacity_exhausted`，不无限排队。上下文随调用传递，保留 trace 与预算。
   - **事务与取消边界**：写型 Handler 以及持有 `ToolContext.db` 的只读 Handler 留在调用线程，禁止将共享 Session 放入超时后仍运行的后台任务。它们采用协作式截止时间：模型 I/O 继承剩余预算，Handler 返回前再次检查，超时不交付成功结果且编排停止；新增非模型 I/O 也必须使用剩余预算。执行器不能强杀同步函数，也不承诺回滚 Handler 已提交的写入；已提交操作的重试依赖所属 Domain 的命令幂等回执。
   - **两步渐进收口**：Phase 1 先建统一注册表与执行管道，所有新增 Tool 一律走统一注册，并将现有 `TutorToolbox` 的共享原子工具（`math.compute`、`image.inspect_crop`、`web.search`）抽入统一注册表由 `TutorToolbox` 薄委派；Phase 2 收编旧平行编排器。
@@ -233,11 +235,12 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 | `output_artifact_type` | 否 | 期望产出的 `EduArtifact` 类型（`interactive_courseware \| grading_report \| lesson_pack \| creative_work`） |
 | `instructions` | 是 | Markdown 教学/执行 SOP 正文：描述步骤方法论、工具配合顺序，以及**关键条件缺失/歧义时先向用户提出 1–2 个简短澄清问题（不盲猜、不强行生成产物）**的规则 |
 
-- **渐进式加载与运行归属**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/application/agent/`）管理——首轮规划仅注入 `RolePolicy` 过滤后的极简 Skill 目录（`id + description`）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Port。
+- **Skill 定位与多阶段 Harness 归属**：Skill 聚焦高频、高风险、需要专家 SOP 或多阶段 Harness 的核心教育闭环（整页批改、自验变式卷、深度动态课件、高考题启发答疑等），**不是穷举所有生产/编辑动作的准入门锁**。凡包含多阶段状态流转、内部审稿与重试回边的 Harness（如 `tutoring` 答疑主循环、`interactive_courseware` 的求解→编排→沙箱预运行→异构审稿 4 阶段流程），一律收编为 Admin 中的 `Workflow`（及其 `Agent` / `Gate` 节点），严禁把 Prompt 与多阶段控制流长期硬编码在 Python 适配器中；Skill 的 `instructions` 与 `tools[]` 负责顶层触发与交接，真正执行时由受控 Tool 调起对应 Admin Workflow。
+- **渐进式加载与运行归属**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/application/agent/`）管理——首轮规划仅注入 `RolePolicy` 过滤后的极简 Skill 目录（`id + description`）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Workflow。
 - **不命中已有 Skill 时的通用兜底模式（Default General Mode）**：
-  - 不挂载全部 Tool，仅开放安全只读基础工具 + 元工具（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`），**不默认开放写产物或重型求解工具**；
-  - 普通百科问答或交流直接快速文字直出，后续任意一轮可随时调用 `agent.load_skill` 动态升级切入专业 Skill；
-  - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；作业求解进入答案保护，作业创作进入防代写。新线程首轮同样适用。Sprint 用于偏题时的专注提醒。
+  - 纳入 Admin 顶层通用 Agent Workflow 的默认路径（受 `Workflow.limits.model_calls / tool_calls` 有界约束），采用**有界轻量 Loop**（纯问答 1 步直出，需调用工具时 2–3 步收口），既支持查完/算完/读完学情后再答或升级 Skill，又避免开放式长循环拖慢普通对话；
+  - 默认暴露安全只读基础工具 + 元工具（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`）；对未命中预设 Skill 的长尾创作或局部编辑（如随手改图、改音频、轻量排版），允许在 `RolePolicy` + `ToolExecutor` 拦截器 + Domain 不变量三层护栏放行前提下，按需发现并调用通用原子工具完成，不再强行要求用 Skill 穷举；
+  - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；作业求解强制进入 `tutoring.run_homework_turn`（保留 Admin `tutoring` Workflow 及其内部防泄题 Gate 闭环），作业创作进入防代写。新线程首轮同样适用。Sprint 用于偏题时的专注提醒。
 
 - **初始 MVP 最小内置清单（5 Skills / 11 Tools / 4 Gates）**：
   - **5 Skills**：`edu.homework_tutoring`、`edu.worksheet_grading`、`edu.interactive_courseware`、`edu.lesson_pack`、`edu.creative_studio`；

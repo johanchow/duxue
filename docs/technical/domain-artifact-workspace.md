@@ -541,19 +541,25 @@ erDiagram
 
 ## 六、端侧交互渲染底座：离线 Web 数理舞台（Duxue MathStage Runtime）
 
-> 继承自既有已验证基线，适用于 `interactive_courseware`（成人完整动态课件 + Ward 原理探索演示）：采用**「通用 Web 绘图环境 + 预置常用组件 + 隔离模型生成特殊演示 JS」**混合路线，外加 WebView 外的已审核静态图文降级。
+> 适用于 `interactive_courseware`（成人完整动态课件 + Ward 原理探索演示）及其他需要预定外交互动画的教育产物：采用**「沙箱自包含 HTML/CSS/JS（主路径）+ 既有预置组件兼容 + 容器外已审核静态图文降级」**混合路线，由服务端 LLM 基于确定性核验基线生成交互代码，客户端提供统一隔离 HTML 容器渲染，彻底摆脱按学科题型穷举前端组件白名单的限制。
 
 1. **三层渲染路径**：
-   - `component_scene`：由随 App 打包的锁定本地绘图库（Canvas2D / SVG / Three.js / KaTeX）与预置组件（坐标系/函数动点、平面几何、3D 多面体截面/展开）按结构化参数绘制，不生成 JS；
-   - `math_stage_script`（P0-2 灰度）：模型生成遵守 `mount(surface, context)` / `render({block_id, t_ms, parameters, camera})` / `dispose()` 契约的 JS 产物，固定随机种子、按内容哈希绑定 `runtime_version`；
-   - **静态降级**：已审核 SVG / 代表帧与公式正文保留在 WebView 之外，故障或旧 runtime 不兼容时立即可读。
-2. **隔离、预运行与宿主恢复硬边界**：
-   - **平台隔离与禁网**：生成代码运行于隔离绘图区域，不共享登录 Cookie/Token/存储或原生桥接，禁用外链导航/弹窗/下载/文件访问，仅加载锁定本地库；
-   - **发布前必须预运行**：所有生成 JS 在服务端无凭证、禁网、受 OS 资源预算限制的 Headless 子进程中测试初始化、关键时间点与参数边界并抽帧审查图文对齐，超时外部强杀，最多修复 1 次，仍失败仅发静态降级；
-   - **宿主外部监测与故障原型门禁**：首帧截止时间、心跳（`HEARTBEAT` / `STAGE_ERROR`）与内容进程退出由 Flutter 宿主外部计时处理；死循环/内存溢出/WebGL 上下文丢失时直接切换静态降级并销毁重建舞台，不依赖卡死页面执行 `dispose()`；**未通过 Android/iOS 真机故障原型验收的设备禁用生成代码路径**。
-3. **后续演进（同源复用）**：P1 叠加逐 Beat TTS 音轨时间轴；P2 服务端 Headless Chromium 按同一 `render` 契约采样导出 MP4。
+   - **`math_stage_script`（预定外任意交互/动画主路径）**：针对乘法竖式、分数拆解、几何动态演示、函数变换、物理实验等任意不预设场景，在先取得 `ProblemSolving` 不可变 `VerificationBaseline`（验证优先）的前提下，由 LLM 生成**单文件自包含 HTML/CSS/JS**（内联样式与原生 JS/SVG/Canvas，零外部 CDN 依赖；或遵守 `mount` / `render` / `dispose` 契约的脚本），按内容哈希绑定 `runtime_version`；
+   - **`component_scene`（既有预置组件兼容）**：仅保留已验收且前后端 Schema 严格对齐的预置组件（如 `coord_plane_2d`、`solid_geometry_3d`），不得对模型自由发明的非标字段做无校验放行或无关图形绘制；
+   - **静态降级**：预运行自动截取的首屏代表图、已审核 SVG 与公式正文保留在隔离容器之外，故障或旧端不兼容时立即可读。
+2. **服务端制作 Harness、沙箱预运行与局部 Patch 硬边界**：
+   - **Admin Workflow 托管**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic；
+   - **发布前强制预运行（`media.script_sandbox_prerun`）**：
+     1. 静态安全扫描：禁止外链 `<script src="http...">`、`fetch`/`XMLHttpRequest`/`WebSocket`、`window.parent`/`top`、`document.cookie`/`localStorage` 等越界调用；
+     2. 无凭证禁网 Headless Chromium 预运行：受 OS 墙钟与内存预算约束，实际加载渲染 HTML，监听 `pageerror` / `console.error` 并校验非空可见 DOM（防白屏）；出错时携具体报错行触发最多 1–2 次有界自动修复，通过后自动截取首屏图作缩略图与降级图，仍失败则仅发布静态降级；
+   - **局部修订走精确 Patch（防丢步骤）**：对话式局部修订（如“把进位标红”“放慢第 2 步动画”）必须基于当前版本的 `block_id` 或精确文本/HTML diff patch 局部替换，保留未改动步骤与内容，修订后重新过沙箱预检并发布新版本（保留旧版支持毫秒级 Undo/Redo），严禁全量覆写导致已有步骤丢失。
+3. **双端统一隔离容器与宿主恢复**：
+   - **Guardian Web（Next.js）**：使用 `<iframe sandbox="allow-scripts" srcDoc={html} />`（**严禁加 `allow-same-origin`**），配合严格 CSP（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:`）彻底隔离主站 Cookie/DOM 与外网访问，同源支持工作区嵌入与全屏授课；
+   - **读学 App（Flutter）**：使用 `webview_flutter` 离线加载同一份 HTML 字符串（禁外网、禁敏感原生 JSBridge），双端零重复开发特定学科组件；首帧截止时间、心跳与内容进程异常由宿主外部计时兜底，死循环/崩溃时切换静态降级并销毁重建容器；
+   - **Ward 角色约束**：学生端作业上下文触发原理互动演示时共用同一容器，但仍受答案保护约束（仅演示原理结构，禁止将待求原题的最终答案算出来展示）。
+4. **后续演进（同源复用）**：P1 叠加逐 Beat TTS 音轨时间轴；P2 服务端 Headless Chromium 按同一渲染产物采样导出 MP4。
 
-当前 Flutter 预置 `geometry_2d` painter 只会绘制固定三角形，尚不能解释模型输出的 `payload.shapes` 或 `description` 等场景数据。因此该组件暂不列入端侧支持清单，统一走静态图文降级，使用原有 `static_fallback_svg` / `static_fallback_text` / `alt`；不得忽略场景参数后绘制无关图形，也不展示交互控制。版本切换时重新判定兼容性，受支持的既有预置组件继续交互。此保护仅确保不展示无关图形，不能视为任意图元或动态课件已实现；图元契约、渲染及图文对齐验收仍待补齐。
+当前 Flutter 预置 `geometry_2d` painter 仅绘制固定三角形、Web 端 `CountDiagram` 仅支持极简水平计数原语，均无法承载任意数理动态演示。在沙箱自包含 HTML 链路（`math_stage_script` + `media.script_sandbox_prerun`）落地前，未严格匹配预置组件 Schema 的场景统一走静态图文降级，不得静默展示无关图形。
 
 ---
 

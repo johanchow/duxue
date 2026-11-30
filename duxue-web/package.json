@@ -18,7 +18,8 @@
     "react-dom": "19.2.8",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
-    "remark-math": "^6.0.0"
+    "remark-math": "^6.0.0",
+    "three": "^0.149.0"
   },
   "devDependencies": {
     "@types/katex": "0.16.7",

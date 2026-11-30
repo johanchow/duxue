@@ -3,7 +3,6 @@ import Markdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { api } from './api';
-import { CountDiagram } from './Geometry';
 export type Data = Record<string, any>;
 export type Resource = {
   artifact_id: string;
@@ -30,152 +29,6 @@ export function Rich({ text }: { text?: string }) {
     </div>
   );
 }
-function Stage({ spec }: { spec: Data }) {
-  const [x, setX] = useState(0);
-  const p = spec.payload || {},
-    points = p.points;
-  const svg =
-    spec.static_fallback_svg || (spec.kind === 'layered_svg' ? p.svg : '');
-  const fallback = (
-    <figure>
-      {svg && (
-        <img
-          alt={spec.alt || spec.title}
-          src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
-        />
-      )}
-      <figcaption>
-        {spec.static_fallback_text || spec.alt || spec.title}
-      </figcaption>
-    </figure>
-  );
-  if (spec.min_runtime_version && spec.min_runtime_version !== '1.0')
-    return fallback;
-  if (
-    spec.kind === 'component_scene' &&
-    !p.degraded &&
-    p.component === 'geometry_2d' &&
-    Array.isArray(p.elements) &&
-    Object.keys(p).every((k) =>
-      ['component', 'description', 'elements'].includes(k),
-    )
-  ) {
-    return <CountDiagram elements={p.elements} fallback={fallback} />;
-  }
-  if (
-    spec.kind === 'component_scene' &&
-    !p.degraded &&
-    p.component === 'solid_geometry_3d' &&
-    ['cube', 'pyramid'].includes(p.shape) &&
-    Object.keys(p).every((k) => ['component', 'shape'].includes(k))
-  ) {
-    const cube = p.shape === 'cube';
-    const base = [
-      [-1, -1, -1],
-      [1, -1, -1],
-      [1, -1, 1],
-      [-1, -1, 1],
-    ];
-    const vertices = [
-      ...base,
-      ...(cube ? base.map(([a, , c]) => [a, 1, c]) : [[0, 1, 0]]),
-    ];
-    const angle = ((x + 28) * Math.PI) / 180;
-    const projected = vertices.map(([a, b, c]) => [
-      150 + 50 * (a * Math.cos(angle) - c * Math.sin(angle)),
-      100 - 50 * b + 18 * (a * Math.sin(angle) + c * Math.cos(angle)),
-    ]);
-    const edges = base.flatMap((_, i) => [
-      [i, (i + 1) % 4],
-      [i, cube ? i + 4 : 4],
-      ...(cube ? [[i + 4, ((i + 1) % 4) + 4]] : []),
-    ]);
-    return (
-      <figure>
-        <svg
-          viewBox="0 0 300 200"
-          role="img"
-          aria-label={spec.alt || spec.title}
-        >
-          {edges.map(([a, b]) => (
-            <line
-              key={a + '-' + b}
-              x1={projected[a][0]}
-              y1={projected[a][1]}
-              x2={projected[b][0]}
-              y2={projected[b][1]}
-              stroke="#337966"
-              strokeWidth="2"
-            />
-          ))}
-        </svg>
-        <label>
-          旋转角度 {x}°
-          <input
-            type="range"
-            min="-180"
-            max="180"
-            value={x}
-            onChange={(e) => setX(+e.target.value)}
-          />
-        </label>
-      </figure>
-    );
-  }
-  if (
-    spec.kind !== 'component_scene' ||
-    p.degraded ||
-    p.component !== 'coord_plane_2d' ||
-    !Array.isArray(points) ||
-    points.length !== 2 ||
-    !Object.keys(p).every((k) =>
-      ['component', 'points', 'movable_x'].includes(k),
-    ) ||
-    !points.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))
-  )
-    return fallback;
-  const bound =
-    Math.max(5, ...points.flatMap((q) => [Math.abs(q.x), Math.abs(q.y)])) *
-    1.25;
-  const scale = 90 / bound,
-    pos = (q: Data) => [150 + q.x * scale, 100 - q.y * scale].join(',');
-  return (
-    <figure>
-      <svg viewBox="0 0 300 200" role="img" aria-label={spec.alt || spec.title}>
-        <path d="M0 100h300M150 0v200" stroke="#9baaa5" />
-        <polyline
-          points={[points[0], ...(p.movable_x ? [{ x, y: 0 }] : []), points[1]]
-            .map(pos)
-            .join(' ')}
-          stroke="#247869"
-          strokeWidth="2"
-          fill="none"
-        />
-        {points.map((q, i) => (
-          <g key={i}>
-            <circle cx={150 + q.x * scale} cy={100 - q.y * scale} r="3" />
-            <text x={154 + q.x * scale} y={94 - q.y * scale} fontSize="9">
-              {q.id} ({q.x}, {q.y})
-            </text>
-          </g>
-        ))}
-      </svg>
-      {p.movable_x && (
-        <label>
-          动点横坐标 {x}
-          <input
-            type="range"
-            min={-bound}
-            max={bound}
-            step=".1"
-            value={x}
-            onChange={(e) => setX(+e.target.value)}
-          />
-        </label>
-      )}
-    </figure>
-  );
-}
 export function Artifact({
   resource,
   close,
@@ -194,12 +47,40 @@ export function Artifact({
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [instruction, setInstruction] = useState(''),
-    [step, setStep] = useState(0),
     [page, setPage] = useState(1),
     [epoch, setEpoch] = useState(0),
-    [presentation, setPresentation] = useState(false);
+    [presentation, setPresentation] = useState(false),
+    [stageHeight, setStageHeight] = useState<number | null>(null),
+    [stageError, setStageError] = useState('');
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    setStageHeight(null);
+    setStageError('');
+  }, [resource.artifact_id, data?.state_revision]);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow)
+        return;
+      const msg = e.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'mathstage:size' && Number.isFinite(msg.height)) {
+        const clamped = Math.max(480, Math.min(1200, Math.ceil(msg.height) + 24));
+        setStageHeight(clamped);
+      } else if (msg.type === 'mathstage:error') {
+        setStageError(String(msg.message || '互动舞台运行异常'));
+      } else if (
+        msg.type === 'mathstage:prompt' &&
+        typeof msg.prompt === 'string' &&
+        msg.prompt.trim()
+      ) {
+        derive(msg.prompt.trim().slice(0, 600), false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [derive]);
   useEffect(() => {
     let live = true,
       timer: ReturnType<typeof setTimeout>;
@@ -246,7 +127,6 @@ export function Artifact({
               ? {
                   instruction,
                   base_version_no: data.current_version.version_no,
-                  target_step_id: data.current_version.steps[step]?.step_id,
                 }
               : {}),
           },
@@ -327,8 +207,9 @@ export function Artifact({
       setBusy(false);
     }
   }
-  const steps = data?.current_version?.steps || [],
-    s = steps[step] || steps[0],
+  const curVer = data?.current_version,
+    htmlStage = curVer?.rendered_html || curVer?.html_document || '',
+    hasCourseware = Boolean(htmlStage),
     controls = cw ? data?.history_controls : data;
   return (
     <section
@@ -399,34 +280,56 @@ export function Artifact({
             )}
           </div>
           {cw ? (
-            s ? (
-              <>
-                <div className="steps">
-                  {steps.map((v: Data, i: number) => (
-                    <button
-                      className={i === step ? 'active' : ''}
-                      key={v.step_id}
-                      onClick={() => setStep(i)}
-                    >
-                      {i + 1} · {v.title}
-                    </button>
-                  ))}
-                </div>
-                <h3>{s.title}</h3>
-                <Rich text={s.action_what} />
-                <Rich text={s.thinking_why} />
-                {s.visual_spec && (
-                  <Stage
-                    key={s.step_id + data.state_revision}
-                    spec={s.visual_spec}
+            hasCourseware ? (
+              <div className="mathstage-wrap">
+                {curVer?.methodology_key && !presentation && (
+                  <p className="mathstage-meta">
+                    核心思路：{curVer.methodology_key}
+                    {curVer.change_summary ? ` · ${curVer.change_summary}` : ''}
+                  </p>
+                )}
+                {stageError ? (
+                  <figure className="mathstage-fallback">
+                    {curVer?.fallback_screenshot && (
+                      <img
+                        src={curVer.fallback_screenshot}
+                        alt={data.title || '互动课件静态预览'}
+                        style={{ maxWidth: '100%' }}
+                      />
+                    )}
+                    <figcaption>
+                      互动舞台运行时已安全降级：{stageError}
+                      {curVer?.fallback_summary ? `（${curVer.fallback_summary}）` : ''}
+                    </figcaption>
+                    <button onClick={() => setStageError('')}>重新加载互动舞台</button>
+                  </figure>
+                ) : (
+                  <iframe
+                    ref={frameRef}
+                    key={
+                      resource.artifact_id +
+                      '-v' +
+                      (curVer?.version_no ?? 0) +
+                      '-r' +
+                      data.state_revision
+                    }
+                    className="mathstage-frame"
+                    style={
+                      !presentation && stageHeight
+                        ? { height: stageHeight + 'px' }
+                        : undefined
+                    }
+                    title={data.title || resource.title || '互动课件'}
+                    sandbox="allow-scripts"
+                    srcDoc={htmlStage}
                   />
                 )}
-              </>
+              </div>
             ) : (
               <p>
                 {data.status === 'failed'
-                  ? '课件生成失败，请调整要求再试。'
-                  : '正在制作课件…'}
+                  ? data.degraded_text || '课件生成失败，请调整要求再试。'
+                  : '正在制作互动课件（含沙箱预运行校验）…'}
               </p>
             )
           ) : (
@@ -505,19 +408,25 @@ export function Artifact({
               </div>
             </div>
           )}
-          {cw && (
+          {cw && hasCourseware && (
             <div className="printonly">
-              {steps.map((item: Data) => (
-                <article key={item.step_id}>
-                  <h3>{item.title}</h3>
-                  <Rich text={item.action_what} />
-                  <Rich text={item.thinking_why} />
-                  {item.visual_spec && <Stage spec={item.visual_spec} />}
-                </article>
-              ))}
+              <article>
+                <h3>{data.title || resource.title || '互动课件'}</h3>
+                {curVer?.methodology_key && <p>{curVer.methodology_key}</p>}
+                {curVer?.fallback_screenshot && (
+                  <img
+                    src={curVer.fallback_screenshot}
+                    alt={data.title || '互动课件预览'}
+                    style={{ maxWidth: '100%' }}
+                  />
+                )}
+                {curVer?.fallback_summary && (
+                  <Rich text={curVer.fallback_summary} />
+                )}
+              </article>
             </div>
           )}
-          {!presentation && (!cw || s) && (
+          {!presentation && (!cw || hasCourseware) && (
             <div className="editing">
               <div className="tools">
                 <button
@@ -554,11 +463,15 @@ export function Artifact({
                 ))}
               </div>
               <label>
-                {cw ? '修订当前步骤' : '修订教学资源'}
+                {cw ? '修订互动课件' : '修订教学资源'}
                 <textarea
                   value={instruction}
                   onChange={(e) => setInstruction(e.target.value)}
-                  placeholder="写明要修改的部分和要求"
+                  placeholder={
+                    cw
+                      ? '例如：把进位数字标红、放慢动画节奏、增加自定义例题输入'
+                      : '写明要修改的部分和要求'
+                  }
                 />
               </label>
               <button

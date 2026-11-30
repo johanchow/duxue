@@ -41,9 +41,21 @@ class ProductionStatusSnapshot:
 class DirectorDraftResult:
     change_summary: str
     methodology_key: str | None
-    steps: tuple[CoursewareStep, ...]
+    steps: tuple[CoursewareStep, ...] = ()
     requires_reverify: bool = False
     target_step_ids: tuple[str, ...] = ()
+    html_document: str = ""
+    runtime_libs: tuple[str, ...] = ()
+    fallback_summary: str = ""
+    is_visual_only: bool = False
+
+
+@dataclass(frozen=True)
+class HtmlSandboxCheckResult:
+    passed: bool
+    errors: tuple[str, ...] = ()
+    screenshot_data_url: str | None = None
+    text_preview: str = ""
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,13 @@ class PedagogicalJudgePort(Protocol):
 
 
 class CoursewareMediaRenderPort(Protocol):
-    """Validates and normalizes visual specs (P0-1: component_scene + layered_svg)."""
+    """Validates and prepares interactive HTML stages (or legacy visual specs)."""
 
     def validate_and_prepare(self, visual: VisualSpec) -> VisualSpec: ...
+
+    def verify_html_stage(
+        self,
+        html_document: str,
+        *,
+        runtime_libs: tuple[str, ...] = (),
+    ) -> HtmlSandboxCheckResult: ...

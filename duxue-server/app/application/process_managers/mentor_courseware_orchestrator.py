@@ -10,6 +10,7 @@ from app.application.commands.mentor_courseware import MentorCoursewareCommandSe
 from app.application.ports.mentor_courseware import (
     CoursewareMediaRenderPort,
     DirectorDraftResult,
+    HtmlSandboxCheckResult,
     MentorCoursewareRepository,
     PedagogicalDirectorPort,
     PedagogicalJudgePort,
@@ -28,6 +29,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
 from app.infrastructure.ai.tutoring_safety import LocalSafetyScreening
 
 logger = logging.getLogger(__name__)
+MAX_SANDBOX_REPAIRS = 2
 
 
 def _now_iso() -> str:
@@ -35,7 +37,7 @@ def _now_iso() -> str:
 
 
 class MentorCoursewareOrchestrator:
-    """Coordinates out-of-transaction solving, directing, rendering, and judging.
+    """Coordinates out-of-transaction solving, directing, sandbox prerun, and judging.
 
     Never mutates MentorCourseware directly; all state changes go through
     MentorCoursewareCommandService with strict CAS and idempotency.
@@ -89,7 +91,7 @@ class MentorCoursewareOrchestrator:
         preserved_by_id: dict[str, CoursewareStep] | None = None,
         target_step_ids: tuple[str, ...] = (),
     ) -> tuple[CoursewareStep, ...]:
-        """Validate/prepare visual specs; reuse untouched steps verbatim on revision."""
+        """Validate/prepare legacy step visual specs; reuse untouched steps verbatim on revision."""
         targets = set(target_step_ids)
         prepared: list[CoursewareStep] = []
         for step in steps:
@@ -111,9 +113,73 @@ class MentorCoursewareOrchestrator:
             )
         return tuple(prepared)
 
-    def _check_output_safety(self, steps: tuple[CoursewareStep, ...]) -> bool:
-        parts: list[str] = []
-        for s in steps:
+    def _verify_and_repair_html(
+        self,
+        *,
+        courseware_id: UUID,
+        draft: DirectorDraftResult,
+        baseline: VerificationBaseline,
+        revision_id: str | None = None,
+    ) -> tuple[DirectorDraftResult, HtmlSandboxCheckResult]:
+        """Run offline sandbox prerun gate; auto-repair up to MAX_SANDBOX_REPAIRS times on error."""
+        current = draft
+        for attempt in range(MAX_SANDBOX_REPAIRS + 1):
+            check = self._renderer.verify_html_stage(
+                current.html_document,
+                runtime_libs=current.runtime_libs,
+            )
+            if check.passed:
+                return current, check
+            if attempt >= MAX_SANDBOX_REPAIRS:
+                detail = "；".join(check.errors[:3]) or "沙箱预运行未通过"
+                raise CoursewareInvariantViolationError("html_sandbox_failed", f"互动课件未通过沙箱预运行：{detail}")
+            self._set_stage(
+                courseware_id,
+                "rendering",
+                f"检测到互动代码问题，正在自动修复（第 {attempt + 1} 次）...",
+                revision_id=revision_id,
+            )
+            critique = "沙箱预运行未通过，请精准修复以下错误并确保离线安全与正常渲染：\n" + "\n".join(
+                f"- {err}" for err in check.errors
+            )
+            repaired = self._director.draft_revision(
+                current_version=CoursewareVersion(
+                    version_no=1,
+                    parent_version_no=None,
+                    baseline_hash=baseline.baseline_hash,
+                    change_summary=current.change_summary,
+                    verification_status="verified" if baseline.confidence != "low" else "low_confidence",
+                    methodology_key=current.methodology_key,
+                    html_document=current.html_document,
+                    runtime_libs=current.runtime_libs,
+                    fallback_summary=current.fallback_summary,
+                ),
+                baseline=baseline,
+                instruction="修复沙箱预运行报告的错误，保留完整交互与动画",
+                critique=critique,
+            )
+            current = DirectorDraftResult(
+                change_summary=repaired.change_summary or current.change_summary,
+                methodology_key=repaired.methodology_key or current.methodology_key,
+                steps=repaired.steps,
+                requires_reverify=current.requires_reverify or repaired.requires_reverify,
+                target_step_ids=repaired.target_step_ids,
+                html_document=repaired.html_document or current.html_document,
+                runtime_libs=repaired.runtime_libs or current.runtime_libs,
+                fallback_summary=repaired.fallback_summary or current.fallback_summary,
+                is_visual_only=current.is_visual_only,
+            )
+        raise CoursewareInvariantViolationError("html_sandbox_failed", "互动课件未通过沙箱预运行")
+
+    def _check_output_safety(self, draft: DirectorDraftResult, *, text_preview: str = "") -> bool:
+        parts: list[str] = [draft.change_summary]
+        if draft.methodology_key:
+            parts.append(draft.methodology_key)
+        if draft.fallback_summary:
+            parts.append(draft.fallback_summary)
+        if text_preview:
+            parts.append(text_preview)
+        for s in draft.steps:
             parts.append(s.title)
             if s.thinking_why:
                 parts.append(s.thinking_why)
@@ -145,22 +211,34 @@ class MentorCoursewareOrchestrator:
             cw = self._commands.attach_baseline(courseware_id=courseware_id, baseline=baseline)
 
             # Stage 2: Pedagogical directing
-            self._set_stage(courseware_id, "directing", "正在按题型与学情编排教学思路与图示...")
+            self._set_stage(courseware_id, "directing", "正在编排教学思路与互动动画舞台...")
             draft = self._director.draft_initial(
                 prompt_text=cw.prompt_text,
                 baseline=baseline,
                 target_grade_hint=cw.target_grade_hint,
             )
 
-            # Stage 3: Render & validate visual specs
-            self._set_stage(courseware_id, "rendering", "正在校验与装配交互组件图示...")
-            prepared_steps = self._prepare_steps(draft.steps)
-            draft = DirectorDraftResult(
-                change_summary=draft.change_summary,
-                methodology_key=draft.methodology_key,
-                steps=prepared_steps,
-                requires_reverify=False,
-            )
+            screenshot_url: str | None = None
+            text_preview = ""
+            if draft.html_document.strip():
+                # Stage 3: Offline sandbox prerun + bounded auto-repair
+                self._set_stage(courseware_id, "rendering", "正在无头浏览器沙箱中预运行校验互动与动效...")
+                draft, sandbox = self._verify_and_repair_html(
+                    courseware_id=courseware_id,
+                    draft=draft,
+                    baseline=baseline,
+                )
+                screenshot_url = sandbox.screenshot_data_url
+                text_preview = sandbox.text_preview
+            else:
+                self._set_stage(courseware_id, "rendering", "正在校验与装配交互组件图示...")
+                prepared_steps = self._prepare_steps(draft.steps)
+                draft = DirectorDraftResult(
+                    change_summary=draft.change_summary,
+                    methodology_key=draft.methodology_key,
+                    steps=prepared_steps,
+                    requires_reverify=False,
+                )
 
             # Stage 4: Heterogeneous pedagogical judge (at most 1 bounded repair)
             self._set_stage(courseware_id, "judging", "正在进行独立名师审稿与安全检查...")
@@ -175,30 +253,46 @@ class MentorCoursewareOrchestrator:
                         verification_status="verified" if baseline.confidence != "low" else "low_confidence",
                         methodology_key=draft.methodology_key,
                         steps=draft.steps,
+                        html_document=draft.html_document,
+                        runtime_libs=draft.runtime_libs,
+                        fallback_summary=draft.fallback_summary,
                     ),
                     baseline=baseline,
-                    instruction="根据审稿意见补全思考依据或修复图文脱节",
+                    instruction="根据审稿意见修正教学推导或补强互动演示",
                     critique=verdict.critique,
                 )
-                repaired_steps = self._prepare_steps(repaired.steps)
-                draft = DirectorDraftResult(
-                    change_summary=repaired.change_summary or draft.change_summary,
-                    methodology_key=repaired.methodology_key or draft.methodology_key,
-                    steps=repaired_steps,
-                    requires_reverify=False,
-                )
+                if repaired.html_document.strip():
+                    draft, sandbox = self._verify_and_repair_html(
+                        courseware_id=courseware_id,
+                        draft=repaired,
+                        baseline=baseline,
+                    )
+                    screenshot_url = sandbox.screenshot_data_url
+                    text_preview = sandbox.text_preview
+                else:
+                    repaired_steps = self._prepare_steps(repaired.steps)
+                    draft = DirectorDraftResult(
+                        change_summary=repaired.change_summary or draft.change_summary,
+                        methodology_key=repaired.methodology_key or draft.methodology_key,
+                        steps=repaired_steps,
+                        requires_reverify=False,
+                    )
 
-            if not self._check_output_safety(draft.steps):
+            if not self._check_output_safety(draft, text_preview=text_preview):
                 raise CoursewareInvariantViolationError("output_safety_blocked", "内容未通过安全审核")
 
             candidate = CoursewareVersion(
                 version_no=1,
                 parent_version_no=None,
                 baseline_hash=baseline.baseline_hash,
-                change_summary=draft.change_summary or "初版深度课件",
+                change_summary=draft.change_summary or "初版互动动态课件",
                 verification_status="verified" if baseline.confidence != "low" else "low_confidence",
                 methodology_key=draft.methodology_key,
                 steps=draft.steps,
+                html_document=draft.html_document,
+                runtime_libs=draft.runtime_libs,
+                fallback_screenshot=screenshot_url,
+                fallback_summary=draft.fallback_summary or text_preview[:240],
             )
             self._commands.publish_version(
                 courseware_id=courseware_id,
@@ -209,7 +303,7 @@ class MentorCoursewareOrchestrator:
                 requires_reverify=False,
                 reverify_passed=None,
             )
-            self._set_stage(courseware_id, "ready", "深度课件已就绪")
+            self._set_stage(courseware_id, "ready", "互动动态课件已就绪")
         except Exception as exc:
             logger.exception("mentor_courseware initial production failed: %s", courseware_id)
             reason = exc.code if hasattr(exc, "code") else "production_failed"
@@ -222,7 +316,7 @@ class MentorCoursewareOrchestrator:
                 )
             except Exception:
                 pass
-            self._set_stage(courseware_id, "failed", "深度课件生成失败，已保留核验摘要", error_code=str(reason))
+            self._set_stage(courseware_id, "failed", "互动课件生成失败，已保留核验摘要", error_code=str(reason))
 
     def run_revision(
         self,
@@ -248,7 +342,7 @@ class MentorCoursewareOrchestrator:
             return
 
         try:
-            self._set_stage(courseware_id, "directing", "正在按你的意见局部修订课件...", revision_id=revision_id)
+            self._set_stage(courseware_id, "directing", "正在按你的意见局部修订互动课件...", revision_id=revision_id)
             draft = self._director.draft_revision(
                 current_version=base_version,
                 baseline=base_baseline,
@@ -256,13 +350,32 @@ class MentorCoursewareOrchestrator:
                 target_step_id=target_step_id,
             )
 
-            preserved_map = {s.step_id: s for s in base_version.steps}
-            self._set_stage(courseware_id, "rendering", "正在更新受影响步骤的图示...", revision_id=revision_id)
-            prepared_steps = self._prepare_steps(
-                draft.steps,
-                preserved_by_id=preserved_map,
-                target_step_ids=draft.target_step_ids,
-            )
+            screenshot_url: str | None = base_version.fallback_screenshot
+            text_preview = ""
+            prepared_steps = draft.steps
+            if draft.html_document.strip():
+                self._set_stage(
+                    courseware_id,
+                    "rendering",
+                    "正在沙箱中预运行校验修订后的互动页面...",
+                    revision_id=revision_id,
+                )
+                draft, sandbox = self._verify_and_repair_html(
+                    courseware_id=courseware_id,
+                    draft=draft,
+                    baseline=base_baseline,
+                    revision_id=revision_id,
+                )
+                screenshot_url = sandbox.screenshot_data_url
+                text_preview = sandbox.text_preview
+            else:
+                preserved_map = {s.step_id: s for s in base_version.steps}
+                self._set_stage(courseware_id, "rendering", "正在更新受影响步骤的图示...", revision_id=revision_id)
+                prepared_steps = self._prepare_steps(
+                    draft.steps,
+                    preserved_by_id=preserved_map,
+                    target_step_ids=draft.target_step_ids,
+                )
 
             new_baseline: VerificationBaseline | None = None
             target_baseline = base_baseline
@@ -278,7 +391,7 @@ class MentorCoursewareOrchestrator:
                     target_baseline = new_baseline
 
             self._set_stage(courseware_id, "judging", "正在审校修订内容...", revision_id=revision_id)
-            if not self._check_output_safety(prepared_steps):
+            if not self._check_output_safety(draft, text_preview=text_preview):
                 raise CoursewareInvariantViolationError("output_safety_blocked", "修订内容未通过安全审核")
 
             candidate = CoursewareVersion(
@@ -293,6 +406,10 @@ class MentorCoursewareOrchestrator:
                 ),
                 methodology_key=draft.methodology_key if draft.methodology_key is not None else base_version.methodology_key,
                 steps=prepared_steps,
+                html_document=draft.html_document,
+                runtime_libs=draft.runtime_libs,
+                fallback_screenshot=screenshot_url,
+                fallback_summary=draft.fallback_summary or text_preview[:240],
             )
 
             self._commands.publish_version(
@@ -309,7 +426,6 @@ class MentorCoursewareOrchestrator:
             self._set_stage(courseware_id, "ready", "局部修订已完成", revision_id=revision_id)
         except CoursewareConflictError as exc:
             if exc.code == "revision_base_changed":
-                # Abandoned because user executed Undo/Redo during flight; never clobber
                 logger.info("Discarded stale revision %s for courseware %s", revision_id, courseware_id)
                 self._set_stage(courseware_id, "ready", "旧修订因版本切换已自动放弃", revision_id=revision_id)
                 return

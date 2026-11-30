@@ -282,7 +282,7 @@ class PresentHelpOfferInput(BaseModel):
 | **③ 业务能力所有权（Tool 仅作薄封装）** | `app/application/tools/<domain>.py` → 各自 Domain Command / Query / Port | 求解与核验归 `ProblemSolving`；作业强护栏归 `Tutoring`；产物创建/修订归 `ArtifactWorkspace`；学情与专注态只读查询分别归 `Memory`/`Evaluation`/`Study` ACL |
 | **④ 纯无状态外部能力适配** | `duxue-server/app/infrastructure/` + `app/application/ports/` | 生图模型、搜索、Headless 预运行、OSS 读写等基础设施适配器 |
 
-- **不命中 Skill 时的通用兜底（Default General Mode）**：仅开放安全只读基础工具 + `agent.load_skill`（不默认开放写产物或重型求解工具），普通问答直接快速回复并支持后续轮次按需调用 `agent.load_skill` 升级；Ward 每轮先由当轮意图判定决定教学护栏，参见 [Agent 设计](design-agent.md)。
+- **不命中 Skill 时的通用兜底（Default General Mode）与三层护栏**：作为 Admin 顶层通用 Agent Workflow 的默认路径，采用**有界轻量 Loop**；默认暴露安全只读基础工具 + `agent.load_skill`，普通问答 1 步直出，并允许在 **RolePolicy + ToolExecutor 拦截器 + Domain 不变量** 三层护栏下按需调用通用原子创作/编辑工具承接长尾改动，无需用 Skill 穷举；高频重度教育闭环（批改、备课自验、深度课件、Ward 作业答疑）仍通过 `load_skill` 或强护栏 Tool 进入各自的 Admin Workflow Harness（其中 `tutoring` 及其内部防泄题 Gate 保持闭环，外层不重复审核）。详细契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
 
 ---
 

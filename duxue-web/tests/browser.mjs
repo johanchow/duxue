@@ -11,32 +11,23 @@ try {
   });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const specs = [
-    {
-      kind: 'component_scene',
-      payload: { component: 'solid_geometry_3d', shape: 'cube' },
-    },
-    {
-      kind: 'component_scene',
-      payload: { component: 'geometry_2d', description: '非预置图元' },
-      static_fallback_text: '采用已审核的文字讲解',
-    },
-    {
-      kind: 'math_stage_script',
-      payload: { script: 'throw new Error("unreviewed script executed")' },
-      static_fallback_text: '脚本未通过端侧门禁',
-    },
-  ];
-  specs.push({
-    kind: 'component_scene',
-    payload: {
-      component: 'geometry_2d',
-      elements: [
-        { type: 'text', content: '三捆小棒' },
-        { type: 'rect', label: '整捆', count: 3, arrangement: 'horizontal' },
-      ],
-    },
-  });
+  const sampleHtml = `<!DOCTYPE html>
+  <html lang="zh-CN"><head><meta charset="UTF-8"><style>body{font-family:sans-serif;padding:20px;min-height:620px;}</style></head>
+  <body>
+    <h1>乘法竖式互动舞台</h1>
+    <p id="status">第 1 步：个位 4×23 = 92</p>
+    <button id="next">下一步演示</button>
+    <button id="crash">模拟运行异常</button>
+    <script>
+      window.parent.postMessage({ type: 'mathstage:size', height: 660 }, '*');
+      document.getElementById('next').addEventListener('click', () => {
+        document.getElementById('status').textContent = '第 2 步：十位 10×23 = 230，合并 322';
+      });
+      document.getElementById('crash').addEventListener('click', () => {
+        window.parent.postMessage({ type: 'mathstage:error', message: '模拟脚本异常' }, '*');
+      });
+    </script>
+  </body></html>`;
   let authenticated = false;
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
   await page.route('**/api/**', async (route) => {
@@ -68,17 +59,16 @@ try {
       });
     if (path === 'guardian/courseware/' + id)
       return reply({
-        title: '立体几何',
+        title: '乘法竖式',
         status: 'ready',
         state_revision: 1,
         current_version: {
           version_no: 1,
-          steps: specs.map((visual_spec, i) => ({
-            step_id: 's' + i,
-            title: '步骤 ' + (i + 1),
-            action_what: '观察 $x^2$ 的变化。',
-            visual_spec,
-          })),
+          methodology_key: '拆位面积模型 + 进位动效',
+          change_summary: '初版互动课件',
+          rendered_html: sampleHtml,
+          fallback_summary: '23 × 14 = 322 分步演示',
+          steps: [],
         },
       });
     if (path === 'logout') {
@@ -117,19 +107,18 @@ try {
   assert(await page.getByRole('button', { name: '开始生成 ↗' }).isEnabled());
   await page.getByRole('button', { name: /▤资源库/ }).click();
   await page.getByRole('button', { name: /立体几何/ }).click();
-  const stage = page.locator('.paper > figure');
-  const angle = stage.getByRole('slider');
-  await angle.fill('70');
-  assert.equal(await angle.inputValue(), '70');
-  await page.getByRole('button', { name: '2 · 步骤 2' }).click();
-  await stage.getByText('采用已审核的文字讲解').waitFor();
-  assert.equal(await stage.getByRole('slider').count(), 0);
-  await page.getByRole('button', { name: '3 · 步骤 3' }).click();
-  await stage.getByText('脚本未通过端侧门禁').waitFor();
-  await page.getByRole('button', { name: '4 · 步骤 4' }).click();
-  await stage.getByRole('button', { name: '展开下一步' }).click();
-  assert.equal(await stage.locator('.counters i').count(), 3);
-  assert((await page.locator('.paper .katex').count()) > 0);
+  const frameEl = page.locator('iframe.mathstage-frame');
+  await frameEl.waitFor();
+  assert.equal(await frameEl.getAttribute('sandbox'), 'allow-scripts');
+  const frame = page.frameLocator('iframe.mathstage-frame');
+  await frame.getByText('第 1 步：个位 4×23 = 92').waitFor();
+  await frame.getByRole('button', { name: '下一步演示' }).click();
+  await frame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+  // Verify MathStageBridge error fallback and recovery
+  await frame.getByRole('button', { name: '模拟运行异常' }).click();
+  await page.locator('.mathstage-fallback').getByText(/模拟脚本异常/).waitFor();
+  await page.getByRole('button', { name: '重新加载互动舞台' }).click();
+  await frameEl.waitFor();
   await page.getByRole('button', { name: '全屏授课' }).click();
   await page.getByRole('button', { name: '退出授课' }).click();
   await page.emulateMedia({ media: 'print' });
