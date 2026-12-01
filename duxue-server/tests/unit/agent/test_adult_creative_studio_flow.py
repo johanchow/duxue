@@ -171,14 +171,15 @@ def test_adult_creative_work_lifecycle_save_undo_redo_and_zero_ward_footprint(mo
         assert redone["version"] == 2
 
 
-def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkeypatch):
+@pytest.mark.parametrize("sub_goal", [None, "", "  ", "绘制华尔街街道与知名公司分布图"])
+def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkeypatch, sub_goal):
     from app.agent_specs.education_workspace import SkillChoice
     from app.application.agent.selected_skill import run_adult_composite_turn
 
     choices = iter(
         [
-            SkillChoice(action="run_skill", skill="edu.creative_studio", sub_goal="绘制华尔街街道与知名公司分布图"),
-            SkillChoice(action="finish", skill="general", finish_reason="all_done", answer="已为你生成华尔街街道分布图。"),
+            SkillChoice(action="run_skill", skill="edu.creative_studio", sub_goal=sub_goal),
+            SkillChoice(action="finish", skill="general", sub_goal=sub_goal, finish_reason="all_done", answer="已为你生成华尔街街道分布图。"),
         ]
     )
     monkeypatch.setattr(

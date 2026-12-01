@@ -3,7 +3,7 @@
 from copy import deepcopy
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agent_specs.configuration import code_contract
 
@@ -50,10 +50,17 @@ class SkillChoice(SkillChoiceLegacy):
     intermediate_only: bool = Field(
         default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
     )
-    sub_goal: str | None = Field(default=None, min_length=1, max_length=1000)
+    sub_goal: str | None = Field(default=None, max_length=1000)
     finish_reason: (
         Literal["all_done", "precondition_unmet", "needs_clarification"] | None
     ) = None
+
+    @field_validator("sub_goal", mode="before")
+    @classmethod
+    def normalize_sub_goal(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class Question(Proposal):
@@ -344,6 +351,14 @@ def contracts(files=None):
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]
+        # Immutable historical snapshots retain their original wire contract.
+        if any(
+            branch.get("type") == "string" and branch.get("minLength") == 1
+            for branch in planner_props.get("sub_goal", {}).get("anyOf", [])
+        ):
+            result[planner]["output_schema"]["properties"]["sub_goal"]["anyOf"][0][
+                "minLength"
+            ] = 1
         if "intermediate_only" not in planner_props:
             result[planner]["output_schema"]["properties"].pop(
                 "intermediate_only", None

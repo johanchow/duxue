@@ -273,3 +273,7 @@
 - 2026-12-01 本地分支整合：从 main `21f3fc4` 新建 `integrate/mathstage-local-work`，以 merge commit `ba3c124` 合入 `feat/mathstage-html-courseware` 尚未进入 main 的唯一提交 `2498f67`。原工作区 29 个文件先独立归档并 stash（`a3313e12939748a919df3e16ca2cbf4245061af8`，保留不删除）；恢复时 ProgressBanner 已被 merge 纳入跟踪，stash apply 因同名未跟踪文件中止，随后仅对 tracked diff 做三方恢复。6 个冲突按新工作区的服务端 child workflow 编排与旧提交的独立 API trace 透传兼容合并，保留两组测试和笔记。29 个原文件均存在，20 个字节一致、9 个整合双方改动；服务端相关回归 39 passed，Web 在 .nvmrc Node 22.21.1 / npm 10.9.4 下 2 项测试及生产构建通过。恢复的工作区改动继续保持未提交；未 push、未改 main。
 
 - 2026-12-01 合并后 3031 首页曾持续返回 500 / Merge conflict marker encountered：磁盘源码已消除冲突且生产构建通过，但持续运行的 Next dev 仍提供合并中间态的错误编译结果。先以实际 HTTP 请求复现，再停止旧 next dev、备份并移走 `.next/dev`，按 Web `.nvmrc` Node 22.21.1 重启同一 3031 入口；复测首页 200 且无冲突错误，未登录 session API 401 符合预期。以后在线 dev 期间恢复冲突，必须额外验证实际入口，不能只报 build 通过。
+
+- 2026-12-01 Admin 目录连接故障：本机 Admin .env 的 AGENT_SERVER_URL 仍指向已停止的 8011，实际业务 API 为 8000。改为 8000 并重启 3021 后，执行目录接口返回 200，加载测试草稿 rev16 / digest 52eaa7b0…。同轮华尔街请求 trace 7344c380b326e00310f0add97e56da9b 已完成检索并命中 edu.creative-author，qwen3.7-flash 在 20 秒读取超时后失败；Web 对结构化错误仅显示通用提示，需按实际错误码补充说明。
+
+- 2026-12-02，Planner 完成动作曾因 sub_goal 空字符串违反 minLength=1 而丢失已审核交付。字段现允许空串并归一化为 None，执行技能沿用原始请求回退。测试 Admin 仅更新该字段 Schema 至 rev18 / digest 45882c0b…，保留模型参数；验收须同时核对 Admin 协议和 Python 解析，不能只改一侧。

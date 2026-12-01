@@ -306,6 +306,7 @@ class PresentHelpOfferInput(BaseModel):
      - `artifact.compile_export`：将结构化 `EduArtifact` 确定性编译导出为 `pdf` / `pptx` / `png` / `mp3` / `mp4`；
      - `media.parse_attachment`：解析上传的 PDF / PPTX / DOCX / 音频（ASR）为结构化文本与页图，支撑二次编辑。
   5. **Planner 目录与输出 Schema 同源约束**：传给 `edu.skill-planner` 的可见 Skill 目录必须与当前角色在该端实际已接入的执行分支及输出 Schema 枚举严格一致，禁止在 Prompt 中暴露 Schema 不接受或当前端未接入的 Skill ID。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
+     `sub_goal` 是执行技能时的可选步骤指令。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
 
 ---
 
