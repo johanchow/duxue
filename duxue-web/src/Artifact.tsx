@@ -113,12 +113,32 @@ export function Artifact({
   }, [derive]);
   useEffect(() => {
     let live = true,
-      timer: ReturnType<typeof setTimeout>;
+      timer: ReturnType<typeof setTimeout>,
+      mediaEvents: EventSource | undefined;
     async function load() {
       try {
         const d = await api(path);
         if (!live) return;
         setData(d);
+        if (['queued', 'running'].includes(d.media_status)) {
+          mediaEvents = new EventSource('/api/' + path + '/media-events');
+          mediaEvents.onmessage = (event) => {
+            if (!live) return;
+            const { status } = JSON.parse(event.data);
+            if (status === 'queued' || status === 'running') {
+              setData((current) => current && { ...current, media_status: status,
+                media_message: status === 'running' ? '正在生成插画' : '插画已排队' });
+            } else {
+              mediaEvents?.close();
+              void load();
+            }
+          };
+          mediaEvents.onerror = () => {
+            mediaEvents?.close();
+            if (live) timer = setTimeout(load, 1500);
+          };
+          return;
+        }
         const inFlight =
           cw &&
           ((!d.current_version && !['failed', 'ready'].includes(d.status)) ||
@@ -145,6 +165,7 @@ export function Artifact({
     load();
     return () => {
       live = false;
+      mediaEvents?.close();
       clearTimeout(timer);
     };
   }, [path, epoch, cw]);
@@ -568,7 +589,7 @@ export function Artifact({
                             style={{ maxWidth: '100%', height: 'auto' }}
                           />
                         ) : (
-                          <p>{b.note || '图片素材待生成'}</p>
+                          <p>{data?.media_message || b.note || '图片素材待生成'}</p>
                         )}
                         {b.caption && <figcaption>{b.caption}</figcaption>}
                       </figure>

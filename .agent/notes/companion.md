@@ -65,3 +65,7 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - Ward 绘本的来源对话在迁移 46 改为带索引的 UUID，跨域可见性仍由应用查询检查。后续写侧合并与旧流程退场见 [工作台验收清单](../specs/edu-workspace-delivery.md)。
 
 - 2026-11-28，Ward 同轮意图同时提供教学策略、创作意图与可选的 Study 控制提议。下一条消息重新判断；仅发起 Sprint 的明确确认可开启挑战。成人批改及备课的核验门禁检查独立求解结果和交付题目的对应关系，低置信逐题保留人工复核标记。
+
+- 2026-12-01，成人 Agent 跨技能追问曾因普通回复没有生成新的续接令牌而漏掉刚推荐的曲目。线程回归需覆盖“领域讲解 → 普通推荐 → 回到讲解”，分别断言规划输入和领域窗口。窗口契约见 [Conversation 设计](../../docs/technical/domain-conversation.md)。
+
+- 成人创作验收须走 Guardian Web 代理实际下载，再打开文件检查内容。API 集成回归位于 `test_adult_creative_delivery.py`，其中浏览器用例在 Web 构建后以 `CREATIVE_WEB_E2E=1` 启用。插画任务先持久化并在提交后投递，未知供应商结果停止自动重发，需保留用户可见失败原因。

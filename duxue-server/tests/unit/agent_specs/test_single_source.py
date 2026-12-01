@@ -289,8 +289,9 @@ def test_image_review_output_budget_can_fit_a_full_page_without_becoming_unbound
     values = dict(name='model', component_id='tutoring.turn', timeout_ms=120000,
                   temperature=0, max_output_tokens=8192)
     assert ModelDefinition.model_validate(values).max_output_tokens == 8192
+    assert ModelDefinition.model_validate({**values, 'max_output_tokens': 32768}).max_output_tokens == 32768
     with pytest.raises(ValidationError):
-        ModelDefinition.model_validate({**values, 'max_output_tokens': 16385})
+        ModelDefinition.model_validate({**values, 'max_output_tokens': 32769})
 
 
 def test_thinking_model_parameters_compile_without_breaking_compatibility():

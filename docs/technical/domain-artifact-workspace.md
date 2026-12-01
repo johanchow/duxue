@@ -700,3 +700,11 @@ When prepare 阶段的 courseware.plan 依据原语能力目录输出 recommende
 Then 工作流路由至快路径 author_fast（主 deepseek-v4.1-flash / 备选 qwen3.8-flash）并仅注入 arith 原语 API 卡片
 And 生成的 HTML 声明 runtime_libs=["arith"] 并调用 MathStageArith.longDivision 渲染标准“厂”除号与确定性分步计算，经 sandbox 与 review 双门禁通过后发布
 ```
+
+### 成人创作的本地验收
+
+成人创作版本以稳定块 ID 应用替换和显式删除。未触及的块保留原样，审批依据绑定到本轮请求、标题和候选内容。交付审核读取原图、原请求与实际渲染预览；审核提取的算术表达式和显示值交给算术引擎比对。插画异步生成后再核验实际成图，媒体未完成的版本不能导出。Worker 在调用供应商前提交领取记录；未收到回执的任务标记为失败，避免不确定状态下重复计费。需要新的创作与审核组件时，由 Admin 草稿升级并编译校验后发布，历史快照沿用已配置模型。
+
+插画进度通过资源所属账号的 SSE 连接推送。完成、失败或版本变化后，工作台重新读取当前产物；断线时也会重新查询并恢复订阅。
+
+浏览器回归使用隔离的本地 HTTP 端口和测试账号。先在 `duxue-web` 按仓库 Node 版本执行 `npm run build`，然后在保持同一 Node 版本的终端中进入 `duxue-server`，执行 `CREATIVE_WEB_E2E=1 .venv/bin/pytest -q tests/contract/api/test_adult_creative_delivery.py`。

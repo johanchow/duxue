@@ -63,6 +63,9 @@ class LocalStorage:
             raise HTTPException(413, "image exceeds gateway limit")
         return data
 
+    def write_generated_png(self, key: str, data: bytes) -> None:
+        self.write_reviewed_photo(key, data)
+
     def write_reviewed_photo(self, key: str, data: bytes) -> None:
         try:
             self.write_uploaded(key, data, immutable=True)
@@ -139,6 +142,9 @@ class OssStorage:
             headers["x-oss-forbid-overwrite"] = "true"
         url = self.public_bucket.sign_url("PUT", key, lifetime, headers=headers)
         return url, expires, headers
+
+    def write_generated_png(self, key: str, data: bytes) -> None:
+        self.internal_bucket.put_object(key, data, headers={"Content-Type": "image/png"})
 
     def write_reviewed_photo(self, key: str, data: bytes) -> None:
         from oss2.exceptions import OssError

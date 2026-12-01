@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import base64
-from hashlib import sha256
+import gzip
 import html
 import json
 import os
-import re
+import xml.etree.ElementTree as ET
+from functools import lru_cache
+from hashlib import sha256
+from pathlib import Path
 from typing import Any
 from urllib import request as urllib_request
-import xml.etree.ElementTree as ET
 
 from app.application.agent.registry import ToolContext
 
@@ -22,18 +24,6 @@ _ALLOWED_SVG_DRAW_TAGS = frozenset(
 )
 _FORBIDDEN_SVG_TAGS = frozenset(
     {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
-)
-_MERMAID_HEADERS = (
-    "flowchart",
-    "graph",
-    "sequencediagram",
-    "statediagram",
-    "classdiagram",
-    "erdiagram",
-    "mindmap",
-    "timeline",
-    "pie",
-    "gantt",
 )
 
 
@@ -76,7 +66,7 @@ def verify_svg_diagram(source: str) -> tuple[bool, str | None]:
             if "javascript:" in val_str:
                 return False, f"SVG 属性 {attr_name} 包含禁止的 javascript: 协议"
             if attr_name in {"href", "xlink:href", "src"} and (
-                val_str.startswith("http://") or val_str.startswith("https://")
+                not val_str.startswith("#")
             ):
                 return False, f"SVG 禁止外部链接 {attr_name}"
 
@@ -85,39 +75,74 @@ def verify_svg_diagram(source: str) -> tuple[bool, str | None]:
     return True, None
 
 
+@lru_cache(maxsize=1)
+def _mermaid_script() -> str:
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "infrastructure/media/mermaid/mermaid-10.9.5.min.js.gz"
+    )
+    return gzip.decompress(path.read_bytes()).decode()
+
+
+def render_mermaid(source: str) -> str:
+    """Compile with the pinned offline renderer before accepting a diagram."""
+    from playwright.sync_api import Error, sync_playwright
+
+    if not source.strip() or len(source) > 12000:
+        raise ValueError("Mermaid 内容为空或超过大小限制")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content(
+                "<html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:\"></head><body></body></html>"
+            )
+            page.add_script_tag(content=_mermaid_script())
+            svg = page.evaluate(
+                """async source => {
+                mermaid.initialize({startOnLoad:false, securityLevel:'strict',
+                    deterministicIds:true, deterministicIDSeed:'duxue', htmlLabels:false,
+                    flowchart:{htmlLabels:false}, maxTextSize:12000});
+                return (await mermaid.render('diagram',source)).svg;
+            }""",
+                source,
+            )
+    except Error as exc:
+        raise ValueError("Mermaid 图表解析或渲染失败") from exc
+    ok, error = verify_svg_diagram(svg)
+    if not ok:
+        raise ValueError(error)
+    return svg
+
+
 def verify_mermaid_diagram(source: str) -> tuple[bool, str | None]:
-    """Deterministic structural check for Mermaid diagram DSL."""
-    text = (source or "").strip()
-    if not text:
-        return False, "Mermaid 内容为空"
-    lines = [
-        line.strip()
-        for line in text.splitlines()
-        if line.strip() and not line.strip().startswith("%%")
-    ]
-    if not lines:
-        return False, "Mermaid 缺少有效指令行"
-    first_token = re.split(r"[\s{]+", lines[0])[0].lower()
-    if not any(first_token.startswith(h) for h in _MERMAID_HEADERS):
-        return False, f"不支持的 Mermaid 图表类型: {lines[0][:40]}"
-    if len(lines) < 2:
-        return False, "Mermaid 图表缺少节点或连线定义"
+    try:
+        render_mermaid(source)
+    except ValueError as exc:
+        return False, str(exc)
     return True, None
 
 
-def handle_diagram_render_and_verify(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+def handle_diagram_render_and_verify(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
     fmt = str(args.get("format") or "svg").lower()
     source = str(args.get("source") or "").strip()
     title = str(args.get("title") or "").strip()
     if fmt == "svg":
         ok, err = verify_svg_diagram(source)
     elif fmt == "mermaid":
-        ok, err = verify_mermaid_diagram(source)
+        try:
+            source = render_mermaid(source)
+        except ValueError as exc:
+            return {"ok": False, "format": fmt, "error": str(exc)}
+        fmt, ok, err = "svg", True, None
     else:
         return {"ok": False, "error": f"不支持的图表格式: {fmt}"}
     if not ok:
         return {"ok": False, "format": fmt, "error": err}
-    digest = sha256(f"{fmt}:{source}".encode("utf-8")).hexdigest()
+    digest = sha256(f"{fmt}:{source}".encode()).hexdigest()
     return {
         "ok": True,
         "format": fmt,
@@ -162,10 +187,18 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             caption = str(block.get("caption") or block.get("title") or "")
             if fmt == "svg":
                 ok, _ = verify_svg_diagram(src)
-                body = src if ok else f"<pre>{html.escape(src)}</pre>"
+                body = (
+                    "<img alt='图表' src='data:image/svg+xml;base64,"
+                    + base64.b64encode(src.encode()).decode()
+                    + "' />"
+                    if ok
+                    else f"<pre>{html.escape(src)}</pre>"
+                )
             else:
-                body = f"<pre class='dsl'>{html.escape(src)}</pre>"
-            cap_html = f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
+                body = render_mermaid(src)
+            cap_html = (
+                f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
+            )
             parts.append(f"<figure class='diagram-block'>{body}{cap_html}</figure>")
         elif kind == "illustration":
             data_url = str(block.get("data_url") or "")
@@ -175,33 +208,40 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             else:
                 note = str(block.get("note") or "图片素材待生成")
                 img = f"<div class='placeholder'>{html.escape(note)}</div>"
-            cap_html = f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
+            cap_html = (
+                f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
+            )
             parts.append(f"<figure class='image-block'>{img}{cap_html}</figure>")
-        elif kind == "variant_question":
+        elif kind in {"variant_question", "grading_item"}:
             label = html.escape(str(block.get("label") or ""))
             stem = html.escape(str(block.get("stem") or ""))
-            ans = html.escape(", ".join(block.get("reference_answers") or []))
-            parts.append(
-                f"<section class='card'><h3>{label}</h3><p>{stem}</p>"
-                + (f"<p class='meta'>参考答案：{ans}</p>" if ans else "")
-                + "</section>"
-            )
-        elif kind == "grading_item":
-            label = html.escape(str(block.get("label") or ""))
-            stem = html.escape(str(block.get("stem") or ""))
-            student = html.escape(str(block.get("student_answer") or ""))
-            exp = html.escape(str(block.get("explanation") or ""))
-            status = html.escape(str(block.get("status") or ""))
-            parts.append(
-                f"<section class='card'><h3>{label} [{status}]</h3>"
-                f"<p>{stem}</p><p class='meta'>学生作答：{student}</p><p>{exp}</p></section>"
-            )
+            answers = block.get("reference_answers") or {}
+            if isinstance(answers, dict):
+                answers = [
+                    str(value) if len(answers) == 1 else f"{part}：{value}"
+                    for part, value in answers.items()
+                ]
+            answer = html.escape("；".join(map(str, answers)))
+            lines = [f"<h3>{label}</h3>", f"<p>{stem}</p>"]
+            if kind == "grading_item":
+                student = html.escape(str(block.get("student_answer") or ""))
+                status = html.escape(str(block.get("status") or ""))
+                lines.append(f"<p>学生作答：{student} [{status}]</p>")
+            if answer:
+                lines.append(f"<p class='meta'>参考答案：{answer}</p>")
+            if block.get("explanation"):
+                lines.append(f"<p>{html.escape(str(block['explanation']))}</p>")
+            if block.get("needs_manual_review"):
+                lines.append("<p>待人工复核</p>")
+            parts.append("<section class='card'>" + "".join(lines) + "</section>")
         else:
             heading = str(block.get("heading") or block.get("title") or "")
             text = str(block.get("text") or block.get("content") or "")
             h_html = f"<h2>{html.escape(heading)}</h2>" if heading else ""
             p_html = "<br/>".join(html.escape(line) for line in text.splitlines())
-            parts.append(f"<section class='text-block'>{h_html}<p>{p_html}</p></section>")
+            parts.append(
+                f"<section class='text-block'>{h_html}<p>{p_html}</p></section>"
+            )
 
     safe_title = html.escape(title or "读学文档")
     body_html = "\n".join(parts)
@@ -239,7 +279,10 @@ def compile_artifact_bytes(
     normalized = fmt.lower()
     if normalized == "svg":
         for block in blocks:
-            if block.get("kind") == "diagram" and str(block.get("format") or "svg").lower() == "svg":
+            if (
+                block.get("kind") == "diagram"
+                and str(block.get("format") or "svg").lower() == "svg"
+            ):
                 src = str(block.get("source") or block.get("svg") or "")
                 ok, err = verify_svg_diagram(src)
                 if ok:
@@ -256,14 +299,20 @@ def compile_artifact_bytes(
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         try:
-            context = browser.new_context(viewport={"width": 1024, "height": 1440})
+            context = browser.new_context(
+                java_script_enabled=False,
+                service_workers="block",
+                viewport={"width": 1024, "height": 1440},
+            )
             page = context.new_page()
             # Block all external network access inside export renderer.
             page.route(
                 "**/*",
-                lambda route: route.continue_()
-                if route.request.url.startswith(("data:", "about:"))
-                else route.abort(),
+                lambda route: (
+                    route.continue_()
+                    if route.request.url.startswith(("data:", "about:"))
+                    else route.abort()
+                ),
             )
             page.set_content(document_html, wait_until="load", timeout=timeout_ms)
             if normalized == "pdf":
@@ -279,7 +328,9 @@ def compile_artifact_bytes(
             browser.close()
 
 
-def handle_artifact_compile_export(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+def handle_artifact_compile_export(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
     fmt = str(args.get("format") or "pdf").lower()
     title = str(args.get("title") or "读学文档")
     blocks = list(args.get("blocks") or [])
@@ -299,10 +350,16 @@ def handle_artifact_compile_export(args: dict[str, Any], ctx: ToolContext) -> di
     }
 
 
-def handle_media_generate_image(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+def handle_media_generate_image(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
     prompt = str(args.get("prompt") or "").strip()
     if not prompt:
-        return {"status": "invalid", "reason": "empty_prompt", "message": "生图提示词不能为空"}
+        return {
+            "status": "invalid",
+            "reason": "empty_prompt",
+            "message": "生图提示词不能为空",
+        }
 
     delegate = ctx.extras.get("image_generator")
     if callable(delegate):
@@ -319,13 +376,23 @@ def handle_media_generate_image(args: dict[str, Any], ctx: ToolContext) -> dict[
         }
 
     payload = json.dumps(
-        {"model": model, "prompt": prompt, "size": args.get("size", "1024x1024"), "response_format": "b64_json"}
+        {
+            "model": model,
+            "prompt": prompt,
+            "size": args.get("size", "1024x1024"),
+            "response_format": "b64_json",
+        }
     ).encode("utf-8")
     req = urllib_request.Request(
         api_url,
         data=payload,
         headers={
             "Authorization": f"Bearer {api_key}",
+            **(
+                {"Idempotency-Key": ctx.extras["idempotency_key"]}
+                if ctx.extras.get("idempotency_key")
+                else {}
+            ),
             "Content-Type": "application/json",
         },
         method="POST",

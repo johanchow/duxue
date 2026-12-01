@@ -57,6 +57,9 @@ class Document:
     source_images: tuple[str | None, ...] = ()
     # Application-owned evidence, independent of mutable delivery blocks.
     verified_items: tuple[str, ...] = ()
+    delivery_note: str | None = None
+    instruction: str = ""
+    context: dict | None = None
 
 
 def evidence_digest(block):
@@ -322,7 +325,9 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None)
     if skill == "edu.creative_studio":
         from app.application.workflows.creative_studio import build_creative_document
 
-        return build_creative_document(content=content, previous=previous or {})
+        if any(image is None for image in images):
+            raise HTTPException(422, "创作所需的原图不可用，请重新上传")
+        return build_creative_document(content=content, previous=previous or {}, images=images)
     if skill == "edu.lesson_pack":
         lesson = proposal(
             "edu.lesson-author",

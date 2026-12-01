@@ -274,7 +274,11 @@ def run_adult_composite_turn(
 
     def _respond():
         nonlocal summary_content
-        if recommend_courseware or courseware_id:
+        if completed_steps and all(step.get("intermediate_only") for step in completed_steps):
+            raise HTTPException(422, "已完成中间步骤，最终交付物尚未生成")
+        if any(doc.delivery_note for doc in documents):
+            summary_content = "；".join(filter(None, [*(doc.delivery_note for doc in documents), partial_failure_note]))
+        elif recommend_courseware or courseware_id:
             # Keep the delivery description code-owned before the final gate.
             summary_content = _default_summary()
         return OrchestratorStep(action="respond", content=summary_content)
@@ -317,7 +321,7 @@ def run_adult_composite_turn(
             )
             return {"completed": True, "summary": summary}
         try:
-            merged_prev = _merged_previous()
+            merged_prev = {**_merged_previous(), "original_request": message}
             if args.get("tool_results"):
                 merged_prev = {**merged_prev, "tool_results": list(args["tool_results"])}
             doc = ws.build_document(
@@ -335,13 +339,15 @@ def run_adult_composite_turn(
                 return {"completed": False, "partial_failure": True}
             first_failure = exc
             raise
-        documents.append(doc)
+        if not args.get("intermediate_only"):
+            documents.append(doc)
         executed_skills.append(target_skill)
         summary = ws.summarize_document(doc)
         completed_steps.append(
             {
                 "step": len(completed_steps) + 1,
                 "skill_id": target_skill,
+                "intermediate_only": bool(args.get("intermediate_only")),
                 "status": "completed",
                 "summary": summary,
             }
@@ -482,6 +488,7 @@ def run_adult_composite_turn(
             return OrchestratorStep(action="load_skill", skill_id=target)
 
         # Target skill is now loaded: consume pending_choice and execute.
+        intermediate_only = bool(pending_choice and pending_choice.intermediate_only and not requested_skills and not skill_hint)
         pending_choice = None
 
         if target in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
@@ -500,6 +507,7 @@ def run_adult_composite_turn(
                     "skill_id": target,
                     "sub_goal": sub_goal,
                     "tool_results": list(state["tool_results"]),
+                    "intermediate_only": intermediate_only,
                 },
             )
 

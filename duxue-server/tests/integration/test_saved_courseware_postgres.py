@@ -200,3 +200,101 @@ def test_late_ward_reply_cannot_reappear_after_an_independent_clear(migrated_eng
             messages = current_companion_messages(before_thread_version=None, limit=50, principal=Principal(owner, "ward"), db=reader)
             assert messages["messages"] == []
             assert reader.query(CompanionMessage).filter_by(ward_id=owner, author_type="companion").count() == 0
+
+
+def test_paid_illustration_claim_survives_redelivery_and_concurrent_revision(
+    migrated_engine, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import time
+
+    from sqlalchemy.orm import Session
+
+    from app.application.commands import (
+        artifact_media_async as media,
+        artifact_workspace,
+    )
+    from app.infrastructure.persistence.models import ArtifactVersion, CreativeWork
+
+    identity = str(uuid4())
+    job_id = str(uuid4())
+    with Session(migrated_engine) as db:
+        row = CreativeWork(
+            id=identity,
+            owner_id=str(uuid4()),
+            title="插画",
+            payload={
+                "owner_role": "guardian",
+                "media_job": {
+                    "id": job_id,
+                    "status": "queued",
+                    "version": 1,
+                    "revision": 1,
+                    "role": "guardian",
+                    "instruction": "画图",
+                    "at": time(),
+                },
+            },
+        )
+        row.saved = True
+        db.add(row)
+        db.flush()
+        db.add(
+            ArtifactVersion(
+                artifact_id=identity,
+                version_no=1,
+                payload={
+                    "title": "插画",
+                    "blocks": [
+                        {"kind": "illustration", "block_id": "img", "prompt": "海洋"}
+                    ],
+                },
+            )
+        )
+        db.commit()
+
+    entered, release = Event(), Event()
+    calls = []
+
+    def generate(*args):
+        calls.append(args)
+        entered.set()
+        assert release.wait(10)
+        return "test-asset"
+
+    monkeypatch.setattr(media, "_generate_asset", generate)
+    monkeypatch.setattr(media, "media_view", lambda blocks, owner: blocks)
+    monkeypatch.setattr(
+        "app.application.workflows.creative_studio.review_delivery", lambda *args: None
+    )
+
+    def consume():
+        with Session(migrated_engine) as db:
+            return media.render_illustrations(db, identity, job_id)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(consume)
+        try:
+            assert entered.wait(10)
+            assert consume() == "skipped"
+            with Session(migrated_engine) as db:
+                row = media.lock_artifact(db, identity)
+                artifact_workspace.apply(
+                    db,
+                    row,
+                    "revise",
+                    {
+                        "title": "用户新版",
+                        "blocks": [{"kind": "markdown", "text": "保留"}],
+                    },
+                )
+                db.commit()
+        finally:
+            release.set()
+        assert first.result(timeout=10) == "failed"
+    assert len(calls) == 1
+    with Session(migrated_engine) as db:
+        row = db.get(CreativeWork, identity)
+        assert row.branch == [1, 2]
+        assert artifact_workspace.view(db, row)["pages"]["title"] == "用户新版"

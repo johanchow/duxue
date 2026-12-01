@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session
 from app.application.agent.registry import ToolContext
 from app.application.agent.tool_catalog import bootstrap_tools, configured_tools
 from app.application.commands import artifact_workspace
-from app.application.commands.artifact_media_async import publish_async_artifact_revision
+from app.application.commands.artifact_media_async import (
+    publish_async_artifact_revision,
+)
 from app.application.tools.core_tools import build_default_registries
 from app.application.tools.creative_tools import (
     compute_export_cache_key,
@@ -191,3 +193,104 @@ def test_async_worker_deduplication_and_stale_cas_rejection_after_undo():
         db.refresh(art)
         assert art.branch[art.cursor] == 1
         assert art.revision == 3
+
+
+def test_export_preserves_answer_values_and_mermaid_rejects_invalid_graph():
+    from app.application.tools.creative_tools import (
+        render_artifact_html,
+        verify_mermaid_diagram,
+    )
+
+    text = render_artifact_html(
+        "练习",
+        [
+            {
+                "kind": "variant_question",
+                "stem": "84÷7",
+                "reference_answers": {"main": "12"},
+            }
+        ],
+    )
+    assert "参考答案：12" in text
+    assert not verify_mermaid_diagram("flowchart TD\n]")[0]
+
+
+def test_delivery_judge_uses_original_input_preview_and_independent_calculation(
+    monkeypatch,
+):
+    from app.application.workflows import creative_studio as studio
+
+    def verdict(unit, legacy_unit, instructions, payload, images):
+        assert payload["context"]["original_request"] == "把数改成84和7"
+        assert images[0] == "original-image" and images[-1].startswith(
+            "data:image/png;base64,"
+        )
+        return {
+            "passed": True,
+            "reason": "",
+            "calculations": [{"expression": "84/7", "displayed_answer": "13"}],
+        }
+
+    monkeypatch.setattr(studio, "_model_json", verdict)
+    monkeypatch.setattr(
+        studio, "compile_artifact_bytes", lambda **kw: (b"preview", "image/png")
+    )
+    reason = studio.review_delivery(
+        "核对",
+        {"original_request": "把数改成84和7"},
+        "竖式",
+        [{"kind": "markdown", "text": "84/7=13"}],
+        ["original-image"],
+    )
+    assert "算术结果" in reason
+
+
+def test_creative_candidate_cannot_reuse_review_after_content_changes():
+    from dataclasses import replace
+
+    from app.application.commands.workspace_documents import honest
+    from app.application.workflows.education_workspace import Document, evidence_digest
+
+    blocks = [{"kind": "markdown", "text": "通过核验的原文"}]
+    doc = Document(
+        "creative_work",
+        "卡片",
+        blocks,
+        instruction="写说明",
+        verified_items=(
+            evidence_digest(
+                {"title": "卡片", "blocks": blocks, "instruction": "写说明"}
+            ),
+        ),
+    )
+    assert honest("write", doc)
+    assert not honest(
+        "write", replace(doc, blocks=[{"kind": "markdown", "text": "另一份内容"}])
+    )
+
+
+def test_media_recovery_sends_only_committed_queued_jobs_and_never_rebills_unknown(db):
+    from app.application.commands import artifact_media_async as media
+
+    timestamp = 1200
+    rows = []
+    for status in ["queued", "running"]:
+        job = {"status": status, "id": str(uuid4()), "at": 100}
+        row = EduArtifact(
+            id=str(uuid4()),
+            owner_id=str(uuid4()),
+            artifact_type="creative_work",
+            title=status,
+            payload={"media_job": job},
+        )
+        db.add(row)
+        rows.append(row)
+    db.commit()
+    sent = []
+    media.recover_media_jobs(db, lambda *args: sent.append(args), timestamp=timestamp)
+    assert sent == [(rows[0].id, rows[0].payload["media_job"]["id"])]
+    assert rows[1].payload["media_job"]["status"] == "failed"
+    media.recover_media_jobs(
+        db, lambda *args: sent.append(args), timestamp=timestamp + 10
+    )
+    assert len(sent) == 1

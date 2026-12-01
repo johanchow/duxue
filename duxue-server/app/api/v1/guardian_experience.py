@@ -9,14 +9,19 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.api.v1.conversations import thread_for
 from app.agent_specs.release_runtime import configured_call
-from app.infrastructure.persistence.models import GuardianConversationTurn
 from app.api.deps import Principal, current_guardian, expose_turn_trace, get_db
 from app.api.reply_events import GUIDE_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
+from app.api.v1.conversations import thread_for
+from app.application.agent.role_policy import normalize_role
+from app.application.agent.selected_skill import adult_reply, run_adult_composite_turn
 from app.application.queries.problem_dossier import GetProblemDossierQuery
 from app.application.queries.pronunciation_speech import canonical_rate
+from app.application.queries.run_transcript import (
+    MAX_UTTERANCES,
+    select_recent_utterances,
+)
 from app.application.workflows.guardian_experience import (
     ExperienceMode,
     experience_turn,
@@ -32,10 +37,8 @@ from app.infrastructure.ai.aliyun_tts import (
     AliyunSpeechSynthesizer,
     SpeechSynthesisError,
 )
-from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
-from app.application.agent.selected_skill import adult_reply, run_adult_composite_turn
-from app.application.agent.role_policy import normalize_role
-from app.infrastructure.ai.errors import ModelGatewayError
+from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
+from app.infrastructure.persistence.models import GuardianConversationTurn
 from app.infrastructure.security.experience_tokens import unseal
 from app.infrastructure.storage.object_storage import storage
 
@@ -76,6 +79,41 @@ _MENTOR_STAGES = {
     "tutoring-blueprint.backup": "solve",
     "guardian-mentor.explain": "explain",
 }
+
+
+def _history_windows(recent):
+    """Project delivered turns, preserving the domain's latest topic boundary."""
+    visible = []
+    domain = []
+    for turn in reversed(recent):
+        pair = [
+            {
+                "turn_id": turn.id,
+                "author": "ward",
+                "text": turn.content,
+                "attachment_refs": turn.attachments,
+            },
+            {
+                "turn_id": turn.id,
+                "author": "companion",
+                "text": turn.reply.get("content", ""),
+            },
+        ]
+        visible.extend(pair)
+        saved = (
+            turn.continuation.get("window") if turn.reply.get("state_token") else None
+        )
+        if saved and saved[-1].get("author") == "companion":
+            # Keep domain turn IDs, signed handoffs and deliberate topic resets.
+            # Composite delivery may have replaced the domain's final text.
+            domain = [*saved[:-1], {**saved[-1], "text": pair[-1]["text"]}]
+        else:
+            domain.extend(pair)
+    transcript, _ = select_recent_utterances(visible, exclude_turn_id=None)
+    window, _ = select_recent_utterances(domain, exclude_turn_id=None)
+    return [
+        {"author": row["author"], "text": row["text"]} for row in transcript
+    ], window
 
 
 @router.post("/turn", dependencies=[Depends(expose_turn_trace)])
@@ -123,7 +161,7 @@ def execute_turn(
         version = thread.version
         existing = replay(db, thread)
         if existing is None:
-            previous = (
+            recent = (
                 db.query(GuardianConversationTurn)
                 .filter_by(
                     thread_id=thread.id,
@@ -131,17 +169,23 @@ def execute_turn(
                     mode=body.mode,
                 )
                 .order_by(GuardianConversationTurn.position.desc())
-                .first()
+                .limit(MAX_UTTERANCES)
+                .all()
             )
-            if previous:
+            if recent:
+                previous = recent[0]
+                transcript, window = _history_windows(recent)
                 previous_context = {
+                    "window": transcript,
                     "request": previous.content,
                     "reply": str(previous.reply.get("content") or "")[:2000],
                 }
                 if previous.reply.get("artifact_type"):
                     previous_context["artifact_type"] = previous.reply["artifact_type"]
-            if not state.get("handoff"):
-                state = previous.continuation if previous else {}
+                if not state.get("handoff"):
+                    state = {**previous.continuation, "window": window}
+            elif not state.get("handoff"):
+                state = {}
 
     if (not body.thread_id or existing is None) and any(
         not owns_image(principal.user_id, key) or not storage.exists(key)
@@ -231,7 +275,7 @@ def execute_turn(
                         answer["partial_failure"] = True
             else:
                 skill = skill_hint or "edu.homework_tutoring"
-                if skill in {"edu.worksheet_grading", "edu.lesson_pack"}:
+                if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
                     doc = education_workspace.prepare(
                         owner=principal.user_id,
                         content=body.content,
@@ -275,6 +319,7 @@ def execute_turn(
                                 principal.user_id,
                                 row,
                                 body.attachment_keys,
+                                role=role,
                             )
                             for doc in documents
                         ]

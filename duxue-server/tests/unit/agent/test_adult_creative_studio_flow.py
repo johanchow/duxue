@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,11 @@ _SVG_V2 = (
     '<text x="400" y="200" text-anchor="middle" font-size="22" fill="#1e1b4b">华尔街街道与知名公司（修订版）</text>'
     "</svg>"
 )
+
+
+@pytest.fixture(autouse=True)
+def accept_candidate(monkeypatch):
+    monkeypatch.setattr("app.application.workflows.creative_studio.review_delivery", lambda *args: None)
 
 
 def test_build_creative_document_bounded_repair_and_honest_fallback():
@@ -120,7 +126,7 @@ def test_adult_creative_work_lifecycle_save_undo_redo_and_zero_ward_footprint(mo
             lambda **_: {
                 "title": "华尔街街道分布图（修订）",
                 "blocks": [
-                    {"kind": "diagram", "format": "svg", "source": _SVG_V2, "caption": "v2"},
+                    {"kind": "diagram", "format": "svg", "source": _SVG_V2, "caption": "v2", "block_id": doc.blocks[0]["block_id"]},
                 ],
             },
         )
@@ -135,6 +141,7 @@ def test_adult_creative_work_lifecycle_save_undo_redo_and_zero_ward_footprint(mo
                 instruction="把底色改成浅蓝并标注修订版",
             ),
         )
+        assert revised["blocks"][1] == doc.blocks[1]
         assert revised["version"] == 2
         assert revised["can_undo"] is True
 
@@ -202,3 +209,43 @@ def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkey
     assert len(outcome.documents) == 1
     assert outcome.documents[0].kind == "creative_work"
     assert outcome.documents[0].blocks[0]["kind"] == "diagram"
+
+
+def test_illustration_caption_edit_keeps_original_media_and_reviews_actual_image(monkeypatch):
+    source = {
+        "block_id": "page-1",
+        "kind": "illustration",
+        "asset_key": "existing",
+        "data_url": "data:image/png;base64,aW1hZ2U=",
+        "prompt": "海洋",
+        "caption": "旧图注",
+    }
+    observed = []
+
+    def review(instruction, history, title, blocks, images):
+        observed.extend(blocks)
+
+    monkeypatch.setattr(
+        "app.application.workflows.creative_studio.review_delivery", review
+    )
+    doc = build_creative_document(
+        content="只改图注",
+        previous={"blocks": [source]},
+        generator=lambda **_: {
+            "title": "海洋",
+            "blocks": [
+                {
+                    "block_id": "page-1",
+                    "kind": "illustration",
+                    "prompt": "海洋",
+                    "caption": "新图注",
+                }
+            ],
+        },
+    )
+    assert (
+        doc.blocks[0]["asset_key"] == "existing"
+        and doc.blocks[0]["caption"] == "新图注"
+    )
+    assert doc.delivery_note is None and "data_url" not in doc.blocks[0]
+    assert observed[0]["data_url"] == source["data_url"]

@@ -2,50 +2,21 @@
 
 from __future__ import annotations
 
+import base64
 import json
-import logging
 from typing import Any
+from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import HTTPException
 
+from app.agent_specs.creative_delivery import AUTHOR_INSTRUCTIONS, REVIEW_INSTRUCTIONS
+from app.agent_specs.education_workspace import CreativeDraft, DeliveryReview
 from app.application.tools.creative_tools import (
-    verify_mermaid_diagram,
+    compile_artifact_bytes,
+    render_mermaid,
     verify_svg_diagram,
 )
-from app.infrastructure.ai.client import dashscope_client
 from app.infrastructure.ai.components import complete_json_chat
-from app.infrastructure.ai.errors import ModelGatewayError
-
-logger = logging.getLogger(__name__)
-
-_SYSTEM_PROMPT = (
-    "你是读学教育通用 Agent 的多模态可视化与知识卡片创作专家。"
-    "请严格按用户需求（以及提供的检索资料 tool_results、前序步骤 completed_steps 和既有版本 previous），"
-    "生成结构化 JSON 产物，用于右侧工作区展示和 PDF/PNG 导出。\n"
-    "硬性要求：\n"
-    "1. 只输出单个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释。\n"
-    "2. 字段形状：{\"title\": \"<=40字标题\", \"summary\": \"简短说明\", \"blocks\": [...]}\n"
-    "3. blocks 至少包含 1 个元素，元素支持两种 kind：\n"
-    "   - 图表块：{\"kind\": \"diagram\", \"format\": \"svg\", \"title\": \"图标题\", \"caption\": \"图注\", "
-    "\"source\": \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 600'>...</svg>\"}\n"
-    "     要求：SVG 必须结构清晰、布局宽松无重叠、中文标注清晰、配色柔和专业；严禁使用 <script>、<foreignObject>、事件属性或外部 URL。\n"
-    "   - 文本说明块：{\"kind\": \"markdown\", \"heading\": \"小节标题\", \"text\": \"要点说明正文\"}\n"
-    "4. 若用户要求画图/结构图/分布图/思维导图，必须至少包含 1 个高质量 SVG diagram 块，再配 1-2 个精炼的 markdown 说明块。\n"
-    "5. 若 previous 中已有 blocks，按用户的局部修改要求保留未改动部分，仅修改目标元素。\n"
-    "6. 事实信息优先依据 tool_results 中的检索结果；无法核实的细节如实说明，不得编造。"
-)
-
-
-class _CreativeBlock(BaseModel):
-    model_config = ConfigDict(extra="allow")
-    kind: str = Field(min_length=1, max_length=40)
-
-
-class _CreativeDraft(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    title: str = Field(min_length=1, max_length=80)
-    summary: str = Field(default="", max_length=600)
-    blocks: list[_CreativeBlock] = Field(min_length=1, max_length=20)
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
@@ -61,52 +32,88 @@ def _extract_json(raw: str) -> dict[str, Any]:
     return json.loads(text)
 
 
-def _resolve_creative_model() -> str:
-    try:
-        from app.agent_specs.definitions import load_definitions
+def _model_json(unit, legacy_unit, instruction, payload, images):
+    from app.agent_specs.definitions import load_definitions
+    from app.application.workflows.education_workspace import proposal
+    from app.infrastructure.ai.errors import ModelGatewayError
 
-        units = load_definitions().units
-        for uid in ("edu.lesson-author", "tutoring.mentor-explain", "edu.skill-planner"):
-            unit = units.get(uid)
-            models = getattr(unit, "models", None) or []
-            if models and getattr(models[0], "name", None):
-                return str(models[0].name)
-    except Exception:  # noqa: BLE001
-        pass
-    return "qwen3.7-flash"
-
-
-def generate_creative_payload(
-    *,
-    content: str,
-    previous: dict[str, Any] | None = None,
-    repair_feedback: str | None = None,
-) -> dict[str, Any]:
-    """Call model gateway to generate or repair structured creative_work JSON."""
-    client = dashscope_client(timeout=60.0)
-    model = _resolve_creative_model()
-    user_payload: dict[str, Any] = {
-        "request": content,
-        "previous": previous or {},
-    }
-    if repair_feedback:
-        user_payload["repair_feedback"] = repair_feedback
-    messages = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-    ]
+    units = load_definitions().units
+    if unit in units:
+        return proposal(unit, payload, [img for img in images if img]).model_dump()
+    if legacy_unit not in units:
+        raise ModelGatewayError("creative_model_not_configured")
+    model = units[legacy_unit].models[0]
+    parts = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
+    parts.extend(
+        {"type": "image_url", "image_url": {"url": url}} for url in images if url
+    )
     result = complete_json_chat(
-        client=client,
-        model=model,
-        messages=messages,
-        temperature=0.3,
-        max_tokens=8192,
-        enable_thinking=False,
+        timeout=model.timeout_ms / 1000,
+        model=model.name,
+        messages=[
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": parts},
+        ],
+        temperature=model.temperature,
+        max_tokens=model.max_output_tokens,
+        thinking_effort=model.thinking_effort,
     )
     return _extract_json(result.raw)
 
 
-def _validate_blocks(raw_blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
+def generate_creative_payload(
+    *, content, previous=None, repair_feedback=None, images=()
+):
+    return _model_json(
+        "edu.creative-author",
+        "edu.lesson-author",
+        AUTHOR_INSTRUCTIONS,
+        {
+            "request": content,
+            "previous": previous or {},
+            "repair_feedback": repair_feedback,
+        },
+        images,
+    )
+
+
+def review_delivery(content, previous, title, blocks, images):
+    """Judge the rendered candidate against the original request and source, independently."""
+    from playwright.sync_api import Error as RenderError
+
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    try:
+        preview, _ = compile_artifact_bytes(title=title, blocks=blocks, fmt="png")
+        judge_blocks = [
+            {k: v for k, v in block.items() if k != "data_url"} for block in blocks
+        ]
+        result = _model_json(
+            "edu.creative-review",
+            "edu.worksheet-page",
+            REVIEW_INSTRUCTIONS,
+            {"instruction": content, "context": previous, "candidate": judge_blocks},
+            (*images, "data:image/png;base64," + base64.b64encode(preview).decode()),
+        )
+        review = DeliveryReview.model_validate(result)
+    except ValueError:
+        return "未收到有效的独立交付核验结果"
+    except RenderError as exc:
+        raise ModelGatewayError("creative_preview_unavailable") from exc
+    if not review.passed:
+        return review.reason or "交付验收未通过"
+    if review.calculations:
+        from app.application.workflows.guardian_mentor import _resolve_math_engine
+
+        pairs = [(c.expression, c.displayed_answer) for c in review.calculations]
+        if _resolve_math_engine().check_arithmetic(pairs, 3) != ["equal"] * len(pairs):
+            return "产物显示的算术结果未通过独立核验"
+    return None
+
+
+def _validate_blocks(
+    raw_blocks: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
     valid: list[dict[str, Any]] = []
     errors: list[str] = []
     for idx, block in enumerate(raw_blocks, 1):
@@ -114,12 +121,15 @@ def _validate_blocks(raw_blocks: list[dict[str, Any]]) -> tuple[list[dict[str, A
         if kind == "diagram":
             fmt = str(block.get("format") or "svg").lower()
             src = str(block.get("source") or block.get("svg") or "").strip()
+            if fmt == "mermaid":
+                try:
+                    src = render_mermaid(src)
+                    fmt = "svg"
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    continue
             ok, err = (
-                verify_svg_diagram(src)
-                if fmt == "svg"
-                else verify_mermaid_diagram(src)
-                if fmt == "mermaid"
-                else (False, f"不支持的图表格式: {fmt}")
+                verify_svg_diagram(src) if fmt == "svg" else (False, "不支持的图表格式")
             )
             if ok:
                 valid.append(
@@ -134,12 +144,16 @@ def _validate_blocks(raw_blocks: list[dict[str, Any]]) -> tuple[list[dict[str, A
             else:
                 errors.append(f"第 {idx} 个图表块校验失败：{err}")
         elif kind == "illustration":
+            prompt = str(block.get("prompt") or "").strip()
+            if not prompt or len(prompt) > 2400:
+                errors.append("插画块需要有效的生成提示")
+                continue
             valid.append(
                 {
                     "kind": "illustration",
+                    "prompt": prompt,
                     "caption": str(block.get("caption") or "")[:200],
-                    "data_url": str(block.get("data_url") or ""),
-                    "note": str(block.get("note") or ""),
+                    "note": "插画待生成",
                 }
             )
         else:
@@ -148,7 +162,9 @@ def _validate_blocks(raw_blocks: list[dict[str, Any]]) -> tuple[list[dict[str, A
                 valid.append(
                     {
                         "kind": "markdown",
-                        "heading": str(block.get("heading") or block.get("title") or "")[:80],
+                        "heading": str(
+                            block.get("heading") or block.get("title") or ""
+                        )[:80],
                         "text": text[:6000],
                     }
                 )
@@ -157,55 +173,135 @@ def _validate_blocks(raw_blocks: list[dict[str, Any]]) -> tuple[list[dict[str, A
 
 def build_creative_document(
     *,
-    content: str,
-    previous: dict[str, Any] | None = None,
+    content,
+    previous=None,
     generator=None,
+    images=(),
 ):
-    """Build a verified creative_work Document with bounded repair and honest fallback."""
-    from app.application.workflows.education_workspace import Document
+    from app.application.workflows.education_workspace import Document, evidence_digest
 
-    fn = generator or generate_creative_payload
-    repair_feedback: str | None = None
-    last_title = (content.strip()[:40] or "可视化图解")
-    valid_blocks: list[dict[str, Any]] = []
-    errors: list[str] = []
-
+    previous = dict(previous or {})
+    previous = {**previous.pop("delivery_context", {}), **previous}
+    prior_images = {
+        b["asset_key"]: b["data_url"]
+        for b in previous.get("blocks", [])
+        if b.get("asset_key") and b.get("data_url")
+    }
+    prior = [
+        {k: v for k, v in b.items() if k != "data_url" or not b.get("asset_key")}
+        for b in previous.get("blocks", [])
+    ]
+    for idx, block in enumerate(prior):
+        block.setdefault("block_id", f"legacy-{idx}")
+    if prior:
+        previous["blocks"] = prior
+    by_id = {b["block_id"]: b for b in prior}
+    feedback = None
     for attempt in range(2):
         try:
-            raw = fn(content=content, previous=previous, repair_feedback=repair_feedback)
-            draft = _CreativeDraft.model_validate(raw)
-        except Exception as exc:  # noqa: BLE001
-            if attempt == 0:
-                repair_feedback = f"上次输出无法解析为合法结构化 JSON（{type(exc).__name__}: {exc}），请严格返回合法 JSON。"
-                continue
-            raise ModelGatewayError("creative_studio_invalid_output") from exc
-
-        last_title = draft.title.strip()[:80]
-        raw_blocks = [b.model_dump() for b in draft.blocks]
-        valid_blocks, errors = _validate_blocks(raw_blocks)
-        if not errors and valid_blocks:
-            break
-        if attempt == 0:
-            repair_feedback = "；".join(errors) or "请至少提供 1 个有效的图表或说明块"
-            continue
-
-    if errors:
-        logger.warning("creative_studio degraded after bounded repair: %s", "; ".join(errors))
-        valid_blocks.append(
-            {
-                "kind": "markdown",
-                "heading": "能力与校验说明",
-                "text": "部分图形未通过安全或渲染校验，已仅保留通过校验的内容：" + "；".join(errors),
+            generate = generator or generate_creative_payload
+            args = {
+                "content": content,
+                "previous": previous,
+                "repair_feedback": feedback,
             }
+            if images:
+                args["images"] = images
+            draft = CreativeDraft.model_validate(generate(**args))
+        except (ValueError, TypeError) as exc:
+            feedback = f"候选结构无效：{exc}"
+            continue
+        removed = set(draft.remove_ids)
+        touched = set()
+        updated = dict(by_id)
+        errors = []
+        if removed - by_id.keys():
+            errors.append("删除目标已失效")
+        for item in draft.blocks:
+            raw = item.model_dump()
+            key = raw.get("block_id")
+            if prior and key is None and raw.get("operation") != "add":
+                errors.append("修订需要目标 block_id；新增块应指定 operation=add")
+                continue
+            if key is not None and (
+                not isinstance(key, str)
+                or key not in by_id
+                or key in touched
+                or key in removed
+            ):
+                errors.append("修订块 ID 重复或无效")
+                continue
+            valid, issues = _validate_blocks([raw])
+            errors.extend(issues)
+            if valid:
+                key = key or str(uuid4())
+                candidate = valid[0]
+                original = by_id.get(key, {})
+                if (
+                    candidate["kind"] == "illustration"
+                    and original.get("asset_key")
+                    and original.get("prompt") == candidate["prompt"]
+                    and raw.get("regenerate") is not True
+                ):
+                    candidate = {
+                        **candidate,
+                        "asset_key": original["asset_key"],
+                        "note": "",
+                    }
+                touched.add(key)
+                updated[key] = {**candidate, "block_id": key}
+        blocks = [b for key, b in updated.items() if key not in removed]
+        if not blocks or len(blocks) > 20:
+            feedback = "；".join([*errors, "产物必须包含 1 至 20 个有效块"])
+            continue
+        if errors:
+            feedback = "；".join(errors)
+            if attempt == 0 or prior or not blocks:
+                continue
+        preview_blocks = [
+            {**block, "data_url": prior_images[block["asset_key"]]}
+            if block.get("asset_key") in prior_images
+            else block
+            for block in blocks
+        ]
+        rejection = review_delivery(
+            content, previous, draft.title, preview_blocks, images
         )
-
-    if not valid_blocks:
-        raise ModelGatewayError("creative_studio_empty_output")
-
-    return Document(
-        kind="creative_work",
-        title=last_title,
-        blocks=valid_blocks,
-        source_images=(),
-        verified_items=(),
+        if rejection:
+            feedback = rejection
+            continue
+        note = "部分图形未通过校验：" + feedback if errors else None
+        if note:
+            blocks.append(
+                {
+                    "kind": "markdown",
+                    "heading": "能力与校验说明",
+                    "text": note,
+                    "block_id": str(uuid4()),
+                }
+            )
+        if any(b.get("prompt") and not b.get("asset_key") for b in blocks):
+            note = "插画已排队，完成后可在资源中查看"
+        context = {
+            k: v
+            for k, v in previous.items()
+            if k in {"window", "original_request", "completed_steps", "tool_results"}
+        }
+        evidence = (
+            evidence_digest(
+                {"title": draft.title, "blocks": blocks, "instruction": content}
+            ),
+        )
+        return Document(
+            "creative_work",
+            draft.title,
+            blocks,
+            tuple(images),
+            evidence,
+            note,
+            content,
+            context,
+        )
+    raise HTTPException(
+        422, "未能按要求完成创作：" + (feedback or "交付验收未通过")[:300]
     )

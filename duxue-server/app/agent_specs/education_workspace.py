@@ -2,9 +2,10 @@
 
 from copy import deepcopy
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
-from app.agent_specs.configuration import code_contract
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.agent_specs.configuration import code_contract
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
@@ -46,10 +47,13 @@ class SkillChoiceLegacy(SkillSelection):
 
 class SkillChoice(SkillChoiceLegacy):
     action: Literal["run_skill", "call_read_tool", "finish"] | None = None
+    intermediate_only: bool = Field(
+        default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
+    )
     sub_goal: str | None = Field(default=None, min_length=1, max_length=1000)
-    finish_reason: Literal[
-        "all_done", "precondition_unmet", "needs_clarification"
-    ] | None = None
+    finish_reason: (
+        Literal["all_done", "precondition_unmet", "needs_clarification"] | None
+    ) = None
 
 
 class Question(Proposal):
@@ -75,19 +79,50 @@ class Comparison(Proposal):
     explanation: str = Field(min_length=1, max_length=700)
 
 
+class CreativeBlock(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    kind: str = Field(min_length=1, max_length=40)
+
+
+class CreativeDraft(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: str = Field(min_length=1, max_length=80)
+    summary: str = Field(default="", max_length=600)
+    remove_ids: list[str] = Field(default_factory=list, max_length=20)
+    blocks: list[CreativeBlock] = Field(max_length=20)
+
+
+class Calculation(Proposal):
+    expression: str = Field(min_length=1, max_length=500)
+    displayed_answer: str = Field(min_length=1, max_length=200)
+
+
+class DeliveryReview(Proposal):
+    passed: bool
+    reason: str = Field(max_length=600)
+    calculations: list[Calculation] = Field(max_length=30)
+
+
+CREATIVE_UNITS = {
+    "edu.creative-author": CreativeDraft,
+    "edu.creative-review": DeliveryReview,
+}
 UNITS = {
     "edu.skill-planner": SkillChoice,
     "edu.worksheet-page": Page,
     "edu.lesson-author": Lesson,
     "edu.answer-compare": Comparison,
+    **CREATIVE_UNITS,
 }
-FILES = {f"agents/{name}.json" for name in UNITS}
+FILES = {f"agents/{name}.json" for name in UNITS if name not in CREATIVE_UNITS}
 
 
 def contracts(files=None):
     base = code_contract()["files"]["agents/companion.intent.json"]
     result = {}
     for name, model in UNITS.items():
+        if files and name in CREATIVE_UNITS and f"agents/{name}.json" not in files:
+            continue
         doc = deepcopy(base)
         doc.update(
             id=name,
@@ -100,7 +135,12 @@ def contracts(files=None):
             models=[{"component_id": name}],
             output_schema=model.model_json_schema(),
             accepts_images=name
-            in {"edu.worksheet-page", "edu.skill-planner", "edu.lesson-author"},
+            in {
+                "edu.worksheet-page",
+                "edu.skill-planner",
+                "edu.lesson-author",
+                *CREATIVE_UNITS,
+            },
         )
         result[f"agents/{name}.json"] = doc
     lesson = "agents/edu.lesson-author.json"
@@ -110,6 +150,10 @@ def contracts(files=None):
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]
+        if "intermediate_only" not in planner_props:
+            result[planner]["output_schema"]["properties"].pop(
+                "intermediate_only", None
+            )
         existing_skill_enum = (planner_props.get("skill") or {}).get("enum")
         if "search" not in planner_props:
             prior = SkillSelection.model_json_schema()

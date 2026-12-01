@@ -1,11 +1,18 @@
 """Authorized, versioned commands for adult grading reports and lesson packs."""
 
-from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from hashlib import sha256
+
 from fastapi import HTTPException
 
 from app.application.agent.gates import GateRunner
+from app.application.commands import artifact_media_async, artifact_workspace
+from app.application.tools.creative_tools import (
+    render_mermaid,
+    verify_mermaid_diagram,
+    verify_svg_diagram,
+)
 from app.application.workflows import education_workspace as workspace
+from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from app.infrastructure.persistence.models import (
     ArtifactCommand,
     ArtifactVersion,
@@ -14,11 +21,6 @@ from app.infrastructure.persistence.models import (
     GradingReport,
     LessonPack,
     now,
-)
-from app.application.commands import artifact_workspace
-from app.application.tools.creative_tools import (
-    verify_mermaid_diagram,
-    verify_svg_diagram,
 )
 
 
@@ -41,7 +43,15 @@ def honest(phase, doc):
                 )
                 if not ok:
                     return False
-        return True
+        return doc.verified_items == (
+            workspace.evidence_digest(
+                {
+                    "title": doc.title,
+                    "blocks": doc.blocks,
+                    "instruction": doc.instruction,
+                }
+            ),
+        )
     kind = "variant_question" if doc.kind == "lesson_pack" else "grading_item"
     items = [block for block in doc.blocks if block["kind"] == kind]
     evidence = tuple(
@@ -75,7 +85,7 @@ def require_review(doc, phase):
         raise HTTPException(422, "无法交付尚未核验的产物")
 
 
-def create(db, doc, owner, thread, keys):
+def create(db, doc, owner, thread, keys, role="guardian"):
     require_review(doc, "write")
     cls = (
         LessonPack
@@ -86,7 +96,7 @@ def create(db, doc, owner, thread, keys):
     )
     payload = {"source_keys": keys, "generation": thread.history_generation}
     if doc.kind == "creative_work":
-        payload["owner_role"] = "guardian"
+        payload["owner_role"] = role
     root = cls(
         owner_id=owner,
         title=doc.title,
@@ -97,13 +107,15 @@ def create(db, doc, owner, thread, keys):
     )
     db.add(root)
     db.flush()
+    version = {"title": doc.title, "blocks": doc.blocks, "context": doc.context or {}}
     db.add(
         ArtifactVersion(
             artifact_id=root.id,
             version_no=1,
-            payload={"title": doc.title, "blocks": doc.blocks},
+            payload=version,
         )
     )
+    artifact_media_async.queue_illustrations(db, root, version, doc.instruction, role)
     require_review(doc, "respond")
     return {
         "artifact_id": root.id,
@@ -115,13 +127,16 @@ def create(db, doc, owner, thread, keys):
 
 
 def owned(db, owner, artifact_id, lock=False):
-    from app.infrastructure.persistence.models import ConversationThread
     from sqlalchemy import or_
+
+    from app.infrastructure.persistence.models import ConversationThread
 
     q = db.query(EduArtifact).filter(
         EduArtifact.id == str(artifact_id),
         EduArtifact.owner_id == owner,
-        EduArtifact.artifact_type.in_(("grading_report", "lesson_pack", "creative_work")),
+        EduArtifact.artifact_type.in_(
+            ("grading_report", "lesson_pack", "creative_work")
+        ),
         or_(EduArtifact.saved, EduArtifact.expires_at > now()),
     )
     row = (q.with_for_update() if lock else q).populate_existing().one_or_none()
@@ -138,15 +153,44 @@ def owned(db, owner, artifact_id, lock=False):
     return row
 
 
-def view(db, row):
+def view(db, row, *, for_revision=False):
     data = artifact_workspace.view(db, row)
     version = data.pop("pages")
-    blocks = version["blocks"]
+    blocks = artifact_media_async.media_view(version["blocks"], row.owner_id)
+    for idx, block in enumerate(blocks):
+        if block.get("kind") == "diagram" and block.get("format") == "mermaid":
+            try:
+                blocks[idx] = {
+                    **block,
+                    "format": "svg",
+                    "source": render_mermaid(block["source"]),
+                }
+            except ValueError:
+                blocks[idx] = {
+                    "kind": "markdown",
+                    "heading": "旧版图表未能渲染",
+                    "text": "请修订此图表后再使用。",
+                }
+    job = (row.payload or {}).get("media_job") or {}
+    media_status = job.get("status") if job.get("version") == data["version"] else None
+    media_message = job.get("message") if media_status else None
+    if any(
+        b.get("kind") == "illustration" and b.get("prompt") and not b.get("data_url")
+        for b in blocks
+    ):
+        if media_status not in {"queued", "running", "failed"}:
+            media_status, media_message = "incomplete", "此历史版本未包含已完成的插画"
+
+    elif media_status is None and any(b.get("asset_key") for b in blocks):
+        media_status = "ready"
     data["title"] = row.payload.get("library_title") or version["title"]
     return {
         **data,
         "blocks": blocks,
+        "media_status": media_status,
+        "media_message": media_message,
         "artifact_type": row.artifact_type,
+        **({"delivery_context": version.get("context", {})} if for_revision else {}),
         "verification_status": "creative"
         if row.artifact_type == "creative_work"
         else "partial_needs_review"
@@ -175,10 +219,11 @@ def change(db, owner, artifact_id, body):
         return receipt.result
     blocks = None
     if body.action == "revise":
-        original = view(db, row)
+        original = view(db, row, for_revision=True)
         keys = row.payload["source_keys"]
         images = list(row.photos)
         thread_id = row.source_thread_id
+        role = row.payload.get("owner_role", "guardian")
         db.commit()
         doc = workspace.prepare(
             owner=owner,
@@ -192,18 +237,29 @@ def change(db, owner, artifact_id, body):
             previous=original,
             source_images=images,
             thread_id=thread_id,
+            role=role,
         )
         require_review(doc, "write")
         row, receipt = checked()
         if receipt:
             return receipt.result
-        blocks = {"title": doc.title, "blocks": doc.blocks}
+        blocks = {
+            "title": doc.title,
+            "blocks": doc.blocks,
+            "context": doc.context or {},
+        }
     if body.action == "rename":
         artifact_workspace.rename_saved(db, row, body.instruction)
         row.payload = {**row.payload, "library_title": row.title}
     else:
         artifact_workspace.apply(db, row, body.action, blocks)
     row.expires_at = None if row.saved else now() + TEMPORARY_LIFETIME
+    if body.action in {"save", "rename"}:
+        artifact_media_async.authorize_metadata_change(row, body.expected_revision)
+    if blocks:
+        artifact_media_async.queue_illustrations(
+            db, row, blocks, doc.instruction, row.payload.get("owner_role", "guardian")
+        )
     result = view(db, row)
     row.title = result["title"]
     db.add(
@@ -213,6 +269,7 @@ def change(db, owner, artifact_id, body):
     )
     db.commit()
     return result
+
 
 def delete_saved(db, owner, artifact_id, expected_revision):
     try:
