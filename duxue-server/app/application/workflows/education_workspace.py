@@ -43,10 +43,13 @@ def proposal(unit, payload, images=None):
         return UNITS[unit].model_validate(raw)
 
     name = unit.replace(".", "-")
-    run = execute_workflow(
-        load_catalog().spec(name), handlers={unit: invoke}, conditions={}
-    )
-    return UNITS[unit].model_validate(run["results"][name + ".run"].unwrap())
+    catalog = load_catalog()
+    if name in catalog.specs:
+        run = execute_workflow(
+            catalog.spec(name), handlers={unit: invoke}, conditions={}
+        )
+        return UNITS[unit].model_validate(run["results"][name + ".run"].unwrap())
+    return invoke({})
 
 
 @dataclass(frozen=True)

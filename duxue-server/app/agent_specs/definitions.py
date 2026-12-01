@@ -267,6 +267,10 @@ class DefinitionCatalog:
                         "tutoring.visual",
                         "tutoring.output_safety",
                         "courseware.check_html",
+                        "creative.render_verify",
+                        "creative.math_verify",
+                        "edu.solve_verify",
+                        "artifact.verification_honesty",
                     }:
                         raise ValueError(f"{gate.id}: unknown Gate handler")
                     Draft202012Validator.check_schema(gate.input_schema)

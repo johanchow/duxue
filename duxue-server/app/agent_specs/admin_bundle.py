@@ -49,7 +49,19 @@ def _bindings_for_files(files):
                              legacy_review=f"workflows/{LEGACY_REVIEW}.json" in files)
 
     if education_workspace.FILES <= set(files):
-        result = {**result, **{unit.replace(".", "-"): {"conditions": set(), "handlers": set()} for unit in education_workspace.UNITS if f"agents/{unit}.json" in files}}
+        mn_bindings = education_workspace.multi_node_bindings(files)
+        superseded = (
+            education_workspace.SUPERSEDED_SINGLE_NODE_WORKFLOWS if mn_bindings else frozenset()
+        )
+        result = {
+            **result,
+            **{
+                unit.replace(".", "-"): {"conditions": set(), "handlers": set()}
+                for unit in education_workspace.UNITS
+                if f"agents/{unit}.json" in files and unit.replace(".", "-") not in superseded
+            },
+            **mn_bindings,
+        }
     if education_workspace.retired_configuration(files):
         result = {k:v for k,v in result.items() if k not in education_workspace.RETIRED_WORKFLOWS}
         if "gates/companion.scene-switch.json" not in files:
