@@ -23,7 +23,7 @@ def test_admin_export_compiles_with_real_courseware_workflow():
     assert compiled.digest == record["digest"]
     spec = compiled.catalog.workflow_catalog.spec(FLOW)
     assert spec.node("sandbox").ref == "media.script_sandbox_prerun"
-    assert spec.node("review").ref == "mathstage.review"
+    assert spec.node("review").ref == "courseware.review"
     assert spec.limits["model_calls"] == 6
 
 
@@ -87,8 +87,8 @@ def test_v2_visual_judge_cannot_silently_drop_image_input():
 
     record = snapshot()
     bundle = copy.deepcopy(record["bundle"])
-    judge = bundle["files"]["gates/mathstage.review.json"]
-    assert judge["input_contract"] == "mathstage.review.input.v2"
+    judge = bundle["files"]["gates/courseware.review.json"]
+    assert judge["input_contract"] == "courseware.review.input.v2"
     judge["accepts_images"] = False
     bundle["compatibility"] = contract_compatibility(bundle["files"])
     with pytest.raises(ValueError):

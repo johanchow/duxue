@@ -10,20 +10,30 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.agent_specs.configuration import code_contract
 
-FLOW = "mathstage-courseware"
-AUTHOR = "mathstage.author"
-REVISE = "mathstage.revise"
-REVIEW = "mathstage.review"
+FLOW = "interactive-courseware"
+PLAN = "courseware.plan"
+AUTHOR = "courseware.author"
+AUTHOR_FAST = "courseware.author-fast"
+REVISE = "courseware.revise"
+REVIEW = "courseware.review"
 SANDBOX = "media.script_sandbox_prerun"
 # Author + two sandbox repairs + review + teaching repair + final review.
 MAX_MODEL_CALLS = 6
+
+
+class CoursewarePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recommended_primitives: list[Literal["arith", "katex", "three"]] = Field(
+        default_factory=list
+    )
+    complexity: Literal["standard", "complex"] = "complex"
 
 
 class HtmlDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     change_summary: str = Field(min_length=1, max_length=500)
     methodology_key: str | None = None
-    runtime_libs: list[Literal["katex", "three"]] = Field(default_factory=list)
+    runtime_libs: list[Literal["katex", "three", "arith"]] = Field(default_factory=list)
     fallback_summary: str = Field(min_length=1, max_length=4000)
     html_document: str = Field(min_length=1, max_length=320000)
 
@@ -48,16 +58,27 @@ class ReviewResult(BaseModel):
     issues: list[str] = Field(default_factory=list)
 
 
-MODELS = {AUTHOR: HtmlDraft, REVISE: HtmlRevision, REVIEW: ReviewResult}
+MODELS = {
+    PLAN: CoursewarePlan,
+    AUTHOR: HtmlDraft,
+    AUTHOR_FAST: HtmlDraft,
+    REVISE: HtmlRevision,
+    REVIEW: ReviewResult,
+}
 HANDLERS = {
-    "mathstage.prepare",
-    "mathstage.reverify",
-    "mathstage.publish",
-    "mathstage.fail",
+    "courseware.prepare",
+    "courseware.reverify",
+    "courseware.publish",
+    "courseware.fail",
 }
 CONDITIONS = {
     "initial",
+    "initial_fast",
+    "initial_complex",
     "revision",
+    "author_succeeded",
+    "author_compact_retry",
+    "author_failed",
     "sandbox_passed",
     "sandbox_retry",
     "sandbox_failed",
@@ -68,7 +89,9 @@ CONDITIONS = {
 }
 BINDINGS = {"handlers": HANDLERS, "conditions": CONDITIONS}
 FILES = {
+    f"agents/{PLAN}.json",
     f"agents/{AUTHOR}.json",
+    f"agents/{AUTHOR_FAST}.json",
     f"agents/{REVISE}.json",
     f"gates/{REVIEW}.json",
     f"gates/{SANDBOX}.json",
@@ -101,10 +124,14 @@ def contracts(files=None):
             input_contract=name
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
             output_contract=name + ".output.v1",
-            context_builder_id=name + ".context",
+            context_builder_id=name.replace("-", "_") + ".context",
             accepts_images=gate and screenshot_review,
             prompt={"id": name + ".prompt"},
-            models=[{"component_id": name}],
+            models=(
+                [{"component_id": name}]
+                if gate or name == PLAN
+                else [{"component_id": name}, {"component_id": f"{name}-backup"}]
+            ),
         )
         doc["provider_output_schema" if gate else "output_schema"] = (
             schema.model_json_schema()
@@ -114,7 +141,7 @@ def contracts(files=None):
         result[f"{'gates' if gate else 'agents'}/{name}.json"] = doc
     sandbox = deepcopy(base["gates/tutoring.authority.json"])
     sandbox.update(
-        id=SANDBOX, handler_id="mathstage.check_html", input_schema={"type": "object"}
+        id=SANDBOX, handler_id="courseware.check_html", input_schema={"type": "object"}
     )
     result[f"gates/{SANDBOX}.json"] = sandbox
     return result
@@ -144,14 +171,14 @@ def validate_safety(document):
             continue
         seen.add((node, gates))
         definition = nodes.get(node, {})
-        if definition.get("ref") in {AUTHOR, REVISE}:
+        if definition.get("ref") in {AUTHOR, AUTHOR_FAST, REVISE}:
             gates = 0
         if node == FLOW + ".sandbox":
             gates |= 1
         if node == FLOW + ".review":
             gates |= 2
-        if definition.get("handler_id") == "mathstage.publish" and gates != 3:
-            raise ValueError("MathStage publication bypasses a mandatory gate")
+        if definition.get("handler_id") == "courseware.publish" and gates != 3:
+            raise ValueError("Interactive courseware publication bypasses a mandatory gate")
         frontier.extend(
             (e["to"], gates) for e in document["edges"] if e["from"] == node
         )

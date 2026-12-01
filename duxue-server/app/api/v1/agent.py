@@ -16,18 +16,27 @@ from app.api.v1.guardian_experience import ExperienceTurnRequest, execute_turn
 from app.application.agent.role_policy import evaluate_role_policy, normalize_role
 from app.application.commands.conversations import get_turn_result
 from app.application.tools.core_tools import build_default_registries
+from app.application.workflows.education_workspace import planner_allowed_skills
 
 router = APIRouter(prefix="/v1/agent", tags=["edu-agent"])
+
+
+def _visible_skills(policy):
+    _, registry = build_default_registries()
+    visible = registry.visible_catalog(policy)
+    if policy.role == "ward":
+        return visible
+    allowed = planner_allowed_skills()
+    return [skill for skill in visible if skill["id"] in allowed]
 
 
 @router.get("/catalog")
 def catalog(actor: Principal = Depends(current_guardian_or_ward)):
     role = normalize_role(actor.role)
     policy = evaluate_role_policy(role=role, context_ward_bound=False)
-    _, skills = build_default_registries()
     return {
         "role": policy.role,
-        "skills": skills.visible_catalog(policy),
+        "skills": _visible_skills(policy),
         "base_tools": sorted(policy.base_tools),
     }
 
@@ -50,6 +59,7 @@ def run_turn(
         "grading_report": "edu.worksheet_grading",
         "lesson_pack": "edu.lesson_pack",
         "interactive_courseware": "edu.interactive_courseware",
+        "creative_work": "edu.creative_studio",
     }
     if (
         not isinstance(requested, list)
@@ -57,6 +67,7 @@ def run_turn(
             not isinstance(kind, str) or kind not in artifact_skills
             for kind in requested
         )
+        or len(requested) > 3
         or len(set(requested)) != len(requested)
     ):
         raise HTTPException(422, "无效的交付类型")
@@ -75,27 +86,28 @@ def run_turn(
         policy = evaluate_role_policy(
             role=normalize_role(actor.role), context_ward_bound=False
         )
-        _, skills = build_default_registries()
         if not set(selected).issubset(
-            entry["id"] for entry in skills.visible_catalog(policy)
+            entry["id"] for entry in _visible_skills(policy)
         ):
             raise HTTPException(403, "skill not permitted")
     if hint is not None:
         policy = evaluate_role_policy(
             role=normalize_role(actor.role), context_ward_bound=False
         )
-        _, skills = build_default_registries()
-        visible = {entry["id"] for entry in skills.visible_catalog(policy)}
+        visible = {entry["id"] for entry in _visible_skills(policy)}
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
-        if hint in {"edu.lesson_pack", "edu.worksheet_grading"} and not payload.get(
-            "thread_id"
-        ):
+        if hint in {
+            "edu.lesson_pack",
+            "edu.worksheet_grading",
+            "edu.creative_studio",
+        } and not payload.get("thread_id"):
             raise HTTPException(422, "生成资源需要来源对话")
         if hint not in {
             "edu.homework_tutoring",
             "edu.lesson_pack",
             "edu.worksheet_grading",
+            "edu.creative_studio",
         } and not (actor.role != "ward" and hint == "edu.interactive_courseware"):
             raise HTTPException(501, "explicit skill invocation unavailable")
     ward = actor.role == "ward"

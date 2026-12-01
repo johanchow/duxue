@@ -24,6 +24,7 @@ from app.application.agent.registry import (
 )
 from app.application.agent.role_policy import RolePolicyDecision, evaluate_role_policy
 from app.infrastructure.observability.telemetry import (
+    bind_agent_context,
     edu_agent_span,
     set_observation_payload,
 )
@@ -160,7 +161,7 @@ class EduAgentOrchestrator:
         tool_results: list[ToolResult] = []
         visible_skills = self.skill_registry.visible_catalog(policy)
 
-        with edu_agent_span(
+        with bind_agent_context(thread_id=ctx.thread_id, run_id=record.run_id), edu_agent_span(
             "turn",
             "edu_agent_orchestrator",
             **{"agent.run_id": record.run_id, "agent.role": policy.role},

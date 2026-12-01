@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, turn } from './api';
 import { Artifact, Data, Resource, Rich } from './Artifact';
+import { ProgressBanner } from './ProgressBanner';
 import Family from './Family';
 import { APP_DOWNLOAD_URL } from './Landing';
 const starters = [
@@ -33,6 +34,7 @@ const kinds: Data = {
   lesson_pack: '教案与练习',
   grading_report: '批改诊断',
   interactive_courseware: '互动课件',
+  creative_work: '图解与创作',
 };
 export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
   const [section, sectionSet] = useState('工作台'),
@@ -45,6 +47,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     [library, setLibrary] = useState<Resource[]>([]),
     [filter, setFilter] = useState(''),
     [pending, setPending] = useState<Record<string, string>>({}),
+    [pendingLogs, setPendingLogs] = useState<Record<string, string[]>>({}),
     [creating, setCreating] = useState(false),
     [error, setError] = useState('');
   const fileInput = useRef<HTMLInputElement>(null),
@@ -124,11 +127,21 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     setError('');
   }
   async function course(message: Data, keys: string[], prompt: string) {
-    const d = await api('guardian/courseware', 'POST', {
-      command_id: 'turn-' + message.message_id,
-      prompt_text: prompt.slice(0, 2400),
-      attachment_keys: keys,
-    });
+    const traceHeaders: Record<string, string> = {};
+    if (typeof message._traceparent === 'string' && message._traceparent)
+      traceHeaders.traceparent = message._traceparent;
+    if (typeof message.thread_id === 'string' && message.thread_id)
+      traceHeaders['X-Duxue-Thread-Id'] = message.thread_id;
+    const d = await api(
+      'guardian/courseware',
+      'POST',
+      {
+        command_id: 'turn-' + message.message_id,
+        prompt_text: prompt.slice(0, 2400),
+        attachment_keys: keys,
+      },
+      traceHeaders,
+    );
     if (
       active.current.id !== message.thread_id ||
       active.current.section !== '工作台'
@@ -151,8 +164,22 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     if (busy || (!draft.trim() && !files.length)) return;
     setError('');
     let id = tid;
-    const status = (value: string) =>
+    const status = (value: string) => {
       setPending((old) => ({ ...old, [id]: value }));
+      if (!value) {
+        setPendingLogs((old) => {
+          const next = { ...old };
+          delete next[id];
+          return next;
+        });
+      } else {
+        setPendingLogs((old) => {
+          const list = old[id] || [];
+          if (list[list.length - 1] === value) return old;
+          return { ...old, [id]: [...list, value] };
+        });
+      }
+    };
     const visible = () =>
       active.current.id === id && active.current.section === '工作台';
     try {
@@ -211,7 +238,13 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       attempts.current.delete(id);
       drafts.current.delete(id);
       if (!alive.current) return;
-      if (answer.recommend_courseware)
+      if (answer.courseware_id && visible())
+        setResource({
+          artifact_type: 'interactive_courseware',
+          artifact_id: answer.courseware_id,
+          title: '互动课件',
+        });
+      else if (answer.recommend_courseware)
         await course(
           { ...answer, thread_id: id },
           keys,
@@ -410,6 +443,12 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                   );
                 })}
               </div>
+              {busy && (
+                <ProgressBanner
+                  current={progress}
+                  recent={pendingLogs[tid] || []}
+                />
+              )}
               <div
                 className="composer"
                 onDragOver={(e) => e.preventDefault()}
@@ -512,6 +551,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
           <Artifact
             key={resource.artifact_id}
             resource={resource}
+            threadId={tid || undefined}
             close={() => setResource(undefined)}
             refresh={() => refresh().catch(fail)}
             derive={(prompt, _course, material) => {
@@ -520,6 +560,57 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
               setFiles(material ? [material] : []);
               setDraft(prompt);
               promptInput.current?.focus();
+            }}
+            retryCourseware={async (prompt) => {
+              let id = tid;
+              if (section !== '工作台') nav('工作台');
+              if (!id) {
+                const t = await api('v1/conversations', 'POST', {
+                  title: '新对话',
+                });
+                id = t.thread_id;
+                active.current.id = id;
+                setTid(id);
+                setThreads((old) => [t, ...old]);
+              }
+              const answer = await turn(
+                {
+                  thread_id: id,
+                  command_id: crypto.randomUUID(),
+                  mode: 'guardian_explain',
+                  content: prompt.slice(0, 2400),
+                  attachment_keys: [],
+                  requested_artifacts: ['interactive_courseware'],
+                },
+                () => {},
+              );
+              if (!alive.current) return;
+              const history = await api('v1/conversations/' + id + '/messages');
+              if (active.current.id === id && active.current.section === '工作台') {
+                setMessages(history.items);
+              }
+              setThreads((ts) =>
+                ts.map((t) =>
+                  t.thread_id === id ? { ...t, title: history.title } : t,
+                ),
+              );
+              if (
+                answer.courseware_id &&
+                active.current.id === id &&
+                active.current.section === '工作台'
+              ) {
+                setResource({
+                  artifact_type: 'interactive_courseware',
+                  artifact_id: answer.courseware_id,
+                  title: '互动课件',
+                });
+              } else if (answer.recommend_courseware) {
+                await course(
+                  { ...answer, thread_id: id },
+                  [],
+                  answer.courseware_prompt || prompt,
+                );
+              }
             }}
           />
         )}

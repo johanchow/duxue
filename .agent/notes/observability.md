@@ -26,6 +26,12 @@
 ## 注意
 
 - 业务 `AgentTrace` / Checkpoint 在 PostgreSQL，不是 OTEL trace。
+
+- 2026-11-29 Web 乘法竖式只读排查：17:25 的 Skill 选择在 trace `e342f8ab7c6e28a77c9706f72ee51756`，随后课件题面提取在 `8ad0c78578a48fa4cfb2c577e07a2686`。Workspace.send 在 turn 返回后另调 guardian/courseware，未传播 traceparent；课程生成通过 BackgroundTasks 启动，缺少覆盖生产阶段的 Agent 根观测。mentor_courseware_adapters._call_chat_json 直接调用 complete_json_chat，未包模型 observation，故课件导演/审稿/修订不在现有 llm.request 链路中。应按原约定保持“一轮一 trace、线程一 Session”，对生成续接传播同轮上下文、补全生产阶段与模型观测，独立修订另起 trace 并关联同一 Session/artifact。尚未实施或验证修复，历史 trace 不回填。
+- 2026-11-30 已完成课件生成单 trace 续接与独立修订 Session 归属：`expose_turn_trace` 响应头返回 `X-Duxue-Traceparent`，Web 代理与 `Workspace`/`Artifact` 透传 `traceparent` 与 `X-Duxue-Thread-Id`；`guardian_courseware` 初次生成优先继承当前服务端 HTTP span 上下文（无活跃 span 时回退解析 `traceparent`）并注入 `BackgroundTasks`，独立修订另起 trace 并通过 `thread_id` 关联原对话 Session；Langfuse 实测（`05107265e0f597b6cbb9ba490d0c9028`）已合并 14 条观测至同一 trace。
+
+- 2026-11-30 交互课件单根 Trace 架构：`EduAgentOrchestrator` 在开启 `agent.turn` 前绑定 `thread_id`/`run_id`（`langfuse.session.id` 始终对齐对话线程）；`edu.interactive_courseware` 在服务端 `selected_skill` 内直创课件草稿并直接继承当前 Skill span 上下文以 `child_workflow_span("interactive-courseware")` 异步执行生产，消除前端二次 POST 与第二个 `agent.turn` 根节点。独立修订仍单开新 trace 并通过 `thread_id` 归入同一 Session。
+- 2026-12-01 交互课件节点级 Span 与门禁拒绝标红：`telemetry.py` 新增 `workflow_node_span` / `mark_check_denied`，`mathstage_workflow.py` 为 `interactive-courseware` 每个执行节点发出 `agent.node`（Action/Agent）或 `agent.check`（Gate `guardrail`）span；当 `sandbox` 或 `review` 返回 `GateDecision(verdict="deny")` 时，仅在该 `agent.check` span 标记 `langfuse.observation.level="ERROR"`、`langfuse.observation.status_message=reason_code` 与 `StatusCode.ERROR`，不污染根 span。
 - Grafana MCP 配置含令牌，不能提交。
 - 首次联网回放不能当成主生成已修好。
 

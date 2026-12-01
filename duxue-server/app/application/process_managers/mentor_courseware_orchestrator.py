@@ -6,7 +6,7 @@ import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app.agent_specs.release_runtime import configured_call
+from app.agent_specs.release_runtime import pin_release
 from app.application.commands.mentor_courseware import MentorCoursewareCommandService
 from app.application.ports.mentor_courseware import (
     CoursewareMediaRenderPort,
@@ -24,7 +24,11 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareStep,
 )
 from app.infrastructure.ai.tutoring_safety import LocalSafetyScreening
-from app.infrastructure.observability.telemetry import trace_agent_turn
+from app.infrastructure.observability.telemetry import (
+    agent_turn_span,
+    child_workflow_span,
+    set_agent_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -140,13 +144,26 @@ class MentorCoursewareOrchestrator:
         joined = "\n".join(parts)
         return not self._safety.blocks_output(text=joined)
 
-    @configured_call
-    @trace_agent_turn
-    def run_initial(self, courseware_id: UUID) -> None:
-        self._run(courseware_id)
+    def run_initial(
+        self,
+        courseware_id: UUID,
+        *,
+        thread_id: str | None = None,
+        as_child: bool = False,
+    ) -> None:
+        try:
+            with pin_release():
+                if as_child:
+                    with child_workflow_span("interactive-courseware", thread_id=thread_id):
+                        self._run(courseware_id, as_child=True)
+                    return
+                with agent_turn_span():
+                    if thread_id:
+                        set_agent_context(thread_id=thread_id)
+                    self._run(courseware_id, as_child=False)
+        except Exception as exc:  # noqa: BLE001 - never leave drafting stuck if config/tracing fails
+            self._record_failure(courseware_id, None, exc)
 
-    @configured_call
-    @trace_agent_turn
     def run_revision(
         self,
         *,
@@ -157,16 +174,23 @@ class MentorCoursewareOrchestrator:
         instruction: str,
         target_step_id: str | None = None,
         allow_unverified_override: bool = False,
+        thread_id: str | None = None,
     ) -> None:
-        self._run(
-            courseware_id,
-            revision_id=revision_id,
-            base_version_no=base_version_no,
-            started_state_revision=started_state_revision,
-            instruction=instruction,
-            target_step_id=target_step_id,
-            allow_unverified_override=allow_unverified_override,
-        )
+        try:
+            with pin_release(), agent_turn_span():
+                if thread_id:
+                    set_agent_context(thread_id=thread_id)
+                self._run(
+                    courseware_id,
+                    revision_id=revision_id,
+                    base_version_no=base_version_no,
+                    started_state_revision=started_state_revision,
+                    instruction=instruction,
+                    target_step_id=target_step_id,
+                    allow_unverified_override=allow_unverified_override,
+                )
+        except Exception as exc:  # noqa: BLE001 - never leave active revision stuck if config/setup fails
+            self._record_failure(courseware_id, revision_id, exc)
 
     def _run(self, courseware_id: UUID, **revision) -> None:
         from app.application.process_managers.mathstage_workflow import produce
@@ -192,22 +216,71 @@ class MentorCoursewareOrchestrator:
 
     def _record_failure(self, courseware_id, revision_id, error):
         logger.error("MathStage production failed: %s", courseware_id, exc_info=error)
-        reason = getattr(error, "code", "production_failed")
+        reason = _classify_failure_reason(error)
         current = self._repo.get(courseware_id)
         baseline = current.current_baseline if current else None
+        degraded_text = (
+            baseline.summary_answer
+            if baseline and baseline.final_answers
+            else None
+        )
         try:
             self._commands.fail_production(
                 courseware_id=courseware_id,
                 reason_code=reason,
                 revision_id=revision_id,
-                degraded_text=baseline.summary_answer if baseline else None,
+                degraded_text=degraded_text,
             )
         except Exception:
             logger.exception("Failed to persist courseware failure: %s", courseware_id)
         self._set_stage(
             courseware_id,
             "failed",
-            "修订或制作未完成，已保留可用内容",
+            _failure_message(reason, is_revision=revision_id is not None),
             revision_id=revision_id,
             error_code=reason,
         )
+
+
+_INITIAL_FAILURE_MESSAGES: dict[str, str] = {
+    "output_length_truncated": "本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。",
+    "model_timeout": "生成服务响应超时，可能是当前任务耗时较长或服务短暂繁忙。",
+    "model_output_invalid": "模型未返回符合格式的课件结构，未能完成生成。",
+    "html_sandbox_failed": "互动演示在离线沙箱自检中出现异常，自动修复后仍未稳定。",
+    "pedagogical_review_failed": "独立教学审核发现演示步骤或数值与核验结论存在偏差，已拦截发布。",
+    "mathstage_budget_exhausted": "生成与自动修复已达到次数上限，未能产出稳定版本。",
+    "output_safety_blocked": "内容未通过安全审核，请调整描述后重试。",
+    "production_failed": "互动课件未能完成生成，请调整要求或重试。",
+}
+
+
+def _classify_failure_reason(error: Exception) -> str:
+    from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
+
+    code = getattr(error, "code", None)
+    if code in _INITIAL_FAILURE_MESSAGES:
+        return code
+    if isinstance(error, (TimeoutError, ModelTimeBudgetExceeded)):
+        return "model_timeout"
+    if isinstance(error, ModelGatewayError):
+        outcome = getattr(error, "outcome", None)
+        if outcome == "length_truncated":
+            return "output_length_truncated"
+        if outcome == "timeout":
+            return "model_timeout"
+        if outcome in {
+            "json_parse_error",
+            "contract_error",
+            "non_stop_finish",
+            "stop_wire_gap",
+            "incomplete_stream",
+        }:
+            return "model_output_invalid"
+    return "production_failed"
+
+
+def _failure_message(reason: str, *, is_revision: bool) -> str:
+    detail = _INITIAL_FAILURE_MESSAGES.get(reason, _INITIAL_FAILURE_MESSAGES["production_failed"])
+    if is_revision:
+        return f"本次修订未完成（{detail.rstrip('。')}），已保留当前可用版本。"
+    return detail

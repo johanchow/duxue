@@ -166,7 +166,16 @@ def guardian_mentor_explain(*, payload, recent_utterances=None, current_images=N
 
 
 BUILDERS = {
-    **{name + ".context": eval_grade for name in ("mathstage.author", "mathstage.revise", "mathstage.review")},
+    **{
+        name.replace("-", "_") + ".context": eval_grade
+        for name in (
+            "courseware.plan",
+            "courseware.author",
+            "courseware.author-fast",
+            "courseware.revise",
+            "courseware.review",
+        )
+    },
     **{name.replace("-", "_") + ".context": eval_grade for name in WORKSPACE_UNITS},
     "ward.story_pages.context": eval_grade,
     "ward.anti_ghostwriting.context": eval_grade,

@@ -461,6 +461,58 @@ def set_agent_context(*, thread_id: str | None = None, run_id: str | None = None
 
 
 @contextmanager
+def bind_agent_context(*, thread_id: str | None = None, run_id: str | None = None) -> Iterator[None]:
+    """Bind thread_id/run_id for the duration of a span and restore previous values on exit."""
+    thread_token = _thread_id.set(thread_id) if thread_id is not None else None
+    run_token = _run_id.set(run_id) if run_id is not None else None
+    try:
+        yield
+    finally:
+        if run_token is not None:
+            _run_id.reset(run_token)
+        if thread_token is not None:
+            _thread_id.reset(thread_token)
+
+
+@contextmanager
+def child_workflow_span(name: str, *, thread_id: str | None = None, **attributes: Any) -> Iterator[Any]:
+    """Child workflow span inside an existing turn/skill trace (never creates a second root turn)."""
+    with bind_agent_context(thread_id=thread_id):
+        with trace.get_tracer("duxue.agent").start_as_current_span(
+            "agent.workflow",
+            attributes={
+                **_agent_context_attrs(),
+                "agent.step": name,
+                "agent.unit.kind": "workflow",
+                "agent.unit.id": name,
+                "langfuse.observation.metadata.step": name,
+                "langfuse.observation.metadata.kind": "workflow",
+                "langfuse.observation.metadata.kind_id": name,
+                "langfuse.observation.type": "chain",
+                **_attrs(**attributes),
+            },
+            record_exception=False,
+            set_status_on_exception=False,
+        ) as span:
+            from app.agent_specs.execution_trace import Recorder, recorder
+            current = recorder()
+            recording = Recorder() if current is None and span.is_recording() and _langfuse_enabled() else None
+            from contextlib import nullcontext
+            with recording.capture() if recording else nullcontext():
+                try:
+                    yield span
+                finally:
+                    if recording and recording.events:
+                        with trace.get_tracer("duxue.agent").start_as_current_span(
+                            "agent.execution",
+                            attributes={"langfuse.observation.type": "span", **_agent_context_attrs()},
+                            record_exception=False,
+                            set_status_on_exception=False,
+                        ) as evidence_span:
+                            set_observation_payload(evidence_span, output=recording.document())
+
+
+@contextmanager
 def agent_turn_span() -> Iterator[None]:
     from app.agent_specs.catalog import load_catalog
     companion = load_catalog().spec("companion")
@@ -518,6 +570,54 @@ def agent_infra_span(name: str, **attributes: Any) -> Iterator[Any]:
         set_status_on_exception=False,
     ) as span:
         yield span
+
+
+@contextmanager
+def workflow_node_span(
+    *,
+    workflow_id: str,
+    workflow_version: str | None = None,
+    node_id: str,
+    node_kind: str,
+    unit_id: str,
+    **attributes: Any,
+) -> Iterator[Any]:
+    """Emit a Langfuse-visible node or guardrail span for declarative workflow steps."""
+    is_gate = node_kind == "gate"
+    span_name = "agent.check" if is_gate else "agent.node"
+    obs_type = "guardrail" if is_gate else ("chain" if node_kind == "agent" else "span")
+    with trace.get_tracer("duxue.agent").start_as_current_span(
+        span_name,
+        attributes={
+            **_agent_context_attrs(),
+            "agent.step": node_id,
+            **_unit_attrs(
+                kind=node_kind,
+                kind_id=unit_id,
+                workflow_id=workflow_id,
+                workflow_version=workflow_version,
+                node_id=node_id,
+            ),
+            "langfuse.observation.metadata.step": node_id,
+            "langfuse.observation.type": obs_type,
+            **_attrs(**attributes),
+        },
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        yield span
+
+
+def mark_check_denied(span: Any, *, reason_code: str, output: Any = None) -> None:
+    """Highlight a denied guardrail span as ERROR in Langfuse without failing the root span."""
+    if span is None or not span.is_recording():
+        return
+    span.set_attribute("agent.check.result", "denied")
+    span.set_attribute("langfuse.observation.level", "ERROR")
+    span.set_attribute("langfuse.observation.status_message", reason_code)
+    span.set_status(trace.Status(trace.StatusCode.ERROR, reason_code))
+    if output is not None:
+        set_observation_payload(span, output=output)
 
 
 @contextmanager

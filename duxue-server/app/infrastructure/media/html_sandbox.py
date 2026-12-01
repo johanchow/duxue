@@ -6,12 +6,61 @@ import json
 import os
 import re
 import socket
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three"})
+SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three", "arith"})
+PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
+    {
+        "id": "arith",
+        "use_when": "小学/初中算术竖式（长除法厂字号、乘法竖式、加减进位退位竖式）、数轴、等分分数条",
+    },
+    {
+        "id": "katex",
+        "use_when": "数学公式（分数、根号、向量、方程、微积分）与化学方程式/离子/反应条件（支持 \\ce{...}）",
+    },
+    {
+        "id": "three",
+        "use_when": "立体几何、3D 截面、空间向量或 3D 分子/天体交互模型",
+    },
+)
+PRIMITIVE_DOCS: dict[str, str] = {
+    "arith": (
+        "原语库 `arith`（已在 runtime_libs 声明 `\"arith\"` 后自动挂载为全局 `window.MathStageArith`）：\n"
+        "严禁手写竖式除号 SVG 或硬编码中间乘积/余数，请直接调用以下确定性 API（自动计算每步数值并保证标准“厂”除号与数位对齐）：\n"
+        "- `const st = window.MathStageArith.longDivision('#stage', { dividend: 85, divisor: 3, stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, quotient, remainder, equation }`；第 0 步仅展示题面不剧透。\n"
+        "- `const st = window.MathStageArith.verticalMul('#stage', { a: 23, b: 14, stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, result, equation }`。\n"
+        "- `const st = window.MathStageArith.verticalAddSub('#stage', { a: 46, b: 39, op: '+', stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, result, equation }`。\n"
+        "- `window.MathStageArith.fractionBar('#bar', { denominator: 4, numerator: 2, label: '2/4' })`\n"
+        "- `window.MathStageArith.numberLine('#nl', { min: 0, max: 10, step: 1, marks: [{ value: 3, label: 'A' }] })`\n"
+        "你只需编写清爽的页面布局、例题切换/数字输入框、上一步/下一步/播放/重播控制栏与口语化精讲条，并在状态变化时调用对应原语渲染即可。"
+    ),
+    "katex": (
+        "公式库 `katex`（已内置 `mhchem` 化学扩展，在 runtime_libs 声明 `\"katex\"` 后自动渲染 `$...$` / `$$...$$`）：\n"
+        "数学公式与化学方程式（如 `$\\ce{2H2O2 ->[MnO2] 2H2O + O2 ^}$`）一律用 LaTeX 书写，禁止手拼 HTML/SVG。"
+    ),
+    "three": (
+        "3D 引擎 `three`（在 runtime_libs 声明 `\"three\"` 后自动挂载为全局 `window.THREE`）：\n"
+        "用于立体几何、截面与空间旋转交互演示，须在 canvas 内支持拖拽旋转与视角重置。"
+    ),
+}
+
+
+def primitive_docs_for(ids: Sequence[str] | None) -> list[dict[str, str]]:
+    docs: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in ids or ():
+        key = str(raw or "").strip().lower()
+        if key in PRIMITIVE_DOCS and key not in seen:
+            seen.add(key)
+            docs.append({"id": key, "usage": PRIMITIVE_DOCS[key]})
+    return docs
 MAX_RAW_HTML_BYTES = 320_000
 _VENDOR_DIR = Path(__file__).resolve().parent / "vendor"
 
@@ -100,12 +149,45 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     );
     if (h > 40) post({ type: 'mathstage:size', height: Math.ceil(h) });
   }
+  var toastTimer = null;
+  function showToast(message){
+    var text = String(message == null ? '' : message).trim();
+    if (!text || !document.body) return;
+    var box = document.getElementById('mathstage-sandbox-toast');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'mathstage-sandbox-toast';
+      box.setAttribute('role', 'alert');
+      box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;' +
+        'max-width:min(520px,92vw);padding:10px 14px;border-radius:10px;' +
+        'background:#fff7ed;border:1px solid #fb923c;color:#9a3412;' +
+        'box-shadow:0 6px 20px rgba(15,23,42,0.14);font:600 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;' +
+        'display:flex;align-items:center;gap:12px;';
+      var msgEl = document.createElement('span');
+      msgEl.className = 'ms-toast-text';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '知道了';
+      btn.style.cssText = 'border:none;background:#fed7aa;color:#9a3412;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;flex-shrink:0;';
+      btn.onclick = function(){ box.style.display = 'none'; };
+      box.appendChild(msgEl);
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    }
+    var span = box.querySelector('.ms-toast-text');
+    if (span) span.textContent = text;
+    box.style.display = 'flex';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ box.style.display = 'none'; }, 4000);
+  }
+  try { window.alert = showToast; } catch (_) {}
   window.MathStageBridge = Object.freeze({
     ask: function(promptText){
       var text = String(promptText || '').trim();
       if (!text) return;
       post({ type: 'mathstage:prompt', prompt: text.slice(0, 600) });
     },
+    notice: showToast,
     resize: emitSize
   });
   window.addEventListener('error', function(e){
@@ -153,17 +235,26 @@ def _offline_katex_head_block() -> str:
     css = _KATEX_FONT_URL_RE.sub("local('Times New Roman')", _load_vendor_text("katex.min.css"))
     js = _load_vendor_text("katex.min.js")
     auto_render = _load_vendor_text("auto-render.min.js")
-    return (
-        f"<style data-mathstage-lib=\"katex\">{css}</style>\n"
-        f"<script data-mathstage-lib=\"katex\">{js}</script>\n"
-        f"<script data-mathstage-lib=\"katex-auto-render\">{auto_render}</script>\n"
-        f"<script data-mathstage-lib=\"katex-init\">{_KATEX_AUTO_RENDER_INIT}</script>"
-    )
+    parts = [
+        f'<style data-mathstage-lib="katex">{css}</style>',
+        f'<script data-mathstage-lib="katex">{js}</script>',
+    ]
+    if (_VENDOR_DIR / "mhchem.min.js").is_file():
+        mhchem = _load_vendor_text("mhchem.min.js")
+        parts.append(f'<script data-mathstage-lib="katex-mhchem">{mhchem}</script>')
+    parts.append(f'<script data-mathstage-lib="katex-auto-render">{auto_render}</script>')
+    parts.append(f'<script data-mathstage-lib="katex-init">{_KATEX_AUTO_RENDER_INIT}</script>')
+    return "\n".join(parts)
 
 
 def _offline_three_head_block() -> str:
     js = _load_vendor_text("three.min.js")
-    return f"<script data-mathstage-lib=\"three\">{js}</script>"
+    return f'<script data-mathstage-lib="three">{js}</script>'
+
+
+def _offline_arith_head_block() -> str:
+    js = _load_vendor_text("mathstage-arith.js")
+    return f'<script data-mathstage-lib="arith">{js}</script>'
 
 
 def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
@@ -188,6 +279,8 @@ def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())
+    if "arith" in libs:
+        head_parts.append(_offline_arith_head_block())
     injection = "\n".join(head_parts) + "\n"
 
     doc = html_document.strip()
@@ -216,11 +309,90 @@ def check_html_static_safety(html_document: str) -> list[str]:
     return violations
 
 
+def _common_leading_spaces(lines: Sequence[str]) -> str:
+    indents = [
+        len(ln) - len(ln.lstrip(" \t"))
+        for ln in lines
+        if ln.strip()
+    ]
+    if not indents:
+        return ""
+    min_indent = min(indents)
+    for ln in lines:
+        if ln.strip():
+            return ln[:min_indent]
+    return ""
+
+
+def _match_common_indent(document: str, search: str) -> tuple[int, int, str] | None:
+    """Fallback unique match tolerating ONLY a uniform shared left-indent shift across the block.
+
+    Preserves relative indentation, trailing spaces, blank lines, and <pre>/template literals.
+    Returns (char_start, char_end, target_common_indent) on unique match, else None.
+    """
+    doc_lines = document.splitlines(keepends=True)
+    search_lines = search.splitlines(keepends=False)
+    if not search_lines or len(search_lines) > len(doc_lines):
+        return None
+    norm_search = textwrap.dedent("\n".join(search_lines))
+    n = len(search_lines)
+    matches: list[tuple[int, int, str]] = []
+    for start in range(len(doc_lines) - n + 1):
+        window_raw = doc_lines[start : start + n]
+        window_no_nl = [ln.rstrip("\r\n") for ln in window_raw]
+        if textwrap.dedent("\n".join(window_no_nl)) == norm_search:
+            char_start = sum(len(x) for x in doc_lines[:start])
+            char_end = char_start + sum(len(x) for x in window_raw)
+            matches.append((char_start, char_end, _common_leading_spaces(window_no_nl)))
+            if len(matches) > 1:
+                return None
+    return matches[0] if len(matches) == 1 else None
+
+
+def extract_focus_hints(
+    html_document: str,
+    hint_text: str,
+    *,
+    radius: int = 15,
+    max_hints: int = 3,
+) -> list[str]:
+    """Extract compact line-range focus hints without duplicating HTML source code."""
+    if not html_document or not hint_text:
+        return []
+    lines = html_document.splitlines()
+    if not lines:
+        return []
+    hits: list[tuple[int, str]] = []
+    # Match :line:col (extracting ONLY line, never col), L123, or line 123.
+    for m in re.finditer(r"(?::(\d{1,5}):\d{1,5}\b|\b(?:L|line\s*)(\d{1,5})\b)", hint_text, re.IGNORECASE):
+        ln = int(m.group(1) or m.group(2))
+        if 1 <= ln <= len(lines):
+            hits.append((ln, f"行号 L{ln}"))
+    for m in re.finditer(r"`([A-Za-z_][A-Za-z0-9_$-]{2,40})`", hint_text):
+        ident = m.group(1)
+        for idx, line in enumerate(lines, start=1):
+            if ident in line:
+                hits.append((idx, f"标识符 `{ident}`"))
+                break
+    if not hits:
+        return []
+    seen_ranges: list[tuple[int, int, str]] = []
+    for ln, reason in sorted(hits, key=lambda x: x[0]):
+        lo, hi = max(1, ln - radius), min(len(lines), ln + radius)
+        if seen_ranges and lo <= seen_ranges[-1][1] + 4:
+            prev_lo, prev_hi, prev_reason = seen_ranges[-1]
+            merged_reason = prev_reason if reason in prev_reason else f"{prev_reason}、{reason}"
+            seen_ranges[-1] = (prev_lo, max(prev_hi, hi), merged_reason)
+        else:
+            seen_ranges.append((lo, hi, reason))
+    return [f"L{lo}-L{hi}（{reason}）" for lo, hi, reason in seen_ranges[:max_hints]]
+
+
 def apply_html_patches(
     html_document: str,
     patches: Sequence[dict[str, str]],
 ) -> tuple[str, list[str]]:
-    """Apply ordered search/replace patches atomically; return (patched_html, errors)."""
+    """Apply ordered search/replace patches atomically (exact unique match -> uniform common-indent unique match)."""
     if not patches:
         return html_document, ["补丁列表为空"]
     updated = html_document
@@ -235,11 +407,23 @@ def apply_html_patches(
             errors.append(f"第 {idx} 条补丁缺少有效 replace 字符串")
             continue
         matches = updated.count(search)
-        if matches != 1:
-            snippet = search.strip().replace("\n", " ")[:60]
-            errors.append(f"第 {idx} 条补丁必须唯一命中原文，实际 {matches} 处: {snippet!r}")
+        if matches == 1:
+            updated = updated.replace(search, replace, 1)
             continue
-        updated = updated.replace(search, replace, 1)
+        if matches == 0:
+            found = _match_common_indent(updated, search)
+            if found is not None:
+                start, end, target_indent = found
+                dedented_rep = textwrap.dedent(replace)
+                reindented = "\n".join(
+                    (target_indent + ln if ln.strip() else ln)
+                    for ln in dedented_rep.splitlines()
+                )
+                trailing_nl = "\n" if updated[start:end].endswith("\n") and not reindented.endswith("\n") else ""
+                updated = updated[:start] + reindented + trailing_nl + updated[end:]
+                continue
+        snippet = search.strip().replace("\n", " ")[:60]
+        errors.append(f"第 {idx} 条补丁必须唯一命中原文，实际 {matches} 处: {snippet!r}")
     if errors:
         return html_document, errors
     return updated, []

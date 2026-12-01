@@ -9,3 +9,7 @@ class ModelTimeBudgetExceeded(TimeoutError):
 
 class ModelGatewayError(RuntimeError):
     """A provider or candidate validation failure safe for deterministic fallback."""
+
+    def __init__(self, message: str = "", *, outcome: str | None = None) -> None:
+        super().__init__(message)
+        self.outcome = outcome

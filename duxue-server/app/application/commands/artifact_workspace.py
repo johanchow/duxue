@@ -59,6 +59,7 @@ def apply(db, work, action, pages=None):
     work.expires_at = None if work.saved else now() + TEMPORARY_LIFETIME
     if (
         work.artifact_type == "creative_work"
+        and (work.payload or {}).get("owner_role", "ward") == "ward"
         and work.saved
         and action in ("save", "revise")
     ):

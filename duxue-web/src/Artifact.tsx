@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { api } from './api';
+import { ProgressBanner } from './ProgressBanner';
 export type Data = Record<string, any>;
 export type Resource = {
   artifact_id: string;
@@ -29,16 +30,35 @@ export function Rich({ text }: { text?: string }) {
     </div>
   );
 }
+const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
+  output_length_truncated:
+    '本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。',
+  model_timeout: '生成服务响应超时，可能是当前任务耗时过长或服务短暂繁忙。',
+  model_output_invalid: '模型未返回符合格式的课件结构，未能完成生成。',
+  html_sandbox_failed:
+    '互动演示在离线沙箱自检中出现异常，自动修复后仍未稳定。',
+  pedagogical_review_failed:
+    '独立教学审核发现演示步骤或数值与核验结论存在偏差，已拦截发布。',
+  mathstage_budget_exhausted:
+    '生成与自动修复已达到次数上限，未能产出稳定版本。',
+  output_safety_blocked: '内容未通过安全审核，请调整描述后重试。',
+  production_failed: '互动课件未能完成生成，请调整要求或重试。',
+};
+
 export function Artifact({
   resource,
+  threadId,
   close,
   refresh,
   derive,
+  retryCourseware,
 }: {
   resource: Resource;
+  threadId?: string;
   close: () => void;
   refresh: () => void;
   derive: (prompt: string, course: boolean, material?: File) => void;
+  retryCourseware?: (prompt: string) => Promise<void> | void;
 }) {
   const cw = resource.artifact_type === 'interactive_courseware',
     path =
@@ -51,7 +71,9 @@ export function Artifact({
     [epoch, setEpoch] = useState(0),
     [presentation, setPresentation] = useState(false),
     [stageHeight, setStageHeight] = useState<number | null>(null),
-    [stageError, setStageError] = useState('');
+    [stageError, setStageError] = useState(''),
+    [stageLog, setStageLog] = useState<Array<{ stage: string; message: string }>>([]),
+    [dismissedRevErr, setDismissedRevErr] = useState('');
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -61,6 +83,9 @@ export function Artifact({
     setStageHeight(null);
     setStageError('');
   }, [resource.artifact_id, data?.state_revision]);
+  useEffect(() => {
+    setStageLog([]);
+  }, [resource.artifact_id]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
@@ -88,18 +113,51 @@ export function Artifact({
   }, [derive]);
   useEffect(() => {
     let live = true,
-      timer: ReturnType<typeof setTimeout>;
+      timer: ReturnType<typeof setTimeout>,
+      mediaEvents: EventSource | undefined;
     async function load() {
       try {
         const d = await api(path);
         if (!live) return;
         setData(d);
-        if (
+        if (['queued', 'running'].includes(d.media_status)) {
+          mediaEvents = new EventSource('/api/' + path + '/media-events');
+          mediaEvents.onmessage = (event) => {
+            if (!live) return;
+            const { status } = JSON.parse(event.data);
+            if (status === 'queued' || status === 'running') {
+              setData((current) => current && { ...current, media_status: status,
+                media_message: status === 'running' ? '正在生成插画' : '插画已排队' });
+            } else {
+              mediaEvents?.close();
+              void load();
+            }
+          };
+          mediaEvents.onerror = () => {
+            mediaEvents?.close();
+            if (live) timer = setTimeout(load, 1500);
+          };
+          return;
+        }
+        const inFlight =
           cw &&
           ((!d.current_version && !['failed', 'ready'].includes(d.status)) ||
-            d.active_revision_pending)
-        )
-          timer = setTimeout(load, 1800);
+            d.active_revision_pending);
+        if (inFlight) {
+          const ps = d.production_status;
+          const msg =
+            ps?.message ||
+            (d.active_revision_pending ? '正在修订互动课件…' : '正在准备制作互动课件…');
+          const st = ps?.stage || 'queued';
+          setStageLog((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.stage === st && last.message === msg) return prev;
+            return [...prev, { stage: st, message: msg }];
+          });
+          timer = setTimeout(load, 1200);
+        } else if (cw && d.status === 'ready' && !d.active_revision_pending) {
+          setStageLog([]);
+        }
       } catch (e) {
         if (live) setError((e as Error).message);
       }
@@ -107,6 +165,7 @@ export function Artifact({
     load();
     return () => {
       live = false;
+      mediaEvents?.close();
       clearTimeout(timer);
     };
   }, [path, epoch, cw]);
@@ -135,6 +194,9 @@ export function Artifact({
                 }
               : {}),
           },
+          action === 'revise' && threadId
+            ? { 'X-Duxue-Thread-Id': threadId }
+            : undefined,
         );
       else
         await api(path + '/commands', 'POST', {
@@ -258,7 +320,9 @@ export function Artifact({
             ? '互动课件'
             : resource.artifact_type === 'grading_report'
               ? '批改诊断'
-              : '教案与练习'}
+              : resource.artifact_type === 'creative_work'
+                ? '图解与创作'
+                : '教案与练习'}
         </small>
         <h2>{data?.title || resource.title || '教学资源'}</h2>
       </div>
@@ -290,6 +354,24 @@ export function Artifact({
               </label>
             )}
             <button onClick={() => window.print()}>打印 / PDF</button>
+            {!cw && (
+              <>
+                <a
+                  className="export-link"
+                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=pdf`}
+                  download
+                >
+                  导出 PDF
+                </a>
+                <a
+                  className="export-link"
+                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=png`}
+                  download
+                >
+                  导出 PNG
+                </a>
+              </>
+            )}
             {cw && (
               <button
                 onClick={() => {
@@ -309,9 +391,38 @@ export function Artifact({
           {cw && curVer && data.production_status?.stage === 'failed' && (
             <p role="alert">本次修订未完成，已保留原版本。{data.production_status.message}</p>
           )}
+          {cw &&
+            stageLog.length > 0 &&
+            (data.active_revision_pending ||
+              (!hasCourseware && data.status !== 'failed')) && (
+              <ProgressBanner
+                current={stageLog[stageLog.length - 1].message}
+                recent={stageLog.slice(0, -1).map((e) => e.message)}
+              />
+            )}
           {cw ? (
             hasCourseware ? (
               <div className="mathstage-wrap">
+                {!data.active_revision_pending &&
+                  data.production_status?.stage === 'failed' &&
+                  dismissedRevErr !== (data.production_status?.updated_at || 'failed') && (
+                    <div className="courseware-revision-failed" role="alert">
+                      <span>
+                        {data.production_status?.message ||
+                          `本次修改未完成，已保留当前第 v${curVer?.version_no ?? 1} 版。`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDismissedRevErr(
+                            data.production_status?.updated_at || 'failed',
+                          )
+                        }
+                      >
+                        知道了
+                      </button>
+                    </div>
+                  )}
                 {curVer?.verification_status !== 'verified' && (
                   <p role="status" className="mathstage-verification">
                     {curVer?.verification_status === 'unverified_custom' ? '自定义草稿，未核验' : '待人工复核'}
@@ -360,13 +471,73 @@ export function Artifact({
                   />
                 )}
               </div>
-            ) : (
-              <p>
-                {data.status === 'failed'
-                  ? data.degraded_text || '课件生成失败，请调整要求再试。'
-                  : '正在制作互动课件（含沙箱预运行校验）…'}
-              </p>
-            )
+            ) : data.status === 'failed' ? (
+              <div className="courseware-failed" role="alert">
+                <strong>互动课件未能完成生成</strong>
+                <p>
+                  {COURSEWARE_FAILURE_MESSAGES[data.failure_reason] ||
+                    data.production_status?.message ||
+                    COURSEWARE_FAILURE_MESSAGES.production_failed}
+                </p>
+                {(() => {
+                  const basePrompt = String(
+                    data.prompt_text || data.title || '制作互动教学课件',
+                  ).trim();
+                  const preferCompact =
+                    data.failure_reason === 'output_length_truncated' ||
+                    data.failure_reason === 'mathstage_budget_exhausted';
+                  const compactPrompt =
+                    basePrompt +
+                    '（精简版要求：聚焦1个典型例题，采用简洁数据驱动实现，保留核心分步演播与上一步/下一步/重播控制，去掉次要装饰样式与复杂动效）';
+                  return (
+                    <div className="courseware-failed-actions">
+                      {retryCourseware && (
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => {
+                            setBusy(true);
+                            Promise.resolve(
+                              retryCourseware(preferCompact ? compactPrompt : basePrompt),
+                            )
+                              .catch((e) => setError(String(e)))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          {preferCompact ? '精简版重试' : '原样重试'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => derive(basePrompt, false)}
+                      >
+                        修改要求
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          derive(
+                            '请先生成一份可直接授课的分步板书与文字讲义：' + basePrompt,
+                            false,
+                          )
+                        }
+                      >
+                        先生成文字讲义
+                      </button>
+                    </div>
+                  );
+                })()}
+                {data.degraded_text && (
+                  <details className="mathstage-meta">
+                    <summary>查看题目核验结论（可直接参考）</summary>
+                    <p>{data.degraded_text}</p>
+                  </details>
+                )}
+              </div>
+            ) : null
           ) : (
             <div className={source ? 'review' : ''}>
               {source && (
@@ -388,6 +559,40 @@ export function Artifact({
                       <button onClick={() => setPage(b.page)}>
                         第 {b.page} 页 · {b.label}
                       </button>
+                    )}
+                    {b.heading && <h3>{b.heading}</h3>}
+                    {b.kind === 'diagram' && b.source && (
+                      <figure className="creative-diagram">
+                        {(b.format || 'svg') === 'svg' ? (
+                          <img
+                            src={
+                              'data:image/svg+xml;charset=utf-8,' +
+                              encodeURIComponent(String(b.source))
+                            }
+                            alt={b.title || b.caption || '结构图'}
+                            style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
+                          />
+                        ) : (
+                          <pre>{String(b.source)}</pre>
+                        )}
+                        {(b.caption || b.title) && (
+                          <figcaption>{b.caption || b.title}</figcaption>
+                        )}
+                      </figure>
+                    )}
+                    {b.kind === 'illustration' && (
+                      <figure className="creative-diagram">
+                        {b.data_url ? (
+                          <img
+                            src={String(b.data_url)}
+                            alt={b.caption || '配图'}
+                            style={{ maxWidth: '100%', height: 'auto' }}
+                          />
+                        ) : (
+                          <p>{data?.media_message || b.note || '图片素材待生成'}</p>
+                        )}
+                        {b.caption && <figcaption>{b.caption}</figcaption>}
+                      </figure>
                     )}
                     <Rich text={b.stem || b.text} />
                     {b.student_answer && <p>学生作答　{b.student_answer}</p>}

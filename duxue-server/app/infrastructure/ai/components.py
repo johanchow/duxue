@@ -494,7 +494,9 @@ def validate_json_completion(
         JSONSchemaValidationError,
     ) as error:
         raise _CompletionClassifiedError(
-            "contract_error", "invalid_model_candidate"
+            "contract_error",
+            "invalid_model_candidate",
+            detail=f"{type(error).__name__}: {error}",
         ) from error
 
     wire_gap = has_json_wire_whitespace_gap(completion.raw_wire)
@@ -787,7 +789,7 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
             spec.component_id,
             rejection_detail,
         )
-        raise ModelGatewayError(error.gateway_code) from error
+        raise ModelGatewayError(error.gateway_code, outcome=error.outcome) from error
     except (ModelGatewayError, ModelTimeBudgetExceeded):
         raise
     except Exception as error:
@@ -818,7 +820,11 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
             telemetry_ref.get("provider_request_id"),
             spec.component_id,
         )
-        raise ModelGatewayError("model_transport_error") from error
+        is_timeout = isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower()
+        raise ModelGatewayError(
+            "model_transport_error",
+            outcome="timeout" if is_timeout else "api_error",
+        ) from error
     return payload
 
 

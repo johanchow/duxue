@@ -30,3 +30,13 @@ test('auth rate limits follow the verified client address', () => {
   );
   assert.equal(clientAddress('127.0.0.1', 'invalid', '127.0.0.1'), '127.0.0.1');
 });
+test('exports are downloadable only through the authenticated GET route', () => {
+  const path = 'v1/artifacts/' + id + '/export';
+  assert.equal(allowed('GET', path), true);
+  assert.equal(allowed('POST', path), false);
+});
+test('media progress can be subscribed to with GET', () => {
+  const path = 'v1/artifacts/' + id + '/media-events';
+  assert.equal(allowed('GET', path), true);
+  assert.equal(allowed('POST', path), false);
+});

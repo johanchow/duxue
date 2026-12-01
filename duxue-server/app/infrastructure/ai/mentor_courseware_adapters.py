@@ -30,6 +30,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
 )
 from app.infrastructure.media.html_sandbox import (
     apply_html_patches,
+    extract_focus_hints,
     normalize_runtime_libs,
     prerun_html_sandbox,
 )
@@ -181,9 +182,33 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
 def _call_chat_json(*, component: str, model: str | None, user: str | list[dict]) -> dict[str, Any]:
     if model is not None:
         raise ValueError("MathStage model selection is owned by Admin")
+    from app.agent_specs.definitions import load_definitions
     from app.infrastructure.ai import components
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from app.infrastructure.observability.telemetry import record_llm_fallback
+
     with pin_release():
-        return components.invoke_json_component(spec=components.COMPONENTS.get(component), user=user)
+        unit = load_definitions().units.get(component)
+        slot_ids = (
+            [m.component_id for m in unit.models]
+            if unit is not None and unit.models
+            else [component]
+        )
+        last_error: Exception | None = None
+        for idx, slot_id in enumerate(slot_ids):
+            try:
+                return components.invoke_json_component(
+                    spec=components.COMPONENTS.get(slot_id), user=user
+                )
+            except (ModelGatewayError, TimeoutError) as exc:
+                last_error = exc
+                if idx + 1 < len(slot_ids):
+                    reason = getattr(exc, "outcome", None) or type(exc).__name__
+                    record_llm_fallback(operation=component, reason=str(reason))
+                    continue
+                raise
+        assert last_error is not None
+        raise last_error
 
 
 def _parse_steps(raw_steps: list[dict[str, Any]]) -> tuple[CoursewareStep, ...]:
@@ -220,24 +245,80 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
     def __init__(self, *, model: str | None = None) -> None:
         self._model = model
 
+    def plan_primitives(
+        self,
+        *,
+        prompt_text: str,
+        baseline: VerificationBaseline,
+    ) -> tuple[tuple[str, ...], str]:
+        """Mode A progressive disclosure: ask courseware.plan for needed primitives & complexity."""
+        from app.agent_specs.definitions import load_definitions
+        from app.infrastructure.media.html_sandbox import (
+            PRIMITIVE_CATALOG,
+            normalize_runtime_libs,
+        )
+
+        try:
+            with pin_release():
+                if "courseware.plan" not in load_definitions().units:
+                    return (), "complex"
+            user_msg = json.dumps(
+                {
+                    "prompt_text": prompt_text,
+                    "subject": baseline.subject,
+                    "stem_text": baseline.stem_text[:600],
+                    "primitive_catalog": list(PRIMITIVE_CATALOG),
+                },
+                ensure_ascii=False,
+            )
+            data = _call_chat_json(
+                component="courseware.plan",
+                model=self._model,
+                user=user_msg,
+            )
+            primitives = normalize_runtime_libs(data.get("recommended_primitives"))
+            complexity = (
+                "standard"
+                if data.get("complexity") == "standard" and "three" not in primitives
+                else "complex"
+            )
+            return primitives, complexity
+        except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
+            logger.warning("courseware.plan fallback to complex path: %s", exc)
+            return (), "complex"
+
     def draft_initial(
         self,
         *,
         prompt_text: str,
         baseline: VerificationBaseline,
         target_grade_hint: str | None = None,
+        compact_mode: bool = False,
+        recommended_primitives: tuple[str, ...] = (),
+        fast_path: bool = False,
     ) -> DirectorDraftResult:
-        user_msg = json.dumps(
-            {
-                "task": "draft_initial_html_courseware",
-                "prompt_text": prompt_text,
-                "target_grade_hint": target_grade_hint,
-                "verification_baseline": baseline.to_dict(),
-            },
-            ensure_ascii=False,
-        )
+        from app.infrastructure.media.html_sandbox import primitive_docs_for
+
+        payload: dict[str, Any] = {
+            "task": "draft_initial_html_courseware",
+            "prompt_text": prompt_text,
+            "target_grade_hint": target_grade_hint,
+            "verification_baseline": baseline.to_dict(),
+        }
+        docs = primitive_docs_for(recommended_primitives)
+        if docs:
+            payload["available_primitives"] = docs
+        if compact_mode:
+            payload["compact_mode"] = True
+            payload["compact_constraints"] = (
+                "上一次输出因篇幅过长被截断或格式不完整。请务必大幅精简代码体积："
+                "使用数据驱动的简洁结构、压缩 CSS 与次要装饰动效、聚焦单一典型例题与核心分步演播及基础控制栏，"
+                "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
+            )
+        user_msg = json.dumps(payload, ensure_ascii=False)
+        component = "courseware.author-fast" if fast_path else "courseware.author"
         data = _call_chat_json(
-            component="mathstage.author",
+            component=component,
             model=self._model,
             user=user_msg,
         )
@@ -262,21 +343,25 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         target_step_id: str | None = None,
         critique: str | None = None,
     ) -> DirectorDraftResult:
-        user_msg = json.dumps(
-            {
-                "task": "draft_localized_html_revision",
-                "instruction": instruction,
-                "target_step_id": target_step_id,
-                "critique": critique,
-                "current_html": current_version.html_document,
-                "current_runtime_libs": list(current_version.runtime_libs),
-                "current_methodology_key": current_version.methodology_key,
-                "verification_baseline": baseline.to_dict(),
-            },
-            ensure_ascii=False,
+        focus_hints = extract_focus_hints(
+            current_version.html_document,
+            critique or instruction,
         )
+        payload_dict: dict[str, Any] = {
+            "task": "draft_localized_html_revision",
+            "instruction": instruction,
+            "target_step_id": target_step_id,
+            "critique": critique,
+            "current_html": current_version.html_document,
+            "current_runtime_libs": list(current_version.runtime_libs),
+            "current_methodology_key": current_version.methodology_key,
+            "verification_baseline": baseline.to_dict(),
+        }
+        if focus_hints:
+            payload_dict["focus_hints"] = focus_hints
+        user_msg = json.dumps(payload_dict, ensure_ascii=False)
         data = _call_chat_json(
-            component="mathstage.revise",
+            component="courseware.revise",
             model=self._model,
             user=user_msg,
         )
@@ -331,13 +416,18 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         previous_html: str | None = None,
     ) -> PedagogicalJudgeResult:
         try:
+            from app.infrastructure.media.html_sandbox import primitive_docs_for
+
             payload: dict[str, Any] = {
                 "prompt_text": prompt_text,
                 "verification_baseline": baseline.to_dict(),
                 "methodology_key": draft.methodology_key,
                 "change_summary": draft.change_summary,
                 "fallback_summary": draft.fallback_summary,
+                "injected_runtime_libs": list(draft.runtime_libs),
             }
+            if draft.runtime_libs:
+                payload["injected_lib_docs"] = primitive_docs_for(draft.runtime_libs)
             if draft.html_document:
                 payload["html_document"] = draft.html_document
             else:
@@ -350,17 +440,79 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 user_msg = [{"type": "text", "text": user_msg},
                             {"type": "image_url", "image_url": {"url": screenshot_data_url}}]
             data = _call_chat_json(
-                component="mathstage.review",
+                component="courseware.review",
                 model=self._model,
                 user=user_msg,
             )
-            if type(data.get("passed")) is not bool:
-                return PedagogicalJudgeResult(passed=False, issues=("judge_invalid_output",))
-            return PedagogicalJudgeResult(
-                passed=data["passed"],
-                critique=str(data.get("critique") or ""),
-                issues=tuple(str(i) for i in (data.get("issues") or ())),
-            )
+            return _interpret_judge_response(data)
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("PedagogicalJudge unavailable, rejecting candidate: %s", exc)
             return PedagogicalJudgeResult(passed=False, issues=("judge_unavailable",))
+
+
+_VALID_SEVERITIES = frozenset({"P0", "P1", "P2"})
+
+
+def _valid_finding(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    sev = str(item.get("severity") or "").upper()
+    if sev not in _VALID_SEVERITIES:
+        return False
+    return all(
+        isinstance(item.get(k), str) and bool(item[k].strip())
+        for k in ("location", "observed", "expected")
+    )
+
+
+def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
+    """Separate publication verdict from repair focus: validate all findings, keep all P0s, pass top 2 to repair."""
+    if type(data.get("passed")) is not bool:
+        return PedagogicalJudgeResult(passed=False, issues=("judge_invalid_output",))
+    raw_findings = data.get("findings")
+    if isinstance(raw_findings, list) and raw_findings:
+        if not all(_valid_finding(f) for f in raw_findings):
+            # Malformed findings must never upgrade a failed verdict to passed.
+            return PedagogicalJudgeResult(
+                passed=False if not data["passed"] else False,
+                critique=str(data.get("critique") or ""),
+                issues=("judge_invalid_findings",),
+            )
+        p0 = [f for f in raw_findings if str(f["severity"]).upper() == "P0"]
+        if not p0:
+            notes = tuple(
+                f"[{str(f['severity']).upper()}][{f['location'].strip()}] {f['observed'].strip()[:120]}"
+                for f in raw_findings
+            )
+            return PedagogicalJudgeResult(passed=True, critique="", issues=notes)
+        all_p0_issues = tuple(
+            f"[P0][{f['location'].strip()}] {f['observed'].strip()[:160]}"
+            for f in p0
+        )
+        top_p0 = p0[:2]
+        header = (
+            f"共发现 {len(p0)} 项 P0 问题，本轮优先精准修复前 {len(top_p0)} 项（保留其余正常模块与交互）："
+            if len(p0) > len(top_p0)
+            else "请仅精准修复以下核心 P0 问题（保留其余已正常运行的模块与交互）："
+        )
+        lines: list[str] = [header]
+        for idx, item in enumerate(top_p0, start=1):
+            cat = str(item.get("category") or "pedagogy").strip()
+            loc = item["location"].strip()
+            obs = item["observed"].strip()
+            exp = item["expected"].strip()
+            keep = str(item.get("do_not_break") or "").strip()
+            block = f"{idx}. [P0][{cat}] 定位：{loc}｜问题：{obs}｜预期：{exp}"
+            if keep:
+                block += f"｜勿破坏：{keep}"
+            lines.append(block)
+        return PedagogicalJudgeResult(
+            passed=False,
+            critique="\n".join(lines),
+            issues=all_p0_issues,
+        )
+    return PedagogicalJudgeResult(
+        passed=data["passed"],
+        critique=str(data.get("critique") or ""),
+        issues=tuple(str(i) for i in (data.get("issues") or ())),
+    )

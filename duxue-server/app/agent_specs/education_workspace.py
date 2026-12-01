@@ -2,8 +2,22 @@
 
 from copy import deepcopy
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from app.agent_specs.configuration import code_contract
+
+LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
+    "edu.homework_tutoring",
+    "edu.worksheet_grading",
+    "edu.lesson_pack",
+    "edu.interactive_courseware",
+)
+
+ADULT_PLANNER_SKILLS: tuple[str, ...] = (
+    *LEGACY_ADULT_PLANNER_SKILLS,
+    "edu.creative_studio",
+)
 
 
 class Proposal(BaseModel):
@@ -17,6 +31,7 @@ class SkillSelection(Proposal):
         "edu.worksheet_grading",
         "edu.lesson_pack",
         "edu.interactive_courseware",
+        "edu.creative_studio",
     ]
 
 
@@ -32,10 +47,20 @@ class SkillChoiceLegacy(SkillSelection):
 
 class SkillChoice(SkillChoiceLegacy):
     action: Literal["run_skill", "call_read_tool", "finish"] | None = None
-    sub_goal: str | None = Field(default=None, min_length=1, max_length=1000)
-    finish_reason: Literal[
-        "all_done", "precondition_unmet", "needs_clarification"
-    ] | None = None
+    intermediate_only: bool = Field(
+        default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
+    )
+    sub_goal: str | None = Field(default=None, max_length=1000)
+    finish_reason: (
+        Literal["all_done", "precondition_unmet", "needs_clarification"] | None
+    ) = None
+
+    @field_validator("sub_goal", mode="before")
+    @classmethod
+    def normalize_sub_goal(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class Question(Proposal):
@@ -61,19 +86,229 @@ class Comparison(Proposal):
     explanation: str = Field(min_length=1, max_length=700)
 
 
+class CreativeBlock(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    kind: str = Field(min_length=1, max_length=40)
+
+
+class CreativeDraft(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: str = Field(min_length=1, max_length=80)
+    summary: str = Field(default="", max_length=600)
+    remove_ids: list[str] = Field(default_factory=list, max_length=20)
+    blocks: list[CreativeBlock] = Field(max_length=20)
+
+
+class Calculation(Proposal):
+    expression: str = Field(min_length=1, max_length=500)
+    displayed_answer: str = Field(min_length=1, max_length=200)
+
+
+class DeliveryReview(Proposal):
+    passed: bool
+    reason: str = Field(max_length=600)
+    calculations: list[Calculation] = Field(max_length=30)
+
+
+CREATIVE_UNITS = {
+    "edu.creative-author": CreativeDraft,
+    "edu.creative-review": DeliveryReview,
+}
 UNITS = {
     "edu.skill-planner": SkillChoice,
     "edu.worksheet-page": Page,
     "edu.lesson-author": Lesson,
     "edu.answer-compare": Comparison,
+    **CREATIVE_UNITS,
 }
-FILES = {f"agents/{name}.json" for name in UNITS}
+FILES = {f"agents/{name}.json" for name in UNITS if name not in CREATIVE_UNITS}
+
+
+GATE_SPECS: dict[str, tuple[str, str]] = {
+    "creative.render_verify": ("creative.render_verify", "图表与渲染确定性校验"),
+    "creative.math_verify": ("creative.math_verify", "算术表达式确定性真值核验"),
+    "edu.solve_verify": ("edu.solve_verify", "独立求解与自验基线核验"),
+    "artifact.verification_honesty": ("artifact.verification_honesty", "产物核验诚实门禁"),
+}
+
+MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
+    "edu-creative-studio": {
+        "handlers": {"creative.prepare", "creative.publish", "creative.fail"},
+        "conditions": {
+            "render_passed",
+            "render_retry",
+            "render_failed",
+            "review_passed",
+            "review_retry",
+            "review_failed",
+            "math_passed",
+            "math_retry",
+            "math_failed",
+            "publishing",
+        },
+    },
+    "edu-lesson-pack": {
+        "handlers": {"lesson.prepare", "lesson.publish", "lesson.fail"},
+        "conditions": {
+            "solve_passed",
+            "solve_failed",
+            "honesty_passed",
+            "honesty_failed",
+            "publishing",
+        },
+    },
+    "edu-worksheet-grading": {
+        "handlers": {"grading.prepare", "grading.publish", "grading.fail"},
+        "conditions": {
+            "pages_ready",
+            "pages_failed",
+            "solve_passed",
+            "solve_failed",
+            "honesty_passed",
+            "honesty_failed",
+            "publishing",
+        },
+    },
+}
+
+
+def multi_node_bindings(files: dict | set) -> dict[str, dict[str, set[str]]]:
+    names = set(files)
+    return {
+        flow_id: bindings
+        for flow_id, bindings in MULTI_NODE_BINDINGS.items()
+        if f"workflows/{flow_id}.json" in names
+    }
+
+
+SUPERSEDED_SINGLE_NODE_WORKFLOWS: frozenset[str] = frozenset(
+    {
+        "edu-creative-author",
+        "edu-creative-review",
+        "edu-lesson-author",
+        "edu-worksheet-page",
+        "edu-answer-compare",
+    }
+)
+
+
+def multi_node_workflows() -> dict[str, dict]:
+    return {
+        "workflows/edu-creative-studio.json": {
+            "id": "edu-creative-studio",
+            "kind": "workflow",
+            "handler": "edu-creative-studio",
+            "entry": "edu-creative-studio.prepare",
+            "limits": {"model_calls": 4, "tool_calls": 3},
+            "required_gates": [
+                {"ref": "creative.render_verify", "when": "publishing"},
+                {"ref": "creative.math_verify", "when": "publishing"},
+            ],
+            "nodes": [
+                {"id": "edu-creative-studio.prepare", "kind": "action", "handler_id": "creative.prepare"},
+                {"id": "edu-creative-studio.author", "kind": "agent", "ref": "edu.creative-author"},
+                {"id": "edu-creative-studio.render_verify", "kind": "gate", "ref": "creative.render_verify"},
+                {"id": "edu-creative-studio.review", "kind": "agent", "ref": "edu.creative-review"},
+                {"id": "edu-creative-studio.math_verify", "kind": "gate", "ref": "creative.math_verify"},
+                {"id": "edu-creative-studio.publish", "kind": "action", "handler_id": "creative.publish"},
+                {"id": "edu-creative-studio.fail", "kind": "action", "handler_id": "creative.fail"},
+            ],
+            "edges": [
+                {"from": "START", "to": "edu-creative-studio.prepare"},
+                {"from": "edu-creative-studio.prepare", "to": "edu-creative-studio.author"},
+                {"from": "edu-creative-studio.author", "to": "edu-creative-studio.render_verify"},
+                {"from": "edu-creative-studio.render_verify", "to": "edu-creative-studio.review", "condition_id": "render_passed"},
+                {"from": "edu-creative-studio.render_verify", "to": "edu-creative-studio.author", "condition_id": "render_retry"},
+                {"from": "edu-creative-studio.render_verify", "to": "edu-creative-studio.fail", "condition_id": "render_failed"},
+                {"from": "edu-creative-studio.review", "to": "edu-creative-studio.math_verify", "condition_id": "review_passed"},
+                {"from": "edu-creative-studio.review", "to": "edu-creative-studio.author", "condition_id": "review_retry"},
+                {"from": "edu-creative-studio.review", "to": "edu-creative-studio.fail", "condition_id": "review_failed"},
+                {"from": "edu-creative-studio.math_verify", "to": "edu-creative-studio.publish", "condition_id": "math_passed"},
+                {"from": "edu-creative-studio.math_verify", "to": "edu-creative-studio.author", "condition_id": "math_retry"},
+                {"from": "edu-creative-studio.math_verify", "to": "edu-creative-studio.fail", "condition_id": "math_failed"},
+                {"from": "edu-creative-studio.publish", "to": "END"},
+                {"from": "edu-creative-studio.fail", "to": "END"},
+            ],
+        },
+        "workflows/edu-lesson-pack.json": {
+            "id": "edu-lesson-pack",
+            "kind": "workflow",
+            "handler": "edu-lesson-pack",
+            "entry": "edu-lesson-pack.prepare",
+            "limits": {"model_calls": 4, "tool_calls": 3},
+            "required_gates": [
+                {"ref": "edu.solve_verify", "when": "publishing"},
+                {"ref": "artifact.verification_honesty", "when": "publishing"},
+            ],
+            "nodes": [
+                {"id": "edu-lesson-pack.prepare", "kind": "action", "handler_id": "lesson.prepare"},
+                {"id": "edu-lesson-pack.author", "kind": "agent", "ref": "edu.lesson-author"},
+                {"id": "edu-lesson-pack.solve_verify", "kind": "gate", "ref": "edu.solve_verify"},
+                {"id": "edu-lesson-pack.honesty_check", "kind": "gate", "ref": "artifact.verification_honesty"},
+                {"id": "edu-lesson-pack.publish", "kind": "action", "handler_id": "lesson.publish"},
+                {"id": "edu-lesson-pack.fail", "kind": "action", "handler_id": "lesson.fail"},
+            ],
+            "edges": [
+                {"from": "START", "to": "edu-lesson-pack.prepare"},
+                {"from": "edu-lesson-pack.prepare", "to": "edu-lesson-pack.author"},
+                {"from": "edu-lesson-pack.author", "to": "edu-lesson-pack.solve_verify"},
+                {"from": "edu-lesson-pack.solve_verify", "to": "edu-lesson-pack.honesty_check", "condition_id": "solve_passed"},
+                {"from": "edu-lesson-pack.solve_verify", "to": "edu-lesson-pack.fail", "condition_id": "solve_failed"},
+                {"from": "edu-lesson-pack.honesty_check", "to": "edu-lesson-pack.publish", "condition_id": "honesty_passed"},
+                {"from": "edu-lesson-pack.honesty_check", "to": "edu-lesson-pack.fail", "condition_id": "honesty_failed"},
+                {"from": "edu-lesson-pack.publish", "to": "END"},
+                {"from": "edu-lesson-pack.fail", "to": "END"},
+            ],
+        },
+        "workflows/edu-worksheet-grading.json": {
+            "id": "edu-worksheet-grading",
+            "kind": "workflow",
+            "handler": "edu-worksheet-grading",
+            "entry": "edu-worksheet-grading.prepare",
+            "limits": {"model_calls": 4, "tool_calls": 3},
+            "required_gates": [
+                {"ref": "edu.solve_verify", "when": "publishing"},
+                {"ref": "artifact.verification_honesty", "when": "publishing"},
+            ],
+            "nodes": [
+                {"id": "edu-worksheet-grading.prepare", "kind": "action", "handler_id": "grading.prepare"},
+                {"id": "edu-worksheet-grading.read_pages", "kind": "agent", "ref": "edu.worksheet-page"},
+                {"id": "edu-worksheet-grading.solve_verify", "kind": "gate", "ref": "edu.solve_verify"},
+                {"id": "edu-worksheet-grading.compare", "kind": "agent", "ref": "edu.answer-compare"},
+                {"id": "edu-worksheet-grading.honesty_check", "kind": "gate", "ref": "artifact.verification_honesty"},
+                {"id": "edu-worksheet-grading.publish", "kind": "action", "handler_id": "grading.publish"},
+                {"id": "edu-worksheet-grading.fail", "kind": "action", "handler_id": "grading.fail"},
+            ],
+            "edges": [
+                {"from": "START", "to": "edu-worksheet-grading.prepare"},
+                {"from": "edu-worksheet-grading.prepare", "to": "edu-worksheet-grading.read_pages"},
+                {"from": "edu-worksheet-grading.read_pages", "to": "edu-worksheet-grading.solve_verify", "condition_id": "pages_ready"},
+                {"from": "edu-worksheet-grading.read_pages", "to": "edu-worksheet-grading.fail", "condition_id": "pages_failed"},
+                {"from": "edu-worksheet-grading.solve_verify", "to": "edu-worksheet-grading.compare", "condition_id": "solve_passed"},
+                {"from": "edu-worksheet-grading.solve_verify", "to": "edu-worksheet-grading.fail", "condition_id": "solve_failed"},
+                {"from": "edu-worksheet-grading.compare", "to": "edu-worksheet-grading.honesty_check"},
+                {"from": "edu-worksheet-grading.honesty_check", "to": "edu-worksheet-grading.publish", "condition_id": "honesty_passed"},
+                {"from": "edu-worksheet-grading.honesty_check", "to": "edu-worksheet-grading.fail", "condition_id": "honesty_failed"},
+                {"from": "edu-worksheet-grading.publish", "to": "END"},
+                {"from": "edu-worksheet-grading.fail", "to": "END"},
+            ],
+        },
+    }
 
 
 def contracts(files=None):
-    base = code_contract()["files"]["agents/companion.intent.json"]
+    all_base = code_contract()["files"]
+    base = all_base["agents/companion.intent.json"]
+    gate_base = all_base["gates/tutoring.authority.json"]
     result = {}
     for name, model in UNITS.items():
+        path = f"agents/{name}.json"
+        if files and name in CREATIVE_UNITS and path not in files:
+            continue
+        existing_models = (
+            files[path].get("models", []) if files and path in files else None
+        )
+        dual_slot = existing_models is None or len(existing_models) >= 2
         doc = deepcopy(base)
         doc.update(
             id=name,
@@ -83,12 +318,32 @@ def contracts(files=None):
             output_contract=name + ".output.v1",
             context_builder_id=name.replace("-", "_") + ".context",
             prompt={"id": name + ".prompt"},
-            models=[{"component_id": name}],
+            models=(
+                [{"component_id": name}, {"component_id": f"{name}-backup"}]
+                if dual_slot
+                else [{"component_id": name}]
+            ),
             output_schema=model.model_json_schema(),
             accepts_images=name
-            in {"edu.worksheet-page", "edu.skill-planner", "edu.lesson-author"},
+            in {
+                "edu.worksheet-page",
+                "edu.skill-planner",
+                "edu.lesson-author",
+                *CREATIVE_UNITS,
+            },
         )
-        result[f"agents/{name}.json"] = doc
+        result[path] = doc
+    for gate_id, (handler_id, _label) in GATE_SPECS.items():
+        gpath = f"gates/{gate_id}.json"
+        if files is not None and gpath not in files:
+            continue
+        gdoc = deepcopy(gate_base)
+        gdoc.update(
+            id=gate_id,
+            handler_id=handler_id,
+            input_schema={"type": "object"},
+        )
+        result[gpath] = gdoc
     lesson = "agents/edu.lesson-author.json"
     if files and files[lesson].get("accepts_images") is False:
         # Preserve compilation of the first immutable, text-only snapshot.
@@ -96,6 +351,19 @@ def contracts(files=None):
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]
+        # Immutable historical snapshots retain their original wire contract.
+        if any(
+            branch.get("type") == "string" and branch.get("minLength") == 1
+            for branch in planner_props.get("sub_goal", {}).get("anyOf", [])
+        ):
+            result[planner]["output_schema"]["properties"]["sub_goal"]["anyOf"][0][
+                "minLength"
+            ] = 1
+        if "intermediate_only" not in planner_props:
+            result[planner]["output_schema"]["properties"].pop(
+                "intermediate_only", None
+            )
+        existing_skill_enum = (planner_props.get("skill") or {}).get("enum")
         if "search" not in planner_props:
             prior = SkillSelection.model_json_schema()
             prior["title"] = "SkillChoice"
@@ -104,6 +372,14 @@ def contracts(files=None):
             prior = SkillChoiceLegacy.model_json_schema()
             prior["title"] = "SkillChoice"
             result[planner]["output_schema"] = prior
+        if (
+            isinstance(existing_skill_enum, list)
+            and "edu.creative_studio" not in existing_skill_enum
+        ):
+            result[planner]["output_schema"]["properties"]["skill"]["enum"] = [
+                "general",
+                *LEGACY_ADULT_PLANNER_SKILLS,
+            ]
     return result
 
 

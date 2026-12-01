@@ -3,7 +3,7 @@
 当前 PostgreSQL 写模型使用 `edu_artifacts`、`edu_artifact_versions` 与 `edu_artifact_commands`。四类产物共用根、不可变版本和命令回执。交互课件保留异步制作与沙箱核验流程，批改单与教案逐题调用 ProblemSolving，修订后重新核验。来源对话只存 ID。
 
 
-> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.1 · 2026-11-28  
+> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.2 · 2026-12-01  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [Conversation 与通用 Agent 编排](domain-conversation.md) · [ProblemSolving](domain-problem-solving.md) · [Tutoring](domain-tutoring.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
@@ -43,7 +43,7 @@
 | 术语 | 本域中的含义 | 明确不是 |
 | :--- | :--- | :--- |
 | `EduArtifact` | 本域唯一聚合根，代表一份归属特定角色的可版本化教育产物（`MentorCourseware` 的超集泛化） | 单条聊天消息、对话线程或一次性静态文件 |
-| `ArtifactType` | 产物形态枚举：`interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work` | 无类型任意 HTML/JSON |
+| `ArtifactType` | 产物形态枚举：当前基线 `interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work`；目标演进扩展 `slide_deck` 及 `creative_work` 通用多模态 Block 组合（见 [§七](#七多模态教育材料扩充架构目标演进)） | 无类型任意 HTML/JSON 或一次性二进制文件 |
 | `ArtifactVersion` | 不可变的产物完整版本快照（`v1, v2, ...`），绑定该版 `baseline_hash` 与 `verification_status` | 原地覆写的草稿 |
 | `ArtifactBlock` | 产物内带稳定 `block_id` 与 `content_hash` 的最小可寻址内容单元（课件步骤、逐题批改项、教案段落、变式题、故事页/插画/知识卡） | 固定模板章节 |
 | `ArtifactPatch` | 对话式局部修订指令（`insert \| update \| delete \| split \| replace`），未改动块按哈希 100% 复用 | 全篇重生成纯文本 |
@@ -75,6 +75,7 @@
 | `VisualSpec` | Value Object | None | 判别联合：`component_scene`、`math_stage_script`、`layered_svg`、`illustration_image`；携带对象引用、内容哈希、兼容 `runtime_version` 与已审核静态降级引用 |
 | `VerificationBaseline` | Value Object | `baseline_hash` | 冻结来自 `ProblemSolving` 的题面/批改基准/出题自验结论与 `confidence`；换法或纠错生成新基线而不覆盖旧版；`creative_work` 允许为空 |
 | `ArtifactPatch` | Value Object | `patch_id` | 局部修订指令：`op`（`insert \| update \| delete \| split \| replace`）、`target_block_id`、`requires_reverify` 与候选块载荷；作为 `ArtifactInvariantPolicy` 的输入值对象参与局部重算与差异审计 |
+| `ProductionFailureReason` | Value Object | None | 制作/修订失败闭集分类：`output_length_truncated \| model_timeout \| model_output_invalid \| html_sandbox_failed \| pedagogical_review_failed \| mathstage_budget_exhausted \| output_safety_blocked \| production_failed`；决定端侧人话提示与恢复动作，禁止向用户暴露模糊或自相矛盾的兜底文案 |
 
 ### 2.4 Aggregate Internal UML
 
@@ -176,7 +177,8 @@ stateDiagram-v2
      - **角色-形态红线**：`owner_role == "ward"` 禁止创建 `grading_report` 与 `lesson_pack`；Ward 的 `interactive_courseware` 仅限概念/原理演示，禁止包含受保护作业题完整答案；
      - **批改诚实红线**：`grading_report` 中任一 `grading_item` 手写置信度不足或等价性未证实时，须标 `needs_manual_review=true`，整版 `verification_status` 强制降级为 `partial_needs_review`；
      - **出题自验红线**：`lesson_pack` 中任一 `variant_question` 未通过 `ProblemSolving` 自解自验，禁止标为 `verified`；
-     - **纠错诚实红线**：`requires_reverify=true` 且复核与确定性引擎矛盾时，拒绝标为 `verified`，仅经成人显式二次确认（`allow_unverified_override=true`）才允许发布为 `unverified_custom`。
+     - **纠错诚实红线**：`requires_reverify=true` 且复核与确定性引擎矛盾时，拒绝标为 `verified`，仅经成人显式二次确认（`allow_unverified_override=true`）才允许发布为 `unverified_custom`；
+     - **失败与降级诚实红线**：未通过沙箱预运行或独立审核的动态 HTML 严禁发布；初版失败仅在 `VerificationBaseline` 具备具体题目客观核验结论（`final_answers` 非空）时才允许附带 `degraded_text` 作为核验参考，严禁将纯通用概念需求复述伪装为核验摘要；修订失败必须保留原 `ready` 版本并仅释放 `active_revision_id`。
 2. **`ArtifactVersionPolicy`**（无状态）
    - **输入 / 输出**：`(versions, cursor, state_revision, op) -> NextVersionState`
    - **核心规则**：`undo`（`cursor > 0`）与 `redo`（`cursor < len - 1`）零模型调用仅移动指针；在途修订未完成时用户执行 Undo/Redo，立即推进 `state_revision` 并清空 `active_revision_id` 废弃旧任务；迟到任务 CAS 校验基础版本与 `state_revision` 任一不匹配均返回 `409 revision_base_changed`；从历史指针发布新版本时截断旧 redo 分支且单调递增 `version_no`（上限默认 20 版）；每次 Undo/Redo 的核验摘要严格投影自目标版本绑定的不可变 `baseline_hash`。
@@ -208,7 +210,7 @@ sequenceDiagram
     participant IF as Interface (FastAPI)
     participant CMD as ArtifactWorkspace Commands
     participant PM as EduAgentOrchestrator (Application Process Manager)
-    participant RN as ArtifactRenderPort & Judge (Infrastructure)
+    participant RN as Model Director, Render & Judge (Infrastructure)
     participant AGG as EduArtifact (Aggregate Root)
 
     U->>IF: 在对话中创建产物 或 从「我的资源库」发起局部修订
@@ -223,13 +225,22 @@ sequenceDiagram
         CMD->>AGG: 挂接不可变基线（本地短事务，首段核验速览可读）
     end
 
-    PM->>RN: MathStage 脚本隔离预运行 / 异构质量审稿（事务外）
-    alt 审核通过
-        PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
-        CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
-    else 有界重试耗尽
-        PM->>CMD: FailArtifactProduction(reason_code)
-        CMD->>AGG: mark_failed 或释放修订槽位保留旧版
+    PM->>RN: 生成初稿（courseware.author，24K 上限）或局部 Patch（courseware.revise）（事务外）
+    opt 初稿触发 length_truncated / json_parse_error / contract_error 且预算允许
+        PM->>RN: 复用既有基线触发至多 1 次精简模式重生成（author_compact，compact_mode=true）
+    end
+    alt 未获得合法候选（精简重生成仍失败 或 超时/初始化异常）
+        PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
+        CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本（永不永久卡死 drafting）
+    else 已获得合法候选
+        PM->>RN: MathStage 脚本隔离预运行（至多 2 次修复）→ 异构质量审稿（至多 1 次修复）（事务外）
+        alt 审核通过
+            PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
+            CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
+        else 有界重试耗尽
+            PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
+            CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本
+        end
     end
 ```
 
@@ -240,8 +251,8 @@ sequenceDiagram
 | Teacher / Coach / Guardian / Ward | Actor | 发起产物创建、对话局部修订或从资源库重开修订 |
 | Interface (FastAPI) | Interface | 鉴权、参数校验、幂等头解析与 HTTP 202/409/403 映射 |
 | ArtifactWorkspace Commands | Command | 守卫本地短事务、CAS 乐观锁、幂等性并调用聚合与领域服务 |
-| `EduAgentOrchestrator` | Process Manager | 统一编排层（位于 Application 层）：按需调用 `ProblemSolving` Tool 获取 `VerificationBaseline` 并生成候选块/Patch，再通过本域 Command 提交；不直接改表 |
-| `ArtifactRenderPort & Judge` | Infrastructure | Headless JS 隔离预运行与异构质量审稿 |
+| `EduAgentOrchestrator` | Process Manager | 统一编排层（位于 Application 层）：按需调用 `ProblemSolving` Tool 获取 `VerificationBaseline` 并驱动生成、精简自愈、门禁修复与失败兜底，再通过本域 Command 提交；不直接改表 |
+| `Model Director, Render & Judge` | Infrastructure | 互动课件生成/精简重生成/Patch 修订、Headless JS 隔离预运行与异构质量审稿 |
 | `EduArtifact` | Aggregate Root | 守卫版本不可变、核验诚实不变量、并发修订槽位与终态保护 |
 
 ### 3.3 跨领域 Outbox 编排流（Ward 创作足迹发布：Command–Event–Query Flow）
@@ -325,10 +336,20 @@ class PublishArtifactVersionInput(BaseModel):
 class FailArtifactProductionInput(BaseModel):
     artifact_id: UUID
     revision_id: UUID | None
-    reason_code: str
-    fallback_text: str | None = None
+    reason_code: Literal[
+        "output_length_truncated",
+        "model_timeout",
+        "model_output_invalid",
+        "html_sandbox_failed",
+        "pedagogical_review_failed",
+        "mathstage_budget_exhausted",
+        "output_safety_blocked",
+        "production_failed",
+    ]
+    degraded_text: str | None = None  # 仅当 VerificationBaseline 含具体题目核验结论（final_answers 非空）时传入
 ```
-- **入口与行为**：仅内部 Worker Adapter 触发；初版失败迁移 `drafting → failed`，修订失败仅释放匹配的 `active_revision_id` 并保留原 `ready` 版本不破坏。幂等键 `artifact_id + revision_id`。
+- **入口与行为**：由内部 Worker / Process Manager 在有界重试耗尽或任意外层初始化/追踪异常时触发（确保异步任务永不静默退出而永久卡死 `drafting` 或 `active_revision_pending`）；初版失败迁移 `drafting → failed` 并记录闭集 `reason_code` 与可选 `degraded_text`；修订失败仅释放匹配的 `active_revision_id` 并保留原 `ready` 版本不破坏。幂等键 `artifact_id + revision_id`。
+- **状态提示分口径**：写回运行态 `ProductionStatus` 时，初版失败按 `reason_code` 给出明确原因（**禁止使用“已保留可用内容”**）；修订失败明确提示“本次修订未完成，已保留当前可用版本”。
 
 #### 5. `RequestArtifactRevision`
 ```python
@@ -414,6 +435,8 @@ class EduArtifactView(BaseModel):
     retention_status: Literal["temporary", "saved", "deleted", "expired"]
     state_revision: int
     active_revision_pending: bool
+    failure_reason: str | None             # 闭集 ProductionFailureReason，仅失败态非空
+    degraded_text: str | None              # 仅当存在具体题目客观核验结论时返回，不复述通用需求
     verification_summary: dict | None
     current_version: dict | None          # version_no, baseline_hash, verification_status, change_summary, blocks[]
     history_controls: dict                # cursor, total_versions, can_undo, can_redo, version_summaries[]
@@ -422,7 +445,7 @@ class EduArtifactView(BaseModel):
 ```
 
 #### `GetArtifactProductionStatus`
-- **消费方**：产物生成/修订进度条。
+- **消费方**：产物生成/修订进度条与失败提醒条。
 - **来源与一致性**：只读查询运行阶段（`solving | directing | rendering | judging | ready | failed`），最终一致（秒级）。
 
 ```python
@@ -430,8 +453,14 @@ class ArtifactProductionStatusView(BaseModel):
     artifact_id: UUID
     stage: Literal["solving", "directing", "rendering", "judging", "ready", "failed"]
     message: str
+    revision_id: str | None = None
+    error_code: str | None = None          # 闭集 ProductionFailureReason，驱动端侧分场景提示与恢复按钮
     updated_at: datetime
 ```
+
+- **端侧失败态展示与恢复契约（Query 消费约定）**：
+  - **初版失败（`status == "failed"`）**：按 `failure_reason` 映射用户可理解的原因说明（禁止出现“已保留可用内容”），并提供明确恢复入口：①「精简版重试」（针对 `output_length_truncated` / `mathstage_budget_exhausted`，自动附带聚焦单典型例题与精简样式的约束重新发起）；②「原样重试」（针对 `model_timeout` / `html_sandbox_failed` 等偶发失败）；③「修改要求」（将原始需求回填至输入框并聚焦）；④「先生成文字讲义」（兜底转做 `lesson_pack`）。仅当 `degraded_text` 非空时以折叠区展示客观核验参考。
+  - **修订失败（`status == "ready"` 且 `production_status.stage == "failed"`）**：保留当前 `vN` 产物画布与交互完整可用，仅在顶部展示非阻塞提醒条说明本次修订失败原因及“已保留第 vN 版”，并提供「重试本次修改」。
 
 #### `ListSavedEduArtifacts`
 - **消费方**：成人「我的资源库」与 Ward「我的作品」。
@@ -481,7 +510,7 @@ ArtifactWorkspace.CreationFootprintRecorded.v1   → {event_id, event_type, occu
 | Port owned by Domain/Application | Concrete adapter | Protocol / dependency | Configuration / secret boundary | Timeout, retry, rate limit | Error mapping / fallback |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `EduArtifactRepository` | `PgEduArtifactRepository` | PostgreSQL + `state_revision` 乐观锁 | 复用服务端连接池 | 短事务，无长锁 | 到期 `404`，冲突 `409`，库不可用可重试 |
-| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网 | 预运行独立进程墙钟/内存预算外部终止；模型修复最多 1 次 | 代码/生图失败有界修复后降级静态图文，不标动态可用 |
+| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网；离线按需注入 `katex`（含 `mhchem`）、`three` 与学科原语库（`arith` 等）；`courseware.author`（强路径：主 `deepseek-v4-pro` / 备选 `glm-5.2-fast-preview`）、`courseware.author-fast`（快路径：主 `deepseek-v4.1-flash` / 备选 `qwen3.8-flash`）与 `courseware.revise` 单次输出上限均为 **24K（`max_output_tokens=24576`）**（`courseware.review` 4096、`courseware.plan` 256），模型名与超时由 Admin 托管 | 预运行独立进程墙钟/内存预算外部终止；模型网关保留原始完成结局（`length_truncated` / `incomplete_stream` / `json_parse_error` / `timeout`）并映射闭集领域失败码；主模型异常自动按顺序切备用槽；初稿超长/格式异常自动精简重试至多 1 次，沙箱修复至多 2 次 | 预算耗尽仍失败时不发布残次动态代码，按初版/修订分口径落闭集失败原因并给端侧恢复入口（中期扩展静态分步板书自动降级） |
 | `ArtifactJudgePort` | `AdminModelArtifactJudgeAdapter` | 异构 LLM API（严禁与生成同型号） | Admin 快照组件配置 | 单次 25s，打回重修最多 1 次 | 教研质量与防代写审核 fail-closed（通用内容安全复用上游 API） |
 | `ArtifactOutboxPort` | `PgOutboxPublisher` | PostgreSQL Outbox 表 + Celery 投递 | 复用服务端 Outbox 通道 | 指数退避重试 + 死信告警 | 投递失败保留 Outbox 待对账重放 |
 
@@ -548,8 +577,18 @@ erDiagram
    - **`component_scene`（既有预置组件兼容）**：仅保留已验收且前后端 Schema 严格对齐的预置组件（如 `coord_plane_2d`、`solid_geometry_3d`），不得对模型自由发明的非标字段做无校验放行或无关图形绘制；
    - **静态降级**：预运行自动截取的首屏代表图、已审核 SVG 与公式正文保留在隔离容器之外，故障或旧端不兼容时立即可读。
 2. **服务端制作 Harness、沙箱预运行与局部 Patch 硬边界**：
-   - **Admin Workflow 托管**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic；
-     当前落地 ID 为 `mathstage-courseware`，模型单元为 `mathstage.author` / `mathstage.revise` / `mathstage.review`。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行、2 次沙箱修复和 1 次教学审稿修复，并在发布前将最终内容摘要与两类门禁凭证再次匹配。ProblemSolving 内部核验继续受自身 Workflow 预算约束。配置升级与回读见[配置入口](../../duxue-server/agent_specs/README.md#mathstage-课件工作流)。
+   - **Admin Workflow 托管与 4 级有界降级自愈漏斗**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic。
+     当前落地 ID 为 `interactive-courseware`，模型单元为 `courseware.plan` / `courseware.author` / `courseware.author-fast` / `courseware.revise` / `courseware.review`；其中生成与修订单元单次输出上限为 **24K（`max_output_tokens=24576`）**（避免带动画与交互控件的整页自包含 HTML 在 16K 边缘频繁截断，同时避免盲目拉高造成长尾超时；未来图片/音频/视频资产由独立 Tool 生成并返回引用，不占用文本输出上限），Prompt 同步约束数据驱动与代码紧凑。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行（`MAX_MODEL_CALLS=6`），并在目标工作流拓扑中包含快/强分级路由与初稿精简自愈分支（`prepare` → `initial_fast`→`author_fast` / `initial_complex`→`author` / `revision`→`revise`；`author` 与 `author_fast` 均支持 `author_succeeded`→`sandbox` / `author_compact_retry`→`author_compact`→`sandbox|fail` / `author_failed`→`fail`），整体按以下 4 级漏斗执行有界自愈与降级：
+     - **Level 0（主路径）**：基于 `VerificationBaseline` 与方式 A 渐进披露的命中原语卡片，按复杂度路由至 `author_fast` 或 `author` 生成完整互动 HTML，经沙箱预运行与异构教学审核通过后发布 `ready`；
+     - **Level 1（初稿截断/格式异常精简自愈，至多 1 次）**：若 `courseware.author` 或 `courseware.author-fast` 发生 `length_truncated`、`json_parse_error` 或 `contract_error` 且仍在总调用预算内，复用已挂接的 `VerificationBaseline`（不重跑解题核验），以 `compact_mode=true` 自动注入精简约束（单文件紧凑实现、聚焦核心演示步骤、去掉冗余装饰与次要动效）重生成至多 1 次；
+     - **Level 2（下游门禁有界修复）**：沙箱预运行报错至多修复 2 次、异构教学审稿打回至多修复 1 次，发布前将最终内容摘要与两类门禁凭证再次匹配；
+     - **Level 3（诚实失败与恢复/降级交付）**：若预算耗尽或发生外层初始化/追踪异常，经 `FailArtifactProduction` 落闭集 `ProductionFailureReason`（绝不发布未过门禁的动态 HTML，也不永久卡死 `drafting`）；初版失败向端侧交付明确人话原因及「精简版重试 / 原样重试 / 修改要求 / 先生成文字讲义」操作入口，修订失败保留当前 `ready` 版本并以非阻塞提示条告知；中期在动态版最终失败且存在有效基线时，可扩展自动生成带明确标识的「静态分步板书降级版」。
+     ProblemSolving 内部核验继续受自身 Workflow 预算约束。配置升级与回读见[配置入口](../../duxue-server/agent_specs/README.md#mathstage-课件工作流)。
+   - **学科标准符号固化、方式 A 渐进披露与复杂度分级路由**：
+     1. **公式与化学式标准化**：离线 `katex` 注入一并加载 `mhchem` 扩展，数学分数/根号/向量/关系符号及化学方程式、离子与反应条件一律走 LaTeX，禁止手拼 HTML/SVG；
+     2. **确定性学科视觉原语库（`runtime_libs` 按需离线注入）**：沿用 `assemble_sandbox_html` 离线注入机制，先期落地 **`arith`** 算术竖式原语包（`window.MathStageArith`：`longDivision` 固化标准长除号 `厂` 与等宽数位列并内置确定性商/乘积/余数/落位计算、`verticalMul`、`verticalAddSub`、`numberLine`、`fractionBar`，零硬编码且支持教师现场修改数字）；后续按同样契约平滑扩展 `geom`、`physics`、`chem`；
+     3. **方式 A 渐进披露（跨学科多选、严禁关键词正则）**：`prepare` 阶段通过轻量单元 `courseware.plan` 读取极简原语能力目录，由模型语义输出 `recommended_primitives[]`（可为空或跨学科多选叠加）与 `complexity`（`standard | complex`）；仅将命中原语的精简 API 用法卡片注入生成上下文，未命中时仍保留原生 SVG/Canvas 自由绘制能力；
+     4. **复杂度分级路由（Admin 托管主备双槽）**：`complexity == "standard"`（常规演示或命中内置原语且非 3D）走快路径 `author_fast`（`courseware.author-fast`，**主 `deepseek-v4.1-flash`、备选 `qwen3.8-flash`**）；`complexity == "complex"` 走强路径 `author`（`courseware.author`，主 `deepseek-v4-pro`、备选 `glm-5.2-fast-preview`）；两路均强制经过 `sandbox` 与 `review` 双门禁，不可跳过。
    - **发布前强制预运行（`media.script_sandbox_prerun`）**：
      1. 静态安全扫描：禁止外链 `<script src="http...">`、`fetch`/`XMLHttpRequest`/`WebSocket`、`window.parent`/`top`、`document.cookie`/`localStorage` 等越界调用；
      2. 无凭证禁网 Headless Chromium 预运行：受 OS 墙钟与内存预算约束，实际加载渲染 HTML，监听 `pageerror` / `console.error` 并校验非空可见 DOM（防白屏）；出错时携具体报错行触发最多 1–2 次有界自动修复，通过后自动截取首屏图作缩略图与降级图，仍失败则仅发布静态降级；
@@ -569,7 +608,55 @@ erDiagram
 
 ---
 
-## 七、验收场景（Acceptance Scenarios）
+## 七、多模态教育材料扩充架构（目标演进）
+
+> 确立于 2026-12-01。目标：在不破坏既有 `EduArtifact` 版本链、局部 Patch 与 Undo/Redo 模型的前提下，系统性支持 K12 场景下的 **架构图/结构图、图片、PDF、PPT、音频、微课视频** 的生成、局部编辑与导出。编排路由（三层漏斗）与正交原子 Tool 归属见 [Conversation Domain §3.3](domain-conversation.md)。
+
+### 7.1 核心架构原则：结构化中间表示（IR）+ 分层缓存复用 + 确定性编译导出
+
+- **模型只操作结构化 IR，不直接盲写二进制文件**：所有可编辑对象统一落盘为 `EduArtifact` 的 `ArtifactVersion` + `ArtifactBlock`（带稳定 `block_id` 与 `content_hash`）；`.pptx`、`.pdf`、导出 `.mp4` 本质上是 `EduArtifact` 的**确定性编译输出视图**，而非独立于版本链之外的一次性文件。
+- **区分上游生成素材与下游派生结果（可验证的局部复用）**：不承诺“局部修改零重做 / 未改 Block 100% 复用”（改一句配音会影响后续字幕时间轴，改一页讲义会影响后续分页，换字体会影响多个未改文本块）。聚合与导出管线分别记录**内容版本、上游生成素材引用、下游导出物**；缓存键必须同时纳入**块内容哈希 + 依赖素材 + 模板/字体 + 渲染器版本**：
+  - **未受影响的上游生成素材可缓存复用**（如未改分镜的生图、未改句子的 TTS 音频）；
+  - **受影响的下游派生结果必须重新计算与封装**（如重算字幕时间轴、重新分页排版 PDF、FFmpeg 重新封装 MP4）。
+- **PDF 为通用导出动作**：不设单独的 PDF Skill 或模型生成路径，所有文档/课件/图解产物均通过统一编译管线确定性导出 PDF；幻灯片编译导出器同时服务无核验需求的通用 PPT（如家长会）与带核验证据的学科 PPT（如含自验变式题的复习课件）。
+
+### 7.2 七类 K12 教育材料能力映射（IR / 生成 / 局部编辑 / 导出）
+
+| 材料类型 | 结构化 IR（存入 `ArtifactBlock`） | 生成方案 | 局部编辑方案（`ArtifactPatch`） | 确定性导出 / 交付形态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **架构图 / 结构图 / 思维导图 / 流程图** | `diagram` 块：声明式 DSL（Mermaid / Graphviz / 分层 SVG JSON） | 模型生成结构化图定义 → `diagram.render_and_verify` 渲染并校验语法（报错自动回环修复） | 修改 DSL 节点/连线/分组，重渲染受影响图形 | Web/App 内嵌矢量缩放画布 + 导出 SVG / 高清 PNG |
+| **图片 / 教学插画 / 信息图** | `illustration` 块（prompt、风格约束、OSS `asset_id`） | 调用 `media.generate_image` 生成并落 OSS | 调用 `media.edit_image` 基于 `asset_id` 局部重绘，或单独替换目标图块 | PNG / WebP（独立交付或嵌入教案/PPT/绘本） |
+| **PDF（讲义 / 试卷 / 错题本 / 诊断单）** | 复用 `lesson_pack`、`grading_report`、`creative_work` 既有 Block | 复用文档内容 + 统一 HTML/CSS Paged Media 模板（含离线 KaTeX 公式与矢量 SVG） | 编辑对应 `ArtifactBlock`，复用未变上游素材并重新分页排版 | `artifact.compile_export(format="pdf")`（Playwright / WeasyPrint 确定性渲染） |
+| **PPT（教学课件演示稿）** | `slide_deck`（`slides[]`：模板 ID、标题/要点、配图/图表引用、演讲备注） | 模型生成结构化分页大纲与每页内容，按需调生图/图表 Tool 填充素材；涉及题目时须附带 `VerificationBaseline` | 按 `slide_id` 增删改单页文案、版式或配图；复用未变配图素材并重新编译 `.pptx` | `artifact.compile_export(format="pptx")`（`python-pptx` / `PptxGenJS` 编译 `.pptx` + PDF 预览） |
+| **音频（英语听力 / 课文朗读 / 讲题配音）** | `audio_track` 块（分句文本、音色、语速、停顿、分段音频 OSS 引用与时长） | 调用 `media.synthesize_speech` 分句 TTS 合成 | 仅对改动句子重新调用 TTS，重算后续时间轴并用 FFmpeg 重新拼接 | MP3 / WAV + 带时间戳字幕（LRC / SRT） |
+| **微课视频（讲解视频 / 绘本动画）** | `storyboard` 块（分镜序列：画面源[PPT 页 / `MathStage` 采样 / 插画 / 短视频片段] + 配音 + 字幕 + 时长） | 主路线：画面 + TTS 配音 + 字幕经 FFmpeg 确定性合成；辅路线：按需调 `media.generate_video_clip` 生成短视觉片段 | 改第 N 幕文案/配音/画面，复用未变分镜的上游图/音素材，重算时间轴并重新封装视频 | `artifact.compile_export(format="mp4")`（720p/1080p MP4 存 OSS） |
+| **数理动态交互课件（既有基线）** | `MathStage` Scene / 自包含 HTML | 沿用 [§六](#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime) 既有 4 级自愈漏斗 | 沿用精确文本/HTML Patch 与沙箱预检 | 离线隔离 HTML + 后续支持逐 Beat 配音与采样导出 MP4 |
+
+### 7.3 交付验收、异步复用与分阶段演进
+
+1. **面向用户的四类交付验收与独立真值依据（Oracle）**：
+   图能渲染、页面无白屏、文件能打开仅证明技术可用，不能证明交付了用户预期目标。交付验收必须为每类关键条件明确**独立于生成模型与 Planner 转述摘要的裁判依据（Oracle）**以及**用户实际可观察的结果**，杜绝“左手查右手”的循环论证：
+   | 校验类别 | 独立裁判依据（Oracle） | 实际观察对象与验法 | 触发范围 |
+   | :--- | :--- | :--- | :--- |
+   | **1. 安全与角色合规** | 代码级 `RolePolicy`、静态安全扫描规则、作业保护/防代写红线 | 程序规则 + 独立安全 Gate（`ward.anti_ghostwriting`、`tutoring.answer_protection` 等） | 每次交付必过 |
+   | **2. 技术可用与交互行为** | Schema、DSL 语法、文件格式规范、关键交互契约 | **纯程序验**：文件可正常解析打开、Headless 浏览器无报错/非白屏、音视频时长对齐；交互项（如“应用新数字”）须真实输入并点击后断言界面 DOM/算式随之更新 | 每次产物产出/导出必过 |
+   | **3. 客观真值（事实/算术）** | **外部确定性引擎或权威源**：数理/批改/出题/交互新数字以 `math.compute` / `ProblemSolving` 算出的标准值为真值；外部事实以 `web.search` 原始片段为依据；缺乏权威源或无法渲染标准形态的内容（如标准曲谱）须诚实声明能力边界，禁止默写硬凑 | 程序比对确定性结果（例如“应用新数字”不仅断言界面数字变化，还断言新结果等于确定性算子真值）；事实溯源核对 | 凡涉及计算、客观题、事实陈述、交互更新算式时必过 |
+   | **4. 需求契合与教学质量** | **用户原始消息 + 原始对话历史中实际选定的对象/原附件**（严禁仅对照 Planner 摘要）+ 核验基线 | **独立 Judge 验**：对照用户最终实际可打开的产物内容（渲染截图/谱面/正文），校验目标对象（如继承刚选定的曲目）、预期形态、局部修订未误删改及适龄教学表达；若仅能降级提供文字说明，阻断伪装完成并如实报告 | 产物发布与局部修订必过 |
+2. **从首期起统一复用现有 Celery 与既有三层幂等/CAS 分工（不按时间阈值硬分流）**：
+   - 从 **Phase 1 第一项耗时不稳定的能力（如外部生图）** 起，即统一复用既有 Celery 异步执行通道（首期无需按格式各自建队列，避免 `<15s / >30s` 阈值割裂与同类导出跨阈值抖动）；短窗口内完成可当场返回，未完成则通过 SSE 推送进度并支持刷新后按产物状态重查。
+   - **严格沿用 [§3.1](#31-state-change-trigger-matrix) 与 [§5.4](#54-async-delivery-and-queries) 既有的三层分工，禁止将易变的 `state_revision` 掺入幂等键**：
+     1. **用户命令幂等**：创建用 `owner_id + command_id`、修订用 `artifact_id + command_id`，重复提交直接返回原回执、不重复启动生图或导出；
+     2. **Worker 重投去重**：沿用 `artifact_id + revision_id`（及独立导出任务 ID）识别同一任务，重投不重复发布或重复计费；
+     3. **写回并发保护（CAS）**：发布时使用**创建任务时冻结的 `base_version_no + state_revision`** 做 CAS 校验。
+   - **两条必验验收条件**：① 同一 Worker 任务重投不会重复发布或重复生成；② 用户撤销（Undo）或发起新修订后，迟到的旧任务结果因 CAS 不匹配被拒，绝不覆盖当前版本。
+3. **分阶段落地路线**：
+   - **Phase 1（图表 + 生图 + PDF 导出 + 复用既有 Celery 异步底座）**：打通成人端 `edu.creative_studio` 与 `creative_work` 渲染；接入 `diagram.render_and_verify`、`media.generate_image`（走既有 Celery 与三层幂等/CAS 分工）与 `HTML → PDF` 导出，补齐四类交付验收与能力降级诚实报告；
+   - **Phase 2（PPT + 音频 + 多格式附件解析）**：落地 `slide_deck` IR 与 `.pptx` 编译导出（同时支持无核验通用 PPT 与带 `VerificationBaseline` 学科 PPT）、`media.synthesize_speech`（分句 TTS + 时间轴重算 + FFmpeg 拼接）及 `media.parse_attachment`（支持上传 PDF/PPTX/DOCX/音频二次编辑）；
+   - **Phase 3（微课分镜视频 + 局部修图）**：落地 `storyboard` IR 与 FFmpeg 合成管线、`media.edit_image` 与按需短片生成 `media.generate_video_clip`。
+
+---
+
+## 八、验收场景（Acceptance Scenarios）
 
 ```gherkin
 Given 一页手写作业中第 3 题涂改模糊，确定性核验置信度为 low
@@ -596,4 +683,28 @@ And Evaluation 投影至晚间「好奇心与创作足迹」，Memory 仅写入 
 Given 既有已保存的 MentorCourseware 课件完成平滑迁移
 When Guardian 重启 App 打开「我的资源库」
 Then 原有 courseware_id、完整版本链、Undo/Redo 与 MathStage 3D 演示 100% 兼容可读
+
+Given Teacher 请求生成通用“两位数除以一位数竖式演示”互动课件（无具体计算题答案）
+When courseware.author 首次输出因 24K 上限触发 length_truncated
+Then Process Manager 复用已挂接的 VerificationBaseline 自动触发至多 1 次 compact_mode 精简重生成
+And 若精简重生成仍失败，FailArtifactProduction 落闭集 failure_reason=output_length_truncated、degraded_text=null
+And Web 端展示明确的超长截断原因与「精简版重试 / 修改要求 / 先生成文字讲义」操作，绝不提示“已保留可用内容”或把需求复述标为“核验摘要”
+
+Given 互动课件已处于 ready（v1），Teacher 发起局部修订“把进位标红”
+When 修订阶段因模型超时或追踪初始化异常失败
+Then FailArtifactProduction 仅释放 active_revision_id 并保留 v1 为当前 ready 版本
+And Web 端保持 v1 画布正常可交互，仅在顶部以非阻塞提示条说明本次修订未完成原因并提供「重试本次修改」
+
+Given Teacher 请求生成“两位数除以一位数的竖式计算规则”互动课件
+When prepare 阶段的 courseware.plan 依据原语能力目录输出 recommended_primitives=["arith"]、complexity="standard"
+Then 工作流路由至快路径 author_fast（主 deepseek-v4.1-flash / 备选 qwen3.8-flash）并仅注入 arith 原语 API 卡片
+And 生成的 HTML 声明 runtime_libs=["arith"] 并调用 MathStageArith.longDivision 渲染标准“厂”除号与确定性分步计算，经 sandbox 与 review 双门禁通过后发布
 ```
+
+### 成人创作的本地验收
+
+成人创作版本以稳定块 ID 应用替换和显式删除。未触及的块保留原样，审批依据绑定到本轮请求、标题和候选内容。交付审核读取原图、原请求与实际渲染预览；审核提取的算术表达式和显示值交给算术引擎比对。插画异步生成后再核验实际成图，媒体未完成的版本不能导出。Worker 在调用供应商前提交领取记录；未收到回执的任务标记为失败，避免不确定状态下重复计费。需要新的创作与审核组件时，由 Admin 草稿升级并编译校验后发布，历史快照沿用已配置模型。
+
+插画进度通过资源所属账号的 SSE 连接推送。完成、失败或版本变化后，工作台重新读取当前产物；断线时也会重新查询并恢复订阅。
+
+浏览器回归使用隔离的本地 HTTP 端口和测试账号。先在 `duxue-web` 按仓库 Node 版本执行 `npm run build`，然后在保持同一 Node 版本的终端中进入 `duxue-server`，执行 `CREATIVE_WEB_E2E=1 .venv/bin/pytest -q tests/contract/api/test_adult_creative_delivery.py`。

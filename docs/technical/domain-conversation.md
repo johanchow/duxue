@@ -1,6 +1,6 @@
 # 读学系统 — Conversation Domain & 教育通用 Agent 编排设计
 
-> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.1 · 2026-11-28  
+> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.2 · 2026-12-01  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [ArtifactWorkspace 领域](domain-artifact-workspace.md) · [Tutoring 领域](domain-tutoring.md) · [ProblemSolving](domain-problem-solving.md) · [Agent 配置设计](design-agent.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
@@ -30,6 +30,8 @@
 | 下游（只读） | `ProblemSolving` | Tool ACL | 求解、整页批改核验与变式出题自解自验 |
 | 双向 | `Study` | `GetWardFocusState` ACL + `HelpOfferReady.v1` / `HelpOfferPresented.v1` | 读取 Ward 当前 Sprint 专注态驱动软守护；接收并回执观察求助邀请 |
 | 下游（只读） | `Memory` & `Evaluation` | `MemoryBundle` / `GetRecentReportSummary` ACL | 仅在成人显式绑定 `context_ward_id` 时**严格只读**读取学生近期卡点与实况摘要，**零隐式写回** |
+
+成人线程按当前历史代次和体验模式读取已交付的问答。规划器接收最近的对话文本，讲解与引导沿用各自的题目窗口，并补入之后的普通回复和产物交付说明。窗口按时间顺序保留最近最多 8 条发言，总计最多 2400 个字符。显式签名转讲解仍使用移交的题目上下文。
 
 ### 1.3 统一语言
 
@@ -282,7 +284,29 @@ class PresentHelpOfferInput(BaseModel):
 | **③ 业务能力所有权（Tool 仅作薄封装）** | `app/application/tools/<domain>.py` → 各自 Domain Command / Query / Port | 求解与核验归 `ProblemSolving`；作业强护栏归 `Tutoring`；产物创建/修订归 `ArtifactWorkspace`；学情与专注态只读查询分别归 `Memory`/`Evaluation`/`Study` ACL |
 | **④ 纯无状态外部能力适配** | `duxue-server/app/infrastructure/` + `app/application/ports/` | 生图模型、搜索、Headless 预运行、OSS 读写等基础设施适配器 |
 
-- **不命中 Skill 时的通用兜底（Default General Mode）与三层护栏**：作为 Admin 顶层通用 Agent Workflow 的默认路径，采用**有界轻量 Loop**；默认暴露安全只读基础工具 + `agent.load_skill`，普通问答 1 步直出，并允许在 **RolePolicy + ToolExecutor 拦截器 + Domain 不变量** 三层护栏下按需调用通用原子创作/编辑工具承接长尾改动，无需用 Skill 穷举；高频重度教育闭环（批改、备课自验、深度课件、Ward 作业答疑）仍通过 `load_skill` 或强护栏 Tool 进入各自的 Admin Workflow Harness（其中 `tutoring` 及其内部防泄题 Gate 保持闭环，外层不重复审核）。详细契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
+- **渐进式加载与三维度正交解耦（2026-12-01 修订）**：
+  保留 Progressive Disclosure（默认 `general` 仅暴露只读基础工具，按需通过 `agent.load_skill` 解锁工具），同时将 **① 角色权限（RolePolicy）**、**② 教学与安全责任（是否需确定性求解核验、答案保护或防代写）**、**③ 输出与编译形态（对话、文档、图表、PPT、音视频）** 拆分为三个正交维度，禁止将“文件格式”与“教学责任”混绑：
+  | 层级 | 定位 | 可用工具范围 | 是否创建 `EduArtifact` | 典型场景 |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **L1. 纯对话 `general`（默认态）** | 轻量问答、联网查证、计算、澄清 | **仅只读基础工具**（`web.search`、`math.compute`、`agent.load_skill`，显式绑定 Ward 时含只读 `ward_context.read_summary`）；**严禁挂接创作/媒体/产物写工具** | **否**（留在聊天流） | 概念解释、教学建议、追问澄清、外部资料检索 |
+  | **L2. 通用多模态创作 Skill（`edu.creative_studio`）** | 非强学科核验的长尾内容创作与多模态编排 | 按需加载并解锁正交创作/编译 Tool（`diagram.render_and_verify`、`media.generate_image`、`media.edit_image`、`media.synthesize_speech`、`media.generate_video_clip`、`artifact.create_or_revise`、`artifact.compile_export`） | **是**（通用 Block 组合产物：图/文/表/PPT/音/分镜，支持局部 Patch 与导出） | 架构图/结构图、思维导图、信息图/插画、家长会 PPT、绘本、知识卡片、带配音的图文讲解 |
+  | **L3. 强教学责任 Skills** | 涉及作业答疑、整页批改、自验出题、数理精讲等必须执行确定性核验或答案保护的场景 | 各自专属核验/沙箱 Tool（`problem_solving.solve_and_verify`、`tutoring.run_homework_turn`、`MathStage` 沙箱），并可复用同一套输出/编译 Tool（如幻灯片编译器、PDF 导出器） | **按任务决定**（普通启发式答疑直接交付对话；批改、教案/变式卷、动态课件、含自验题的 PPT 交付 `EduArtifact`） | 学生启发答疑（`edu.homework_tutoring`）、整页批改（`edu.worksheet_grading`）、教案与自验变式题（`edu.lesson_pack`）、数理动态课件（`edu.interactive_courseware`） |
+
+- **执行期门禁、规划交付契约与混合编排约束**：
+  1. **执行与交付处强制核验（不单靠 Planner 选对 Skill）**：同一编译/渲染工具（如幻灯片编译器、图表/海报渲染器）可同时服务无核验需求与强核验需求（例如家长会 PPT vs 含自验变式题的复习 PPT）；凡涉及作业批改、出题或学生作业（即使学生要求“把作业画成海报”），必须在执行层和交付门禁处强制校验对应的核验证据（`VerificationBaseline`）或保护策略（`tutoring.answer_protection`、`ward.anti_ghostwriting`），禁止因路径或输出格式不同而绕过门禁。
+  2. **规划阶段明确交付契约（Delivery Contract）**：规划器在进入执行前需明确本轮的**目标对象、上下文继承项（能从近期对话确定的直接继承，不反复反问）、预期交付形态与可验证成功条件**；若当前能力无法交付预期形态（如只能提供文字说明而无法输出标准谱面），必须如实报告能力边界，禁止以替代文本伪装完成。面向用户的交付验收机制归属 [ArtifactWorkspace §7.3](domain-artifact-workspace.md#73-交付验收异步复用与分阶段演进)。
+  3. **复合任务混合编排与 `artifacts[]` 交付口径**：在单轮有界复合循环（`MAX_SKILLS_PER_TURN=3`）中，支持 **L3 强责任 Skill + L2 通用创作 Skill** 串联。**本轮最终向用户展示的 `artifacts[]` 由交付契约决定，而不是“每跑一步就强制吐一个独立产物”**：
+     - 区分**中间证据/素材**（如 `VerificationBaseline`、生成的图/音资产）与**最终交付产物（`EduArtifact`）**；
+     - 例如用户要求*“一张带语音的错因复习卡”*时，批改核验作为卡片引用的 `VerificationBaseline` 证据、TTS 作为卡片内嵌的音频素材，`artifacts[]` 仅挂出这一张可播放卡片；仅当用户明确要求多份独立交付物（如“先给批改报告，再出巩固练习卷，再做课件”）时，`artifacts[]` 才挂出多份独立 `EduArtifact`。
+  4. **多模态原子 Tool 扩充清单（目标演进）**：不按文件后缀堆叠黑盒 Skill，统一由以下正交原子 Tool 承接底层能力（均受 `RolePolicy` 代码上限与 `ToolExecutor` 管控，产物中间表示与导出架构见 [ArtifactWorkspace §七](domain-artifact-workspace.md#七多模态教育材料扩充架构目标演进)）：
+     - `diagram.render_and_verify`：校验并渲染声明式图表 DSL（Mermaid / Graphviz / 分层 SVG），语法错误返回模型自修；
+     - `media.generate_image` / `media.edit_image`：文生图（补齐既有占位）与基于既有 `asset_id` 的局部重绘；
+     - `media.synthesize_speech`：分段 TTS 语音合成并返回逐句时长与音频引用；
+     - `media.generate_video_clip`：按需生成短时长视觉概念片段（受角色权限与配额约束）；
+     - `artifact.compile_export`：将结构化 `EduArtifact` 确定性编译导出为 `pdf` / `pptx` / `png` / `mp3` / `mp4`；
+     - `media.parse_attachment`：解析上传的 PDF / PPTX / DOCX / 音频（ASR）为结构化文本与页图，支撑二次编辑。
+  5. **Planner 目录与输出 Schema 同源约束**：传给 `edu.skill-planner` 的可见 Skill 目录必须与当前角色在该端实际已接入的执行分支及输出 Schema 枚举严格一致，禁止在 Prompt 中暴露 Schema 不接受或当前端未接入的 Skill ID。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
+     `sub_goal` 是执行技能时的可选步骤指令。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
 
 ---
 
@@ -357,7 +381,7 @@ GET    /v1/conversations/{thread_id}/ward-summary → 显式绑定且仍有权�
 
 ---
 
-当前 App 在 POST 请求中通过 SSE 接收实时进度。若传输中断，客户端按原线程和命令读取已提交结果。Ward 按清空版本、成人按会话代次控制可见性。成人工作台采用两层有界复合编排：外层由 `edu.skill-planner` 依据原始意图与前序 `completed_steps` 结构化摘要逐轮裁决 `run_skill | call_read_tool | finish`，内层各 Skill 走确定性核验管线并产出独立 `EduArtifact`；代码层强制执行 `MAX_SKILLS_PER_TURN=3` 预算、同 Skill 防重入、前置条件校验、门禁累加与部分失败优雅交付，单轮消息支持返回多份产物引用（`artifacts[]`）及聚焦课件入口。通用模式可调用只读检索并根据结果继续规划。Ward 的本轮意图提议直接驱动单主路径 Skill 选择。两端共用 `EduAgentOrchestrator`、`ToolExecutor` 和 `GateRunner`，领域执行器负责求解、创作与核验。Admin 草稿的 `skills/` 声明可以调整 SOP 并收窄角色和工具权限，服务端强制执行代码权限上限和必需门禁。
+当前 App 在 POST 请求中通过 SSE 接收实时进度。若传输中断，客户端按原线程和命令读取已提交结果。Ward 按清空版本、成人按会话代次控制可见性。当前成人工作台既有实现采用两层有界复合编排：外层由 `edu.skill-planner` 依据原始意图与前序 `completed_steps` 结构化摘要逐轮裁决 `run_skill | call_read_tool | finish`，内层各 Skill 走确定性核验管线（目标演进按 §3.3 由本轮交付契约决定 `artifacts[]` 归并或独立交付，不强制每步都对外暴露独立 `EduArtifact`）；代码层强制执行 `MAX_SKILLS_PER_TURN=3` 预算、同 Skill 防重入、前置条件校验、门禁累加与部分失败优雅交付，单轮消息支持返回多份产物引用（`artifacts[]`）及聚焦课件入口。通用模式可调用只读检索并根据结果继续规划。Ward 的本轮意图提议直接驱动单主路径 Skill 选择。两端共用 `EduAgentOrchestrator`、`ToolExecutor` 和 `GateRunner`，领域执行器负责求解、创作与核验。Admin 草稿的 `skills/` 声明可以调整 SOP 并收窄角色和工具权限，服务端强制执行代码权限上限和必需门禁。
 
 当前 `edu.interactive_courseware` 在复合编排中交付的是聚焦编辑器入口，生成仍由用户打开编辑器后触发。该步骤记录 `status=ready_to_generate` 与 `generation_status=not_started`；响应摘要由代码据实际产物和入口组成，在课件尚未生成时不得透传模型声称“已制作”的结束文案。
 

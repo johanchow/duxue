@@ -112,13 +112,21 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("ward_context.read_summary", handle_ward_context_read_summary)
     tool_reg.register_handler("math.compute", handle_math_compute)
     tool_reg.register_handler("web.search", handle_web_search)
+    from app.application.tools.creative_tools import (
+        handle_artifact_compile_export,
+        handle_diagram_render_and_verify,
+        handle_media_generate_image,
+    )
+
+    tool_reg.register_handler("diagram.render_and_verify", handle_diagram_render_and_verify)
+    tool_reg.register_handler("artifact.compile_export", handle_artifact_compile_export)
+    tool_reg.register_handler("media.generate_image", handle_media_generate_image)
     for name in (
         "problem_solving.solve_and_verify",
         "tutoring.run_homework_turn",
         "artifact.create_or_revise",
         "artifact.get_view",
         "image.inspect_crop",
-        "media.generate_image",
     ):
         tool_reg.register_handler(name, _unimplemented_placeholder(name))
     tool_reg.validate_alignment()

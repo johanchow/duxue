@@ -115,6 +115,9 @@ class PedagogicalDirectorPort(Protocol):
         prompt_text: str,
         baseline: VerificationBaseline,
         target_grade_hint: str | None = None,
+        compact_mode: bool = False,
+        recommended_primitives: tuple[str, ...] = (),
+        fast_path: bool = False,
     ) -> DirectorDraftResult: ...
 
     def draft_revision(

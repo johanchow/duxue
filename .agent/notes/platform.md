@@ -1,5 +1,11 @@
 # 平台
 
+- 2026-12-01 MathStage 离线原语库（`arith` + `mhchem`）、方式 A 渐进披露与复杂度分级路由：在 `vendor/` 补入 `mhchem.min.js` 与确定性算术竖式原语 `mathstage-arith.js`（`window.MathStageArith`：`longDivision`/`verticalMul`/`verticalAddSub`/`fractionBar`/`numberLine`，固化标准“厂”除号与数位对齐，内置确定性分步计算）；`mathstage.py` 新增 `courseware.plan`（方式 A 语义多选原语与复杂度，严禁关键词正则）与快路径 `courseware.author-fast`（主 `deepseek-v4.1-flash`、备选 `qwen3.8-flash`，24K 非思考），强路径 `courseware.author` 保持主 `deepseek-v4-pro` / 备选 `glm-5.2-fast-preview`，两路均强制经 `sandbox` + `review` 双门禁；设计事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-01 MathStage 模型主备切换实测：`mathstage.py` 与 `mentor_courseware_adapters.py` 支持 `courseware.author`/`courseware.revise` 双槽（主 + `-backup` 顺序自动 fallback）。实测 DashScope 上 `glm-5.3` 强制 `enable_thinking=True`（关思考 400、开 `low` 思考超 192s 未完）；`deepseek-v4-pro`（非思考 24K）一次过沙箱与审稿但单次生成约 115s；测试 Admin working draft 现已切为主 `deepseek-v4-pro` + 备选 `glm-5.2-fast-preview`（均实测支持非思考 + 24K），审稿保持 `qwen3.8-flash`。
+
+- 2026-12-01 MathStage 24K 上限、初稿精简自愈与闭集失败提醒：`definitions.py` 将 `max_output_tokens` 校验上限放宽至 32768，`upgrade_mathstage.py` 与 `mathstage-admin.json` 将 `courseware.author` / `courseware.revise` 升至 `24576` 并新增 `interactive-courseware.author_compact` 节点与 `author_succeeded`/`author_compact_retry`/`author_failed` 条件边；`components.py`/`errors.py` 透传 `ModelGatewayError.outcome`，`mathstage_workflow.py` 对初稿 `length_truncated`/`json_parse_error`/`contract_error` 复用基线自动触发至多 1 次 `compact_mode` 精简重生成（兼容新旧 Admin 拓扑）；`mentor_courseware_orchestrator.py` 按闭集 `ProductionFailureReason` 区分初版/修订失败提示且仅在 `final_answers` 非空时写 `degraded_text`；Web `Artifact.tsx`/`Workspace.tsx` 提供「精简版重试 / 原样重试 / 修改要求 / 先生成文字讲义」与修订失败非阻塞提示条。设计事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
 - 2026-11-30 MathStage 沙箱互动 HTML 课件升级（Phase 1）：互动课件由 P0-1 3 组件白名单升级为「整页自包含互动 HTML 舞台 + 离线 Three.js/KaTeX + Playwright 禁网预运行门禁 + 报错自动修复（最多 2 次）+ 精准 Patch 修订 + 独立常驻禁网 UDS 沙箱容器（`html_sandbox_executor` / `docker-compose.sandbox.yml`）+ `MathStageBridge` 双向受控桥接（`size`/`error`/`prompt`）+ Guardian Web `<iframe sandbox="allow-scripts">` 容器」。设计事实源见 [domain-artifact-workspace §6](../../docs/technical/domain-artifact-workspace.md) 与 [design-agent §4.4-4.5](../../docs/technical/design-agent.md)；服务端 27/27 单测与 UDS 集成测试、Web 构建/单测/Playwright 浏览器回归及真实 LLM 乘法竖式/3D 正方体截面实测通过。坑点：macOS `AF_UNIX` 路径有 104 字节上限，测试 UDS socket 需放短路径；`three@0.149.0` 保留 UMD `three.min.js` 可在 `iframe sandbox="allow-scripts"` 内零 CORS 离线运行。
 
 - 2026-11-29 工作台能力边界调研：本机 WorkBuddy 安装包包含可读 Harness JS 与提示词，入口为 `/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs` 和 `resources/plugins/workbuddy-builtin/welcomemode/work/prompt.tpl`；可定位 `doCheckPermission`、`doExecuteToolWithHooks`，工作模式允许直接 ImageGen，同时连接器写入提示词要求走对应 Skill。Claude Code 公开镜像 STRInGLab/claude（调研 commit `b9046ec2e40472911b2949fdc070b5fca0a9ae73`）中 `src/tools.ts` 并列注册 Edit/Write/Skill，`FileEditTool` 自行检查写权限与读后修改冲突，Skill 可注入上下文与工具许可。镜像来源完整性未经独立验证，本轮为静态阅读，未运行第三方代码；三层解耦仍为讨论建议，尚未变更产品设计或运行时。
@@ -56,6 +62,14 @@
 - DDD 管业务语义与用例事务。Workflow 的节点、恢复、模型失败由 agent 设计管。
 
 ## 注意
+
+- 2026-12-01 Phase 1 多模态创作与路由同源已实现并测试全绿（185 passed + `duxue-web` 构建通过，零 DB 迁移）：
+  - `edu.skill-planner` 路由契约同源：`ADULT_PLANNER_SKILLS` + `planner_allowed_skills()` 保证传给模型的目录 ⊆ active schema 枚举 ⊆ 编排可执行集合，兼容旧 Admin 快照；`components.py` 补齐 `contract_error` 详细 `detail` 日志。
+  - 新增并注册正交原子工具 `diagram.render_and_verify`、`artifact.compile_export`（Playwright 禁外网导出 PDF/PNG/SVG + 版本化缓存键）与 `media.generate_image`（未配置外部生图密钥时诚实降级不抛 500）；`tool_catalog.py` 兼容旧 11 工具快照。
+  - 复用既有 Celery（`duxue.produce_artifact_media`）与三层幂等/CAS 分工（命令 `command_id` 幂等、Worker `artifact_id + revision_id` 去重、冻结 `base_version_no + state_revision` 做 CAS）；成人 `creative_work` 写 `payload.owner_role="guardian"`，绝不触发 Ward `CreationFootprintRecorded.v1` Outbox。
+  - 接通成人端 `edu.creative_studio` 编排、`GET /v1/artifacts/{id}/export` 与 `duxue-web` `creative_work` 安全 SVG 预览（`<img src="data:image/svg+xml...">` 零 XSS）及 PDF/PNG 导出。
+
+- 2026-12-01 多模态 K12 教育材料扩充与架构修订：保留渐进式加载（L1 默认 `general` 严格只读，L2 `edu.creative_studio` 承接长尾多模态创作，L3 承接强教学责任场景且按任务决定是否建产物），将**角色权限、教学核验责任、输出格式**正交解耦并在执行/交付处强制核验与防泄题；复合任务由本轮交付契约决定 `artifacts[]`（区分中间证据/素材与最终交付产物）；交付验收建立四类校验（安全合规 / 技术与真实交互 / 客观真值 / 需求契合与教学质量）并显式绑定独立裁判依据（Oracle），严禁以 Planner 转述摘要作唯一依据；区分可复用的上游生成素材与须重算的下游派生结果；从 Phase 1 首项耗时不稳定能力起即复用既有 Celery 与既有三层幂等/CAS 分工（用户命令 `command_id` 幂等、Worker `artifact_id + revision_id` 去重、发布冻结 `base_version_no + state_revision` 做 CAS）。事实源见 [Agent 设计](../../docs/technical/design-agent.md)、[Conversation Domain](../../docs/technical/domain-conversation.md) 与 [ArtifactWorkspace §七](../../docs/technical/domain-artifact-workspace.md#七多模态教育材料扩充架构目标演进)。同期定位到线上 Web 端“任务暂未完成”源于 `choose_skill()` 传给 `edu.skill-planner` 的可见目录包含 `edu.creative_studio` 但 `SkillSelection` schema 未收录导致 `contract_error`（尚未改代码，待后续按新目标修复）。
 
 - 2026-11-08 管理台UI与单草稿收敛已实现：首页直接到Workflow，主要菜单Workflow/Agent/发布管理，调试记录次级；删除工作概览（无效统计/通用步骤）和操作审计页，后台审计保留。Agent编辑在页标题右上角，内容操作统一右侧，单组件去掉冗余文件栏，版本有独立详情/下载/回滚。005迁移将历史草稿只读保留并只选最近已校验的兼容未发布项为working，数据库partial unique index保证每环境最多1份working；幂等POST跨Agent/管理员共用，发布后published、放弃后archived，revision仅并发证据号。创建基线在工作草稿锁内读取；发布同时检查基线仍为当前发布，避免回滚后覆盖旧基线。调试创建时冻结base_release_id，列表显示对象名称/ID、流程或组件类型、基线与digest、结果；历史未知不猜测。近期加载回执放发布管理按需展开，与发布成功分开。17项Node/真实PG约束测试、类型检查/构建、HTTP权限/并发/单草稿/协议保护与浏览器25组件/右上编辑/版本详情/调试对象均通过。真实调试后发布R6/R7并确认加载、最终回滚R4；补齐跳转后版本详情的明确成功提示，浏览器后半流程续验通过。只操作测试库，历史记录未删除，未提交/部署生产。当前唯一设计见[管理台设计](../../docs/technical/design-admin.md)。
 
@@ -249,4 +263,17 @@
 - 2026-11-30 MathStage 追加审阅修复：代码与测试 Admin 草稿同步将模型预算上限放宽至 6，以容纳已有两次沙箱修复、一次教学修复及最终复审；低配预算仍受尊重，其他 Workflow 保持原上限。`room_to_repair` 原本会提前拒绝修复，不能仅改 count_call；两处现共用同一有效预算。沙箱在子进程 setsid 前终止时，killpg 的 PermissionError 与 ProcessLookupError 均回退到存活子进程强杀，并 join/close。新增 10 项回归先红后绿；草稿身份与临时 API 加载回执见[验收清单](../specs/mathstage-core-validation.md)，仅修改目标预算，未重复调用真实模型或发布。原 8000 返回配置尚未加载 503，未改原进程；临时 8001 与 8011 验证后停止。
   追加修复验证：服务端全量 1599 passed / 4 skipped、3 subtests passed；本次变更 Python Ruff 与 git diff --check 均通过。
 
+- 2026-11-30 用户反馈本机 3031 点击开始生成无效果。确认实际 8000 进程仍运行预算 4 的旧代码：当前 Admin rev6 提交其 validate 返回 422 unsafe limit model_calls=6，目录持续 503。此前只验证临时 8001 并保留故障 8000，遗漏恢复实际用户入口。本次优雅停止旧 PID4051，以项目虚拟环境重启实际 8000；目录及同草稿 validate 均 200，加载 rev6/digest e1f7c192…、预算 6，证据 runtime-catalog-recovered-8000.json。8000 保持运行，未自动重发用户任务、未改业务代码；按钮实际生成交付仍待用户重试确认。以后验收临时实例不能替代实际 Web 上游的恢复检查。
+
 - MathStage 局部修订的沙箱修复和教学审稿修复都要向导演透传老师原始的 instruction 与 target_step_id；本轮门禁反馈单独走 critique，避免覆盖修改范围。
+- 2026-11-30 MathStage 审稿/补丁/Web 体验加固：`_interpret_judge_response` 对 `findings` 严格结构校验（非法条目 fail-closed）、保留全部 P0 于 `issues`、单轮修复 `critique` 限前 2 条 P0；`apply_html_patches` 缩进回退收紧为整段共同缩进（保留 `<pre>`/模板字符串相对空白），`extract_focus_hints` 仅输出紧凑行范围定位依据并修正 `:行:列` 解析；Web `Workspace`/`Artifact` 共用轻量 `ProgressBanner` 展示进行中阶段与失败详情；测试 Admin 工作草稿 `gates/mathstage.review.json` 升级至 rev7（digest `26e58c41…`）明确 P0 阻塞与 P1 放行边界（未发布）。
+
+- 2026-11-30 交互课件流水线去学科化收口：Workflow/Agent/Gate ID 从 `mathstage-courseware` / `mathstage.*` 更名为跨学科通用的 `interactive-courseware` / `courseware.author` / `courseware.revise` / `courseware.review`（处理器 `courseware.prepare/reverify/publish/fail/check_html`），测试 Admin 工作草稿已升级至 revision 8（digest `62e32365fc879246ad6e1e5004fd37fb470165fb239ff09380cf7c15fb84ce49`）并同步导出单测夹具。`courseware.author` 与 `courseware.review` Prompt 改为跨学科通用规则：聚焦核心教学演示舞台、禁止擅自堆砌无关辅助模型/练习区、严禁分步演播在第 0 步剧透全部结果（必须从头增量演化与因果动效，否则 Judge 判 P0 拒绝）。
+
+- 2026-12-01 本地分支整合：从 main `21f3fc4` 新建 `integrate/mathstage-local-work`，以 merge commit `ba3c124` 合入 `feat/mathstage-html-courseware` 尚未进入 main 的唯一提交 `2498f67`。原工作区 29 个文件先独立归档并 stash（`a3313e12939748a919df3e16ca2cbf4245061af8`，保留不删除）；恢复时 ProgressBanner 已被 merge 纳入跟踪，stash apply 因同名未跟踪文件中止，随后仅对 tracked diff 做三方恢复。6 个冲突按新工作区的服务端 child workflow 编排与旧提交的独立 API trace 透传兼容合并，保留两组测试和笔记。29 个原文件均存在，20 个字节一致、9 个整合双方改动；服务端相关回归 39 passed，Web 在 .nvmrc Node 22.21.1 / npm 10.9.4 下 2 项测试及生产构建通过。恢复的工作区改动继续保持未提交；未 push、未改 main。
+
+- 2026-12-01 合并后 3031 首页曾持续返回 500 / Merge conflict marker encountered：磁盘源码已消除冲突且生产构建通过，但持续运行的 Next dev 仍提供合并中间态的错误编译结果。先以实际 HTTP 请求复现，再停止旧 next dev、备份并移走 `.next/dev`，按 Web `.nvmrc` Node 22.21.1 重启同一 3031 入口；复测首页 200 且无冲突错误，未登录 session API 401 符合预期。以后在线 dev 期间恢复冲突，必须额外验证实际入口，不能只报 build 通过。
+
+- 2026-12-01 Admin 目录连接故障：本机 Admin .env 的 AGENT_SERVER_URL 仍指向已停止的 8011，实际业务 API 为 8000。改为 8000 并重启 3021 后，执行目录接口返回 200，加载测试草稿 rev16 / digest 52eaa7b0…。同轮华尔街请求 trace 7344c380b326e00310f0add97e56da9b 已完成检索并命中 edu.creative-author，qwen3.7-flash 在 20 秒读取超时后失败；Web 对结构化错误仅显示通用提示，需按实际错误码补充说明。
+
+- 2026-12-02，Planner 完成动作曾因 sub_goal 空字符串违反 minLength=1 而丢失已审核交付。字段现允许空串并归一化为 None，执行技能沿用原始请求回退。测试 Admin 仅更新该字段 Schema 至 rev18 / digest 45882c0b…，保留模型参数；验收须同时核对 Admin 协议和 Python 解析，不能只改一侧。

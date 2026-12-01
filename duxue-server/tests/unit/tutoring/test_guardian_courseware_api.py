@@ -225,7 +225,7 @@ def test_courseware_generation_uses_configured_model_client(monkeypatch):
     monkeypatch.setattr(configured_components, "invoke_json_component", complete)
     baseline = VerificationBaseline.create(confidence="high", summary_answer="√5")
     draft = adapters.ModelDirectorAdapter().draft_initial(prompt_text="展开", baseline=baseline)
-    assert components == ["mathstage.author"]
+    assert components == ["courseware.author"]
     assert draft.html_document == "<h1>展开</h1>"
 
 

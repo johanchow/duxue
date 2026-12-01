@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agent_specs import mathstage
 from app.agent_specs.definitions import load_definitions
-from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
+from app.agent_specs.education_workspace import MULTI_NODE_BINDINGS, UNITS as WORKSPACE_UNITS
 from app.agent_specs.gaokao_contracts import WORKFLOWS as GAOKAO_WORKFLOWS
 from app.agent_specs.guardian_contracts import WORKFLOWS as GUARDIAN_MENTOR_WORKFLOWS
 from app.agent_specs.observation_contracts import WORKFLOWS as OBSERVATION_WORKFLOWS
@@ -299,6 +299,7 @@ class AgentCatalog:
                 if spec.id in OBSERVATION_WORKFLOWS or spec.id in GAOKAO_WORKFLOWS or spec.id in GUARDIAN_MENTOR_WORKFLOWS
                 else {"conditions": {"permitted", "denied"}, "handlers": set()} if spec.id == "ward-creative"
                 else {"conditions": set(), "handlers": set()} if spec.id in {u.replace(".", "-") for u in WORKSPACE_UNITS}
+                else MULTI_NODE_BINDINGS[spec.id] if spec.id in MULTI_NODE_BINDINGS
                 else mathstage.BINDINGS if spec.id == mathstage.FLOW
                 else bindings_for_release[spec.id]
             )
@@ -462,13 +463,24 @@ class AgentCatalog:
                 raise ValueError(f"invalid agent file {path.name}")
             specs[spec.id] = spec
         expected = set(workflow_bindings(legacy=LEGACY_LOOP in specs, legacy_review=LEGACY_REVIEW in specs))
-        from app.agent_specs.education_workspace import UNITS
+        from app.agent_specs.education_workspace import (
+            MULTI_NODE_BINDINGS,
+            SUPERSEDED_SINGLE_NODE_WORKFLOWS,
+            UNITS,
+        )
         if "edu.skill-planner" in load_definitions().units and "planning.intake" not in load_definitions().units:
             from app.agent_specs.education_workspace import RETIRED_WORKFLOWS
             expected -= RETIRED_WORKFLOWS
         if mathstage.AUTHOR in load_definitions().units:
             expected.add(mathstage.FLOW)
-        expected.update(unit.replace(".", "-") for unit in UNITS if unit in load_definitions().units)
+        has_multi_node = any(flow_id in specs for flow_id in MULTI_NODE_BINDINGS)
+        expected.update(
+            unit.replace(".", "-")
+            for unit in UNITS
+            if unit in load_definitions().units
+            and not (has_multi_node and unit.replace(".", "-") in SUPERSEDED_SINGLE_NODE_WORKFLOWS)
+        )
+        expected.update(flow_id for flow_id in MULTI_NODE_BINDINGS if flow_id in specs)
         if "ward.story-pages" in load_definitions().units:
             expected.add("ward-creative")
         if "behavior.visible-activity" in load_definitions().units:

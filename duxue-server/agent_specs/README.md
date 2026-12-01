@@ -56,9 +56,9 @@ cd duxue-server
 
 视觉需求边界升级：`python -m scripts.upgrade_visual_request <Admin导出> <候选输出>`，再按 Admin 的 `config:import-upgrade` 写入草稿并回读。它仅澄清输入照片与输出图的职责，不改模型或思考档位；运行边界见[主动视觉交付闭环](../../docs/technical/domain-tutoring.md#93-主动视觉交付闭环)。
 
-## MathStage 课件工作流
+## 通用交互课件工作流（`interactive-courseware`）
 
-`mathstage-courseware` 的初版/修订分支、沙箱修复回边和教学审核修复回边来自测试 Admin 的当前草稿。`mathstage.author`、`mathstage.revise`、`mathstage.review` 的 Prompt、模型与参数均由同一快照加载；编排器在整次制作或修订内固定快照。`media.script_sandbox_prerun` 是代码门禁。发布前代码再次检查最终内容的预运行/审核摘要，配置不得绕过；模型执行预算最多 6 次、沙箱修复最多 2 次、教学审稿修复最多 1 次。6 次可容纳首次生成、两次沙箱修复、首次审稿、一次教学修复与复审；Admin 可配置更低预算，重试前仍为修复与复审预留调用数。其他工作流的模型执行上限保持不变。
+`interactive-courseware` 是跨学科通用的交互动态 HTML 课件流水线，其初版/修订分支、沙箱修复回边和教学审核修复回边来自测试 Admin 的当前草稿。`courseware.author`、`courseware.revise`、`courseware.review` 的 Prompt、模型与参数均由同一快照加载；编排器在整次制作或修订内固定快照。`media.script_sandbox_prerun` 是代码门禁。发布前代码再次检查最终内容的预运行/审核摘要，配置不得绕过；模型执行预算最多 6 次、沙箱修复最多 2 次、教学审稿修复最多 1 次。6 次可容纳首次生成、两次沙箱修复、首次审稿、一次教学修复与复审；Admin 可配置更低预算，重试前仍为修复与复审预留调用数。其他工作流的模型执行上限保持不变。
 
 在测试环境运行升级命令，再经现有 CLI 保存工作草稿，不自动发布：
 

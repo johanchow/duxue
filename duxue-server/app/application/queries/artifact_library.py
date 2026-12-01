@@ -27,7 +27,7 @@ def saved_artifacts(
     kinds = (
         ["creative_work"]
         if role == "ward"
-        else ["interactive_courseware", "grading_report", "lesson_pack"]
+        else ["interactive_courseware", "grading_report", "lesson_pack", "creative_work"]
     )
     query = db.query(EduArtifact).filter(
         EduArtifact.owner_id == owner_id,

@@ -1,17 +1,20 @@
 """Saved educational artifacts owned by the signed-in account."""
 
+import asyncio
 import base64
 import binascii
+import json
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.orm import Session
-
-from app.api.deps import Principal, current_guardian_or_ward, get_db
-from app.api.deps import current_guardian
-from app.application.commands import workspace_documents
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from uuid import UUID
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.api.deps import Principal, current_guardian, current_guardian_or_ward, get_db
+from app.application.commands import workspace_documents
 from app.application.queries.artifact_library import saved_artifacts
 
 router = APIRouter(prefix="/v1/artifacts", tags=["artifacts"])
@@ -60,6 +63,47 @@ def document(
     )
 
 
+@router.get("/{artifact_id}/media-events")
+def media_events(
+    artifact_id: UUID,
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    def snapshot(row):
+        job = row.payload.get("media_job") or {}
+        version = row.branch[row.cursor]
+        status = job.get("status") if job.get("version") == version else None
+        return {"version": version, "status": status or "refresh"}
+
+    initial = snapshot(workspace_documents.owned(db, actor.user_id, artifact_id))
+    bind = db.get_bind()
+    db.rollback()
+
+    def refresh():
+        with Session(bind) as reader:
+            try:
+                return snapshot(
+                    workspace_documents.owned(reader, actor.user_id, artifact_id)
+                )
+            except HTTPException as error:
+                if error.status_code == 404:
+                    return {"status": "unavailable"}
+                raise
+
+    async def events():
+        state = initial
+        for _ in range(40):
+            yield "data: " + json.dumps(state) + "\n\n"
+            if state["status"] not in {"queued", "running"}:
+                return
+            await asyncio.sleep(1.5)
+            state = await run_in_threadpool(refresh)
+
+    return StreamingResponse(
+        events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+    )
+
+
 @router.get("/{artifact_id}/images/{index}")
 def source_page(
     artifact_id: UUID,
@@ -85,6 +129,50 @@ def source_page(
         image,
         media_type=media_types[header],
         headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.get("/{artifact_id}/export")
+def export_document(
+    artifact_id: UUID,
+    format: Literal["pdf", "png", "svg"] = "pdf",
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote
+
+    from playwright.sync_api import Error as RenderError
+
+    from app.application.tools.creative_tools import (
+        compile_artifact_bytes,
+        compute_export_cache_key,
+    )
+
+    row = workspace_documents.owned(db, actor.user_id, artifact_id)
+    doc = workspace_documents.view(db, row)
+    if doc.get("media_status") in {"queued", "running", "failed", "incomplete"}:
+        raise HTTPException(409, doc.get("media_message") or "插画尚未完成，暂不能导出")
+    db.close()
+    cache_key = compute_export_cache_key(
+        title=doc["title"], blocks=doc["blocks"], fmt=format
+    )
+    try:
+        raw, media_type = compile_artifact_bytes(
+            title=doc["title"], blocks=doc["blocks"], fmt=format
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    except RenderError as error:
+        raise HTTPException(503, "导出渲染暂不可用，请稍后重试") from error
+    filename = quote(f"{doc['title'][:40] or 'artifact'}.{format}")
+    return Response(
+        raw,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "X-Export-Cache-Key": cache_key,
+        },
     )
 
 

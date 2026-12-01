@@ -1,0 +1,434 @@
+import asyncio
+import base64
+import json
+from io import BytesIO
+from uuid import uuid4
+
+import pymupdf
+import pytest
+from PIL import Image
+from sqlalchemy.orm import Session
+
+from app.agent_specs.education_workspace import SkillChoice
+from app.application.commands import artifact_media_async as media
+from app.application.workflows import creative_studio as studio
+from app.application.workflows import education_workspace as ws
+from app.infrastructure.security.tokens import create_access_token
+from tests.support.factories import create_guardian
+
+
+@pytest.fixture
+def adult_session(client, db):
+    owner = create_guardian(db)
+    db.commit()
+    headers = {
+        "Authorization": "Bearer "
+        + create_access_token(user_id=owner.id, role="guardian")
+    }
+    thread = client.post("/v1/conversations", headers=headers, json={}).json()[
+        "thread_id"
+    ]
+
+    def send(content, **kwargs):
+        return client.post(
+            "/v1/agent/turns",
+            headers=headers,
+            json={
+                "thread_id": thread,
+                "command_id": str(uuid4()),
+                "mode": "guardian_explain",
+                "content": content,
+                **kwargs,
+            },
+        )
+
+    return headers, send
+
+
+def test_wrong_form_is_rejected_after_one_repair(adult_session, monkeypatch):
+    _, send = adult_session
+    attempts = []
+
+    def draft(**args):
+        attempts.append(args["repair_feedback"])
+        return {"title": "曲谱", "blocks": [{"kind": "markdown", "text": "只有简介"}]}
+
+    monkeypatch.setattr(studio, "generate_creative_payload", draft)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: "缺少选定曲目的谱面")
+    r = send("给我曲谱", skill_hint="edu.creative_studio")
+    assert r.status_code == 422 and "缺少选定曲目的谱面" in r.text
+    assert attempts == [None, "缺少选定曲目的谱面"]
+
+
+def test_export_contains_verified_answer_and_enforces_owner(
+    client, db, adult_session, monkeypatch
+):
+    headers, send = adult_session
+    from app.agent_specs.education_workspace import Lesson
+
+    monkeypatch.setattr(
+        ws,
+        "proposal",
+        lambda *args: Lesson(
+            title="Division", teaching_notes="Notes", variants=["84 / 7"]
+        ),
+    )
+    monkeypatch.setattr(ws, "verify", lambda stem: {"main": "12"})
+    r = send("出题", skill_hint="edu.lesson_pack")
+    assert r.status_code == 200, r.text
+    url = "/v1/artifacts/" + r.json()["artifact_id"] + "/export"
+    pdf = client.get(url, headers=headers)
+    assert pdf.status_code == 200
+    with pymupdf.open(stream=pdf.content, filetype="pdf") as document:
+        text = "".join(page.get_text() for page in document)
+    assert "84 / 7" in text and "12" in text and "main" not in text
+    other = create_guardian(db)
+    db.commit()
+    other_headers = {
+        "Authorization": "Bearer "
+        + create_access_token(user_id=other.id, role="guardian")
+    }
+    assert client.get(url, headers=other_headers).status_code == 404
+
+
+@pytest.mark.parametrize("show_report", [False, True])
+def test_intermediate_evidence_is_available_but_delivery_is_explicit(
+    adult_session, monkeypatch, show_report
+):
+    from app.application.workflows.education_workspace import Document
+
+    _, send = adult_session
+    choices = iter(
+        [
+            SkillChoice(
+                action="run_skill",
+                skill="edu.worksheet_grading",
+                intermediate_only=not show_report,
+            ),
+            SkillChoice(action="run_skill", skill="edu.creative_studio"),
+            SkillChoice(action="finish", skill="general", answer="完成"),
+        ]
+    )
+    monkeypatch.setattr(ws, "choose_skill", lambda **kw: next(choices))
+    original = ws.build_document
+
+    def build(**kwargs):
+        if kwargs["skill"] == "edu.worksheet_grading":
+            item = {
+                "kind": "grading_item",
+                "stem": "84/7",
+                "status": "incorrect",
+                "needs_manual_review": False,
+                "reference_answers": {"main": "12"},
+            }
+            return Document(
+                "grading_report", "批改", [item], (), (ws.evidence_digest(item),)
+            )
+        assert (
+            kwargs["previous"]["completed_steps"][0]["summary"]["wrong_items"][0][
+                "stem"
+            ]
+            == "84/7"
+        )
+        return original(**kwargs)
+
+    monkeypatch.setattr(ws, "build_document", build)
+    monkeypatch.setattr(ws, "_image", lambda *_: "data:image/png;base64,aW1n")
+    monkeypatch.setattr("app.api.v1.guardian_experience.owns_image", lambda *_: True)
+    monkeypatch.setattr(
+        "app.api.v1.guardian_experience.storage.exists", lambda *_: True
+    )
+
+    def draft(**kwargs):
+        assert kwargs["images"] == ("data:image/png;base64,aW1n",)
+        return {"title": "复习卡", "blocks": [{"kind": "markdown", "text": "84/7=12"}]}
+
+    monkeypatch.setattr(studio, "generate_creative_payload", draft)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    res = send("做一张错因复习卡", attachment_keys=["source.png"])
+    assert res.status_code == 200, res.text
+    types = [item["artifact_type"] for item in res.json()["artifacts"]]
+    assert types == (
+        ["grading_report", "creative_work"] if show_report else ["creative_work"]
+    )
+
+
+@pytest.mark.parametrize("provider_ok", [True, False])
+def test_illustration_request_to_worker_and_refresh(
+    client, db, adult_session, monkeypatch, provider_ok
+):
+    from app.workers.celery_tasks import render_creative_illustrations
+
+    headers, send = adult_session
+    queued = []
+    monkeypatch.setattr(
+        render_creative_illustrations, "delay", lambda *args: queued.append(args)
+    )
+    monkeypatch.setattr(
+        studio,
+        "generate_creative_payload",
+        lambda **kwargs: {
+            "title": "海洋",
+            "blocks": [
+                {"kind": "illustration", "prompt": "蓝色海洋", "caption": "海洋"}
+            ],
+        },
+    )
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    calls = []
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, format="PNG")
+
+    def provider(args, ctx):
+        calls.append(ctx.extras["idempotency_key"])
+        if not provider_ok:
+            return {"status": "unavailable", "message": "未配置生图服务"}
+        return {
+            "status": "ok",
+            "data_url": "data:image/png;base64,"
+            + base64.b64encode(image.getvalue()).decode(),
+        }
+
+    monkeypatch.setattr(
+        "app.application.tools.creative_tools.handle_media_generate_image", provider
+    )
+    res = send("画海洋插图", skill_hint="edu.creative_studio")
+    assert res.status_code == 200, res.text
+    assert len(queued) == 1
+    artifact_id, job_id = queued[0]
+    url = "/v1/artifacts/" + artifact_id
+    assert client.get(url, headers=headers).json()["media_status"] == "queued"
+    from app.api.deps import Principal
+    from app.api.v1.artifacts import media_events
+    from app.infrastructure.persistence.models import EduArtifact
+
+    owner = db.get(EduArtifact, artifact_id).owner_id
+    stream = media_events(artifact_id, Principal(owner, "guardian"), db).body_iterator
+    if provider_ok:
+        saved = client.post(
+            url + "/commands",
+            headers=headers,
+            json={
+                "action": "save",
+                "command_id": "retain-while-queued",
+                "expected_revision": 1,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        renamed = client.post(
+            url + "/commands",
+            headers=headers,
+            json={
+                "action": "rename",
+                "command_id": "rename-while-queued",
+                "expected_revision": saved.json()["state_revision"],
+                "instruction": "我的海洋插图",
+            },
+        )
+        assert renamed.status_code == 200, renamed.text
+    with Session(db.get_bind()) as worker:
+        status = media.render_illustrations(worker, artifact_id, job_id)
+        assert status == ("published" if provider_ok else "failed")
+        assert media.render_illustrations(worker, artifact_id, job_id) == "skipped"
+    assert len(calls) == 1
+
+    async def progress():
+        return [
+            json.loads(event.removeprefix("data: "))["status"] async for event in stream
+        ]
+
+    terminal = "refresh" if provider_ok else "failed"
+    assert asyncio.run(progress()) == ["queued", terminal]
+    response = client.get(url + "/media-events", headers=headers)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert json.loads(response.text.removeprefix("data: "))["status"] == terminal
+    view = client.get(url, headers=headers).json()
+    if provider_ok:
+        assert view["version"] == 2
+        db.expire_all()
+        assert db.get(EduArtifact, artifact_id).title == view["title"] == "我的海洋插图"
+        assert view["blocks"][0]["data_url"].startswith("data:image/png;base64,")
+    else:
+        assert view["version"] == 1 and "未配置" in view["media_message"]
+
+
+def test_browser_revises_then_downloads_via_authenticated_proxy(
+    client, adult_session, monkeypatch, tmp_path
+):
+    """Opt-in with CREATIVE_WEB_E2E=1 after npm run build in duxue-web."""
+    import json
+    import os
+    import socket
+    import subprocess
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from pathlib import Path
+    from threading import Thread
+    from time import monotonic, sleep
+    from urllib.request import urlopen
+
+    from playwright.sync_api import sync_playwright
+
+    if os.environ.get("CREATIVE_WEB_E2E") != "1":
+        pytest.skip("requires the built Guardian Web app")
+    web = Path(__file__).resolve().parents[4] / "duxue-web"
+    required_node = (web / ".nvmrc").read_text().strip().removeprefix("v")
+    node_version = subprocess.check_output(["node", "-v"], text=True).strip()
+    assert node_version == f"v{required_node}", (
+        f"启用浏览器验收前请切换至 Node {required_node}（当前 {node_version}）"
+    )
+    headers, send = adult_session
+
+    def generate(*, previous, **kwargs):
+        if previous.get("blocks"):
+            return {
+                "title": "Test Diagram",
+                "blocks": [
+                    {
+                        "kind": "markdown",
+                        "block_id": previous["blocks"][1]["block_id"],
+                        "text": "Changed caption",
+                    }
+                ],
+            }
+        return {
+            "title": "Test Diagram",
+            "blocks": [
+                {
+                    "kind": "diagram",
+                    "format": "svg",
+                    "source": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><circle cx="30" cy="30" r="20"/></svg>',
+                },
+                {"kind": "markdown", "text": "Original caption"},
+            ],
+        }
+
+    monkeypatch.setattr(studio, "generate_creative_payload", generate)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    artifact_id = send("生成结构图", skill_hint="edu.creative_studio").json()[
+        "artifact_id"
+    ]
+    assert (
+        client.post(
+            f"/v1/artifacts/{artifact_id}/commands",
+            headers=headers,
+            json={"action": "save", "command_id": "library", "expected_revision": 1},
+        ).status_code
+        == 200
+    )
+
+    class Upstream(BaseHTTPRequestHandler):
+        def proxy(self):
+            if self.path == "/auth/login":
+                body = json.dumps(
+                    {
+                        "access_token": headers["Authorization"][7:],
+                        "refresh_token": "test",
+                    }
+                ).encode()
+                status, content_type = 200, "application/json"
+            else:
+                body_length = int(self.headers.get("content-length", 0))
+                r = client.request(
+                    self.command,
+                    self.path,
+                    content=self.rfile.read(body_length),
+                    headers={
+                        "Authorization": self.headers.get("Authorization", ""),
+                        "Content-Type": "application/json",
+                    },
+                )
+                status, body, content_type = (
+                    r.status_code,
+                    r.content,
+                    r.headers.get("content-type", "application/json"),
+                )
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = proxy
+
+    upstream = HTTPServer(("127.0.0.1", 0), Upstream)
+    thread = Thread(target=upstream.serve_forever, daemon=True)
+    thread.start()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    process = subprocess.Popen(
+        [
+            "node",
+            "node_modules/next/dist/bin/next",
+            "start",
+            "-H",
+            "127.0.0.1",
+            "-p",
+            str(port),
+        ],
+        cwd=web,
+        env={**os.environ, "DUXUE_API_URL": f"http://127.0.0.1:{upstream.server_port}"},
+    )
+    try:
+        deadline = monotonic() + 15
+        while monotonic() < deadline:
+            assert process.poll() is None, "Guardian Web 测试进程启动失败"
+            try:
+                with urlopen(url, timeout=1):
+                    break
+            except OSError:
+                sleep(0.1)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            assert page.request.post(
+                url + "/api/auth/login",
+                headers={"Origin": url},
+                data={"email": "fixture@example.test", "password": "fixture"},
+            ).ok
+            page.goto(url)
+            page.get_by_role("button", name="▤资源库").click()
+            page.get_by_role("button", name="Test Diagram", exact=False).click()
+            page.get_by_label("修订教学资源").fill("修改说明")
+            page.get_by_role("button", name="提交修订").click()
+            page.get_by_text("Changed caption", exact=True).first.wait_for()
+            assert page.locator("figure.creative-diagram img").count() > 0
+            with page.expect_download() as download:
+                page.get_by_role("link", name="导出 PDF").click()
+            target = tmp_path / "download.pdf"
+            download.value.save_as(target)
+            with pymupdf.open(target) as doc:
+                assert "Changed caption" in doc[0].get_text()
+                assert "Original caption" not in doc[0].get_text()
+            browser.close()
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        upstream.shutdown()
+        upstream.server_close()
+        thread.join()
+
+
+def test_catalog_and_explicit_requests_observe_same_active_skill_set(
+    client, adult_session, monkeypatch
+):
+    headers, send = adult_session
+    monkeypatch.setattr(
+        "app.api.v1.agent.planner_allowed_skills", lambda: {"edu.lesson_pack"}
+    )
+    listing = client.get("/v1/agent/catalog", headers=headers)
+    assert [s["id"] for s in listing.json()["skills"]] == ["edu.lesson_pack"]
+    assert send("绘图", skill_hint="edu.creative_studio").status_code == 403
+    assert send("绘图", requested_artifacts=["creative_work"]).status_code == 403
+    assert (
+        send(
+            "制作全部",
+            requested_artifacts=[
+                "grading_report",
+                "creative_work",
+                "lesson_pack",
+                "interactive_courseware",
+            ],
+        ).status_code
+        == 422
+    )

@@ -39,6 +39,7 @@ def _observed_task(func):
 celery_app = create_celery_app(settings)
 celery_app.conf.timezone = "Asia/Shanghai"
 celery_app.conf.beat_schedule = {
+    "recover-creative-media": {"task": "duxue.recover_artifact_media", "schedule": 60.0},
     "expire-temporary-coursewares": {"task": "duxue.expire_temporary_coursewares", "schedule": 300.0},
     "expire-study-sprints": {"task":"duxue.expire_study_sprints", "schedule":15.0},
     "cleanup-gateway-orphans": {"task": "duxue.cleanup_gateway_uploads", "schedule": crontab(minute=15)},
@@ -276,3 +277,45 @@ def expire_temporary_coursewares():
 
     with SessionLocal() as db:
         return expire_temporary(db)
+
+
+@celery_app.task(name="duxue.produce_artifact_media")
+@_observed_task
+def produce_artifact_media(
+    *,
+    artifact_id: str,
+    revision_id: str,
+    frozen_base_version: int,
+    frozen_state_revision: int,
+    candidate_payload: dict,
+):
+    from app.application.commands.artifact_media_async import (
+        publish_async_artifact_revision,
+    )
+
+    with SessionLocal() as db:
+        return publish_async_artifact_revision(
+            db,
+            artifact_id=artifact_id,
+            revision_id=revision_id,
+            frozen_base_version=frozen_base_version,
+            frozen_state_revision=frozen_state_revision,
+            candidate_payload=candidate_payload,
+        )
+
+
+@celery_app.task(name="duxue.render_creative_illustrations")
+@_observed_task
+def render_creative_illustrations(artifact_id: str, job_id: str):
+    from app.application.commands.artifact_media_async import render_illustrations
+    with SessionLocal() as db:
+        return render_illustrations(db, artifact_id, job_id)
+
+
+@celery_app.task(name="duxue.recover_artifact_media")
+@_observed_task
+def recover_artifact_media():
+    from time import time
+    from app.application.commands.artifact_media_async import recover_media_jobs
+    with SessionLocal() as db:
+        recover_media_jobs(db, render_creative_illustrations.delay, timestamp=time())

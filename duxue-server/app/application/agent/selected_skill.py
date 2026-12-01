@@ -12,6 +12,7 @@ from app.application.tools.core_tools import build_default_registries
 
 MAX_SKILLS_PER_TURN = 3
 _COURSEWARE_ACTION_TEXT = "打开课件编辑器，生成并核验这份交互课件。"
+_COURSEWARE_STARTED_TEXT = "已开始制作交互课件，完成后会自动展示。"
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class CompositeTurnOutcome:
     reply: dict[str, Any] | None = None
     recommend_courseware: bool = False
     courseware_prompt: str | None = None
+    courseware_id: str | None = None
     summary_content: str | None = None
     completed_skills: tuple[str, ...] = ()
     partial_failure_note: str | None = None
@@ -216,6 +218,7 @@ def run_adult_composite_turn(
     attachments,
     previous,
     invoke_domain,
+    create_courseware=None,
     skill_hint=None,
     initial_choice=None,
     requested_skills=(),
@@ -234,6 +237,7 @@ def run_adult_composite_turn(
     executed_skills: list[str] = []
     recommend_courseware = False
     courseware_prompt: str | None = None
+    courseware_id: str | None = None
     domain_reply: dict[str, Any] | None = None
     summary_content: str | None = None
     partial_failure_note: str | None = None
@@ -260,7 +264,9 @@ def run_adult_composite_turn(
         if documents:
             titles = "、".join(doc.title for doc in documents)
             parts.append(f"已为你生成：{titles}。")
-        if recommend_courseware:
+        if courseware_id:
+            parts.append(_COURSEWARE_STARTED_TEXT)
+        elif recommend_courseware:
             parts.append(_COURSEWARE_ACTION_TEXT)
         if partial_failure_note:
             parts.append(partial_failure_note)
@@ -268,8 +274,11 @@ def run_adult_composite_turn(
 
     def _respond():
         nonlocal summary_content
-        if recommend_courseware:
-            # This path prepares an editor handoff, not a generated asset.
+        if completed_steps and all(step.get("intermediate_only") for step in completed_steps):
+            raise HTTPException(422, "已完成中间步骤，最终交付物尚未生成")
+        if any(doc.delivery_note for doc in documents):
+            summary_content = "；".join(filter(None, [*(doc.delivery_note for doc in documents), partial_failure_note]))
+        elif recommend_courseware or courseware_id:
             # Keep the delivery description code-owned before the final gate.
             summary_content = _default_summary()
         return OrchestratorStep(action="respond", content=summary_content)
@@ -281,16 +290,46 @@ def run_adult_composite_turn(
         return merged
 
     def _artifact_command(args, _context):
-        nonlocal first_failure, partial_failure_note
+        nonlocal first_failure, partial_failure_note, courseware_id, courseware_prompt
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
+        if target_skill == "edu.interactive_courseware" and create_courseware is not None:
+            try:
+                cid = create_courseware(prompt_text=sub_goal, attachment_keys=attachments)
+            except Exception as exc:
+                if completed_steps:
+                    partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
+                    return {"completed": False, "partial_failure": True}
+                first_failure = exc
+                raise
+            courseware_id = cid
+            courseware_prompt = sub_goal
+            executed_skills.append(target_skill)
+            summary = {
+                "kind": "interactive_courseware",
+                "courseware_id": cid,
+                "generation_status": "drafting",
+                "prompt": sub_goal[:240],
+            }
+            completed_steps.append(
+                {
+                    "step": len(completed_steps) + 1,
+                    "skill_id": target_skill,
+                    "status": "completed",
+                    "summary": summary,
+                }
+            )
+            return {"completed": True, "summary": summary}
         try:
+            merged_prev = {**_merged_previous(), "original_request": message}
+            if args.get("tool_results"):
+                merged_prev = {**merged_prev, "tool_results": list(args["tool_results"])}
             doc = ws.build_document(
                 owner=owner,
                 content=sub_goal,
                 keys=attachments,
                 skill=target_skill,
-                previous=_merged_previous(),
+                previous=merged_prev,
             )
             if not honest("write", doc):
                 raise HTTPException(422, "无法交付尚未核验的产物")
@@ -300,13 +339,15 @@ def run_adult_composite_turn(
                 return {"completed": False, "partial_failure": True}
             first_failure = exc
             raise
-        documents.append(doc)
+        if not args.get("intermediate_only"):
+            documents.append(doc)
         executed_skills.append(target_skill)
         summary = ws.summarize_document(doc)
         completed_steps.append(
             {
                 "step": len(completed_steps) + 1,
                 "skill_id": target_skill,
+                "intermediate_only": bool(args.get("intermediate_only")),
                 "status": "completed",
                 "summary": summary,
             }
@@ -367,7 +408,11 @@ def run_adult_composite_turn(
                 summary_content = (
                     domain_reply["content"]
                     if domain_reply is not None
-                    else (documents[0].title if len(documents) == 1 and not recommend_courseware else _default_summary())
+                    else (
+                        documents[0].title
+                        if len(documents) == 1 and not recommend_courseware and not courseware_id
+                        else _default_summary()
+                    )
                 )
                 return _respond()
             target = skill_hint
@@ -397,12 +442,12 @@ def run_adult_composite_turn(
             if action == "finish":
                 if pending_choice.answer:
                     summary_content = pending_choice.answer
-                    if not documents and not recommend_courseware and domain_reply is None:
+                    if not documents and not recommend_courseware and not courseware_id and domain_reply is None:
                         domain_reply = {"content": pending_choice.answer, "act": "answer"}
                 else:
                     summary_content = (
                         documents[0].title
-                        if len(documents) == 1 and not recommend_courseware
+                        if len(documents) == 1 and not recommend_courseware and not courseware_id
                         else _default_summary()
                     )
                 return _respond()
@@ -443,10 +488,17 @@ def run_adult_composite_turn(
             return OrchestratorStep(action="load_skill", skill_id=target)
 
         # Target skill is now loaded: consume pending_choice and execute.
+        intermediate_only = bool(pending_choice and pending_choice.intermediate_only and not requested_skills and not skill_hint)
         pending_choice = None
 
-        if target in {"edu.worksheet_grading", "edu.lesson_pack"}:
-            kind = "lesson_pack" if target == "edu.lesson_pack" else "grading_report"
+        if target in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
+            kind = (
+                "lesson_pack"
+                if target == "edu.lesson_pack"
+                else "creative_work"
+                if target == "edu.creative_studio"
+                else "grading_report"
+            )
             return OrchestratorStep(
                 action="call_tool",
                 tool_id="artifact.create_or_revise",
@@ -454,10 +506,22 @@ def run_adult_composite_turn(
                     "artifact_type": kind,
                     "skill_id": target,
                     "sub_goal": sub_goal,
+                    "tool_results": list(state["tool_results"]),
+                    "intermediate_only": intermediate_only,
                 },
             )
 
         if target == "edu.interactive_courseware":
+            if create_courseware is not None:
+                return OrchestratorStep(
+                    action="call_tool",
+                    tool_id="artifact.create_or_revise",
+                    tool_args={
+                        "artifact_type": "interactive_courseware",
+                        "skill_id": target,
+                        "sub_goal": sub_goal,
+                    },
+                )
             recommend_courseware = True
             courseware_prompt = sub_goal
             executed_skills.append(target)
@@ -510,7 +574,7 @@ def run_adult_composite_turn(
             return True
         if documents:
             return all(honest("respond", doc) for doc in documents)
-        if recommend_courseware:
+        if courseware_id is not None or recommend_courseware:
             return candidate.artifact_id is None
         return False
 
@@ -534,6 +598,7 @@ def run_adult_composite_turn(
                 "artifact.verification_honesty": _honesty_gate,
                 "media.script_sandbox_prerun": _courseware_gate,
                 "tutoring.answer_protection": _tutoring_gate,
+                "ward.anti_ghostwriting": lambda _phase, _candidate: role != "ward",
             }
         ),
     )
@@ -560,6 +625,7 @@ def run_adult_composite_turn(
         reply=domain_reply,
         recommend_courseware=recommend_courseware,
         courseware_prompt=courseware_prompt,
+        courseware_id=courseware_id,
         summary_content=summary_content or run.content,
         completed_skills=tuple(executed_skills),
         partial_failure_note=partial_failure_note,

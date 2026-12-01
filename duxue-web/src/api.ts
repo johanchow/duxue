@@ -1,11 +1,17 @@
-export async function api(path: string, method = 'GET', body?: unknown) {
+export async function api(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+) {
   const file = body instanceof File;
   const r = await fetch('/api/' + path, {
     method,
     cache: 'no-store',
-    headers: body
-      ? { 'Content-Type': file ? body.type : 'application/json' }
-      : {},
+    headers: {
+      ...(body ? { 'Content-Type': file ? body.type : 'application/json' } : {}),
+      ...(extraHeaders || {}),
+    },
     body: body ? (file ? body : JSON.stringify(body)) : undefined,
   });
   if (!r.ok) {
@@ -44,6 +50,7 @@ export async function turn(body: object, progress: (stage: string) => void) {
   if (response.status === 401) window.dispatchEvent(new Event('session-ended'));
   if (!response.ok || !response.body)
     throw new Error('任务未能开始，请重新登录或稍后重试');
+  const traceparent = response.headers.get('x-duxue-traceparent') || '';
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
   try {
@@ -57,7 +64,10 @@ export async function turn(body: object, progress: (stage: string) => void) {
         buffer = buffer.slice(boundary + 2);
         if (!frame.startsWith('data: ')) continue;
         const event = JSON.parse(frame.slice(6));
-        if (event.type === 'result') return event.value;
+        if (event.type === 'result')
+          return traceparent
+            ? { ...event.value, _traceparent: traceparent }
+            : event.value;
         if (event.type === 'error')
           throw new Error(
             typeof event.value.detail === 'string'
