@@ -6,6 +6,7 @@ Strictly isolated from Ward threads, TutoringSession, and Memory facts.
 from __future__ import annotations
 
 import base64
+import threading
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -132,6 +133,38 @@ def _run_with_trace(ctx, fn, *args, **kwargs):
         return fn(*args, **kwargs)
     finally:
         otel_context.detach(token)
+
+
+def start_courseware_from_turn(
+    *,
+    guardian_id: UUID,
+    command_id: str,
+    prompt_text: str,
+    attachment_keys: list[str],
+    thread_id: str | None = None,
+) -> str:
+    """Create courseware draft and spawn async production directly under the active skill span."""
+    prompt = (prompt_text or "").strip() or "请看这张图片，生成分步深度教学课件。"
+    if _safety.blocks_input(text=prompt):
+        raise HTTPException(400, {"code": "input_safety_blocked", "message": "输入内容未通过安全检查"})
+    res = _commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=command_id,
+            prompt_text=prompt[:2400],
+            attachment_keys=attachment_keys,
+        )
+    )
+    if not res.idempotent_replay:
+        trace_ctx = otel_context.get_current()
+        thread = threading.Thread(
+            target=_run_with_trace,
+            args=(trace_ctx, _orchestrator.run_initial, res.courseware_id),
+            kwargs={"thread_id": thread_id, "as_child": True},
+            daemon=True,
+        )
+        thread.start()
+    return str(res.courseware_id)
 
 
 @router.post("", status_code=202)

@@ -70,7 +70,7 @@ class ModelDefinition(BaseModel):
     version: str | None = None
     operation: str | None = None
     temperature: float = Field(ge=0, le=2)
-    max_output_tokens: int = Field(gt=0, le=16384)
+    max_output_tokens: int = Field(gt=0, le=32768)
     timeout_ms: int = Field(gt=0, le=120000)
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None
     # Accepted only for loading historical immutable releases.
@@ -266,7 +266,7 @@ class DefinitionCatalog:
                         "tutoring.candidate_exit",
                         "tutoring.visual",
                         "tutoring.output_safety",
-                        "mathstage.check_html",
+                        "courseware.check_html",
                     }:
                         raise ValueError(f"{gate.id}: unknown Gate handler")
                     Draft202012Validator.check_schema(gate.input_schema)

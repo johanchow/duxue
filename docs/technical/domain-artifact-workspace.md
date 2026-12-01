@@ -75,6 +75,7 @@
 | `VisualSpec` | Value Object | None | 判别联合：`component_scene`、`math_stage_script`、`layered_svg`、`illustration_image`；携带对象引用、内容哈希、兼容 `runtime_version` 与已审核静态降级引用 |
 | `VerificationBaseline` | Value Object | `baseline_hash` | 冻结来自 `ProblemSolving` 的题面/批改基准/出题自验结论与 `confidence`；换法或纠错生成新基线而不覆盖旧版；`creative_work` 允许为空 |
 | `ArtifactPatch` | Value Object | `patch_id` | 局部修订指令：`op`（`insert \| update \| delete \| split \| replace`）、`target_block_id`、`requires_reverify` 与候选块载荷；作为 `ArtifactInvariantPolicy` 的输入值对象参与局部重算与差异审计 |
+| `ProductionFailureReason` | Value Object | None | 制作/修订失败闭集分类：`output_length_truncated \| model_timeout \| model_output_invalid \| html_sandbox_failed \| pedagogical_review_failed \| mathstage_budget_exhausted \| output_safety_blocked \| production_failed`；决定端侧人话提示与恢复动作，禁止向用户暴露模糊或自相矛盾的兜底文案 |
 
 ### 2.4 Aggregate Internal UML
 
@@ -176,7 +177,8 @@ stateDiagram-v2
      - **角色-形态红线**：`owner_role == "ward"` 禁止创建 `grading_report` 与 `lesson_pack`；Ward 的 `interactive_courseware` 仅限概念/原理演示，禁止包含受保护作业题完整答案；
      - **批改诚实红线**：`grading_report` 中任一 `grading_item` 手写置信度不足或等价性未证实时，须标 `needs_manual_review=true`，整版 `verification_status` 强制降级为 `partial_needs_review`；
      - **出题自验红线**：`lesson_pack` 中任一 `variant_question` 未通过 `ProblemSolving` 自解自验，禁止标为 `verified`；
-     - **纠错诚实红线**：`requires_reverify=true` 且复核与确定性引擎矛盾时，拒绝标为 `verified`，仅经成人显式二次确认（`allow_unverified_override=true`）才允许发布为 `unverified_custom`。
+     - **纠错诚实红线**：`requires_reverify=true` 且复核与确定性引擎矛盾时，拒绝标为 `verified`，仅经成人显式二次确认（`allow_unverified_override=true`）才允许发布为 `unverified_custom`；
+     - **失败与降级诚实红线**：未通过沙箱预运行或独立审核的动态 HTML 严禁发布；初版失败仅在 `VerificationBaseline` 具备具体题目客观核验结论（`final_answers` 非空）时才允许附带 `degraded_text` 作为核验参考，严禁将纯通用概念需求复述伪装为核验摘要；修订失败必须保留原 `ready` 版本并仅释放 `active_revision_id`。
 2. **`ArtifactVersionPolicy`**（无状态）
    - **输入 / 输出**：`(versions, cursor, state_revision, op) -> NextVersionState`
    - **核心规则**：`undo`（`cursor > 0`）与 `redo`（`cursor < len - 1`）零模型调用仅移动指针；在途修订未完成时用户执行 Undo/Redo，立即推进 `state_revision` 并清空 `active_revision_id` 废弃旧任务；迟到任务 CAS 校验基础版本与 `state_revision` 任一不匹配均返回 `409 revision_base_changed`；从历史指针发布新版本时截断旧 redo 分支且单调递增 `version_no`（上限默认 20 版）；每次 Undo/Redo 的核验摘要严格投影自目标版本绑定的不可变 `baseline_hash`。
@@ -208,7 +210,7 @@ sequenceDiagram
     participant IF as Interface (FastAPI)
     participant CMD as ArtifactWorkspace Commands
     participant PM as EduAgentOrchestrator (Application Process Manager)
-    participant RN as ArtifactRenderPort & Judge (Infrastructure)
+    participant RN as Model Director, Render & Judge (Infrastructure)
     participant AGG as EduArtifact (Aggregate Root)
 
     U->>IF: 在对话中创建产物 或 从「我的资源库」发起局部修订
@@ -223,13 +225,22 @@ sequenceDiagram
         CMD->>AGG: 挂接不可变基线（本地短事务，首段核验速览可读）
     end
 
-    PM->>RN: MathStage 脚本隔离预运行 / 异构质量审稿（事务外）
-    alt 审核通过
-        PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
-        CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
-    else 有界重试耗尽
-        PM->>CMD: FailArtifactProduction(reason_code)
-        CMD->>AGG: mark_failed 或释放修订槽位保留旧版
+    PM->>RN: 生成初稿（courseware.author，24K 上限）或局部 Patch（courseware.revise）（事务外）
+    opt 初稿触发 length_truncated / json_parse_error / contract_error 且预算允许
+        PM->>RN: 复用既有基线触发至多 1 次精简模式重生成（author_compact，compact_mode=true）
+    end
+    alt 未获得合法候选（精简重生成仍失败 或 超时/初始化异常）
+        PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
+        CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本（永不永久卡死 drafting）
+    else 已获得合法候选
+        PM->>RN: MathStage 脚本隔离预运行（至多 2 次修复）→ 异构质量审稿（至多 1 次修复）（事务外）
+        alt 审核通过
+            PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
+            CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
+        else 有界重试耗尽
+            PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
+            CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本
+        end
     end
 ```
 
@@ -240,8 +251,8 @@ sequenceDiagram
 | Teacher / Coach / Guardian / Ward | Actor | 发起产物创建、对话局部修订或从资源库重开修订 |
 | Interface (FastAPI) | Interface | 鉴权、参数校验、幂等头解析与 HTTP 202/409/403 映射 |
 | ArtifactWorkspace Commands | Command | 守卫本地短事务、CAS 乐观锁、幂等性并调用聚合与领域服务 |
-| `EduAgentOrchestrator` | Process Manager | 统一编排层（位于 Application 层）：按需调用 `ProblemSolving` Tool 获取 `VerificationBaseline` 并生成候选块/Patch，再通过本域 Command 提交；不直接改表 |
-| `ArtifactRenderPort & Judge` | Infrastructure | Headless JS 隔离预运行与异构质量审稿 |
+| `EduAgentOrchestrator` | Process Manager | 统一编排层（位于 Application 层）：按需调用 `ProblemSolving` Tool 获取 `VerificationBaseline` 并驱动生成、精简自愈、门禁修复与失败兜底，再通过本域 Command 提交；不直接改表 |
+| `Model Director, Render & Judge` | Infrastructure | 互动课件生成/精简重生成/Patch 修订、Headless JS 隔离预运行与异构质量审稿 |
 | `EduArtifact` | Aggregate Root | 守卫版本不可变、核验诚实不变量、并发修订槽位与终态保护 |
 
 ### 3.3 跨领域 Outbox 编排流（Ward 创作足迹发布：Command–Event–Query Flow）
@@ -325,10 +336,20 @@ class PublishArtifactVersionInput(BaseModel):
 class FailArtifactProductionInput(BaseModel):
     artifact_id: UUID
     revision_id: UUID | None
-    reason_code: str
-    fallback_text: str | None = None
+    reason_code: Literal[
+        "output_length_truncated",
+        "model_timeout",
+        "model_output_invalid",
+        "html_sandbox_failed",
+        "pedagogical_review_failed",
+        "mathstage_budget_exhausted",
+        "output_safety_blocked",
+        "production_failed",
+    ]
+    degraded_text: str | None = None  # 仅当 VerificationBaseline 含具体题目核验结论（final_answers 非空）时传入
 ```
-- **入口与行为**：仅内部 Worker Adapter 触发；初版失败迁移 `drafting → failed`，修订失败仅释放匹配的 `active_revision_id` 并保留原 `ready` 版本不破坏。幂等键 `artifact_id + revision_id`。
+- **入口与行为**：由内部 Worker / Process Manager 在有界重试耗尽或任意外层初始化/追踪异常时触发（确保异步任务永不静默退出而永久卡死 `drafting` 或 `active_revision_pending`）；初版失败迁移 `drafting → failed` 并记录闭集 `reason_code` 与可选 `degraded_text`；修订失败仅释放匹配的 `active_revision_id` 并保留原 `ready` 版本不破坏。幂等键 `artifact_id + revision_id`。
+- **状态提示分口径**：写回运行态 `ProductionStatus` 时，初版失败按 `reason_code` 给出明确原因（**禁止使用“已保留可用内容”**）；修订失败明确提示“本次修订未完成，已保留当前可用版本”。
 
 #### 5. `RequestArtifactRevision`
 ```python
@@ -414,6 +435,8 @@ class EduArtifactView(BaseModel):
     retention_status: Literal["temporary", "saved", "deleted", "expired"]
     state_revision: int
     active_revision_pending: bool
+    failure_reason: str | None             # 闭集 ProductionFailureReason，仅失败态非空
+    degraded_text: str | None              # 仅当存在具体题目客观核验结论时返回，不复述通用需求
     verification_summary: dict | None
     current_version: dict | None          # version_no, baseline_hash, verification_status, change_summary, blocks[]
     history_controls: dict                # cursor, total_versions, can_undo, can_redo, version_summaries[]
@@ -422,7 +445,7 @@ class EduArtifactView(BaseModel):
 ```
 
 #### `GetArtifactProductionStatus`
-- **消费方**：产物生成/修订进度条。
+- **消费方**：产物生成/修订进度条与失败提醒条。
 - **来源与一致性**：只读查询运行阶段（`solving | directing | rendering | judging | ready | failed`），最终一致（秒级）。
 
 ```python
@@ -430,8 +453,14 @@ class ArtifactProductionStatusView(BaseModel):
     artifact_id: UUID
     stage: Literal["solving", "directing", "rendering", "judging", "ready", "failed"]
     message: str
+    revision_id: str | None = None
+    error_code: str | None = None          # 闭集 ProductionFailureReason，驱动端侧分场景提示与恢复按钮
     updated_at: datetime
 ```
+
+- **端侧失败态展示与恢复契约（Query 消费约定）**：
+  - **初版失败（`status == "failed"`）**：按 `failure_reason` 映射用户可理解的原因说明（禁止出现“已保留可用内容”），并提供明确恢复入口：①「精简版重试」（针对 `output_length_truncated` / `mathstage_budget_exhausted`，自动附带聚焦单典型例题与精简样式的约束重新发起）；②「原样重试」（针对 `model_timeout` / `html_sandbox_failed` 等偶发失败）；③「修改要求」（将原始需求回填至输入框并聚焦）；④「先生成文字讲义」（兜底转做 `lesson_pack`）。仅当 `degraded_text` 非空时以折叠区展示客观核验参考。
+  - **修订失败（`status == "ready"` 且 `production_status.stage == "failed"`）**：保留当前 `vN` 产物画布与交互完整可用，仅在顶部展示非阻塞提醒条说明本次修订失败原因及“已保留第 vN 版”，并提供「重试本次修改」。
 
 #### `ListSavedEduArtifacts`
 - **消费方**：成人「我的资源库」与 Ward「我的作品」。
@@ -481,7 +510,7 @@ ArtifactWorkspace.CreationFootprintRecorded.v1   → {event_id, event_type, occu
 | Port owned by Domain/Application | Concrete adapter | Protocol / dependency | Configuration / secret boundary | Timeout, retry, rate limit | Error mapping / fallback |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `EduArtifactRepository` | `PgEduArtifactRepository` | PostgreSQL + `state_revision` 乐观锁 | 复用服务端连接池 | 短事务，无长锁 | 到期 `404`，冲突 `409`，库不可用可重试 |
-| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网 | 预运行独立进程墙钟/内存预算外部终止；模型修复最多 1 次 | 代码/生图失败有界修复后降级静态图文，不标动态可用 |
+| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网；`courseware.author` / `courseware.revise` 单次输出上限拓宽至 **24K（`max_output_tokens=24576`）**（`courseware.review` 保持 4096），模型名与超时由 Admin 托管 | 预运行独立进程墙钟/内存预算外部终止；模型网关保留原始完成结局（`length_truncated` / `incomplete_stream` / `json_parse_error` / `timeout`）并映射闭集领域失败码；初稿超长/格式异常自动精简重试至多 1 次，沙箱修复至多 2 次 | 预算耗尽仍失败时不发布残次动态代码，按初版/修订分口径落闭集失败原因并给端侧恢复入口（中期扩展静态分步板书自动降级） |
 | `ArtifactJudgePort` | `AdminModelArtifactJudgeAdapter` | 异构 LLM API（严禁与生成同型号） | Admin 快照组件配置 | 单次 25s，打回重修最多 1 次 | 教研质量与防代写审核 fail-closed（通用内容安全复用上游 API） |
 | `ArtifactOutboxPort` | `PgOutboxPublisher` | PostgreSQL Outbox 表 + Celery 投递 | 复用服务端 Outbox 通道 | 指数退避重试 + 死信告警 | 投递失败保留 Outbox 待对账重放 |
 
@@ -548,8 +577,13 @@ erDiagram
    - **`component_scene`（既有预置组件兼容）**：仅保留已验收且前后端 Schema 严格对齐的预置组件（如 `coord_plane_2d`、`solid_geometry_3d`），不得对模型自由发明的非标字段做无校验放行或无关图形绘制；
    - **静态降级**：预运行自动截取的首屏代表图、已审核 SVG 与公式正文保留在隔离容器之外，故障或旧端不兼容时立即可读。
 2. **服务端制作 Harness、沙箱预运行与局部 Patch 硬边界**：
-   - **Admin Workflow 托管**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic；
-     当前落地 ID 为 `mathstage-courseware`，模型单元为 `mathstage.author` / `mathstage.revise` / `mathstage.review`。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行、2 次沙箱修复和 1 次教学审稿修复，并在发布前将最终内容摘要与两类门禁凭证再次匹配。ProblemSolving 内部核验继续受自身 Workflow 预算约束。配置升级与回读见[配置入口](../../duxue-server/agent_specs/README.md#mathstage-课件工作流)。
+   - **Admin Workflow 托管与 4 级有界降级自愈漏斗**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic。
+     当前落地 ID 为 `interactive-courseware`，模型单元为 `courseware.author` / `courseware.revise` / `courseware.review`；其中 `courseware.author` 与 `courseware.revise` 单次输出上限拓宽至 **24K（`max_output_tokens=24576`）**（避免带动画与交互控件的整页自包含 HTML 在 16K 边缘频繁截断，同时避免盲目拉高造成长尾超时；未来图片/音频/视频资产由独立 Tool 生成并返回引用，不占用文本输出上限），Prompt 同步约束数据驱动与代码紧凑。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行（`MAX_MODEL_CALLS=6`），并在目标工作流拓扑中补充初稿精简自愈分支（`author` → `author_succeeded`→`sandbox` / `author_compact_retry`→`author_compact`→`sandbox|fail` / `author_failed`→`fail`，当前代码尚待补齐该分支），整体按以下 4 级漏斗执行有界自愈与降级：
+     - **Level 0（主路径）**：基于 `VerificationBaseline` 生成完整互动 HTML，经沙箱预运行与异构教学审核通过后发布 `ready`；
+     - **Level 1（初稿截断/格式异常精简自愈，至多 1 次）**：若 `courseware.author` 发生 `length_truncated`、`json_parse_error` 或 `contract_error` 且仍在总调用预算内，复用已挂接的 `VerificationBaseline`（不重跑解题核验），以 `compact_mode=true` 自动注入精简约束（单文件紧凑实现、聚焦核心演示步骤、去掉冗余装饰与次要动效）重生成至多 1 次；
+     - **Level 2（下游门禁有界修复）**：沙箱预运行报错至多修复 2 次、异构教学审稿打回至多修复 1 次，发布前将最终内容摘要与两类门禁凭证再次匹配；
+     - **Level 3（诚实失败与恢复/降级交付）**：若预算耗尽或发生外层初始化/追踪异常，经 `FailArtifactProduction` 落闭集 `ProductionFailureReason`（绝不发布未过门禁的动态 HTML，也不永久卡死 `drafting`）；初版失败向端侧交付明确人话原因及「精简版重试 / 原样重试 / 修改要求 / 先生成文字讲义」操作入口，修订失败保留当前 `ready` 版本并以非阻塞提示条告知；中期在动态版最终失败且存在有效基线时，可扩展自动生成带明确标识的「静态分步板书降级版」。
+     ProblemSolving 内部核验继续受自身 Workflow 预算约束。配置升级与回读见[配置入口](../../duxue-server/agent_specs/README.md#mathstage-课件工作流)。
    - **发布前强制预运行（`media.script_sandbox_prerun`）**：
      1. 静态安全扫描：禁止外链 `<script src="http...">`、`fetch`/`XMLHttpRequest`/`WebSocket`、`window.parent`/`top`、`document.cookie`/`localStorage` 等越界调用；
      2. 无凭证禁网 Headless Chromium 预运行：受 OS 墙钟与内存预算约束，实际加载渲染 HTML，监听 `pageerror` / `console.error` 并校验非空可见 DOM（防白屏）；出错时携具体报错行触发最多 1–2 次有界自动修复，通过后自动截取首屏图作缩略图与降级图，仍失败则仅发布静态降级；
@@ -596,4 +630,15 @@ And Evaluation 投影至晚间「好奇心与创作足迹」，Memory 仅写入 
 Given 既有已保存的 MentorCourseware 课件完成平滑迁移
 When Guardian 重启 App 打开「我的资源库」
 Then 原有 courseware_id、完整版本链、Undo/Redo 与 MathStage 3D 演示 100% 兼容可读
+
+Given Teacher 请求生成通用“两位数除以一位数竖式演示”互动课件（无具体计算题答案）
+When courseware.author 首次输出因 24K 上限触发 length_truncated
+Then Process Manager 复用已挂接的 VerificationBaseline 自动触发至多 1 次 compact_mode 精简重生成
+And 若精简重生成仍失败，FailArtifactProduction 落闭集 failure_reason=output_length_truncated、degraded_text=null
+And Web 端展示明确的超长截断原因与「精简版重试 / 修改要求 / 先生成文字讲义」操作，绝不提示“已保留可用内容”或把需求复述标为“核验摘要”
+
+Given 互动课件已处于 ready（v1），Teacher 发起局部修订“把进位标红”
+When 修订阶段因模型超时或追踪初始化异常失败
+Then FailArtifactProduction 仅释放 active_revision_id 并保留 v1 为当前 ready 版本
+And Web 端保持 v1 画布正常可交互，仅在顶部以非阻塞提示条说明本次修订未完成原因并提供「重试本次修改」
 ```

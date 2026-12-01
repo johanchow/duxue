@@ -117,7 +117,7 @@ COMPONENT_PURPOSES = {
     ),
 }
 WORKFLOW_DESCRIPTIONS = {
-    "mathstage-courseware": "独立求解核验 → HTML 生成或精准修订 → 离线预运行 → 独立教学审核 → 受控发布；修复回边与预算来自当前 Admin 配置。",
+    "interactive-courseware": "通用跨学科交互课件流水线：按需核验 → HTML 生成或精准修订 → 离线沙箱预运行 → 独立教学审核 → 受控发布；修复回边与预算来自当前 Admin 配置。",
     "eval-grading": "独立评价离线回放结果，按用例rubric给出分数与证据。",
     "companion": "识别对话意图，审核场景切换，并将请求路由到相应业务流程。",
     "planning": "组织计划信息整理、安排确认与受控写入，支持会话恢复。",

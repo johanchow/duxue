@@ -239,3 +239,366 @@ def test_courseware_background_task_inherits_parent_traceparent():
     _run_with_trace(ctx, inner)
     assert observed["trace_id"] == parent_trace_id
     assert observed["span_id"] == parent_span_id
+
+def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    from app.application.agent.selected_skill import run_adult_composite_turn
+    from app.infrastructure.observability import telemetry
+
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(telemetry.trace, "get_tracer", provider.get_tracer)
+
+    def create_courseware(*, prompt_text: str, attachment_keys: list[str]) -> str:
+        with telemetry.child_workflow_span("interactive-courseware", thread_id="thread-abc"):
+            pass
+        return "cw-123"
+
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner="guardian-1",
+        thread_id="thread-abc",
+        message="做一份乘法竖式演示课件",
+        attachments=[],
+        previous=None,
+        invoke_domain=dict,
+        create_courseware=create_courseware,
+        skill_hint="edu.interactive_courseware",
+    )
+    assert outcome.courseware_id == "cw-123"
+
+    spans = exporter.get_finished_spans()
+    turn_spans = [s for s in spans if s.name == "agent.turn"]
+    workflow_spans = [s for s in spans if s.name == "agent.workflow"]
+    assert len(turn_spans) == 1
+    assert len(workflow_spans) == 1
+    assert turn_spans[0].attributes.get("langfuse.session.id") == "thread-abc"
+    assert workflow_spans[0].attributes.get("langfuse.session.id") == "thread-abc"
+    assert workflow_spans[0].attributes.get("agent.unit.id") == "interactive-courseware"
+    assert workflow_spans[0].get_span_context().trace_id == turn_spans[0].get_span_context().trace_id
+    assert workflow_spans[0].parent is not None
+    assert workflow_spans[0].parent.span_id != 0
+
+
+def test_run_initial_records_failure_if_span_wrapper_raises(monkeypatch):
+    from app.application.process_managers import mentor_courseware_orchestrator as mod
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    queries = MentorCoursewareQueryService(repo, status)
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=_StubVerifier(),
+        director=_RepairingHtmlDirector(),
+        judge=_StubJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-span-fail-{uuid4().hex}",
+            prompt_text="乘法竖式演示",
+            attachment_keys=[],
+        )
+    )
+
+    def _broken_span(*_args, **_kwargs):
+        raise TypeError("broken span signature")
+
+    monkeypatch.setattr(mod, "child_workflow_span", _broken_span)
+
+    orchestrator.run_initial(created.courseware_id, thread_id="thread-err", as_child=True)
+
+    view = queries.get_view(guardian_id=guardian_id, courseware_id=created.courseware_id)
+    assert view["status"] == "failed"
+    assert view["production_status"]["stage"] == "failed"
+
+
+def test_initial_length_truncated_auto_retries_compact_mode_and_publishes():
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    class _CompactRecoveringDirector:
+        def __init__(self) -> None:
+            self.calls: list[bool] = []
+
+        def draft_initial(self, *, prompt_text, baseline, target_grade_hint=None, compact_mode=False):
+            self.calls.append(compact_mode)
+            if not compact_mode:
+                raise ModelGatewayError("invalid_model_candidate", outcome="length_truncated")
+            return DirectorDraftResult(
+                change_summary="精简版两位数除法竖式课件",
+                methodology_key="分步试商与对齐",
+                html_document=(
+                    "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head>"
+                    "<body><h1>74 ÷ 3 竖式演示</h1><div id='stage'>第0步：看十位 7</div>"
+                    "<script>document.getElementById('stage').dataset.ready='1';</script>"
+                    "</body></html>"
+                ),
+                runtime_libs=(),
+                fallback_summary="74 ÷ 3 分步竖式演示",
+            )
+
+        def draft_revision(self, **kwargs):
+            raise AssertionError("should not revise")
+
+    class _CountingVerifier(_StubVerifier):
+        def __init__(self) -> None:
+            self.solve_calls = 0
+
+        def solve_and_verify(self, *, prompt_text, attachment_keys, guardian_id):
+            self.solve_calls += 1
+            return super().solve_and_verify(
+                prompt_text=prompt_text, attachment_keys=attachment_keys, guardian_id=guardian_id
+            )
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    queries = MentorCoursewareQueryService(repo, status)
+    verifier = _CountingVerifier()
+    director = _CompactRecoveringDirector()
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=verifier,
+        director=director,
+        judge=_StubJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-compact-ok-{uuid4().hex}",
+            prompt_text="做两位数除以一位数竖式演示课件",
+            attachment_keys=[],
+        )
+    )
+    orchestrator.run_initial(created.courseware_id)
+
+    assert director.calls == [False, True]
+    assert verifier.solve_calls == 1
+    view = queries.get_view(guardian_id=guardian_id, courseware_id=created.courseware_id)
+    assert view["status"] == "ready"
+    assert view["current_version"]["version_no"] == 1
+
+
+def test_initial_length_truncated_twice_fails_honestly_without_fake_degraded_summary():
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    class _ConceptVerifier:
+        def solve_and_verify(self, *, prompt_text, attachment_keys, guardian_id):
+            return VerificationBaseline.create(
+                confidence="low",
+                summary_answer=prompt_text,
+                stem_text=prompt_text,
+                subject="math",
+                final_answers=[],
+            )
+
+        def reverify_revision(self, **kwargs):
+            return True, None, "ok"
+
+    class _AlwaysTruncatedDirector:
+        def __init__(self) -> None:
+            self.calls: list[bool] = []
+
+        def draft_initial(self, *, prompt_text, baseline, target_grade_hint=None, compact_mode=False):
+            self.calls.append(compact_mode)
+            raise ModelGatewayError("invalid_model_candidate", outcome="length_truncated")
+
+        def draft_revision(self, **kwargs):
+            raise AssertionError("should not revise")
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    queries = MentorCoursewareQueryService(repo, status)
+    director = _AlwaysTruncatedDirector()
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=_ConceptVerifier(),
+        director=director,
+        judge=_StubJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-compact-fail-{uuid4().hex}",
+            prompt_text="设计一个两位数除以一位数竖式演示课件",
+            attachment_keys=[],
+        )
+    )
+    orchestrator.run_initial(created.courseware_id)
+
+    assert director.calls == [False, True]
+    view = queries.get_view(guardian_id=guardian_id, courseware_id=created.courseware_id)
+    assert view["status"] == "failed"
+    assert view["failure_reason"] == "output_length_truncated"
+    assert view["degraded_text"] is None
+    assert view["prompt_text"] == "设计一个两位数除以一位数竖式演示课件"
+    assert "已保留可用内容" not in view["production_status"]["message"]
+    assert view["production_status"]["error_code"] == "output_length_truncated"
+
+
+def test_run_initial_records_failure_if_admin_config_unavailable(monkeypatch):
+    from app.agent_specs.release_runtime import AgentConfigurationUnavailable
+    from app.application.process_managers import mentor_courseware_orchestrator as mod
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    queries = MentorCoursewareQueryService(repo, status)
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=_StubVerifier(),
+        director=_RepairingHtmlDirector(),
+        judge=_StubJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-cfg-unavailable-{uuid4().hex}",
+            prompt_text="乘法竖式演示",
+            attachment_keys=[],
+        )
+    )
+
+    def _unavailable():
+        raise AgentConfigurationUnavailable("No compatible Admin configuration is loaded")
+
+    monkeypatch.setattr(mod, "pin_release", _unavailable)
+    orchestrator.run_initial(created.courseware_id)
+
+    view = queries.get_view(guardian_id=guardian_id, courseware_id=created.courseware_id)
+    assert view["status"] == "failed"
+    assert view["failure_reason"] == "production_failed"
+    assert view["production_status"]["stage"] == "failed"
+
+
+def test_mathstage_workflow_emits_node_and_check_spans_and_marks_denied_check_error(monkeypatch):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import StatusCode
+
+    from app.infrastructure.observability import telemetry
+
+    class _CleanDirector:
+        def draft_initial(self, *, prompt_text, baseline, target_grade_hint=None, compact_mode=False):
+            return DirectorDraftResult(
+                change_summary="初稿",
+                methodology_key="竖式演示",
+                html_document=(
+                    "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head>"
+                    "<body><h1>85 ÷ 3</h1><div id='ok'>ready</div></body></html>"
+                ),
+                runtime_libs=(),
+                fallback_summary="85 ÷ 3",
+            )
+
+        def draft_revision(self, *, current_version, baseline, instruction, target_step_id=None, critique=None):
+            return DirectorDraftResult(
+                change_summary="修复稿",
+                methodology_key="竖式演示",
+                html_document=current_version.html_document.replace("ready", "fixed"),
+                runtime_libs=(),
+                fallback_summary="85 ÷ 3 fixed",
+            )
+
+    class _DenyingJudge:
+        def review(self, **kwargs):
+            return PedagogicalJudgeResult(
+                passed=False,
+                critique="除号缺少顶部横线",
+                issues=("missing_top_bar",),
+            )
+
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(telemetry.trace, "get_tracer", provider.get_tracer)
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=_StubVerifier(),
+        director=_CleanDirector(),
+        judge=_DenyingJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-spans-{uuid4().hex}",
+            prompt_text="85 ÷ 3 竖式演示",
+            attachment_keys=[],
+        )
+    )
+    orchestrator.run_initial(created.courseware_id, thread_id="thread-spans")
+
+    spans = exporter.get_finished_spans()
+    turn_spans = [s for s in spans if s.name == "agent.turn"]
+    node_spans = [s for s in spans if s.name == "agent.node"]
+    check_spans = [s for s in spans if s.name == "agent.check"]
+
+    assert len(turn_spans) == 1
+    assert turn_spans[0].status.status_code != StatusCode.ERROR
+
+    node_steps = {s.attributes.get("agent.step") for s in node_spans}
+    assert {
+        "interactive-courseware.prepare",
+        "interactive-courseware.author",
+        "interactive-courseware.review_repair",
+        "interactive-courseware.fail",
+    }.issubset(node_steps)
+
+    sandbox_checks = [
+        s for s in check_spans if s.attributes.get("agent.step") == "interactive-courseware.sandbox"
+    ]
+    review_checks = [
+        s for s in check_spans if s.attributes.get("agent.step") == "interactive-courseware.review"
+    ]
+    assert len(sandbox_checks) == 2
+    assert all(s.attributes.get("agent.check.result") == "allowed" for s in sandbox_checks)
+    assert all(s.status.status_code != StatusCode.ERROR for s in sandbox_checks)
+
+    assert len(review_checks) == 2
+    for span in review_checks:
+        assert span.attributes.get("agent.check.result") == "denied"
+        assert span.attributes.get("langfuse.observation.type") == "guardrail"
+        assert span.attributes.get("langfuse.observation.level") == "ERROR"
+        assert span.attributes.get("langfuse.observation.status_message") == "pedagogical_review_failed"
+        assert span.status.status_code == StatusCode.ERROR
+
+
+
+

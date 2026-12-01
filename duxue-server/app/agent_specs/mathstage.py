@@ -10,10 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.agent_specs.configuration import code_contract
 
-FLOW = "mathstage-courseware"
-AUTHOR = "mathstage.author"
-REVISE = "mathstage.revise"
-REVIEW = "mathstage.review"
+FLOW = "interactive-courseware"
+AUTHOR = "courseware.author"
+REVISE = "courseware.revise"
+REVIEW = "courseware.review"
 SANDBOX = "media.script_sandbox_prerun"
 # Author + two sandbox repairs + review + teaching repair + final review.
 MAX_MODEL_CALLS = 6
@@ -50,14 +50,17 @@ class ReviewResult(BaseModel):
 
 MODELS = {AUTHOR: HtmlDraft, REVISE: HtmlRevision, REVIEW: ReviewResult}
 HANDLERS = {
-    "mathstage.prepare",
-    "mathstage.reverify",
-    "mathstage.publish",
-    "mathstage.fail",
+    "courseware.prepare",
+    "courseware.reverify",
+    "courseware.publish",
+    "courseware.fail",
 }
 CONDITIONS = {
     "initial",
     "revision",
+    "author_succeeded",
+    "author_compact_retry",
+    "author_failed",
     "sandbox_passed",
     "sandbox_retry",
     "sandbox_failed",
@@ -104,7 +107,11 @@ def contracts(files=None):
             context_builder_id=name + ".context",
             accepts_images=gate and screenshot_review,
             prompt={"id": name + ".prompt"},
-            models=[{"component_id": name}],
+            models=(
+                [{"component_id": name}]
+                if gate
+                else [{"component_id": name}, {"component_id": f"{name}-backup"}]
+            ),
         )
         doc["provider_output_schema" if gate else "output_schema"] = (
             schema.model_json_schema()
@@ -114,7 +121,7 @@ def contracts(files=None):
         result[f"{'gates' if gate else 'agents'}/{name}.json"] = doc
     sandbox = deepcopy(base["gates/tutoring.authority.json"])
     sandbox.update(
-        id=SANDBOX, handler_id="mathstage.check_html", input_schema={"type": "object"}
+        id=SANDBOX, handler_id="courseware.check_html", input_schema={"type": "object"}
     )
     result[f"gates/{SANDBOX}.json"] = sandbox
     return result
@@ -150,8 +157,8 @@ def validate_safety(document):
             gates |= 1
         if node == FLOW + ".review":
             gates |= 2
-        if definition.get("handler_id") == "mathstage.publish" and gates != 3:
-            raise ValueError("MathStage publication bypasses a mandatory gate")
+        if definition.get("handler_id") == "courseware.publish" and gates != 3:
+            raise ValueError("Interactive courseware publication bypasses a mandatory gate")
         frontier.extend(
             (e["to"], gates) for e in document["edges"] if e["from"] == node
         )

@@ -90,6 +90,10 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
         assert items[0]["status"] == "verified"
 
     if keys:
+        monkeypatch.setattr(
+            "app.api.v1.guardian_courseware._orchestrator.run_initial",
+            lambda *args, **kwargs: None,
+        )
         combined = {
             **body,
             "command_id": "all-three",
@@ -105,8 +109,9 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
         assert [entry["artifact_type"] for entry in answer.json()["artifacts"]] == [
             "grading_report",
             "lesson_pack",
+            "interactive_courseware",
         ]
-        assert answer.json()["recommend_courseware"]
+        assert answer.json()["courseware_id"]
         assert "3+4" in answer.json()["courseware_prompt"]
         assert (
             client.post(route, json=combined, headers=headers).json() == answer.json()
@@ -277,7 +282,11 @@ def test_verification_gate_rejects_a_claim_without_evidence():
         assert not runner.allows({gate}, phase="respond", candidate=fabricated)
 
 
-def test_adult_courseware_handoff_replays_through_unified_turn(client, db):
+def test_adult_courseware_handoff_replays_through_unified_turn(client, db, monkeypatch):
+    monkeypatch.setattr(
+        "app.api.v1.guardian_courseware._orchestrator.run_initial",
+        lambda *args, **kwargs: None,
+    )
     adult = create_guardian(db)
     db.commit()
     headers = {
@@ -296,7 +305,8 @@ def test_adult_courseware_handoff_replays_through_unified_turn(client, db):
     }
     response = client.post("/v1/agent/turns", json=request, headers=headers)
     assert response.status_code == 200
-    assert response.json()["recommend_courseware"] is True
+    assert response.json()["courseware_id"]
+    assert response.json()["artifact_type"] == "interactive_courseware"
     assert (
         client.post("/v1/agent/turns", json=request, headers=headers).json()
         == response.json()
@@ -435,6 +445,10 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
     monkeypatch.setattr(
         "app.api.v1.guardian_experience.storage.exists", lambda key: True
     )
+    monkeypatch.setattr(
+        "app.api.v1.guardian_courseware._orchestrator.run_initial",
+        lambda *args, **kwargs: None,
+    )
 
     body = {
         "thread_id": thread,
@@ -448,18 +462,21 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
     data = resp.json()
     # Reached MAX_SKILLS_PER_TURN=3 after courseware; code stops without extra planner call.
     assert planner_calls == [0, 1, 2]
-    assert len(data["artifacts"]) == 2
+    assert len(data["artifacts"]) == 3
     assert [a["artifact_type"] for a in data["artifacts"]] == [
         "grading_report",
         "lesson_pack",
+        "interactive_courseware",
     ]
-    assert data["recommend_courseware"] is True
+    assert data["courseware_id"]
     assert "3+4" in data["courseware_prompt"]
     assert "作业批改诊断" in data["content"] and "加法巩固练习" in data["content"]
     # Second skill received structured grading summary from step 1
     assert lesson_inputs[0]["previous"]["completed_steps"][0]["summary"]["wrong_count"] == 1
-    # Both artifacts are independently persisted and readable
+    # Document artifacts are independently persisted and readable
     for art in data["artifacts"]:
+        if art["artifact_type"] == "interactive_courseware":
+            continue
         fetched = client.get("/v1/artifacts/" + art["artifact_id"], headers=headers)
         assert fetched.status_code == 200
         assert fetched.json()["artifact_type"] == art["artifact_type"]

@@ -184,6 +184,17 @@ def execute_turn(
                     bank_lookup=lookup,
                 )
 
+            def create_courseware(*, prompt_text: str, attachment_keys: list[str]) -> str:
+                from app.api.v1.guardian_courseware import start_courseware_from_turn
+
+                return start_courseware_from_turn(
+                    guardian_id=UUID(principal.user_id),
+                    command_id=f"turn-{body.command_id}",
+                    prompt_text=prompt_text,
+                    attachment_keys=attachment_keys,
+                    thread_id=thread_id,
+                )
+
             if plan and thread_id and (requested_skills or not state.get("handoff")):
                 composite = run_adult_composite_turn(
                     role=role,
@@ -193,6 +204,7 @@ def execute_turn(
                     attachments=body.attachment_keys,
                     previous=previous,
                     invoke_domain=domain_reply,
+                    create_courseware=create_courseware,
                     skill_hint=skill_hint,
                     requested_skills=requested_skills,
                 )
@@ -205,7 +217,13 @@ def execute_turn(
                             "content": composite.summary_content or "",
                             "mode": body.mode,
                         }
-                    if composite.recommend_courseware:
+                    if composite.courseware_id:
+                        answer["courseware_id"] = composite.courseware_id
+                        answer["artifact_id"] = composite.courseware_id
+                        answer["artifact_type"] = "interactive_courseware"
+                        if composite.courseware_prompt:
+                            answer["courseware_prompt"] = composite.courseware_prompt
+                    elif composite.recommend_courseware:
                         answer["recommend_courseware"] = True
                         if composite.courseware_prompt:
                             answer["courseware_prompt"] = composite.courseware_prompt
@@ -272,6 +290,7 @@ def execute_turn(
                         if composite is not None:
                             if (
                                 len(created) > 1
+                                or composite.courseware_id
                                 or composite.recommend_courseware
                                 or composite.partial_failure_note
                                 or (
@@ -280,7 +299,19 @@ def execute_turn(
                                 )
                             ):
                                 answer["content"] = composite.summary_content or created[0]["content"]
-                            if composite.recommend_courseware:
+                            if composite.courseware_id:
+                                answer["courseware_id"] = composite.courseware_id
+                                answer["artifacts"] = [
+                                    *answer["artifacts"],
+                                    {
+                                        "artifact_id": composite.courseware_id,
+                                        "artifact_type": "interactive_courseware",
+                                        "title": "互动课件",
+                                    },
+                                ]
+                                if composite.courseware_prompt:
+                                    answer["courseware_prompt"] = composite.courseware_prompt
+                            elif composite.recommend_courseware:
                                 answer["recommend_courseware"] = True
                                 if composite.courseware_prompt:
                                     answer["courseware_prompt"] = composite.courseware_prompt

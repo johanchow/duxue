@@ -14,12 +14,16 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareVersion,
 )
+from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.observability.telemetry import (
     _workflow_unit_attrs,
+    mark_check_denied,
     set_observation_payload,
+    workflow_node_span,
 )
 
 logger = logging.getLogger(__name__)
+_COMPACT_RETRY_OUTCOMES = frozenset({"length_truncated", "json_parse_error", "contract_error"})
 
 
 def fingerprint(draft):
@@ -46,28 +50,34 @@ def produce(
     instruction="",
     target_step_id=None,
     allow_unverified_override=False,
+    as_child=False,
 ):
     spec = load_catalog().spec(FLOW)
     model_call_limit = min(MAX_MODEL_CALLS, spec.limits.get("model_calls", MAX_MODEL_CALLS))
     from opentelemetry import trace
 
     root_span = trace.get_current_span()
-    root_span.set_attributes(
-        {
-            **_workflow_unit_attrs(spec),
-            "langfuse.trace.name": "mathstage.courseware",
-            "artifact.id": str(courseware.courseware_id),
-        }
-    )
+    attrs = {
+        **_workflow_unit_attrs(spec),
+        "artifact.id": str(courseware.courseware_id),
+    }
+    if not as_child:
+        attrs["langfuse.trace.name"] = (
+            f"{FLOW}.revision" if revision_id is not None else FLOW
+        )
+    root_span.set_attributes(attrs)
     state = {
         "revision": revision_id is not None,
         "calls": 0,
+        "compact_repairs": 0,
         "sandbox_repairs": 0,
         "review_repairs": 0,
         "published": False,
         "new_baseline": None,
         "reverify_passed": None,
+        "author_error": None,
     }
+    has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
     base_version = next(
         (v for v in courseware.versions if v.version_no == base_version_no), None
     )
@@ -113,17 +123,54 @@ def produce(
         state["original_baseline"] = baseline
         return {}
 
+    def _can_compact_retry(exc: Exception) -> bool:
+        return (
+            isinstance(exc, ModelGatewayError)
+            and getattr(exc, "outcome", None) in _COMPACT_RETRY_OUTCOMES
+            and state["compact_repairs"] < 1
+            and room_to_repair()
+        )
+
+    def _draft_initial_call(*, compact_mode: bool = False):
+        kwargs = {
+            "prompt_text": courseware.prompt_text,
+            "baseline": state["baseline"],
+            "target_grade_hint": courseware.target_grade_hint,
+        }
+        if compact_mode:
+            kwargs["compact_mode"] = True
+        return owner._director.draft_initial(**kwargs)
+
     def direct(kind):
         def handler(_):
             count_call()
-            stage("directing", "正在生成或精准修订互动课件…")
             if kind == "initial":
-                draft = owner._director.draft_initial(
-                    prompt_text=courseware.prompt_text,
-                    baseline=state["baseline"],
-                    target_grade_hint=courseware.target_grade_hint,
-                )
+                stage("directing", "正在生成互动课件…")
+                state["author_error"] = None
+                try:
+                    draft = _draft_initial_call(compact_mode=False)
+                except ModelGatewayError as exc:
+                    if has_compact_node:
+                        state["author_error"] = exc
+                        return {"author_error": getattr(exc, "outcome", None) or str(exc)}
+                    if _can_compact_retry(exc):
+                        state["compact_repairs"] += 1
+                        count_call()
+                        stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
+                        draft = _draft_initial_call(compact_mode=True)
+                    else:
+                        raise
+            elif kind == "initial_compact":
+                state["compact_repairs"] += 1
+                state["author_error"] = None
+                stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
+                try:
+                    draft = _draft_initial_call(compact_mode=True)
+                except ModelGatewayError as exc:
+                    state["author_error"] = exc
+                    return {"author_error": getattr(exc, "outcome", None) or str(exc)}
             elif kind == "revision":
+                stage("directing", "正在精准修订互动课件…")
                 draft = owner._director.draft_revision(
                     current_version=base_version,
                     baseline=state["baseline"],
@@ -131,6 +178,7 @@ def produce(
                     target_step_id=target_step_id,
                 )
             else:
+                stage("directing", "正在自动修复互动课件…")
                 previous = state["draft"]
                 current = CoursewareVersion(
                     version_no=base_version_no or 1,
@@ -294,6 +342,8 @@ def produce(
         return receipt
 
     def fail(_):
+        if state.get("author_error") is not None:
+            raise state["author_error"]
         if not state["sandbox"].passed:
             raise CoursewareInvariantViolationError(
                 "html_sandbox_failed", "互动课件沙箱预运行失败"
@@ -304,6 +354,10 @@ def produce(
 
     def room_to_repair():
         return state["calls"] + 2 <= model_call_limit
+
+    def author_compact_retry():
+        err = state.get("author_error")
+        return err is not None and _can_compact_retry(err)
 
     def sandbox_retry():
         return (
@@ -324,24 +378,91 @@ def produce(
             and room_to_repair()
         )
 
+    raw_handlers = {
+        "courseware.prepare": prepare,
+        FLOW + ".author": direct("initial"),
+        FLOW + ".author_compact": direct("initial_compact"),
+        FLOW + ".revise": direct("revision"),
+        FLOW + ".sandbox_repair": direct("sandbox"),
+        FLOW + ".review_repair": direct("review"),
+        SANDBOX: sandbox,
+        "courseware.reverify": reverify,
+        REVIEW: review,
+        "courseware.publish": publish,
+        "courseware.fail": fail,
+    }
+
+    def _wrap_node(node):
+        key = node.id if node.id in raw_handlers else (
+            node.ref if node.kind in {"agent", "gate"} else node.handler
+        )
+        fn = raw_handlers.get(key)
+        if fn is None:
+            return None
+        unit_id = node.ref or node.handler or node.id
+
+        def wrapped(flow_state):
+            with workflow_node_span(
+                workflow_id=spec.id,
+                workflow_version=spec.version,
+                node_id=node.id,
+                node_kind=node.kind,
+                unit_id=unit_id,
+            ) as span:
+                try:
+                    result = fn(flow_state)
+                except Exception as exc:
+                    if node.id == FLOW + ".fail":
+                        mark_check_denied(
+                            span,
+                            reason_code=getattr(exc, "code", type(exc).__name__),
+                            output={"error": str(exc)},
+                        )
+                    raise
+                if isinstance(result, GateDecision):
+                    extra: dict = {
+                        "verdict": result.verdict,
+                        "reason_code": result.reason_code,
+                    }
+                    if node.ref == SANDBOX and state.get("sandbox") is not None:
+                        extra["errors"] = list(state["sandbox"].errors[:5])
+                    elif node.ref == REVIEW and state.get("review") is not None:
+                        extra["issues"] = list(state["review"].issues[:5])
+                        if state["review"].critique:
+                            extra["critique"] = state["review"].critique[:400]
+                    if result.verdict == "deny":
+                        mark_check_denied(
+                            span,
+                            reason_code=result.reason_code,
+                            output=extra,
+                        )
+                    else:
+                        span.set_attribute("agent.check.result", "allowed")
+                        set_observation_payload(span, output=extra)
+                elif result is not None:
+                    set_observation_payload(span, output=result)
+                return result
+
+        return wrapped
+
+    traced_handlers = dict(raw_handlers)
+    for node in spec.nodes:
+        wrapped = _wrap_node(node)
+        if wrapped is not None:
+            traced_handlers[node.id] = wrapped
+
     return execute_workflow(
         spec,
         initial_state=state,
-        handlers={
-            "mathstage.prepare": prepare,
-            FLOW + ".author": direct("initial"),
-            FLOW + ".revise": direct("revision"),
-            FLOW + ".sandbox_repair": direct("sandbox"),
-            FLOW + ".review_repair": direct("review"),
-            SANDBOX: sandbox,
-            "mathstage.reverify": reverify,
-            REVIEW: review,
-            "mathstage.publish": publish,
-            "mathstage.fail": fail,
-        },
+        handlers=traced_handlers,
         conditions={
             "initial": lambda _: not state["revision"],
             "revision": lambda _: state["revision"],
+            "author_succeeded": lambda _: state.get("author_error") is None,
+            "author_compact_retry": lambda _: author_compact_retry(),
+            "author_failed": lambda _: (
+                state.get("author_error") is not None and not author_compact_retry()
+            ),
             "sandbox_passed": lambda _: state["sandbox"].passed,
             "sandbox_retry": lambda _: sandbox_retry(),
             "sandbox_failed": lambda _: (

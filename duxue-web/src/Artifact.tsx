@@ -30,18 +30,35 @@ export function Rich({ text }: { text?: string }) {
     </div>
   );
 }
+const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
+  output_length_truncated:
+    '本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。',
+  model_timeout: '生成服务响应超时，可能是当前任务耗时过长或服务短暂繁忙。',
+  model_output_invalid: '模型未返回符合格式的课件结构，未能完成生成。',
+  html_sandbox_failed:
+    '互动演示在离线沙箱自检中出现异常，自动修复后仍未稳定。',
+  pedagogical_review_failed:
+    '独立教学审核发现演示步骤或数值与核验结论存在偏差，已拦截发布。',
+  mathstage_budget_exhausted:
+    '生成与自动修复已达到次数上限，未能产出稳定版本。',
+  output_safety_blocked: '内容未通过安全审核，请调整描述后重试。',
+  production_failed: '互动课件未能完成生成，请调整要求或重试。',
+};
+
 export function Artifact({
   resource,
   threadId,
   close,
   refresh,
   derive,
+  retryCourseware,
 }: {
   resource: Resource;
   threadId?: string;
   close: () => void;
   refresh: () => void;
   derive: (prompt: string, course: boolean, material?: File) => void;
+  retryCourseware?: (prompt: string) => Promise<void> | void;
 }) {
   const cw = resource.artifact_type === 'interactive_courseware',
     path =
@@ -55,7 +72,8 @@ export function Artifact({
     [presentation, setPresentation] = useState(false),
     [stageHeight, setStageHeight] = useState<number | null>(null),
     [stageError, setStageError] = useState(''),
-    [stageLog, setStageLog] = useState<Array<{ stage: string; message: string }>>([]);
+    [stageLog, setStageLog] = useState<Array<{ stage: string; message: string }>>([]),
+    [dismissedRevErr, setDismissedRevErr] = useState('');
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -344,6 +362,26 @@ export function Artifact({
           {cw ? (
             hasCourseware ? (
               <div className="mathstage-wrap">
+                {!data.active_revision_pending &&
+                  data.production_status?.stage === 'failed' &&
+                  dismissedRevErr !== (data.production_status?.updated_at || 'failed') && (
+                    <div className="courseware-revision-failed" role="alert">
+                      <span>
+                        {data.production_status?.message ||
+                          `本次修改未完成，已保留当前第 v${curVer?.version_no ?? 1} 版。`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDismissedRevErr(
+                            data.production_status?.updated_at || 'failed',
+                          )
+                        }
+                      >
+                        知道了
+                      </button>
+                    </div>
+                  )}
                 {curVer?.verification_status !== 'verified' && (
                   <p role="status" className="mathstage-verification">
                     {curVer?.verification_status === 'unverified_custom' ? '自定义草稿，未核验' : '待人工复核'}
@@ -396,22 +434,66 @@ export function Artifact({
               <div className="courseware-failed" role="alert">
                 <strong>互动课件未能完成生成</strong>
                 <p>
-                  {(
-                    {
-                      pedagogical_review_failed:
-                        '独立教学审核未通过，请补充具体例题或明确演示要求后重试。',
-                      html_sandbox_failed:
-                        '生成的互动代码未通过离线沙箱预运行校验，请重试。',
-                      mathstage_budget_exhausted:
-                        '生成与自动修复已达次数上限，请精简需求后重试。',
-                      output_safety_blocked: '内容未通过安全审核，请调整描述后重试。',
-                    } as Data
-                  )[data.failure_reason] ||
+                  {COURSEWARE_FAILURE_MESSAGES[data.failure_reason] ||
                     data.production_status?.message ||
-                    '课件生成失败，请调整要求后再试。'}
+                    COURSEWARE_FAILURE_MESSAGES.production_failed}
                 </p>
+                {(() => {
+                  const basePrompt = String(
+                    data.prompt_text || data.title || '制作互动教学课件',
+                  ).trim();
+                  const preferCompact =
+                    data.failure_reason === 'output_length_truncated' ||
+                    data.failure_reason === 'mathstage_budget_exhausted';
+                  const compactPrompt =
+                    basePrompt +
+                    '（精简版要求：聚焦1个典型例题，采用简洁数据驱动实现，保留核心分步演播与上一步/下一步/重播控制，去掉次要装饰样式与复杂动效）';
+                  return (
+                    <div className="courseware-failed-actions">
+                      {retryCourseware && (
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => {
+                            setBusy(true);
+                            Promise.resolve(
+                              retryCourseware(preferCompact ? compactPrompt : basePrompt),
+                            )
+                              .catch((e) => setError(String(e)))
+                              .finally(() => setBusy(false));
+                          }}
+                        >
+                          {preferCompact ? '精简版重试' : '原样重试'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => derive(basePrompt, false)}
+                      >
+                        修改要求
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          derive(
+                            '请先生成一份可直接授课的分步板书与文字讲义：' + basePrompt,
+                            false,
+                          )
+                        }
+                      >
+                        先生成文字讲义
+                      </button>
+                    </div>
+                  );
+                })()}
                 {data.degraded_text && (
-                  <p className="mathstage-meta">核验摘要：{data.degraded_text}</p>
+                  <details className="mathstage-meta">
+                    <summary>查看题目核验结论（可直接参考）</summary>
+                    <p>{data.degraded_text}</p>
+                  </details>
                 )}
               </div>
             ) : null

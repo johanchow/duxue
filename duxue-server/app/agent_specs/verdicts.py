@@ -15,7 +15,7 @@ class GateVerdict(BaseModel):
 def normalize_judge(unit_id: str, payload: dict | None, *, phase: str = "response") -> GateVerdict:
     if payload is None:
         return GateVerdict(verdict="unknown", reason_code="judge_unavailable")
-    if unit_id == "mathstage.review":
+    if unit_id == "courseware.review":
         from app.agent_specs.mathstage import ReviewResult
         try:
             result = ReviewResult.model_validate(payload)

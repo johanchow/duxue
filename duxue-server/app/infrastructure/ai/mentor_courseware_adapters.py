@@ -182,9 +182,33 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
 def _call_chat_json(*, component: str, model: str | None, user: str | list[dict]) -> dict[str, Any]:
     if model is not None:
         raise ValueError("MathStage model selection is owned by Admin")
+    from app.agent_specs.definitions import load_definitions
     from app.infrastructure.ai import components
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from app.infrastructure.observability.telemetry import record_llm_fallback
+
     with pin_release():
-        return components.invoke_json_component(spec=components.COMPONENTS.get(component), user=user)
+        unit = load_definitions().units.get(component)
+        slot_ids = (
+            [m.component_id for m in unit.models]
+            if unit is not None and unit.models
+            else [component]
+        )
+        last_error: Exception | None = None
+        for idx, slot_id in enumerate(slot_ids):
+            try:
+                return components.invoke_json_component(
+                    spec=components.COMPONENTS.get(slot_id), user=user
+                )
+            except (ModelGatewayError, TimeoutError) as exc:
+                last_error = exc
+                if idx + 1 < len(slot_ids):
+                    reason = getattr(exc, "outcome", None) or type(exc).__name__
+                    record_llm_fallback(operation=component, reason=str(reason))
+                    continue
+                raise
+        assert last_error is not None
+        raise last_error
 
 
 def _parse_steps(raw_steps: list[dict[str, Any]]) -> tuple[CoursewareStep, ...]:
@@ -227,18 +251,24 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         prompt_text: str,
         baseline: VerificationBaseline,
         target_grade_hint: str | None = None,
+        compact_mode: bool = False,
     ) -> DirectorDraftResult:
-        user_msg = json.dumps(
-            {
-                "task": "draft_initial_html_courseware",
-                "prompt_text": prompt_text,
-                "target_grade_hint": target_grade_hint,
-                "verification_baseline": baseline.to_dict(),
-            },
-            ensure_ascii=False,
-        )
+        payload: dict[str, Any] = {
+            "task": "draft_initial_html_courseware",
+            "prompt_text": prompt_text,
+            "target_grade_hint": target_grade_hint,
+            "verification_baseline": baseline.to_dict(),
+        }
+        if compact_mode:
+            payload["compact_mode"] = True
+            payload["compact_constraints"] = (
+                "上一次输出因篇幅过长被截断或格式不完整。请务必大幅精简代码体积："
+                "使用数据驱动的简洁结构、压缩 CSS 与次要装饰动效、聚焦单一典型例题与核心分步演播及基础控制栏，"
+                "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
+            )
+        user_msg = json.dumps(payload, ensure_ascii=False)
         data = _call_chat_json(
-            component="mathstage.author",
+            component="courseware.author",
             model=self._model,
             user=user_msg,
         )
@@ -281,7 +311,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             payload_dict["focus_hints"] = focus_hints
         user_msg = json.dumps(payload_dict, ensure_ascii=False)
         data = _call_chat_json(
-            component="mathstage.revise",
+            component="courseware.revise",
             model=self._model,
             user=user_msg,
         )
@@ -355,7 +385,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 user_msg = [{"type": "text", "text": user_msg},
                             {"type": "image_url", "image_url": {"url": screenshot_data_url}}]
             data = _call_chat_json(
-                component="mathstage.review",
+                component="courseware.review",
                 model=self._model,
                 user=user_msg,
             )

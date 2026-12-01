@@ -237,7 +237,13 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       attempts.current.delete(id);
       drafts.current.delete(id);
       if (!alive.current) return;
-      if (answer.recommend_courseware)
+      if (answer.courseware_id && visible())
+        setResource({
+          artifact_type: 'interactive_courseware',
+          artifact_id: answer.courseware_id,
+          title: '互动课件',
+        });
+      else if (answer.recommend_courseware)
         await course(
           { ...answer, thread_id: id },
           keys,
@@ -553,6 +559,14 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
               setFiles(material ? [material] : []);
               setDraft(prompt);
               promptInput.current?.focus();
+            }}
+            retryCourseware={async (prompt) => {
+              if (section !== '工作台') nav('工作台');
+              await course(
+                { message_id: crypto.randomUUID(), thread_id: tid || undefined },
+                [],
+                prompt,
+              );
             }}
           />
         )}

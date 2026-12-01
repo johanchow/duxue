@@ -97,6 +97,7 @@ class MentorCoursewareQueryService:
             "courseware_id": str(cw.courseware_id),
             "status": cw.status,
             "title": cw.title,
+            "prompt_text": cw.prompt_text,
             "retention_status": cw.retention_status,
             "saved_at": cw.saved_at,
             "updated_at": getattr(cw, "updated_at", None),
