@@ -494,7 +494,9 @@ def validate_json_completion(
         JSONSchemaValidationError,
     ) as error:
         raise _CompletionClassifiedError(
-            "contract_error", "invalid_model_candidate"
+            "contract_error",
+            "invalid_model_candidate",
+            detail=f"{type(error).__name__}: {error}",
         ) from error
 
     wire_gap = has_json_wire_whitespace_gap(completion.raw_wire)

@@ -16,6 +16,14 @@ def bootstrap_tools() -> dict[str, dict]:
     }
 
 
+_OPTIONAL_PHASE1_TOOLS = frozenset(
+    {
+        "tools/diagram.render_and_verify.json",
+        "tools/artifact.compile_export.json",
+    }
+)
+
+
 def configured_tools(files: dict[str, dict]) -> dict[str, dict]:
     declarations = {
         path: spec for path, spec in files.items() if path.startswith("tools/")
@@ -23,10 +31,12 @@ def configured_tools(files: dict[str, dict]) -> dict[str, dict]:
     if not declarations:
         return {}
     defaults = bootstrap_tools()
-    if declarations.keys() != defaults.keys():
+    required_keys = set(defaults.keys()) - _OPTIONAL_PHASE1_TOOLS
+    if not required_keys.issubset(declarations.keys()) or not set(declarations.keys()).issubset(defaults.keys()):
         raise ValueError("incomplete education tool catalog")
+    merged = {**{k: defaults[k] for k in _OPTIONAL_PHASE1_TOOLS if k in defaults}, **declarations}
     registry = ToolRegistry()
-    for path, declaration in declarations.items():
+    for path, declaration in merged.items():
         registry.register_spec(declaration)
         baseline = defaults[path]
         for field in ("id", "kind", "owner_domain", "access", "handler_id"):
@@ -34,4 +44,4 @@ def configured_tools(files: dict[str, dict]) -> dict[str, dict]:
                 raise ValueError(f"{path}: protected {field} changed")
         if declaration["timeout_ms"] > baseline["timeout_ms"]:
             raise ValueError(f"{path}: timeout_ms cannot exceed code ceiling")
-    return declarations
+    return merged

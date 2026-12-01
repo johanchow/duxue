@@ -276,3 +276,28 @@ def expire_temporary_coursewares():
 
     with SessionLocal() as db:
         return expire_temporary(db)
+
+
+@celery_app.task(name="duxue.produce_artifact_media")
+@_observed_task
+def produce_artifact_media(
+    *,
+    artifact_id: str,
+    revision_id: str,
+    frozen_base_version: int,
+    frozen_state_revision: int,
+    candidate_payload: dict,
+):
+    from app.application.commands.artifact_media_async import (
+        publish_async_artifact_revision,
+    )
+
+    with SessionLocal() as db:
+        return publish_async_artifact_revision(
+            db,
+            artifact_id=artifact_id,
+            revision_id=revision_id,
+            frozen_base_version=frozen_base_version,
+            frozen_state_revision=frozen_state_revision,
+            candidate_payload=candidate_payload,
+        )

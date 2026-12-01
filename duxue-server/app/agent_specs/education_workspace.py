@@ -6,6 +6,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.agent_specs.configuration import code_contract
 
 
+LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
+    "edu.homework_tutoring",
+    "edu.worksheet_grading",
+    "edu.lesson_pack",
+    "edu.interactive_courseware",
+)
+
+ADULT_PLANNER_SKILLS: tuple[str, ...] = (
+    *LEGACY_ADULT_PLANNER_SKILLS,
+    "edu.creative_studio",
+)
+
+
 class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -17,6 +30,7 @@ class SkillSelection(Proposal):
         "edu.worksheet_grading",
         "edu.lesson_pack",
         "edu.interactive_courseware",
+        "edu.creative_studio",
     ]
 
 
@@ -96,6 +110,7 @@ def contracts(files=None):
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]
+        existing_skill_enum = (planner_props.get("skill") or {}).get("enum")
         if "search" not in planner_props:
             prior = SkillSelection.model_json_schema()
             prior["title"] = "SkillChoice"
@@ -104,6 +119,14 @@ def contracts(files=None):
             prior = SkillChoiceLegacy.model_json_schema()
             prior["title"] = "SkillChoice"
             result[planner]["output_schema"] = prior
+        if (
+            isinstance(existing_skill_enum, list)
+            and "edu.creative_studio" not in existing_skill_enum
+        ):
+            result[planner]["output_schema"]["properties"]["skill"]["enum"] = [
+                "general",
+                *LEGACY_ADULT_PLANNER_SKILLS,
+            ]
     return result
 
 

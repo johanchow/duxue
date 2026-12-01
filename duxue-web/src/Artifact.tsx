@@ -299,7 +299,9 @@ export function Artifact({
             ? '互动课件'
             : resource.artifact_type === 'grading_report'
               ? '批改诊断'
-              : '教案与练习'}
+              : resource.artifact_type === 'creative_work'
+                ? '图解与创作'
+                : '教案与练习'}
         </small>
         <h2>{data?.title || resource.title || '教学资源'}</h2>
       </div>
@@ -331,6 +333,24 @@ export function Artifact({
               </label>
             )}
             <button onClick={() => window.print()}>打印 / PDF</button>
+            {!cw && (
+              <>
+                <a
+                  className="export-link"
+                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=pdf`}
+                  download
+                >
+                  导出 PDF
+                </a>
+                <a
+                  className="export-link"
+                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=png`}
+                  download
+                >
+                  导出 PNG
+                </a>
+              </>
+            )}
             {cw && (
               <button
                 onClick={() => {
@@ -518,6 +538,40 @@ export function Artifact({
                       <button onClick={() => setPage(b.page)}>
                         第 {b.page} 页 · {b.label}
                       </button>
+                    )}
+                    {b.heading && <h3>{b.heading}</h3>}
+                    {b.kind === 'diagram' && b.source && (
+                      <figure className="creative-diagram">
+                        {(b.format || 'svg') === 'svg' ? (
+                          <img
+                            src={
+                              'data:image/svg+xml;charset=utf-8,' +
+                              encodeURIComponent(String(b.source))
+                            }
+                            alt={b.title || b.caption || '结构图'}
+                            style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
+                          />
+                        ) : (
+                          <pre>{String(b.source)}</pre>
+                        )}
+                        {(b.caption || b.title) && (
+                          <figcaption>{b.caption || b.title}</figcaption>
+                        )}
+                      </figure>
+                    )}
+                    {b.kind === 'illustration' && (
+                      <figure className="creative-diagram">
+                        {b.data_url ? (
+                          <img
+                            src={String(b.data_url)}
+                            alt={b.caption || '配图'}
+                            style={{ maxWidth: '100%', height: 'auto' }}
+                          />
+                        ) : (
+                          <p>{b.note || '图片素材待生成'}</p>
+                        )}
+                        {b.caption && <figcaption>{b.caption}</figcaption>}
+                      </figure>
                     )}
                     <Rich text={b.stem || b.text} />
                     {b.student_answer && <p>学生作答　{b.student_answer}</p>}

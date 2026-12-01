@@ -1,0 +1,40 @@
+{
+  "id": "diagram.render_and_verify",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "校验并渲染声明式架构图、结构图或分层 SVG，语法或结构错误时返回明确诊断供自修。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian",
+    "ward"
+  ],
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "format",
+      "source"
+    ],
+    "properties": {
+      "format": {
+        "type": "string",
+        "enum": [
+          "svg",
+          "mermaid"
+        ]
+      },
+      "source": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 15000,
+  "handler_id": "diagram.render_and_verify"
+}

@@ -317,12 +317,15 @@ def run_adult_composite_turn(
             )
             return {"completed": True, "summary": summary}
         try:
+            merged_prev = _merged_previous()
+            if args.get("tool_results"):
+                merged_prev = {**merged_prev, "tool_results": list(args["tool_results"])}
             doc = ws.build_document(
                 owner=owner,
                 content=sub_goal,
                 keys=attachments,
                 skill=target_skill,
-                previous=_merged_previous(),
+                previous=merged_prev,
             )
             if not honest("write", doc):
                 raise HTTPException(422, "无法交付尚未核验的产物")
@@ -481,8 +484,14 @@ def run_adult_composite_turn(
         # Target skill is now loaded: consume pending_choice and execute.
         pending_choice = None
 
-        if target in {"edu.worksheet_grading", "edu.lesson_pack"}:
-            kind = "lesson_pack" if target == "edu.lesson_pack" else "grading_report"
+        if target in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
+            kind = (
+                "lesson_pack"
+                if target == "edu.lesson_pack"
+                else "creative_work"
+                if target == "edu.creative_studio"
+                else "grading_report"
+            )
             return OrchestratorStep(
                 action="call_tool",
                 tool_id="artifact.create_or_revise",
@@ -490,6 +499,7 @@ def run_adult_composite_turn(
                     "artifact_type": kind,
                     "skill_id": target,
                     "sub_goal": sub_goal,
+                    "tool_results": list(state["tool_results"]),
                 },
             )
 
@@ -580,6 +590,7 @@ def run_adult_composite_turn(
                 "artifact.verification_honesty": _honesty_gate,
                 "media.script_sandbox_prerun": _courseware_gate,
                 "tutoring.answer_protection": _tutoring_gate,
+                "ward.anti_ghostwriting": lambda _phase, _candidate: role != "ward",
             }
         ),
     )

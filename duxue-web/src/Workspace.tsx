@@ -34,6 +34,7 @@ const kinds: Data = {
   lesson_pack: '教案与练习',
   grading_report: '批改诊断',
   interactive_courseware: '互动课件',
+  creative_work: '图解与创作',
 };
 export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
   const [section, sectionSet] = useState('工作台'),

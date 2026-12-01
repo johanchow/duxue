@@ -11,10 +11,12 @@
   ],
   "tools": [
     "study.get_focus_state",
+    "diagram.render_and_verify",
     "media.generate_image",
     "web.search",
     "artifact.create_or_revise",
-    "artifact.get_view"
+    "artifact.get_view",
+    "artifact.compile_export"
   ],
   "required_gates": [
     "ward.anti_ghostwriting"

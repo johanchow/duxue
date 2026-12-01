@@ -169,6 +169,14 @@ def summarize_document(doc: Document) -> dict:
                 for b in review[:5]
             ],
         }
+    if doc.kind == "creative_work":
+        diagrams = [b for b in doc.blocks if b.get("kind") == "diagram"]
+        return {
+            "kind": "creative_work",
+            "title": doc.title,
+            "block_count": len(doc.blocks),
+            "diagram_count": len(diagrams),
+        }
     variants = [b for b in doc.blocks if b.get("kind") == "variant_question"]
     verified = [b for b in variants if b.get("status") == "verified"]
     review = [b for b in variants if b.get("needs_manual_review")]
@@ -179,6 +187,23 @@ def summarize_document(doc: Document) -> dict:
         "verified_count": len(verified),
         "needs_manual_review_count": len(review),
     }
+
+
+def planner_allowed_skills(units: dict | None = None) -> frozenset[str]:
+    """Return adult skills supported by both code execution and active planner schema."""
+    from app.agent_specs.education_workspace import ADULT_PLANNER_SKILLS
+
+    allowed = set(ADULT_PLANNER_SKILLS)
+    active_units = units if units is not None else load_definitions().units
+    planner = active_units.get("edu.skill-planner")
+    schema = getattr(planner, "output_schema", None) if planner is not None else None
+    if isinstance(schema, dict):
+        enum_values = (
+            (schema.get("properties") or {}).get("skill") or {}
+        ).get("enum")
+        if isinstance(enum_values, list):
+            allowed &= {value for value in enum_values if isinstance(value, str) and value != "general"}
+    return frozenset(allowed)
 
 
 @configured_call
@@ -195,10 +220,16 @@ def choose_skill(
     from app.application.agent.role_policy import evaluate_role_policy
     from app.application.tools.core_tools import build_default_registries
 
-    if "edu.skill-planner" not in load_definitions().units:
+    units = load_definitions().units
+    if "edu.skill-planner" not in units:
         return SkillChoice(skill="edu.homework_tutoring")
     _, skills = build_default_registries()
-    catalog = skills.visible_catalog(evaluate_role_policy(role=role))
+    executable = planner_allowed_skills(units)
+    catalog = [
+        item
+        for item in skills.visible_catalog(evaluate_role_policy(role=role))
+        if item["id"] in executable
+    ]
     payload = {
         "message": content,
         "page_count": len(keys),
@@ -237,12 +268,18 @@ def prepare(
         skill_hint
         or choose_skill(content=content, keys=keys, previous=previous, role=role).skill
     )
-    if skill not in {"edu.lesson_pack", "edu.worksheet_grading"}:
+    if skill not in {"edu.lesson_pack", "edu.worksheet_grading", "edu.creative_studio"}:
         return None
     from app.application.agent.selected_skill import execute_selected_skill
     from app.application.commands.workspace_documents import honest
 
-    kind = "lesson_pack" if skill == "edu.lesson_pack" else "grading_report"
+    kind = (
+        "lesson_pack"
+        if skill == "edu.lesson_pack"
+        else "creative_work"
+        if skill == "edu.creative_studio"
+        else "grading_report"
+    )
     if kind == "grading_report" and not keys:
         raise HTTPException(422, "请按顺序上传需要批改的作业页")
     return execute_selected_skill(
@@ -265,7 +302,8 @@ def prepare(
         gates={
             "artifact.verification_honesty": lambda phase, candidate: (
                 phase == "write" or honest(phase, candidate)
-            )
+            ),
+            "ward.anti_ghostwriting": lambda _phase, _candidate: role != "ward",
         },
         summarize=lambda document: document.title,
     )
@@ -281,6 +319,10 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None)
         if source_images is not None
         else tuple(_image(owner, key) for key in keys)
     )
+    if skill == "edu.creative_studio":
+        from app.application.workflows.creative_studio import build_creative_document
+
+        return build_creative_document(content=content, previous=previous or {})
     if skill == "edu.lesson_pack":
         lesson = proposal(
             "edu.lesson-author",

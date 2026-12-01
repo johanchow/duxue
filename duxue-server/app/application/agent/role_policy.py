@@ -34,6 +34,8 @@ TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "image.inspect_crop": ALL_ROLES,
     "web.search": ALL_ROLES,
     "media.generate_image": ALL_ROLES,
+    "diagram.render_and_verify": ALL_ROLES,
+    "artifact.compile_export": ALL_ROLES,
 }
 
 # Default General Mode exposes ONLY safe read-only base tools + load_skill.

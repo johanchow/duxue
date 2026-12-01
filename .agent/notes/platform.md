@@ -63,6 +63,12 @@
 
 ## 注意
 
+- 2026-12-01 Phase 1 多模态创作与路由同源已实现并测试全绿（185 passed + `duxue-web` 构建通过，零 DB 迁移）：
+  - `edu.skill-planner` 路由契约同源：`ADULT_PLANNER_SKILLS` + `planner_allowed_skills()` 保证传给模型的目录 ⊆ active schema 枚举 ⊆ 编排可执行集合，兼容旧 Admin 快照；`components.py` 补齐 `contract_error` 详细 `detail` 日志。
+  - 新增并注册正交原子工具 `diagram.render_and_verify`、`artifact.compile_export`（Playwright 禁外网导出 PDF/PNG/SVG + 版本化缓存键）与 `media.generate_image`（未配置外部生图密钥时诚实降级不抛 500）；`tool_catalog.py` 兼容旧 11 工具快照。
+  - 复用既有 Celery（`duxue.produce_artifact_media`）与三层幂等/CAS 分工（命令 `command_id` 幂等、Worker `artifact_id + revision_id` 去重、冻结 `base_version_no + state_revision` 做 CAS）；成人 `creative_work` 写 `payload.owner_role="guardian"`，绝不触发 Ward `CreationFootprintRecorded.v1` Outbox。
+  - 接通成人端 `edu.creative_studio` 编排、`GET /v1/artifacts/{id}/export` 与 `duxue-web` `creative_work` 安全 SVG 预览（`<img src="data:image/svg+xml...">` 零 XSS）及 PDF/PNG 导出。
+
 - 2026-12-01 多模态 K12 教育材料扩充与架构修订：保留渐进式加载（L1 默认 `general` 严格只读，L2 `edu.creative_studio` 承接长尾多模态创作，L3 承接强教学责任场景且按任务决定是否建产物），将**角色权限、教学核验责任、输出格式**正交解耦并在执行/交付处强制核验与防泄题；复合任务由本轮交付契约决定 `artifacts[]`（区分中间证据/素材与最终交付产物）；交付验收建立四类校验（安全合规 / 技术与真实交互 / 客观真值 / 需求契合与教学质量）并显式绑定独立裁判依据（Oracle），严禁以 Planner 转述摘要作唯一依据；区分可复用的上游生成素材与须重算的下游派生结果；从 Phase 1 首项耗时不稳定能力起即复用既有 Celery 与既有三层幂等/CAS 分工（用户命令 `command_id` 幂等、Worker `artifact_id + revision_id` 去重、发布冻结 `base_version_no + state_revision` 做 CAS）。事实源见 [Agent 设计](../../docs/technical/design-agent.md)、[Conversation Domain](../../docs/technical/domain-conversation.md) 与 [ArtifactWorkspace §七](../../docs/technical/domain-artifact-workspace.md#七多模态教育材料扩充架构目标演进)。同期定位到线上 Web 端“任务暂未完成”源于 `choose_skill()` 传给 `edu.skill-planner` 的可见目录包含 `edu.creative_studio` 但 `SkillSelection` schema 未收录导致 `contract_error`（尚未改代码，待后续按新目标修复）。
 
 - 2026-11-08 管理台UI与单草稿收敛已实现：首页直接到Workflow，主要菜单Workflow/Agent/发布管理，调试记录次级；删除工作概览（无效统计/通用步骤）和操作审计页，后台审计保留。Agent编辑在页标题右上角，内容操作统一右侧，单组件去掉冗余文件栏，版本有独立详情/下载/回滚。005迁移将历史草稿只读保留并只选最近已校验的兼容未发布项为working，数据库partial unique index保证每环境最多1份working；幂等POST跨Agent/管理员共用，发布后published、放弃后archived，revision仅并发证据号。创建基线在工作草稿锁内读取；发布同时检查基线仍为当前发布，避免回滚后覆盖旧基线。调试创建时冻结base_release_id，列表显示对象名称/ID、流程或组件类型、基线与digest、结果；历史未知不猜测。近期加载回执放发布管理按需展开，与发布成功分开。17项Node/真实PG约束测试、类型检查/构建、HTTP权限/并发/单草稿/协议保护与浏览器25组件/右上编辑/版本详情/调试对象均通过。真实调试后发布R6/R7并确认加载、最终回滚R4；补齐跳转后版本详情的明确成功提示，浏览器后半流程续验通过。只操作测试库，历史记录未删除，未提交/部署生产。当前唯一设计见[管理台设计](../../docs/technical/design-admin.md)。

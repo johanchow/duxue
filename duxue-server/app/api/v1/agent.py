@@ -50,6 +50,7 @@ def run_turn(
         "grading_report": "edu.worksheet_grading",
         "lesson_pack": "edu.lesson_pack",
         "interactive_courseware": "edu.interactive_courseware",
+        "creative_work": "edu.creative_studio",
     }
     if (
         not isinstance(requested, list)
@@ -88,14 +89,17 @@ def run_turn(
         visible = {entry["id"] for entry in skills.visible_catalog(policy)}
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
-        if hint in {"edu.lesson_pack", "edu.worksheet_grading"} and not payload.get(
-            "thread_id"
-        ):
+        if hint in {
+            "edu.lesson_pack",
+            "edu.worksheet_grading",
+            "edu.creative_studio",
+        } and not payload.get("thread_id"):
             raise HTTPException(422, "生成资源需要来源对话")
         if hint not in {
             "edu.homework_tutoring",
             "edu.lesson_pack",
             "edu.worksheet_grading",
+            "edu.creative_studio",
         } and not (actor.role != "ward" and hint == "edu.interactive_courseware"):
             raise HTTPException(501, "explicit skill invocation unavailable")
     ward = actor.role == "ward"

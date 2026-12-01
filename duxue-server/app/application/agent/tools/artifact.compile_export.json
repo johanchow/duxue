@@ -1,0 +1,42 @@
+{
+  "id": "artifact.compile_export",
+  "kind": "tool",
+  "owner_domain": "artifact_workspace",
+  "description": "将结构化 EduArtifact 确定性编译导出为可打开的 PDF、PNG 或 SVG 文件。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian",
+    "ward"
+  ],
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "format",
+      "title",
+      "blocks"
+    ],
+    "properties": {
+      "format": {
+        "type": "string",
+        "enum": [
+          "pdf",
+          "png",
+          "svg"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "blocks": {
+        "type": "array"
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 30000,
+  "handler_id": "artifact.compile_export"
+}

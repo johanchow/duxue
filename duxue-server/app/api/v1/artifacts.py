@@ -88,6 +88,42 @@ def source_page(
     )
 
 
+@router.get("/{artifact_id}/export")
+def export_document(
+    artifact_id: UUID,
+    format: Literal["pdf", "png", "svg"] = "pdf",
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote
+    from app.application.tools.creative_tools import (
+        compile_artifact_bytes,
+        compute_export_cache_key,
+    )
+
+    row = workspace_documents.owned(db, actor.user_id, artifact_id)
+    doc = workspace_documents.view(db, row)
+    cache_key = compute_export_cache_key(
+        title=doc["title"], blocks=doc["blocks"], fmt=format
+    )
+    try:
+        raw, media_type = compile_artifact_bytes(
+            title=doc["title"], blocks=doc["blocks"], fmt=format
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    filename = quote(f"{doc['title'][:40] or 'artifact'}.{format}")
+    return Response(
+        raw,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "X-Export-Cache-Key": cache_key,
+        },
+    )
+
+
 @router.post("/{artifact_id}/commands")
 def change(
     artifact_id: UUID,
