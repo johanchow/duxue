@@ -510,7 +510,7 @@ ArtifactWorkspace.CreationFootprintRecorded.v1   → {event_id, event_type, occu
 | Port owned by Domain/Application | Concrete adapter | Protocol / dependency | Configuration / secret boundary | Timeout, retry, rate limit | Error mapping / fallback |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `EduArtifactRepository` | `PgEduArtifactRepository` | PostgreSQL + `state_revision` 乐观锁 | 复用服务端连接池 | 短事务，无长锁 | 到期 `404`，冲突 `409`，库不可用可重试 |
-| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网；`courseware.author` / `courseware.revise` 单次输出上限拓宽至 **24K（`max_output_tokens=24576`）**（`courseware.review` 保持 4096），模型名与超时由 Admin 托管 | 预运行独立进程墙钟/内存预算外部终止；模型网关保留原始完成结局（`length_truncated` / `incomplete_stream` / `json_parse_error` / `timeout`）并映射闭集领域失败码；初稿超长/格式异常自动精简重试至多 1 次，沙箱修复至多 2 次 | 预算耗尽仍失败时不发布残次动态代码，按初版/修订分口径落闭集失败原因并给端侧恢复入口（中期扩展静态分步板书自动降级） |
+| `ArtifactRenderPort` | `HybridMathStageAdapter` + `ImageGenAdapter` + `AudioTimelineAdapter`（P1）+ `HeadlessExportAdapter`（P2） | 本地预置组件校验、无凭证禁网 Headless 预运行、生图接口、私有 OSS | 锁定本地 runtime 版本；预运行进程无业务凭证且禁网；离线按需注入 `katex`（含 `mhchem`）、`three` 与学科原语库（`arith` 等）；`courseware.author`（强路径：主 `deepseek-v4-pro` / 备选 `glm-5.2-fast-preview`）、`courseware.author-fast`（快路径：主 `deepseek-v4.1-flash` / 备选 `qwen3.8-flash`）与 `courseware.revise` 单次输出上限均为 **24K（`max_output_tokens=24576`）**（`courseware.review` 4096、`courseware.plan` 256），模型名与超时由 Admin 托管 | 预运行独立进程墙钟/内存预算外部终止；模型网关保留原始完成结局（`length_truncated` / `incomplete_stream` / `json_parse_error` / `timeout`）并映射闭集领域失败码；主模型异常自动按顺序切备用槽；初稿超长/格式异常自动精简重试至多 1 次，沙箱修复至多 2 次 | 预算耗尽仍失败时不发布残次动态代码，按初版/修订分口径落闭集失败原因并给端侧恢复入口（中期扩展静态分步板书自动降级） |
 | `ArtifactJudgePort` | `AdminModelArtifactJudgeAdapter` | 异构 LLM API（严禁与生成同型号） | Admin 快照组件配置 | 单次 25s，打回重修最多 1 次 | 教研质量与防代写审核 fail-closed（通用内容安全复用上游 API） |
 | `ArtifactOutboxPort` | `PgOutboxPublisher` | PostgreSQL Outbox 表 + Celery 投递 | 复用服务端 Outbox 通道 | 指数退避重试 + 死信告警 | 投递失败保留 Outbox 待对账重放 |
 
@@ -578,12 +578,17 @@ erDiagram
    - **静态降级**：预运行自动截取的首屏代表图、已审核 SVG 与公式正文保留在隔离容器之外，故障或旧端不兼容时立即可读。
 2. **服务端制作 Harness、沙箱预运行与局部 Patch 硬边界**：
    - **Admin Workflow 托管与 4 级有界降级自愈漏斗**：动态课件的 4 阶段制作与修订编排（求解核验 → 教学编排与 HTML 生成 → 沙箱预运行门禁 → 异构审稿与有界修复）统一收编为 Admin Workflow 管理（见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)），不再将 Prompt 与流程硬编码在 Python 适配器中；质检按风险分档，数学结论与核验基线强卡死，纯视觉配色/节奏微调不强行跑重型多轮 Critic。
-     当前落地 ID 为 `interactive-courseware`，模型单元为 `courseware.author` / `courseware.revise` / `courseware.review`；其中 `courseware.author` 与 `courseware.revise` 单次输出上限拓宽至 **24K（`max_output_tokens=24576`）**（避免带动画与交互控件的整页自包含 HTML 在 16K 边缘频繁截断，同时避免盲目拉高造成长尾超时；未来图片/音频/视频资产由独立 Tool 生成并返回引用，不占用文本输出上限），Prompt 同步约束数据驱动与代码紧凑。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行（`MAX_MODEL_CALLS=6`），并在目标工作流拓扑中补充初稿精简自愈分支（`author` → `author_succeeded`→`sandbox` / `author_compact_retry`→`author_compact`→`sandbox|fail` / `author_failed`→`fail`，当前代码尚待补齐该分支），整体按以下 4 级漏斗执行有界自愈与降级：
-     - **Level 0（主路径）**：基于 `VerificationBaseline` 生成完整互动 HTML，经沙箱预运行与异构教学审核通过后发布 `ready`；
-     - **Level 1（初稿截断/格式异常精简自愈，至多 1 次）**：若 `courseware.author` 发生 `length_truncated`、`json_parse_error` 或 `contract_error` 且仍在总调用预算内，复用已挂接的 `VerificationBaseline`（不重跑解题核验），以 `compact_mode=true` 自动注入精简约束（单文件紧凑实现、聚焦核心演示步骤、去掉冗余装饰与次要动效）重生成至多 1 次；
+     当前落地 ID 为 `interactive-courseware`，模型单元为 `courseware.plan` / `courseware.author` / `courseware.author-fast` / `courseware.revise` / `courseware.review`；其中生成与修订单元单次输出上限为 **24K（`max_output_tokens=24576`）**（避免带动画与交互控件的整页自包含 HTML 在 16K 边缘频繁截断，同时避免盲目拉高造成长尾超时；未来图片/音频/视频资产由独立 Tool 生成并返回引用，不占用文本输出上限），Prompt 同步约束数据驱动与代码紧凑。初版和用户修订执行同一草稿或发布快照；拓扑与修复回边来自 Admin，代码仍强制最多 6 次生成/修订/审核单元执行（`MAX_MODEL_CALLS=6`），并在目标工作流拓扑中包含快/强分级路由与初稿精简自愈分支（`prepare` → `initial_fast`→`author_fast` / `initial_complex`→`author` / `revision`→`revise`；`author` 与 `author_fast` 均支持 `author_succeeded`→`sandbox` / `author_compact_retry`→`author_compact`→`sandbox|fail` / `author_failed`→`fail`），整体按以下 4 级漏斗执行有界自愈与降级：
+     - **Level 0（主路径）**：基于 `VerificationBaseline` 与方式 A 渐进披露的命中原语卡片，按复杂度路由至 `author_fast` 或 `author` 生成完整互动 HTML，经沙箱预运行与异构教学审核通过后发布 `ready`；
+     - **Level 1（初稿截断/格式异常精简自愈，至多 1 次）**：若 `courseware.author` 或 `courseware.author-fast` 发生 `length_truncated`、`json_parse_error` 或 `contract_error` 且仍在总调用预算内，复用已挂接的 `VerificationBaseline`（不重跑解题核验），以 `compact_mode=true` 自动注入精简约束（单文件紧凑实现、聚焦核心演示步骤、去掉冗余装饰与次要动效）重生成至多 1 次；
      - **Level 2（下游门禁有界修复）**：沙箱预运行报错至多修复 2 次、异构教学审稿打回至多修复 1 次，发布前将最终内容摘要与两类门禁凭证再次匹配；
      - **Level 3（诚实失败与恢复/降级交付）**：若预算耗尽或发生外层初始化/追踪异常，经 `FailArtifactProduction` 落闭集 `ProductionFailureReason`（绝不发布未过门禁的动态 HTML，也不永久卡死 `drafting`）；初版失败向端侧交付明确人话原因及「精简版重试 / 原样重试 / 修改要求 / 先生成文字讲义」操作入口，修订失败保留当前 `ready` 版本并以非阻塞提示条告知；中期在动态版最终失败且存在有效基线时，可扩展自动生成带明确标识的「静态分步板书降级版」。
      ProblemSolving 内部核验继续受自身 Workflow 预算约束。配置升级与回读见[配置入口](../../duxue-server/agent_specs/README.md#mathstage-课件工作流)。
+   - **学科标准符号固化、方式 A 渐进披露与复杂度分级路由**：
+     1. **公式与化学式标准化**：离线 `katex` 注入一并加载 `mhchem` 扩展，数学分数/根号/向量/关系符号及化学方程式、离子与反应条件一律走 LaTeX，禁止手拼 HTML/SVG；
+     2. **确定性学科视觉原语库（`runtime_libs` 按需离线注入）**：沿用 `assemble_sandbox_html` 离线注入机制，先期落地 **`arith`** 算术竖式原语包（`window.MathStageArith`：`longDivision` 固化标准长除号 `厂` 与等宽数位列并内置确定性商/乘积/余数/落位计算、`verticalMul`、`verticalAddSub`、`numberLine`、`fractionBar`，零硬编码且支持教师现场修改数字）；后续按同样契约平滑扩展 `geom`、`physics`、`chem`；
+     3. **方式 A 渐进披露（跨学科多选、严禁关键词正则）**：`prepare` 阶段通过轻量单元 `courseware.plan` 读取极简原语能力目录，由模型语义输出 `recommended_primitives[]`（可为空或跨学科多选叠加）与 `complexity`（`standard | complex`）；仅将命中原语的精简 API 用法卡片注入生成上下文，未命中时仍保留原生 SVG/Canvas 自由绘制能力；
+     4. **复杂度分级路由（Admin 托管主备双槽）**：`complexity == "standard"`（常规演示或命中内置原语且非 3D）走快路径 `author_fast`（`courseware.author-fast`，**主 `deepseek-v4.1-flash`、备选 `qwen3.8-flash`**）；`complexity == "complex"` 走强路径 `author`（`courseware.author`，主 `deepseek-v4-pro`、备选 `glm-5.2-fast-preview`）；两路均强制经过 `sandbox` 与 `review` 双门禁，不可跳过。
    - **发布前强制预运行（`media.script_sandbox_prerun`）**：
      1. 静态安全扫描：禁止外链 `<script src="http...">`、`fetch`/`XMLHttpRequest`/`WebSocket`、`window.parent`/`top`、`document.cookie`/`localStorage` 等越界调用；
      2. 无凭证禁网 Headless Chromium 预运行：受 OS 墙钟与内存预算约束，实际加载渲染 HTML，监听 `pageerror` / `console.error` 并校验非空可见 DOM（防白屏）；出错时携具体报错行触发最多 1–2 次有界自动修复，通过后自动截取首屏图作缩略图与降级图，仍失败则仅发布静态降级；
@@ -641,4 +646,9 @@ Given 互动课件已处于 ready（v1），Teacher 发起局部修订“把进�
 When 修订阶段因模型超时或追踪初始化异常失败
 Then FailArtifactProduction 仅释放 active_revision_id 并保留 v1 为当前 ready 版本
 And Web 端保持 v1 画布正常可交互，仅在顶部以非阻塞提示条说明本次修订未完成原因并提供「重试本次修改」
+
+Given Teacher 请求生成“两位数除以一位数的竖式计算规则”互动课件
+When prepare 阶段的 courseware.plan 依据原语能力目录输出 recommended_primitives=["arith"]、complexity="standard"
+Then 工作流路由至快路径 author_fast（主 deepseek-v4.1-flash / 备选 qwen3.8-flash）并仅注入 arith 原语 API 卡片
+And 生成的 HTML 声明 runtime_libs=["arith"] 并调用 MathStageArith.longDivision 渲染标准“厂”除号与确定性分步计算，经 sandbox 与 review 双门禁通过后发布
 ```

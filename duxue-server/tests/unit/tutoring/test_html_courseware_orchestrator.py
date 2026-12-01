@@ -600,5 +600,88 @@ def test_mathstage_workflow_emits_node_and_check_spans_and_marks_denied_check_er
         assert span.status.status_code == StatusCode.ERROR
 
 
+def test_mode_a_primitive_plan_routes_to_fast_path_and_injects_arith():
+    from app.infrastructure.media.html_sandbox import assemble_sandbox_html
+
+    class _FastPathDirector:
+        def __init__(self) -> None:
+            self.seen: dict = {}
+
+        def plan_primitives(self, *, prompt_text, baseline):
+            return ("arith",), "standard"
+
+        def draft_initial(
+            self,
+            *,
+            prompt_text,
+            baseline,
+            target_grade_hint=None,
+            compact_mode=False,
+            recommended_primitives=(),
+            fast_path=False,
+        ):
+            self.seen = {
+                "recommended_primitives": recommended_primitives,
+                "fast_path": fast_path,
+                "compact_mode": compact_mode,
+            }
+            return DirectorDraftResult(
+                change_summary="长除法竖式原语课件",
+                methodology_key="标准厂字号数位对齐",
+                html_document=(
+                    "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head>"
+                    "<body><h1>85 ÷ 3 竖式演示</h1><div id='stage'></div>"
+                    "<script>window.MathStageArith.longDivision('#stage',{dividend:85,divisor:3,stepIndex:0});</script>"
+                    "</body></html>"
+                ),
+                runtime_libs=("arith", "katex"),
+                fallback_summary="85 ÷ 3 = 28 …… 1",
+            )
+
+        def draft_revision(self, **kwargs):
+            raise AssertionError("should not revise")
+
+    repo = InMemoryCoursewareRepository()
+    status = InMemoryProductionStatusStore()
+    commands = MentorCoursewareCommandService(repo)
+    queries = MentorCoursewareQueryService(repo, status)
+    director = _FastPathDirector()
+    orchestrator = MentorCoursewareOrchestrator(
+        repo=repo,
+        commands=commands,
+        status_store=status,
+        verifier=_StubVerifier(),
+        director=director,
+        judge=_StubJudge(),
+        renderer=ComponentSceneMediaRenderer(),
+    )
+    guardian_id = uuid4()
+    created = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=guardian_id,
+            command_id=f"cmd-fast-arith-{uuid4().hex}",
+            prompt_text="两位数除以一位数竖式演示",
+            attachment_keys=[],
+        )
+    )
+    orchestrator.run_initial(created.courseware_id)
+
+    assert director.seen == {
+        "recommended_primitives": ("arith",),
+        "fast_path": True,
+        "compact_mode": False,
+    }
+    view = queries.get_view(guardian_id=guardian_id, courseware_id=created.courseware_id)
+    assert view["status"] == "ready"
+    assembled = assemble_sandbox_html(
+        view["current_version"]["html_document"],
+        view["current_version"]["runtime_libs"],
+    )
+    assert 'data-mathstage-lib="arith"' in assembled
+    assert 'data-mathstage-lib="katex-mhchem"' in assembled
+    assert "window.MathStageArith" in assembled
+
+
+
 
 

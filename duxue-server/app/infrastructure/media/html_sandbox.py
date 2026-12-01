@@ -12,7 +12,55 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three"})
+SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three", "arith"})
+PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
+    {
+        "id": "arith",
+        "use_when": "小学/初中算术竖式（长除法厂字号、乘法竖式、加减进位退位竖式）、数轴、等分分数条",
+    },
+    {
+        "id": "katex",
+        "use_when": "数学公式（分数、根号、向量、方程、微积分）与化学方程式/离子/反应条件（支持 \\ce{...}）",
+    },
+    {
+        "id": "three",
+        "use_when": "立体几何、3D 截面、空间向量或 3D 分子/天体交互模型",
+    },
+)
+PRIMITIVE_DOCS: dict[str, str] = {
+    "arith": (
+        "原语库 `arith`（已在 runtime_libs 声明 `\"arith\"` 后自动挂载为全局 `window.MathStageArith`）：\n"
+        "严禁手写竖式除号 SVG 或硬编码中间乘积/余数，请直接调用以下确定性 API（自动计算每步数值并保证标准“厂”除号与数位对齐）：\n"
+        "- `const st = window.MathStageArith.longDivision('#stage', { dividend: 85, divisor: 3, stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, quotient, remainder, equation }`；第 0 步仅展示题面不剧透。\n"
+        "- `const st = window.MathStageArith.verticalMul('#stage', { a: 23, b: 14, stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, result, equation }`。\n"
+        "- `const st = window.MathStageArith.verticalAddSub('#stage', { a: 46, b: 39, op: '+', stepIndex })`\n"
+        "  返回 `{ totalSteps, stepIndex, title, explanation, result, equation }`。\n"
+        "- `window.MathStageArith.fractionBar('#bar', { denominator: 4, numerator: 2, label: '2/4' })`\n"
+        "- `window.MathStageArith.numberLine('#nl', { min: 0, max: 10, step: 1, marks: [{ value: 3, label: 'A' }] })`\n"
+        "你只需编写清爽的页面布局、例题切换/数字输入框、上一步/下一步/播放/重播控制栏与口语化精讲条，并在状态变化时调用对应原语渲染即可。"
+    ),
+    "katex": (
+        "公式库 `katex`（已内置 `mhchem` 化学扩展，在 runtime_libs 声明 `\"katex\"` 后自动渲染 `$...$` / `$$...$$`）：\n"
+        "数学公式与化学方程式（如 `$\\ce{2H2O2 ->[MnO2] 2H2O + O2 ^}$`）一律用 LaTeX 书写，禁止手拼 HTML/SVG。"
+    ),
+    "three": (
+        "3D 引擎 `three`（在 runtime_libs 声明 `\"three\"` 后自动挂载为全局 `window.THREE`）：\n"
+        "用于立体几何、截面与空间旋转交互演示，须在 canvas 内支持拖拽旋转与视角重置。"
+    ),
+}
+
+
+def primitive_docs_for(ids: Sequence[str] | None) -> list[dict[str, str]]:
+    docs: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in ids or ():
+        key = str(raw or "").strip().lower()
+        if key in PRIMITIVE_DOCS and key not in seen:
+            seen.add(key)
+            docs.append({"id": key, "usage": PRIMITIVE_DOCS[key]})
+    return docs
 MAX_RAW_HTML_BYTES = 320_000
 _VENDOR_DIR = Path(__file__).resolve().parent / "vendor"
 
@@ -154,17 +202,26 @@ def _offline_katex_head_block() -> str:
     css = _KATEX_FONT_URL_RE.sub("local('Times New Roman')", _load_vendor_text("katex.min.css"))
     js = _load_vendor_text("katex.min.js")
     auto_render = _load_vendor_text("auto-render.min.js")
-    return (
-        f"<style data-mathstage-lib=\"katex\">{css}</style>\n"
-        f"<script data-mathstage-lib=\"katex\">{js}</script>\n"
-        f"<script data-mathstage-lib=\"katex-auto-render\">{auto_render}</script>\n"
-        f"<script data-mathstage-lib=\"katex-init\">{_KATEX_AUTO_RENDER_INIT}</script>"
-    )
+    parts = [
+        f'<style data-mathstage-lib="katex">{css}</style>',
+        f'<script data-mathstage-lib="katex">{js}</script>',
+    ]
+    if (_VENDOR_DIR / "mhchem.min.js").is_file():
+        mhchem = _load_vendor_text("mhchem.min.js")
+        parts.append(f'<script data-mathstage-lib="katex-mhchem">{mhchem}</script>')
+    parts.append(f'<script data-mathstage-lib="katex-auto-render">{auto_render}</script>')
+    parts.append(f'<script data-mathstage-lib="katex-init">{_KATEX_AUTO_RENDER_INIT}</script>')
+    return "\n".join(parts)
 
 
 def _offline_three_head_block() -> str:
     js = _load_vendor_text("three.min.js")
-    return f"<script data-mathstage-lib=\"three\">{js}</script>"
+    return f'<script data-mathstage-lib="three">{js}</script>'
+
+
+def _offline_arith_head_block() -> str:
+    js = _load_vendor_text("mathstage-arith.js")
+    return f'<script data-mathstage-lib="arith">{js}</script>'
 
 
 def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
@@ -189,6 +246,8 @@ def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())
+    if "arith" in libs:
+        head_parts.append(_offline_arith_head_block())
     injection = "\n".join(head_parts) + "\n"
 
     doc = html_document.strip()

@@ -561,12 +561,55 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
               promptInput.current?.focus();
             }}
             retryCourseware={async (prompt) => {
+              let id = tid;
               if (section !== '工作台') nav('工作台');
-              await course(
-                { message_id: crypto.randomUUID(), thread_id: tid || undefined },
-                [],
-                prompt,
+              if (!id) {
+                const t = await api('v1/conversations', 'POST', {
+                  title: '新对话',
+                });
+                id = t.thread_id;
+                active.current.id = id;
+                setTid(id);
+                setThreads((old) => [t, ...old]);
+              }
+              const answer = await turn(
+                {
+                  thread_id: id,
+                  command_id: crypto.randomUUID(),
+                  mode: 'guardian_explain',
+                  content: prompt.slice(0, 2400),
+                  attachment_keys: [],
+                  requested_artifacts: ['interactive_courseware'],
+                },
+                () => {},
               );
+              if (!alive.current) return;
+              const history = await api('v1/conversations/' + id + '/messages');
+              if (active.current.id === id && active.current.section === '工作台') {
+                setMessages(history.items);
+              }
+              setThreads((ts) =>
+                ts.map((t) =>
+                  t.thread_id === id ? { ...t, title: history.title } : t,
+                ),
+              );
+              if (
+                answer.courseware_id &&
+                active.current.id === id &&
+                active.current.section === '工作台'
+              ) {
+                setResource({
+                  artifact_type: 'interactive_courseware',
+                  artifact_id: answer.courseware_id,
+                  title: '互动课件',
+                });
+              } else if (answer.recommend_courseware) {
+                await course(
+                  { ...answer, thread_id: id },
+                  [],
+                  answer.courseware_prompt || prompt,
+                );
+              }
             }}
           />
         )}

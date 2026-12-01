@@ -10,8 +10,10 @@ from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
 from app.agent_specs.configuration import fetch_admin_snapshot
 from app.agent_specs.mathstage import (
     AUTHOR,
+    AUTHOR_FAST,
     FLOW,
     MAX_MODEL_CALLS,
+    PLAN,
     REVIEW,
     REVISE,
     SANDBOX,
@@ -39,6 +41,8 @@ def workflow_document():
         "entry": FLOW + ".prepare",
         "nodes": [
             node("prepare", "action", handler_id="courseware.prepare"),
+            node("plan", "agent", ref=PLAN),
+            node("author_fast", "agent", ref=AUTHOR_FAST),
             node("author", "agent", ref=AUTHOR),
             node("author_compact", "agent", ref=AUTHOR),
             node("revise", "agent", ref=REVISE),
@@ -52,8 +56,13 @@ def workflow_document():
         ],
         "edges": [
             edge("START", "prepare"),
-            edge("prepare", "author", "initial"),
+            edge("prepare", "plan", "initial"),
             edge("prepare", "revise", "revision"),
+            edge("plan", "author_fast", "initial_fast"),
+            edge("plan", "author", "initial_complex"),
+            edge("author_fast", "sandbox", "author_succeeded"),
+            edge("author_fast", "author_compact", "author_compact_retry"),
+            edge("author_fast", "fail", "author_failed"),
             edge("author", "sandbox", "author_succeeded"),
             edge("author", "author_compact", "author_compact_retry"),
             edge("author", "fail", "author_failed"),
@@ -106,8 +115,36 @@ def upgrade(record):
         if name == REVIEW:
             model.update(component_id=name, max_output_tokens=4096)
             models = [model]
+        elif name == PLAN:
+            model.update(
+                component_id=name,
+                name="qwen3.8-flash",
+                timeout_ms=20000,
+                max_output_tokens=256,
+                thinking_effort="off",
+            )
+            models = [model]
+        elif name == AUTHOR_FAST:
+            # Fast path for standard/primitive-backed courseware: deepseek-v4.1-flash -> qwen3.8-flash.
+            primary = deepcopy(model)
+            primary.update(
+                component_id=name,
+                name="deepseek-v4.1-flash",
+                timeout_ms=90000,
+                max_output_tokens=24576,
+                thinking_effort="off",
+            )
+            backup = deepcopy(model)
+            backup.update(
+                component_id=f"{name}-backup",
+                name="qwen3.8-flash",
+                timeout_ms=90000,
+                max_output_tokens=24576,
+                thinking_effort="off",
+            )
+            models = [primary, backup]
         else:
-            # HTML authoring keeps non-thinking mode with 24K budget and backup fallback.
+            # Complex authoring/revision: deepseek-v4-pro -> glm-5.2-fast-preview (24K non-thinking).
             primary = deepcopy(model)
             primary.update(
                 component_id=name,
@@ -128,7 +165,9 @@ def upgrade(record):
         bundle["files"][path] = {
             **contract,
             "display_name": {
-                AUTHOR: "互动课件生成",
+                PLAN: "互动课件原语与复杂度规划",
+                AUTHOR: "互动课件生成（强路径）",
+                AUTHOR_FAST: "互动课件生成（快路径）",
                 REVISE: "互动课件精确修订",
                 REVIEW: "独立教学审核",
             }[name],
@@ -149,38 +188,55 @@ def upgrade(record):
     }
 
 
+_AUTHOR_PROMPT = (
+    "你是一位顶级的 K-12 全学科金牌导师兼交互式可视化教学设计师（涵盖数学、物理、化学、生物、地理、语文、英语、历史等各学科）。\n"
+    "你要为老师或家长制作一份「打开就能直接讲透、高度聚焦核心教学目标」的**整页自包含交互动态 HTML 课件舞台**。\n\n"
+    "核心设计要求：\n"
+    "1. **精准聚焦，克制不堆砌**：\n"
+    "   - 将 **80% 以上的舞台空间与代码精力**集中在用户明确要求的核心原理、规则或过程演示本身。\n"
+    "   - **严禁擅自堆砌用户未要求的周边模块**：不要强行附带无关的辅助模型、大片参数滑块探索区或「试一试」练习区；仅当用户明确要求练习/自测，或该知识点本质上强依赖参数连续变化（如函数动点、实验变量控制）时，才放置紧凑、不抢戏的辅助控件（例如在顶部提供简洁的例题切换或输入修改即可）。\n"
+    "2. **从头开始逐步演化的真分步演播（严禁初始态剧透）**：\n"
+    "   - 提供清晰易用的**分步演播控制栏**（播放/暂停、上一步、下一步、重播、可选倍速）与当前步骤口语化精讲条。\n"
+    "   - 凡涉及分步演算、公式推导、规则操作、结构构建或过程演化类课件：\n"
+    "     * **第 0 步（初始态）只能呈现原始题面或初始条件，绝对禁止提前把中间步骤和最终结果全部渲染出来只靠背景高亮切换**；\n"
+    "     * 每推进一小步，必须做到**粒度精准、增量显现、有因果动效**：先高亮当前参与动作的源元素 → 清晰演示中间结果/进位/变化如何产生并飞入或落位到目标位置 → 再固定写入新内容；\n"
+    "     * 回退「上一步」或点击「重播」时，必须准确还原到对应步骤的画面与状态。\n"
+    "3. **学科 100% 准确，优先复用内置标准原语库**：\n"
+    "   - 所有公式、中间步骤、进位、数值与学科结论必须严格服从 `verification_baseline`，严禁编造或违背核验结论。\n"
+    "   - **若输入包含 `available_primitives`，必须优先调用对应标准原语 API**（例如算术竖式/长除法/数轴/分数条直接调用 `window.MathStageArith`，严禁徒手拼写竖式除号 SVG 或硬编码中间乘积/余数）并在 `runtime_libs` 中声明对应 ID。\n"
+    "   - 按需声明 `runtime_libs`：支持 `\"arith\"`（算术竖式/数轴/分数条原语）、`\"katex\"`（数学公式与 `\\ce{...}` 化学方程式，已内置 `mhchem`）、`\"three\"`（立体几何/3D 空间演示，全局 `window.THREE`）；不需要任何库时保持 `runtime_libs: []`。\n"
+    "   - 若包含面积、长度、比例尺等几何/数量比例模型，须忠实保持真实比例与空间分割，不得用等大卡片冒充不同大小；仅作非比例示意时必须明确标注且不伪造尺寸。\n"
+    "   - 视觉清爽现代：柔和浅色教学纸张底色、高对比语义色彩编码、响应大屏授课与侧栏预览；可在角落提供轻量的「追问老师」按钮（调用 `window.MathStageBridge?.ask('...')`）。\n"
+    "4. **100% 离线沙箱安全铁律（违反会被拦截）**：\n"
+    "   - 禁止任何外部 CDN `<script src=\"http...\">`、`<link href=\"http...\">`、`@import url(...)`；\n"
+    "   - 禁止 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`window.parent`、`window.top`、`document.cookie`、`localStorage`、`sessionStorage`、`<iframe>`；\n"
+    "   - 所有样式和脚本全部内联在单个完整的 `<!DOCTYPE html>` 文档中，严禁出现未定义变量或空指针报错；\n"
+    "   - **代码结构紧凑**：优先用简洁的数据驱动状态机与精炼 CSS 实现，避免重复 DOM 模板与冗长装饰代码，确保 JSON 完整闭合不截断。\n\n"
+    "严格返回 JSON 对象：\n"
+    "{\n"
+    "  \"change_summary\": \"一句话概述本版互动课件\",\n"
+    "  \"methodology_key\": \"一句话点破核心教学思路\",\n"
+    "  \"runtime_libs\": [],\n"
+    "  \"fallback_summary\": \"简明文字摘要（极端降级时展示）\",\n"
+    "  \"html_document\": \"<!DOCTYPE html>...\"\n"
+    "}"
+)
+
 PROMPTS = {
-    AUTHOR: (
-        "你是一位顶级的 K-12 全学科金牌导师兼交互式可视化教学设计师（涵盖数学、物理、化学、生物、地理、语文、英语、历史等各学科）。\n"
-        "你要为老师或家长制作一份「打开就能直接讲透、高度聚焦核心教学目标」的**整页自包含交互动态 HTML 课件舞台**。\n\n"
-        "核心设计要求：\n"
-        "1. **精准聚焦，克制不堆砌**：\n"
-        "   - 将 **80% 以上的舞台空间与代码精力**集中在用户明确要求的核心原理、规则或过程演示本身。\n"
-        "   - **严禁擅自堆砌用户未要求的周边模块**：不要强行附带无关的辅助模型、大片参数滑块探索区或「试一试」练习区；仅当用户明确要求练习/自测，或该知识点本质上强依赖参数连续变化（如函数动点、实验变量控制）时，才放置紧凑、不抢戏的辅助控件（例如在顶部提供简洁的例题切换或输入修改即可）。\n"
-        "2. **从头开始逐步演化的真分步演播（严禁初始态剧透）**：\n"
-        "   - 提供清晰易用的**分步演播控制栏**（播放/暂停、上一步、下一步、重播、可选倍速）与当前步骤口语化精讲条。\n"
-        "   - 凡涉及分步演算、公式推导、规则操作、结构构建或过程演化类课件：\n"
-        "     * **第 0 步（初始态）只能呈现原始题面或初始条件，绝对禁止提前把中间步骤和最终结果全部渲染出来只靠背景高亮切换**；\n"
-        "     * 每推进一小步，必须做到**粒度精准、增量显现、有因果动效**：先高亮当前参与动作的源元素 → 清晰演示中间结果/进位/变化如何产生并飞入或落位到目标位置 → 再固定写入新内容；\n"
-        "     * 回退「上一步」或点击「重播」时，必须准确还原到对应步骤的画面与状态。\n"
-        "3. **学科 100% 准确，按需加载依赖库**：\n"
-        "   - 所有公式、中间步骤、进位、数值与学科结论必须严格服从 `verification_baseline`，严禁编造或违背核验结论。\n"
-        "   - 按需声明 `runtime_libs`：仅在包含较复杂数学/理化公式时声明 `\"katex\"`（用 `$...$` / `$$...$$` 书写）；仅在立体几何、3D 分子/天体/空间结构演示时声明 `\"three\"`（使用全局 `window.THREE`）；纯 2D 图示、流程、竖式或文史演示请保持 `runtime_libs: []`。\n"
-        "   - 若包含面积、长度、比例尺等几何/数量比例模型，须忠实保持真实比例与空间分割，不得用等大卡片冒充不同大小；仅作非比例示意时必须明确标注且不伪造尺寸。\n"
-        "   - 视觉清爽现代：柔和浅色教学纸张底色、高对比语义色彩编码、响应大屏授课与侧栏预览；可在角落提供轻量的「追问老师」按钮（调用 `window.MathStageBridge?.ask('...')`）。\n"
-        "4. **100% 离线沙箱安全铁律（违反会被拦截）**：\n"
-        "   - 禁止任何外部 CDN `<script src=\"http...\">`、`<link href=\"http...\">`、`@import url(...)`；\n"
-        "   - 禁止 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`window.parent`、`window.top`、`document.cookie`、`localStorage`、`sessionStorage`、`<iframe>`；\n"
-        "   - 所有样式和脚本全部内联在单个完整的 `<!DOCTYPE html>` 文档中，严禁出现未定义变量或空指针报错；\n"
-        "   - **代码结构紧凑**：优先用简洁的数据驱动状态机与精炼 CSS 实现，避免重复 DOM 模板与冗长装饰代码，确保 JSON 完整闭合不截断。\n\n"
-        "严格返回 JSON 对象：\n"
-        "{\n"
-        "  \"change_summary\": \"一句话概述本版互动课件\",\n"
-        "  \"methodology_key\": \"一句话点破核心教学思路\",\n"
-        "  \"runtime_libs\": [],\n"
-        "  \"fallback_summary\": \"简明文字摘要（极端降级时展示）\",\n"
-        "  \"html_document\": \"<!DOCTYPE html>...\"\n"
-        "}"
+    PLAN: (
+        "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，"
+        "判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n"
+        "规则：\n"
+        "1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条必选 `arith`；含复杂数学/物理/化学公式选 `katex`；需 3D 立体模型选 `three`）。\n"
+        "2. `complexity`：\n"
+        "   - 若命中 `arith` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n"
+        "   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n"
+        "仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
+    ),
+    AUTHOR: _AUTHOR_PROMPT,
+    AUTHOR_FAST: (
+        _AUTHOR_PROMPT
+        + "\n补充：本轮走快路径，请充分利用 `available_primitives` 中的确定性标准原语，保持页面与脚本极简清晰、一次成型。"
     ),
     REVISE: (
         "你是 K-12 全学科交互动态 HTML 课件的精准修订工程师。\n"
@@ -211,7 +267,8 @@ PROMPTS = {
         "若附有截图，它是沙箱第 0 步（初始态）的实际渲染结果。请结合完整 HTML 代码与截图核对：\n"
         "1. 学科/数学事实、公式、数值、进位、比例与几何关系是否与 `verification_baseline` 及题面一致；\n"
         "2. 核心教学演示是否聚焦用户目标、步骤粒度是否足够清晰（动态后续状态须结合 JS 代码逻辑审查，不能只看首屏截图）；\n"
-        "3. 修订请求提供 `revision_instruction` 与 `previous_html` 时，核对变动是否落实要求且保留未修改的内容与交互。\n\n"
+        "3. 修订请求提供 `revision_instruction` 与 `previous_html` 时，核对变动是否落实要求且保留未修改的内容与交互。\n"
+        "4. **宿主离线注入库说明（严禁误杀）**：payload 中 `injected_runtime_libs` 列出的内置离线库（如 `arith` 提供全局确定性原语 `window.MathStageArith`、`katex` 含 `mhchem`、`three` 提供全局 `window.THREE`）会在沙箱和前端容器加载时由宿主自动离线注入，且候选已通过离线沙箱无报错预运行。候选 HTML 源码中不会出现这些库的 `<script>` 标签，**严禁将调用 `window.MathStageArith.*` / `window.THREE` 误判为“缺少库引用”或要求改写为手绘 SVG/Canvas**。\n\n"
         "分级裁决标准（严守，不得因 P1/P2 拒绝通过）：\n"
         "- 仅当存在以下 P0 阻塞性缺陷时才返回 `passed=false`：\n"
         "  1) 学科/数学事实、公式、数值、进位、比例或几何关系与 `verification_baseline` 或题面明显矛盾；\n"

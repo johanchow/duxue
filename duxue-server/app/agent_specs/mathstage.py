@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from app.agent_specs.configuration import code_contract
 
 FLOW = "interactive-courseware"
+PLAN = "courseware.plan"
 AUTHOR = "courseware.author"
+AUTHOR_FAST = "courseware.author-fast"
 REVISE = "courseware.revise"
 REVIEW = "courseware.review"
 SANDBOX = "media.script_sandbox_prerun"
@@ -19,11 +21,19 @@ SANDBOX = "media.script_sandbox_prerun"
 MAX_MODEL_CALLS = 6
 
 
+class CoursewarePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recommended_primitives: list[Literal["arith", "katex", "three"]] = Field(
+        default_factory=list
+    )
+    complexity: Literal["standard", "complex"] = "complex"
+
+
 class HtmlDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     change_summary: str = Field(min_length=1, max_length=500)
     methodology_key: str | None = None
-    runtime_libs: list[Literal["katex", "three"]] = Field(default_factory=list)
+    runtime_libs: list[Literal["katex", "three", "arith"]] = Field(default_factory=list)
     fallback_summary: str = Field(min_length=1, max_length=4000)
     html_document: str = Field(min_length=1, max_length=320000)
 
@@ -48,7 +58,13 @@ class ReviewResult(BaseModel):
     issues: list[str] = Field(default_factory=list)
 
 
-MODELS = {AUTHOR: HtmlDraft, REVISE: HtmlRevision, REVIEW: ReviewResult}
+MODELS = {
+    PLAN: CoursewarePlan,
+    AUTHOR: HtmlDraft,
+    AUTHOR_FAST: HtmlDraft,
+    REVISE: HtmlRevision,
+    REVIEW: ReviewResult,
+}
 HANDLERS = {
     "courseware.prepare",
     "courseware.reverify",
@@ -57,6 +73,8 @@ HANDLERS = {
 }
 CONDITIONS = {
     "initial",
+    "initial_fast",
+    "initial_complex",
     "revision",
     "author_succeeded",
     "author_compact_retry",
@@ -71,7 +89,9 @@ CONDITIONS = {
 }
 BINDINGS = {"handlers": HANDLERS, "conditions": CONDITIONS}
 FILES = {
+    f"agents/{PLAN}.json",
     f"agents/{AUTHOR}.json",
+    f"agents/{AUTHOR_FAST}.json",
     f"agents/{REVISE}.json",
     f"gates/{REVIEW}.json",
     f"gates/{SANDBOX}.json",
@@ -104,12 +124,12 @@ def contracts(files=None):
             input_contract=name
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
             output_contract=name + ".output.v1",
-            context_builder_id=name + ".context",
+            context_builder_id=name.replace("-", "_") + ".context",
             accepts_images=gate and screenshot_review,
             prompt={"id": name + ".prompt"},
             models=(
                 [{"component_id": name}]
-                if gate
+                if gate or name == PLAN
                 else [{"component_id": name}, {"component_id": f"{name}-backup"}]
             ),
         )
@@ -151,7 +171,7 @@ def validate_safety(document):
             continue
         seen.add((node, gates))
         definition = nodes.get(node, {})
-        if definition.get("ref") in {AUTHOR, REVISE}:
+        if definition.get("ref") in {AUTHOR, AUTHOR_FAST, REVISE}:
             gates = 0
         if node == FLOW + ".sandbox":
             gates |= 1

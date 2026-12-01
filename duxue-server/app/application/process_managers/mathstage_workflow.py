@@ -76,6 +76,8 @@ def produce(
         "new_baseline": None,
         "reverify_passed": None,
         "author_error": None,
+        "recommended_primitives": (),
+        "complexity": "complex",
     }
     has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
     base_version = next(
@@ -123,6 +125,25 @@ def produce(
         state["original_baseline"] = baseline
         return {}
 
+    def plan_step(_):
+        if not state["revision"] and hasattr(owner._director, "plan_primitives"):
+            planned = owner._director.plan_primitives(
+                prompt_text=courseware.prompt_text,
+                baseline=state["baseline"],
+            )
+            if (
+                isinstance(planned, tuple)
+                and len(planned) == 2
+                and isinstance(planned[0], (tuple, list))
+                and planned[1] in {"standard", "complex"}
+            ):
+                state["recommended_primitives"] = tuple(planned[0])
+                state["complexity"] = planned[1]
+        return {
+            "recommended_primitives": list(state["recommended_primitives"]),
+            "complexity": state["complexity"],
+        }
+
     def _can_compact_retry(exc: Exception) -> bool:
         return (
             isinstance(exc, ModelGatewayError)
@@ -131,7 +152,7 @@ def produce(
             and room_to_repair()
         )
 
-    def _draft_initial_call(*, compact_mode: bool = False):
+    def _draft_initial_call(*, compact_mode: bool = False, fast_path: bool = False):
         kwargs = {
             "prompt_text": courseware.prompt_text,
             "baseline": state["baseline"],
@@ -139,16 +160,24 @@ def produce(
         }
         if compact_mode:
             kwargs["compact_mode"] = True
+        if state["recommended_primitives"]:
+            kwargs["recommended_primitives"] = state["recommended_primitives"]
+        if fast_path:
+            kwargs["fast_path"] = True
         return owner._director.draft_initial(**kwargs)
 
     def direct(kind):
         def handler(_):
             count_call()
-            if kind == "initial":
-                stage("directing", "正在生成互动课件…")
+            if kind in {"initial", "initial_fast"}:
+                use_fast = kind == "initial_fast"
+                stage(
+                    "directing",
+                    "正在快速生成互动课件…" if use_fast else "正在生成互动课件…",
+                )
                 state["author_error"] = None
                 try:
-                    draft = _draft_initial_call(compact_mode=False)
+                    draft = _draft_initial_call(compact_mode=False, fast_path=use_fast)
                 except ModelGatewayError as exc:
                     if has_compact_node:
                         state["author_error"] = exc
@@ -157,7 +186,7 @@ def produce(
                         state["compact_repairs"] += 1
                         count_call()
                         stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
-                        draft = _draft_initial_call(compact_mode=True)
+                        draft = _draft_initial_call(compact_mode=True, fast_path=use_fast)
                     else:
                         raise
             elif kind == "initial_compact":
@@ -165,7 +194,7 @@ def produce(
                 state["author_error"] = None
                 stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
                 try:
-                    draft = _draft_initial_call(compact_mode=True)
+                    draft = _draft_initial_call(compact_mode=True, fast_path=False)
                 except ModelGatewayError as exc:
                     state["author_error"] = exc
                     return {"author_error": getattr(exc, "outcome", None) or str(exc)}
@@ -380,7 +409,9 @@ def produce(
 
     raw_handlers = {
         "courseware.prepare": prepare,
+        FLOW + ".plan": plan_step,
         FLOW + ".author": direct("initial"),
+        FLOW + ".author_fast": direct("initial_fast"),
         FLOW + ".author_compact": direct("initial_compact"),
         FLOW + ".revise": direct("revision"),
         FLOW + ".sandbox_repair": direct("sandbox"),
@@ -457,6 +488,12 @@ def produce(
         handlers=traced_handlers,
         conditions={
             "initial": lambda _: not state["revision"],
+            "initial_fast": lambda _: (
+                not state["revision"] and state.get("complexity") == "standard"
+            ),
+            "initial_complex": lambda _: (
+                not state["revision"] and state.get("complexity") != "standard"
+            ),
             "revision": lambda _: state["revision"],
             "author_succeeded": lambda _: state.get("author_error") is None,
             "author_compact_retry": lambda _: author_compact_retry(),

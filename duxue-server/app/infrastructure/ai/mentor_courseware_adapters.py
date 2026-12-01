@@ -245,6 +245,48 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
     def __init__(self, *, model: str | None = None) -> None:
         self._model = model
 
+    def plan_primitives(
+        self,
+        *,
+        prompt_text: str,
+        baseline: VerificationBaseline,
+    ) -> tuple[tuple[str, ...], str]:
+        """Mode A progressive disclosure: ask courseware.plan for needed primitives & complexity."""
+        from app.agent_specs.definitions import load_definitions
+        from app.infrastructure.media.html_sandbox import (
+            PRIMITIVE_CATALOG,
+            normalize_runtime_libs,
+        )
+
+        try:
+            with pin_release():
+                if "courseware.plan" not in load_definitions().units:
+                    return (), "complex"
+            user_msg = json.dumps(
+                {
+                    "prompt_text": prompt_text,
+                    "subject": baseline.subject,
+                    "stem_text": baseline.stem_text[:600],
+                    "primitive_catalog": list(PRIMITIVE_CATALOG),
+                },
+                ensure_ascii=False,
+            )
+            data = _call_chat_json(
+                component="courseware.plan",
+                model=self._model,
+                user=user_msg,
+            )
+            primitives = normalize_runtime_libs(data.get("recommended_primitives"))
+            complexity = (
+                "standard"
+                if data.get("complexity") == "standard" and "three" not in primitives
+                else "complex"
+            )
+            return primitives, complexity
+        except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
+            logger.warning("courseware.plan fallback to complex path: %s", exc)
+            return (), "complex"
+
     def draft_initial(
         self,
         *,
@@ -252,13 +294,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         baseline: VerificationBaseline,
         target_grade_hint: str | None = None,
         compact_mode: bool = False,
+        recommended_primitives: tuple[str, ...] = (),
+        fast_path: bool = False,
     ) -> DirectorDraftResult:
+        from app.infrastructure.media.html_sandbox import primitive_docs_for
+
         payload: dict[str, Any] = {
             "task": "draft_initial_html_courseware",
             "prompt_text": prompt_text,
             "target_grade_hint": target_grade_hint,
             "verification_baseline": baseline.to_dict(),
         }
+        docs = primitive_docs_for(recommended_primitives)
+        if docs:
+            payload["available_primitives"] = docs
         if compact_mode:
             payload["compact_mode"] = True
             payload["compact_constraints"] = (
@@ -267,8 +316,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
             )
         user_msg = json.dumps(payload, ensure_ascii=False)
+        component = "courseware.author-fast" if fast_path else "courseware.author"
         data = _call_chat_json(
-            component="courseware.author",
+            component=component,
             model=self._model,
             user=user_msg,
         )
@@ -366,13 +416,18 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         previous_html: str | None = None,
     ) -> PedagogicalJudgeResult:
         try:
+            from app.infrastructure.media.html_sandbox import primitive_docs_for
+
             payload: dict[str, Any] = {
                 "prompt_text": prompt_text,
                 "verification_baseline": baseline.to_dict(),
                 "methodology_key": draft.methodology_key,
                 "change_summary": draft.change_summary,
                 "fallback_summary": draft.fallback_summary,
+                "injected_runtime_libs": list(draft.runtime_libs),
             }
+            if draft.runtime_libs:
+                payload["injected_lib_docs"] = primitive_docs_for(draft.runtime_libs)
             if draft.html_document:
                 payload["html_document"] = draft.html_document
             else:
