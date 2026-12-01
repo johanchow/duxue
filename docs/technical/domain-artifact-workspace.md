@@ -3,7 +3,7 @@
 当前 PostgreSQL 写模型使用 `edu_artifacts`、`edu_artifact_versions` 与 `edu_artifact_commands`。四类产物共用根、不可变版本和命令回执。交互课件保留异步制作与沙箱核验流程，批改单与教案逐题调用 ProblemSolving，修订后重新核验。来源对话只存 ID。
 
 
-> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.1 · 2026-11-28  
+> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.2 · 2026-12-01  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [Conversation 与通用 Agent 编排](domain-conversation.md) · [ProblemSolving](domain-problem-solving.md) · [Tutoring](domain-tutoring.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
@@ -43,7 +43,7 @@
 | 术语 | 本域中的含义 | 明确不是 |
 | :--- | :--- | :--- |
 | `EduArtifact` | 本域唯一聚合根，代表一份归属特定角色的可版本化教育产物（`MentorCourseware` 的超集泛化） | 单条聊天消息、对话线程或一次性静态文件 |
-| `ArtifactType` | 产物形态枚举：`interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work` | 无类型任意 HTML/JSON |
+| `ArtifactType` | 产物形态枚举：当前基线 `interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work`；目标演进扩展 `slide_deck` 及 `creative_work` 通用多模态 Block 组合（见 [§七](#七多模态教育材料扩充架构目标演进)） | 无类型任意 HTML/JSON 或一次性二进制文件 |
 | `ArtifactVersion` | 不可变的产物完整版本快照（`v1, v2, ...`），绑定该版 `baseline_hash` 与 `verification_status` | 原地覆写的草稿 |
 | `ArtifactBlock` | 产物内带稳定 `block_id` 与 `content_hash` 的最小可寻址内容单元（课件步骤、逐题批改项、教案段落、变式题、故事页/插画/知识卡） | 固定模板章节 |
 | `ArtifactPatch` | 对话式局部修订指令（`insert \| update \| delete \| split \| replace`），未改动块按哈希 100% 复用 | 全篇重生成纯文本 |
@@ -608,7 +608,55 @@ erDiagram
 
 ---
 
-## 七、验收场景（Acceptance Scenarios）
+## 七、多模态教育材料扩充架构（目标演进）
+
+> 确立于 2026-12-01。目标：在不破坏既有 `EduArtifact` 版本链、局部 Patch 与 Undo/Redo 模型的前提下，系统性支持 K12 场景下的 **架构图/结构图、图片、PDF、PPT、音频、微课视频** 的生成、局部编辑与导出。编排路由（三层漏斗）与正交原子 Tool 归属见 [Conversation Domain §3.3](domain-conversation.md)。
+
+### 7.1 核心架构原则：结构化中间表示（IR）+ 分层缓存复用 + 确定性编译导出
+
+- **模型只操作结构化 IR，不直接盲写二进制文件**：所有可编辑对象统一落盘为 `EduArtifact` 的 `ArtifactVersion` + `ArtifactBlock`（带稳定 `block_id` 与 `content_hash`）；`.pptx`、`.pdf`、导出 `.mp4` 本质上是 `EduArtifact` 的**确定性编译输出视图**，而非独立于版本链之外的一次性文件。
+- **区分上游生成素材与下游派生结果（可验证的局部复用）**：不承诺“局部修改零重做 / 未改 Block 100% 复用”（改一句配音会影响后续字幕时间轴，改一页讲义会影响后续分页，换字体会影响多个未改文本块）。聚合与导出管线分别记录**内容版本、上游生成素材引用、下游导出物**；缓存键必须同时纳入**块内容哈希 + 依赖素材 + 模板/字体 + 渲染器版本**：
+  - **未受影响的上游生成素材可缓存复用**（如未改分镜的生图、未改句子的 TTS 音频）；
+  - **受影响的下游派生结果必须重新计算与封装**（如重算字幕时间轴、重新分页排版 PDF、FFmpeg 重新封装 MP4）。
+- **PDF 为通用导出动作**：不设单独的 PDF Skill 或模型生成路径，所有文档/课件/图解产物均通过统一编译管线确定性导出 PDF；幻灯片编译导出器同时服务无核验需求的通用 PPT（如家长会）与带核验证据的学科 PPT（如含自验变式题的复习课件）。
+
+### 7.2 七类 K12 教育材料能力映射（IR / 生成 / 局部编辑 / 导出）
+
+| 材料类型 | 结构化 IR（存入 `ArtifactBlock`） | 生成方案 | 局部编辑方案（`ArtifactPatch`） | 确定性导出 / 交付形态 |
+| :--- | :--- | :--- | :--- | :--- |
+| **架构图 / 结构图 / 思维导图 / 流程图** | `diagram` 块：声明式 DSL（Mermaid / Graphviz / 分层 SVG JSON） | 模型生成结构化图定义 → `diagram.render_and_verify` 渲染并校验语法（报错自动回环修复） | 修改 DSL 节点/连线/分组，重渲染受影响图形 | Web/App 内嵌矢量缩放画布 + 导出 SVG / 高清 PNG |
+| **图片 / 教学插画 / 信息图** | `illustration` 块（prompt、风格约束、OSS `asset_id`） | 调用 `media.generate_image` 生成并落 OSS | 调用 `media.edit_image` 基于 `asset_id` 局部重绘，或单独替换目标图块 | PNG / WebP（独立交付或嵌入教案/PPT/绘本） |
+| **PDF（讲义 / 试卷 / 错题本 / 诊断单）** | 复用 `lesson_pack`、`grading_report`、`creative_work` 既有 Block | 复用文档内容 + 统一 HTML/CSS Paged Media 模板（含离线 KaTeX 公式与矢量 SVG） | 编辑对应 `ArtifactBlock`，复用未变上游素材并重新分页排版 | `artifact.compile_export(format="pdf")`（Playwright / WeasyPrint 确定性渲染） |
+| **PPT（教学课件演示稿）** | `slide_deck`（`slides[]`：模板 ID、标题/要点、配图/图表引用、演讲备注） | 模型生成结构化分页大纲与每页内容，按需调生图/图表 Tool 填充素材；涉及题目时须附带 `VerificationBaseline` | 按 `slide_id` 增删改单页文案、版式或配图；复用未变配图素材并重新编译 `.pptx` | `artifact.compile_export(format="pptx")`（`python-pptx` / `PptxGenJS` 编译 `.pptx` + PDF 预览） |
+| **音频（英语听力 / 课文朗读 / 讲题配音）** | `audio_track` 块（分句文本、音色、语速、停顿、分段音频 OSS 引用与时长） | 调用 `media.synthesize_speech` 分句 TTS 合成 | 仅对改动句子重新调用 TTS，重算后续时间轴并用 FFmpeg 重新拼接 | MP3 / WAV + 带时间戳字幕（LRC / SRT） |
+| **微课视频（讲解视频 / 绘本动画）** | `storyboard` 块（分镜序列：画面源[PPT 页 / `MathStage` 采样 / 插画 / 短视频片段] + 配音 + 字幕 + 时长） | 主路线：画面 + TTS 配音 + 字幕经 FFmpeg 确定性合成；辅路线：按需调 `media.generate_video_clip` 生成短视觉片段 | 改第 N 幕文案/配音/画面，复用未变分镜的上游图/音素材，重算时间轴并重新封装视频 | `artifact.compile_export(format="mp4")`（720p/1080p MP4 存 OSS） |
+| **数理动态交互课件（既有基线）** | `MathStage` Scene / 自包含 HTML | 沿用 [§六](#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime) 既有 4 级自愈漏斗 | 沿用精确文本/HTML Patch 与沙箱预检 | 离线隔离 HTML + 后续支持逐 Beat 配音与采样导出 MP4 |
+
+### 7.3 交付验收、异步复用与分阶段演进
+
+1. **面向用户的四类交付验收与独立真值依据（Oracle）**：
+   图能渲染、页面无白屏、文件能打开仅证明技术可用，不能证明交付了用户预期目标。交付验收必须为每类关键条件明确**独立于生成模型与 Planner 转述摘要的裁判依据（Oracle）**以及**用户实际可观察的结果**，杜绝“左手查右手”的循环论证：
+   | 校验类别 | 独立裁判依据（Oracle） | 实际观察对象与验法 | 触发范围 |
+   | :--- | :--- | :--- | :--- |
+   | **1. 安全与角色合规** | 代码级 `RolePolicy`、静态安全扫描规则、作业保护/防代写红线 | 程序规则 + 独立安全 Gate（`ward.anti_ghostwriting`、`tutoring.answer_protection` 等） | 每次交付必过 |
+   | **2. 技术可用与交互行为** | Schema、DSL 语法、文件格式规范、关键交互契约 | **纯程序验**：文件可正常解析打开、Headless 浏览器无报错/非白屏、音视频时长对齐；交互项（如“应用新数字”）须真实输入并点击后断言界面 DOM/算式随之更新 | 每次产物产出/导出必过 |
+   | **3. 客观真值（事实/算术）** | **外部确定性引擎或权威源**：数理/批改/出题/交互新数字以 `math.compute` / `ProblemSolving` 算出的标准值为真值；外部事实以 `web.search` 原始片段为依据；缺乏权威源或无法渲染标准形态的内容（如标准曲谱）须诚实声明能力边界，禁止默写硬凑 | 程序比对确定性结果（例如“应用新数字”不仅断言界面数字变化，还断言新结果等于确定性算子真值）；事实溯源核对 | 凡涉及计算、客观题、事实陈述、交互更新算式时必过 |
+   | **4. 需求契合与教学质量** | **用户原始消息 + 原始对话历史中实际选定的对象/原附件**（严禁仅对照 Planner 摘要）+ 核验基线 | **独立 Judge 验**：对照用户最终实际可打开的产物内容（渲染截图/谱面/正文），校验目标对象（如继承刚选定的曲目）、预期形态、局部修订未误删改及适龄教学表达；若仅能降级提供文字说明，阻断伪装完成并如实报告 | 产物发布与局部修订必过 |
+2. **从首期起统一复用现有 Celery 与既有三层幂等/CAS 分工（不按时间阈值硬分流）**：
+   - 从 **Phase 1 第一项耗时不稳定的能力（如外部生图）** 起，即统一复用既有 Celery 异步执行通道（首期无需按格式各自建队列，避免 `<15s / >30s` 阈值割裂与同类导出跨阈值抖动）；短窗口内完成可当场返回，未完成则通过 SSE 推送进度并支持刷新后按产物状态重查。
+   - **严格沿用 [§3.1](#31-state-change-trigger-matrix) 与 [§5.4](#54-async-delivery-and-queries) 既有的三层分工，禁止将易变的 `state_revision` 掺入幂等键**：
+     1. **用户命令幂等**：创建用 `owner_id + command_id`、修订用 `artifact_id + command_id`，重复提交直接返回原回执、不重复启动生图或导出；
+     2. **Worker 重投去重**：沿用 `artifact_id + revision_id`（及独立导出任务 ID）识别同一任务，重投不重复发布或重复计费；
+     3. **写回并发保护（CAS）**：发布时使用**创建任务时冻结的 `base_version_no + state_revision`** 做 CAS 校验。
+   - **两条必验验收条件**：① 同一 Worker 任务重投不会重复发布或重复生成；② 用户撤销（Undo）或发起新修订后，迟到的旧任务结果因 CAS 不匹配被拒，绝不覆盖当前版本。
+3. **分阶段落地路线**：
+   - **Phase 1（图表 + 生图 + PDF 导出 + 复用既有 Celery 异步底座）**：打通成人端 `edu.creative_studio` 与 `creative_work` 渲染；接入 `diagram.render_and_verify`、`media.generate_image`（走既有 Celery 与三层幂等/CAS 分工）与 `HTML → PDF` 导出，补齐四类交付验收与能力降级诚实报告；
+   - **Phase 2（PPT + 音频 + 多格式附件解析）**：落地 `slide_deck` IR 与 `.pptx` 编译导出（同时支持无核验通用 PPT 与带 `VerificationBaseline` 学科 PPT）、`media.synthesize_speech`（分句 TTS + 时间轴重算 + FFmpeg 拼接）及 `media.parse_attachment`（支持上传 PDF/PPTX/DOCX/音频二次编辑）；
+   - **Phase 3（微课分镜视频 + 局部修图）**：落地 `storyboard` IR 与 FFmpeg 合成管线、`media.edit_image` 与按需短片生成 `media.generate_video_clip`。
+
+---
+
+## 八、验收场景（Acceptance Scenarios）
 
 ```gherkin
 Given 一页手写作业中第 3 题涂改模糊，确定性核验置信度为 low
