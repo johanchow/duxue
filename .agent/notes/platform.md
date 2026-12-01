@@ -277,3 +277,7 @@
 - 2026-12-01 Admin 目录连接故障：本机 Admin .env 的 AGENT_SERVER_URL 仍指向已停止的 8011，实际业务 API 为 8000。改为 8000 并重启 3021 后，执行目录接口返回 200，加载测试草稿 rev16 / digest 52eaa7b0…。同轮华尔街请求 trace 7344c380b326e00310f0add97e56da9b 已完成检索并命中 edu.creative-author，qwen3.7-flash 在 20 秒读取超时后失败；Web 对结构化错误仅显示通用提示，需按实际错误码补充说明。
 
 - 2026-12-02，Planner 完成动作曾因 sub_goal 空字符串违反 minLength=1 而丢失已审核交付。字段现允许空串并归一化为 None，执行技能沿用原始请求回退。测试 Admin 仅更新该字段 Schema 至 rev18 / digest 45882c0b…，保留模型参数；验收须同时核对 Admin 协议和 Python 解析，不能只改一侧。
+
+- 2026-12-02 发布前配置审计：测试发布 R17 与正式 R8 同为 digest 4bccacdf…，测试仍有 rev18 未发布草稿（45882c0b…）。Admin/Executor 已部署 d26873e，业务 API/Worker/Beat 仍 21f3fc4，GitHub Deploy Server 46689774933 尚在测试阶段，正式切换配置须等业务运行时部署完成。两边 Admin 迁移均 001–009，业务库 20261129_51，无本次新增结构迁移；线上生图三变量缺失，旧镜像 Playwright 缺 libatomic.so.1。差异与私有快照保存在 duxue-server/var/qa/config-promotion-20261202/，本轮只读审计，正式发布待用户确认。
+
+- 2026-12-02 正式同步前发现 Server CI 镜像构建失败：Playwright driver 的 Node 依赖 libatomic.so.1，需先 apt 安装 libatomic1，再执行 playwright install --with-deps。该 CI 中 Python 1651 passed / 4 skipped，部署被镜像失败阻断。Dockerfile 调整安装顺序，本地构建受 Docker Hub 代理不可用限制，需以 CI 构建与部署后的 Chromium 导出烟测验收。
