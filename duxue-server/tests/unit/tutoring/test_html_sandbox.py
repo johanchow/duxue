@@ -230,3 +230,16 @@ def test_interpret_judge_response_validates_findings_and_preserves_all_p0s():
     assert "重播不重置进位" in mixed.critique
     assert "第三个P0应保留在issues" not in mixed.critique
     assert "保留面积模型" in mixed.critique
+
+
+def test_sandbox_bridge_intercepts_window_alert_as_inline_toast():
+    assembled = assemble_sandbox_html(
+        "<!DOCTYPE html><html><head></head><body><button onclick=\"alert('超范围')\">应用</button></body></html>",
+        runtime_libs=("arith",),
+    )
+    assert "window.alert = showToast" in assembled
+    assert "mathstage-sandbox-toast" in assembled
+    assert "notice: showToast" in assembled
+    assert "clampInt(opts.a, 0, 999999, 23)" in assembled
+    assert "clampInt(opts.dividend, 0, 99999999, 85)" in assembled
+

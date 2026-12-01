@@ -214,8 +214,8 @@
     var container = resolveEl(target);
     if (!container) return null;
     opts = opts || {};
-    var dividend = clampInt(opts.dividend, 1, 9999, 85);
-    var divisor = clampInt(opts.divisor, 1, 99, 3);
+    var dividend = clampInt(opts.dividend, 0, 99999999, 85);
+    var divisor = clampInt(opts.divisor, 1, 9999, 3);
     var plan = buildLongDivisionSteps(dividend, divisor);
     var stepIndex = clampInt(opts.stepIndex, 0, plan.steps.length - 1, 0);
     var st = plan.steps[stepIndex];
@@ -226,10 +226,11 @@
     var bracketCol = dCount + 1;
     var firstDigitCol = bracketCol + 1;
 
+    var cellW = dCount + n > 6 ? "38px" : "46px";
     var colTracks = [];
-    for (var i = 0; i < dCount; i++) colTracks.push("46px");
+    for (var i = 0; i < dCount; i++) colTracks.push(cellW);
     colTracks.push("18px");
-    for (var j = 0; j < n; j++) colTracks.push("46px");
+    for (var j = 0; j < n; j++) colTracks.push(cellW);
 
     var root = document.createElement("div");
     root.className = "msa-root";
@@ -339,13 +340,15 @@
     };
   }
 
+  var PLACE_NAMES = ["个位", "十位", "百位", "千位", "万位", "十万位"];
+
   function verticalMul(target, opts) {
     ensureStyles();
     var container = resolveEl(target);
     if (!container) return null;
     opts = opts || {};
-    var a = clampInt(opts.a, 1, 999, 23);
-    var b = clampInt(opts.b, 1, 99, 14);
+    var a = clampInt(opts.a, 0, 999999, 23);
+    var b = clampInt(opts.b, 0, 9999, 14);
     var total = a * b;
     var bDigits = String(b).split("").reverse().map(function (c) { return parseInt(c, 10); });
     var partials = bDigits.map(function (d, shift) {
@@ -361,7 +364,7 @@
       }
     ];
     for (var i = 0; i < partials.length; i++) {
-      var placeName = i === 0 ? "个位" : "十位";
+      var placeName = PLACE_NAMES[i] || ("第 " + (i + 1) + " 位");
       steps.push({
         title: "第 " + (i + 1) + " 步：用 " + b + " 的" + placeName + " " + partials[i].digit + " 乘 " + a,
         explanation: partials[i].digit + " × " + a + " = " + partials[i].value + (i > 0 ? "（表示 " + (partials[i].value * Math.pow(10, i)) + "，末位与" + placeName + "对齐）" : "，末位与个位对齐") + "。",
@@ -385,7 +388,8 @@
     root.className = "msa-root";
     var grid = document.createElement("div");
     grid.className = "msa-grid";
-    grid.style.gridTemplateColumns = "38px repeat(" + (cols - 1) + ", 46px)";
+    var cellW = cols > 7 ? "36px" : "46px";
+    grid.style.gridTemplateColumns = "38px repeat(" + (cols - 1) + ", " + cellW + ")";
 
     placeNumberRightAligned(grid, 1, cols, a, "", false);
     var opCell = document.createElement("div");
@@ -439,8 +443,8 @@
     if (!container) return null;
     opts = opts || {};
     var op = opts.op === "-" ? "-" : "+";
-    var a = clampInt(opts.a, 0, 9999, 46);
-    var b = clampInt(opts.b, 0, 9999, 39);
+    var a = clampInt(opts.a, 0, 99999999, 46);
+    var b = clampInt(opts.b, 0, 99999999, 39);
     if (op === "-" && a < b) { var tmp = a; a = b; b = tmp; }
     var res = op === "+" ? a + b : a - b;
     var width = Math.max(String(a).length, String(b).length, String(res).length);

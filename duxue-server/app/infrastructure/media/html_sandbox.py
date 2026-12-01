@@ -149,12 +149,45 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     );
     if (h > 40) post({ type: 'mathstage:size', height: Math.ceil(h) });
   }
+  var toastTimer = null;
+  function showToast(message){
+    var text = String(message == null ? '' : message).trim();
+    if (!text || !document.body) return;
+    var box = document.getElementById('mathstage-sandbox-toast');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'mathstage-sandbox-toast';
+      box.setAttribute('role', 'alert');
+      box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;' +
+        'max-width:min(520px,92vw);padding:10px 14px;border-radius:10px;' +
+        'background:#fff7ed;border:1px solid #fb923c;color:#9a3412;' +
+        'box-shadow:0 6px 20px rgba(15,23,42,0.14);font:600 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;' +
+        'display:flex;align-items:center;gap:12px;';
+      var msgEl = document.createElement('span');
+      msgEl.className = 'ms-toast-text';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '知道了';
+      btn.style.cssText = 'border:none;background:#fed7aa;color:#9a3412;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;flex-shrink:0;';
+      btn.onclick = function(){ box.style.display = 'none'; };
+      box.appendChild(msgEl);
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    }
+    var span = box.querySelector('.ms-toast-text');
+    if (span) span.textContent = text;
+    box.style.display = 'flex';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ box.style.display = 'none'; }, 4000);
+  }
+  try { window.alert = showToast; } catch (_) {}
   window.MathStageBridge = Object.freeze({
     ask: function(promptText){
       var text = String(promptText || '').trim();
       if (!text) return;
       post({ type: 'mathstage:prompt', prompt: text.slice(0, 600) });
     },
+    notice: showToast,
     resize: emitSize
   });
   window.addEventListener('error', function(e){
