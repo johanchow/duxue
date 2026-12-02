@@ -551,7 +551,14 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
           <Artifact
             key={resource.artifact_id}
             resource={resource}
-            threadId={tid || undefined}
+            threadId={section === '工作台' || resource.artifact_type === 'interactive_courseware' ? tid || undefined : undefined}
+            revisionReply={() => {
+              const n = generation.current;
+              api('v1/conversations/' + tid + '/messages').then((page) => {
+                if (alive.current && generation.current === n && active.current.id === tid)
+                  setMessages(page.items);
+              }).catch(fail);
+            }}
             close={() => setResource(undefined)}
             refresh={() => refresh().catch(fail)}
             derive={(prompt, _course, material) => {

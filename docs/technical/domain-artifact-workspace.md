@@ -625,7 +625,7 @@ erDiagram
 | 材料类型 | 结构化 IR（存入 `ArtifactBlock`） | 生成方案 | 局部编辑方案（`ArtifactPatch`） | 确定性导出 / 交付形态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **架构图 / 结构图 / 思维导图 / 流程图** | `diagram` 块：声明式 DSL（Mermaid / Graphviz / 分层 SVG JSON） | 模型生成结构化图定义 → `diagram.render_and_verify` 渲染并校验语法（报错自动回环修复） | 修改 DSL 节点/连线/分组，重渲染受影响图形 | Web/App 内嵌矢量缩放画布 + 导出 SVG / 高清 PNG |
-| **检索实拍照片** | `photo` 块保存受控 JPEG 资产、图注、来源页与来源标题 | 在成人创作或修订中按需检索，同轮 `photo_ref` 仅用于取图。以实际像素、来源和合并后的交付预览核验，通过后保存 | 沿用目标 `block_id`；仅改图注可沿用照片。取图或验收失败保留原版本，返回原因 | Web 预览及 PDF / PNG |
+| **检索实拍照片** | `photo` 块保存受控 JPEG 资产、图注、来源页与来源标题 | 在成人创作或修订中按需检索，同轮 `photo_ref` 仅用于取图。以实际像素、来源和合并后的交付预览核验，通过后保存 | 沿用目标 `block_id`；仅改图注可沿用照片。换图由模型指定旧视觉块，程序保持 ID 和位置；作者和审核均区分已显示图与待生成占位。局部替换保留未涉及的块；可复用本版已有且可显示的来源照片。目标不清则询问。画面不符尝试下一张，来源不足可改查一次，图注或位置使用同一照片修复并重新验收。候选耗尽返回 `delivery_status=not_completed`，保留原版本；在来源对话内发起的修订以同一命令回执记录说明 | Web 预览及 PDF / PNG |
 | **图片 / 教学插画 / 信息图** | `illustration` 块（prompt、风格约束、OSS `asset_id`） | 调用 `media.generate_image` 生成并落 OSS | 调用 `media.edit_image` 基于 `asset_id` 局部重绘，或单独替换目标图块 | PNG / WebP（独立交付或嵌入教案/PPT/绘本） |
 | **PDF（讲义 / 试卷 / 错题本 / 诊断单）** | 复用 `lesson_pack`、`grading_report`、`creative_work` 既有 Block | 复用文档内容 + 统一 HTML/CSS Paged Media 模板（含离线 KaTeX 公式与矢量 SVG） | 编辑对应 `ArtifactBlock`，复用未变上游素材并重新分页排版 | `artifact.compile_export(format="pdf")`（Playwright / WeasyPrint 确定性渲染） |
 | **PPT（教学课件演示稿）** | `slide_deck`（`slides[]`：模板 ID、标题/要点、配图/图表引用、演讲备注） | 模型生成结构化分页大纲与每页内容，按需调生图/图表 Tool 填充素材；涉及题目时须附带 `VerificationBaseline` | 按 `slide_id` 增删改单页文案、版式或配图；复用未变配图素材并重新编译 `.pptx` | `artifact.compile_export(format="pptx")`（`python-pptx` / `PptxGenJS` 编译 `.pptx` + PDF 预览） |

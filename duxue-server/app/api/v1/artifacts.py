@@ -4,10 +4,10 @@ import asyncio
 import base64
 import binascii
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
@@ -182,8 +182,9 @@ def change(
     body: DocumentCommand,
     actor: Principal = Depends(current_guardian),
     db: Session = Depends(get_db),
+    x_duxue_thread_id: Annotated[UUID | None, Header()] = None,
 ):
-    return workspace_documents.change(db, actor.user_id, artifact_id, body)
+    return workspace_documents.change(db, actor.user_id, artifact_id, body, origin_thread=x_duxue_thread_id)
 
 
 class LibraryCommand(BaseModel):

@@ -276,16 +276,23 @@ def execute_turn(
             else:
                 skill = skill_hint or "edu.homework_tutoring"
                 if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
-                    doc = education_workspace.prepare(
-                        owner=principal.user_id,
-                        content=body.content,
-                        keys=body.attachment_keys,
-                        skill_hint=skill,
-                        thread_id=thread_id,
-                        previous=previous,
-                        role=role,
+                    from app.application.workflows.creative_photos import (
+                        PhotoUnavailable,
                     )
-                    documents = (doc,) if doc is not None else ()
+
+                    try:
+                        doc = education_workspace.prepare(
+                            owner=principal.user_id,
+                            content=body.content,
+                            keys=body.attachment_keys,
+                            skill_hint=skill,
+                            thread_id=thread_id,
+                            previous=previous,
+                            role=role,
+                        )
+                        documents = (doc,) if doc is not None else ()
+                    except PhotoUnavailable as error:
+                        answer = error.reply()
                 else:
                     answer = (
                         adult_reply(

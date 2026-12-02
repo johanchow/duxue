@@ -283,3 +283,9 @@
 - 2026-12-02 正式同步前发现 Server CI 镜像构建失败：Playwright driver 的 Node 依赖 libatomic.so.1，需先 apt 安装 libatomic1，再执行 playwright install --with-deps。该 CI 中 Python 1651 passed / 4 skipped，部署被镜像失败阻断。Dockerfile 调整安装顺序，本地构建受 Docker Hub 代理不可用限制，需以 CI 构建与部署后的 Chromium 导出烟测验收。
 
 - 2026-12-02，成人实拍图修复见[产物工作区设计](../../docs/technical/domain-artifact-workspace.md)。测试 Admin 草稿 cb99fd48-af46-4da7-94f2-b5d540b054e3 revision 2，摘要 a9ce82c0e6144c1b7bdcc67e80f80c57de3ff6e04db62fcf3b1d48e073036b89，已回读并经 preflight 核对。原失败 trace 799bfe0b9243fcb137de015e47021e36 的请求与当时版本隔离回放成功，5 块中其余 4 块逐值保留，测试 OSS JPEG 回读和 PDF/PNG 导出通过。新建入口回放发现规划器在搜图步骤会返回空 answer；新草稿允许省略或归一化为空，既有发布契约按原样编译。成人复合新建入口也已真实生成带来源的照片卡片。草稿尚未发布。
+
+- 2026-12-02，trace d2f716c2d9a733ea8715f317317fe58e 的照片修订补齐结构化定向修复及未完成回执，规则归属[产物工作区设计](../../docs/technical/domain-artifact-workspace.md)。测试 Admin 同一草稿 revision 3 已回读并通过 preflight（aec632ab…）。用真实请求及当时的 5 块快照隔离回放，4 块逐值保留，PNG/PDF 导出通过。照片来源与地点仍依赖可用证据；命令幂等回执、来源线程说明与不增版本由测试独立验证。正式发布待部署新运行时后处理。
+
+- 2026-12-02，trace a8511c64383afded0ce55e301f03c794 证明同 ID 原位替换仍可能选中未渲染的占位，留下用户可见的主图。测试 Admin 草稿 revision 6 已回读并通过 preflight（28bac1ed…）。使用该次重试交付后的实际块布局、原用户指令及真实来源照片做隔离回放，检查首块沿用原 SVG 的 ID 且变为 photo，正文三块逐值不变，无第二张视觉块，PDF/PNG 导出通过。规则归属[产物工作区设计](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-02，按用户要求撤销视觉数量分类与据此批量删除配图的行为，改用既有目标块与显式删除列表。测试 Admin 草稿 revision 7（bd630083…）已回读并通过 preflight；旧字段仅用于历史快照契约兼容。回归覆盖替换主图时保留定位地图及正文。

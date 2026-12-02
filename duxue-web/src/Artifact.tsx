@@ -52,12 +52,14 @@ export function Artifact({
   refresh,
   derive,
   retryCourseware,
+  revisionReply,
 }: {
   resource: Resource;
   threadId?: string;
   close: () => void;
   refresh: () => void;
   derive: (prompt: string, course: boolean, material?: File) => void;
+  revisionReply?: () => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
 }) {
   const cw = resource.artifact_type === 'interactive_courseware',
@@ -65,6 +67,7 @@ export function Artifact({
       (cw ? 'guardian/courseware/' : 'v1/artifacts/') + resource.artifact_id;
   const [data, setData] = useState<Data>(),
     [error, setError] = useState(''),
+    [deliveryNotice, setDeliveryNotice] = useState(''),
     [busy, setBusy] = useState(false),
     [instruction, setInstruction] = useState(''),
     [page, setPage] = useState(1),
@@ -178,6 +181,7 @@ export function Artifact({
     if (!data) return;
     setBusy(true);
     setError('');
+    setDeliveryNotice('');
     try {
       const common = { command_id: crypto.randomUUID() };
       if (cw)
@@ -198,13 +202,19 @@ export function Artifact({
             ? { 'X-Duxue-Thread-Id': threadId }
             : undefined,
         );
-      else
-        await api(path + '/commands', 'POST', {
+      else {
+        const result = await api(path + '/commands', 'POST', {
           ...common,
           action,
           expected_revision: data.state_revision,
           instruction: action === 'revise' ? instruction : '',
-        });
+        }, action === 'revise' && threadId ? { 'X-Duxue-Thread-Id': threadId } : undefined);
+        if (result.delivery_status === 'not_completed') {
+          setDeliveryNotice(result.content);
+          if (result.message_id) revisionReply?.();
+          return;
+        }
+      }
       setInstruction('');
       setEpoch((n) => n + 1);
       refresh();
@@ -326,6 +336,7 @@ export function Artifact({
         </small>
         <h2>{data?.title || resource.title || '教学资源'}</h2>
       </div>
+      {deliveryNotice && <p role="status">{deliveryNotice}</p>}
       {error && (
         <p role="alert">
           {error}{' '}

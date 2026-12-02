@@ -199,7 +199,51 @@ def view(db, row, *, for_revision=False):
     }
 
 
-def change(db, owner, artifact_id, body):
+def _record_revision_reply(db, row, owner, body, reply, origin_thread):
+    """Only append to the open, owned source conversation in its original generation."""
+    from uuid import uuid4
+
+    from app.infrastructure.persistence.models import (
+        ConversationThread,
+        GuardianConversationTurn,
+    )
+
+    if not origin_thread or str(origin_thread) != str(row.source_thread_id):
+        return
+    thread = (
+        db.query(ConversationThread)
+        .filter_by(
+            id=row.source_thread_id,
+            guardian_id=owner,
+            deleted=False,
+            history_generation=row.payload["generation"],
+        )
+        .with_for_update()
+        .populate_existing()
+        .one_or_none()
+    )
+    if thread is None:
+        return
+    thread.version += 1
+    message_id = str(uuid4())
+    db.add(
+        GuardianConversationTurn(
+            id=message_id,
+            thread_id=thread.id,
+            generation=thread.history_generation,
+            position=thread.version,
+            command_id=message_id,
+            mode="guardian_explain",
+            content=body.instruction,
+            attachments=[],
+            reply={**reply, "message_id": message_id},
+            continuation={},
+        )
+    )
+    return message_id
+
+
+def change(db, owner, artifact_id, body, *, origin_thread=None):
     digest = sha256(body.model_dump_json().encode()).hexdigest()
 
     def checked():
@@ -225,20 +269,35 @@ def change(db, owner, artifact_id, body):
         thread_id = row.source_thread_id
         role = row.payload.get("owner_role", "guardian")
         db.commit()
-        doc = workspace.prepare(
-            owner=owner,
-            content=body.instruction,
-            keys=keys,
-            skill_hint="edu.lesson_pack"
-            if original["artifact_type"] == "lesson_pack"
-            else "edu.creative_studio"
-            if original["artifact_type"] == "creative_work"
-            else "edu.worksheet_grading",
-            previous=original,
-            source_images=images,
-            thread_id=thread_id,
-            role=role,
-        )
+        from app.application.workflows.creative_photos import PhotoUnavailable
+
+        try:
+            doc = workspace.prepare(
+                owner=owner,
+                content=body.instruction,
+                keys=keys,
+                skill_hint="edu.lesson_pack"
+                if original["artifact_type"] == "lesson_pack"
+                else "edu.creative_studio"
+                if original["artifact_type"] == "creative_work"
+                else "edu.worksheet_grading",
+                previous=original,
+                source_images=images,
+                thread_id=thread_id,
+                role=role,
+            )
+        except PhotoUnavailable as error:
+            row, receipt = checked()
+            if receipt:
+                return receipt.result
+            reply = error.reply(revision=True)
+            message_id = _record_revision_reply(db, row, owner, body, reply, origin_thread)
+            result = {**view(db, row), **reply}
+            if message_id:
+                result["message_id"] = message_id
+            db.add(ArtifactCommand(artifact_id=row.id, command_id=body.command_id, digest=digest, result=result))
+            db.commit()
+            return result
         require_review(doc, "write")
         row, receipt = checked()
         if receipt:

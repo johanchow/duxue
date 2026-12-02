@@ -88,6 +88,8 @@ class LearningSearch:
         self.deadline = None
         self.image_requested = False
         self.calls = 0
+        self.search_seconds = 0.0
+        self.exclude_review_time = False
         self.photos = {}
         self.photo_groups = {}
         self.cached = {}
@@ -105,6 +107,8 @@ class LearningSearch:
         if self.deadline is None:
             self.deadline = now + settings.search_budget_ms / 1000
         remaining = self.deadline - now
+        if self.exclude_review_time:
+            remaining = settings.search_budget_ms / 1000 - self.search_seconds
         if self.calls >= 2 or remaining <= 0 or (self.calls and remaining < 0.1):
             return {"status": "budget_exhausted"}
         self.calls += 1
@@ -118,6 +122,8 @@ class LearningSearch:
             return {"status": "timeout"}
         except (httpx.HTTPError, ValueError):
             return {"status": "unavailable"}
+        finally:
+            self.search_seconds += time.monotonic() - now
         matches = []
         for row in rows[:count]:
             if not isinstance(row, dict):

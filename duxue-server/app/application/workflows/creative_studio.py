@@ -16,7 +16,10 @@ from app.application.tools.creative_tools import (
     render_mermaid,
     verify_svg_diagram,
 )
-from app.application.workflows.creative_photos import materialize_photos
+from app.application.workflows.creative_photos import (
+    PhotoUnavailable,
+    materialize_photos,
+)
 from app.infrastructure.ai.components import complete_json_chat
 
 
@@ -101,6 +104,12 @@ def review_delivery(content, previous, title, blocks, images):
         return "未收到有效的独立交付核验结果"
     except RenderError as exc:
         raise ModelGatewayError("creative_preview_unavailable") from exc
+    if (
+        not review.passed
+        and previous.get("photo_review_target")
+        and review.photo_repair
+    ):
+        return review.photo_repair
     if not review.passed:
         return review.reason or "交付验收未通过"
     if review.calculations:
@@ -207,6 +216,21 @@ def build_creative_document(
         block.setdefault("block_id", f"legacy-{idx}")
     if prior:
         previous["blocks"] = prior
+        previous["visible_visual_ids"] = [
+            b["block_id"]
+            for b in prior
+            if (b.get("kind") == "diagram" and b.get("source"))
+            or (
+                b.get("kind") in {"photo", "illustration"}
+                and (b.get("asset_key") in prior_images or b.get("data_url"))
+            )
+        ]
+        previous["placeholder_ids"] = [
+            b["block_id"]
+            for b in prior
+            if b.get("kind") == "illustration"
+            and b["block_id"] not in previous["visible_visual_ids"]
+        ]
     by_id = {b["block_id"]: b for b in prior}
     feedback = None
     for attempt in range(2):
@@ -228,11 +252,30 @@ def build_creative_document(
         updated = dict(by_id)
         errors = []
         photo_requests = set()
+        explicit_placeholders = set()
+        wrong_visual = False
         if removed - by_id.keys():
             errors.append("删除目标已失效")
         for item in draft.blocks:
             raw = item.model_dump()
-            key = raw.get("block_id")
+            key = raw.get("target_block_id") or raw.get("block_id")
+            if (
+                len(draft.blocks) == 1
+                and len(removed) == 1
+                and raw["kind"] == "photo"
+                and raw.get("operation") == "add"
+                and key is None
+            ):
+                legacy_target = next(iter(removed))
+                if by_id.get(legacy_target, {}).get("kind") in {
+                    "photo",
+                    "diagram",
+                    "illustration",
+                }:
+                    key = legacy_target
+                    removed.clear()
+            if raw["kind"] == "photo" and raw.get("operation") == "clarify":
+                raise PhotoUnavailable.clarification()
             if prior and key is None and raw.get("operation") != "add":
                 errors.append("修订需要目标 block_id；新增块应指定 operation=add")
                 continue
@@ -251,7 +294,33 @@ def build_creative_document(
                 candidate = valid[0]
                 original = by_id.get(key, {})
                 if candidate["kind"] == "photo":
-                    if (
+                    if raw.get("target_basis") == "explicit_placeholder":
+                        explicit_placeholders.add(key)
+                    elif key in previous.get("placeholder_ids", ()) and previous.get(
+                        "visible_visual_ids"
+                    ):
+                        wrong_visual = True
+                        continue
+                    reuse_id = raw.get("reuse_photo_block_id")
+                    if reuse_id is not None:
+                        source = (
+                            by_id.get(reuse_id) if isinstance(reuse_id, str) else None
+                        )
+                        if (
+                            not source
+                            or source.get("kind") != "photo"
+                            or source.get("asset_key") not in prior_images
+                            or not source.get("source_url")
+                            or not source.get("source_title")
+                        ):
+                            errors.append("只能复用此版本中可显示且有来源的照片")
+                            continue
+                        candidate = {
+                            **source,
+                            "caption": candidate["caption"]
+                            or source.get("caption", ""),
+                        }
+                    elif (
                         original.get("kind") == "photo"
                         and not candidate["query"]
                         and not candidate["photo_ref"]
@@ -276,6 +345,11 @@ def build_creative_document(
                 touched.add(key)
                 updated[key] = {**candidate, "block_id": key}
         blocks = [b for key, b in updated.items() if key not in removed]
+        if wrong_visual:
+            if attempt:
+                raise PhotoUnavailable.clarification()
+            feedback = "所选目标是占位符。请根据用户指代选择目标块；无法确定时请用户说明位置。"
+            continue
         if not blocks or len(blocks) > 20:
             feedback = "；".join([*errors, "产物必须包含 1 至 20 个有效块"])
             continue
@@ -297,10 +371,14 @@ def build_creative_document(
                 owner,
                 tool_context,
                 content=content,
-                previous=previous,
+                previous={
+                    **previous,
+                    "explicit_placeholder_ids": sorted(explicit_placeholders),
+                },
                 title=draft.title,
                 images=images,
                 review=review_delivery,
+                prior_images=prior_images,
             )
         else:
             rejection = review_delivery(

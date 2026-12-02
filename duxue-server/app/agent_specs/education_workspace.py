@@ -110,7 +110,13 @@ class Calculation(Proposal):
     displayed_answer: str = Field(min_length=1, max_length=200)
 
 
+class PhotoRepair(Proposal):
+    action: Literal["next_photo", "new_source", "caption", "target", "clarify"]
+    value: str = Field(default="", max_length=200)
+
+
 class DeliveryReview(Proposal):
+    photo_repair: PhotoRepair | None = None
     passed: bool
     reason: str = Field(max_length=600)
     calculations: list[Calculation] = Field(max_length=30)
@@ -338,6 +344,15 @@ def contracts(files=None):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.creative-author" and files and "photo_scope" in files[path]["output_schema"]["properties"]:
+            # Reproduce the retired field only when validating an existing snapshot.
+            doc["output_schema"]["properties"]["photo_scope"] = {
+                "anyOf": [{"enum": ["single_visual", "preserve_other_visuals"], "type": "string"}, {"type": "null"}],
+                "default": None, "title": "Photo Scope",
+            }
+        if name == "edu.creative-review" and files and "photo_repair" not in files[path]["output_schema"]["properties"]:
+            doc["output_schema"]["properties"].pop("photo_repair")
+            doc["output_schema"]["$defs"].pop("PhotoRepair")
         result[path] = doc
     for gate_id, (handler_id, _label) in GATE_SPECS.items():
         gpath = f"gates/{gate_id}.json"
