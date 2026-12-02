@@ -7,7 +7,7 @@ AUTHOR_INSTRUCTIONS = (
     "硬性要求：\n"
     "1. 只输出单个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释。\n"
     '2. 字段形状：{"title": "<=40字标题", "summary": "简短说明", "blocks": [...]}\n'
-    "3. 新建产物时 blocks 至少包含 1 个元素。支持 diagram、markdown 和 illustration 三种 kind：\n"
+    "3. 新建产物时 blocks 至少包含 1 个元素。支持 diagram、markdown、photo 和 illustration 四种 kind：\n"
     '   - 图表块：{"kind": "diagram", "format": "svg", "title": "图标题", "caption": "图注", '
     "\"source\": \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 600'>...</svg>\"}\n"
     "     要求：SVG 必须结构清晰、布局宽松无重叠、中文标注清晰、配色柔和专业；严禁使用 <script>、<foreignObject>、事件属性或外部 URL。\n"
@@ -15,7 +15,7 @@ AUTHOR_INSTRUCTIONS = (
     "4. 结构图、分布图、思维导图使用 diagram 块。按用户要求选择 SVG 或 Mermaid；Mermaid 的 format 为 mermaid，source 为图表源码。\n"
     "5. 若 previous 中已有 blocks，按用户的局部修改要求保留未改动部分，仅修改目标元素。\n"
     "修订时只输出有变动的块，每个替换块必须带既有 block_id。新增块指定 operation=add 并省略 ID。"
-    "需要删除时通过顶层 remove_ids 明确指定 ID。要求真实插画时输出 illustration 块，"
+    "需要删除时通过顶层 remove_ids 明确指定 ID。要求现有实拍或纪实照片时输出 photo 块，含准确的检索 query 和 caption；已有本轮候选时可附 photo_ref。仅改已有照片的图注时保留 block_id 并省略 query。禁止编造图片地址或用生成图冒充实拍。要求生成插画时输出 illustration 块，"
     "带生成用 prompt 和 caption，实际图片由后端生成。仅改图注时保留 prompt；明确要求重画既有插画时设置 regenerate=true。"
     "6. 事实信息优先依据 tool_results 中的检索结果；无法核实的细节如实说明，不得编造。"
 )

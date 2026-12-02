@@ -163,7 +163,7 @@ def adult_reply(
                 return OrchestratorStep(
                     action="call_tool",
                     tool_id="web.search",
-                    tool_args={**step.search.model_dump(), "mode": "web"},
+                    tool_args=step.search.model_dump(),
                 )
             if (
                 step.skill == "general"
@@ -330,6 +330,7 @@ def run_adult_composite_turn(
                 keys=attachments,
                 skill=target_skill,
                 previous=merged_prev,
+                **({"tool_context": _context} if target_skill == "edu.creative_studio" else {}),
             )
             if not honest("write", doc):
                 raise HTTPException(422, "无法交付尚未核验的产物")
@@ -453,7 +454,7 @@ def run_adult_composite_turn(
                 return _respond()
 
             if action == "call_read_tool" and pending_choice.search and search_count < 2:
-                search_args = {**pending_choice.search.model_dump(), "mode": "web"}
+                search_args = pending_choice.search.model_dump()
                 search_count += 1
                 pending_choice = None
                 return OrchestratorStep(

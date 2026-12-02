@@ -276,6 +276,7 @@ def prepare(
     )
     if skill not in {"edu.lesson_pack", "edu.worksheet_grading", "edu.creative_studio"}:
         return None
+    from app.application.agent.registry import ToolContext
     from app.application.agent.selected_skill import execute_selected_skill
     from app.application.commands.workspace_documents import honest
 
@@ -304,6 +305,7 @@ def prepare(
             skill=skill,
             previous=previous,
             source_images=source_images,
+            tool_context=ToolContext(actor_id=owner, actor_role=role, thread_id=thread_id),
         ),
         gates={
             "artifact.verification_honesty": lambda phase, candidate: (
@@ -315,7 +317,7 @@ def prepare(
     )
 
 
-def build_document(*, owner, content, keys, skill, previous, source_images=None):
+def build_document(*, owner, content, keys, skill, previous, source_images=None, tool_context=None):
     from app.application.tools.core_tools import build_default_registries
 
     _, skills = build_default_registries()
@@ -330,7 +332,10 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None)
 
         if any(image is None for image in images):
             raise HTTPException(422, "创作所需的原图不可用，请重新上传")
-        return build_creative_document(content=content, previous=previous or {}, images=images)
+        return build_creative_document(
+            content=content, previous=previous or {}, images=images,
+            owner=owner, tool_context=tool_context,
+        )
     if skill == "edu.lesson_pack":
         lesson = proposal(
             "edu.lesson-author",

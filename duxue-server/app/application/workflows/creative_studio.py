@@ -16,6 +16,7 @@ from app.application.tools.creative_tools import (
     render_mermaid,
     verify_svg_diagram,
 )
+from app.application.workflows.creative_photos import materialize_photos
 from app.infrastructure.ai.components import complete_json_chat
 
 
@@ -156,6 +157,15 @@ def _validate_blocks(
                     "note": "插画待生成",
                 }
             )
+        elif kind == "photo":
+            valid.append(
+                {
+                    "kind": "photo",
+                    "query": str(block.get("query") or "").strip()[:200],
+                    "photo_ref": block.get("photo_ref"),
+                    "caption": str(block.get("caption") or "")[:200],
+                }
+            )
         else:
             text = str(block.get("text") or block.get("content") or "").strip()
             if text:
@@ -176,6 +186,8 @@ def build_creative_document(
     content,
     previous=None,
     generator=None,
+    owner=None,
+    tool_context=None,
     images=(),
 ):
     from app.application.workflows.education_workspace import Document, evidence_digest
@@ -215,6 +227,7 @@ def build_creative_document(
         touched = set()
         updated = dict(by_id)
         errors = []
+        photo_requests = set()
         if removed - by_id.keys():
             errors.append("删除目标已失效")
         for item in draft.blocks:
@@ -237,6 +250,18 @@ def build_creative_document(
                 key = key or str(uuid4())
                 candidate = valid[0]
                 original = by_id.get(key, {})
+                if candidate["kind"] == "photo":
+                    if (
+                        original.get("kind") == "photo"
+                        and not candidate["query"]
+                        and not candidate["photo_ref"]
+                    ):
+                        candidate = {**original, "caption": candidate["caption"]}
+                    elif not candidate["query"]:
+                        errors.append("替换实拍照片需要检索 query")
+                        continue
+                    else:
+                        photo_requests.add(key)
                 if (
                     candidate["kind"] == "illustration"
                     and original.get("asset_key")
@@ -264,12 +289,26 @@ def build_creative_document(
             else block
             for block in blocks
         ]
-        rejection = review_delivery(
-            content, previous, draft.title, preview_blocks, images
-        )
-        if rejection:
-            feedback = rejection
-            continue
+        if photo_requests:
+            materialize_photos(
+                blocks,
+                preview_blocks,
+                photo_requests,
+                owner,
+                tool_context,
+                content=content,
+                previous=previous,
+                title=draft.title,
+                images=images,
+                review=review_delivery,
+            )
+        else:
+            rejection = review_delivery(
+                content, previous, draft.title, preview_blocks, images
+            )
+            if rejection:
+                feedback = rejection
+                continue
         note = "部分图形未通过校验：" + feedback if errors else None
         if note:
             blocks.append(

@@ -36,13 +36,19 @@ class SkillSelection(Proposal):
 
 
 class SearchStep(Proposal):
+    mode: Literal["web", "image"] = "web"
     query: str = Field(min_length=1, max_length=200)
     learning_purpose: str = Field(min_length=1, max_length=180)
 
 
 class SkillChoiceLegacy(SkillSelection):
     search: SearchStep | None = None
-    answer: str | None = Field(default=None, min_length=1, max_length=4000)
+    answer: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def normalize_empty_answer(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 class SkillChoice(SkillChoiceLegacy):
@@ -372,6 +378,13 @@ def contracts(files=None):
             prior = SkillChoiceLegacy.model_json_schema()
             prior["title"] = "SkillChoice"
             result[planner]["output_schema"] = prior
+        for branch in planner_props.get("answer", {}).get("anyOf", []):
+            if branch.get("type") == "string" and branch.get("minLength") == 1:
+                result[planner]["output_schema"]["properties"]["answer"]["anyOf"][0]["minLength"] = 1
+        search_schema = result[planner]["output_schema"].get("$defs", {}).get("SearchStep")
+        old_search = files[planner]["output_schema"].get("$defs", {}).get("SearchStep", {})
+        if search_schema and "mode" not in old_search.get("properties", {}):
+            search_schema["properties"].pop("mode", None)
         if (
             isinstance(existing_skill_enum, list)
             and "edu.creative_studio" not in existing_skill_enum

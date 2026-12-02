@@ -250,3 +250,167 @@ def test_illustration_caption_edit_keeps_original_media_and_reviews_actual_image
     )
     assert doc.delivery_note is None and "data_url" not in doc.blocks[0]
     assert observed[0]["data_url"] == source["data_url"]
+
+
+def test_photo_revision_reviews_pixels_and_preserves_sibling(monkeypatch):
+    from app.agent_specs.education_workspace import SearchStep
+    from app.application.workflows import creative_studio as studio
+    from app.infrastructure.storage.object_storage import storage
+
+    assert (
+        SearchStep(query="海岛", learning_purpose="观察", mode="image").mode == "image"
+    )
+    writes = {}
+    monkeypatch.setattr(storage, "write_reviewed_photo", writes.__setitem__)
+    monkeypatch.setattr(
+        "app.application.workflows.creative_photos.photo_candidates",
+        lambda *args: iter(
+            [
+                ("https://example.org/a", "城市", b"city"),
+                ("https://example.org/b", "海岛摄影集", b"island"),
+            ]
+        ),
+    )
+    reviewed = []
+
+    def review(content, previous, title, blocks, images):
+        photo = blocks[0]
+        reviewed.append(photo["source_title"])
+        assert photo["data_url"].startswith("data:image/jpeg;base64,")
+        return "主体不匹配" if photo["source_title"] == "城市" else None
+
+    monkeypatch.setattr(studio, "review_delivery", review)
+    sibling = {"kind": "markdown", "block_id": "text", "text": "保留"}
+    previous = {
+        "blocks": [
+            {"kind": "illustration", "block_id": "img", "prompt": "海岛"},
+            sibling,
+        ]
+    }
+    doc = build_creative_document(
+        content="把这张换成实拍",
+        previous=previous,
+        owner="adult",
+        generator=lambda **_: {
+            "title": "海岛",
+            "blocks": [
+                {
+                    "kind": "photo",
+                    "query": "海岛 实拍",
+                    "block_id": "img",
+                    "caption": "海岛",
+                }
+            ],
+        },
+    )
+    assert reviewed == ["城市", "海岛摄影集"]
+    photo, text = doc.blocks
+    assert text == sibling and photo["block_id"] == "img"
+    assert photo["kind"] == "photo" and "data_url" not in photo
+    assert writes == {photo["asset_key"]: b"island"}
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"),
+    [
+        ("unavailable", "暂不可用"),
+        ("timeout", "超时"),
+        ("no_match", "未检索到"),
+        ("found", "未能下载"),
+    ],
+)
+def test_new_photo_failure_is_actionable(status, detail, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.application.agent.registry import ToolContext
+    from app.infrastructure.ai.learning_search import LearningSearch
+
+    searcher = LearningSearch()
+
+    def search(args):
+        assert args["mode"] == "image"
+        return {"status": status, "results": [{"photo_ref": "bad"}]}
+
+    monkeypatch.setattr(searcher, "search", search)
+    ctx = ToolContext(
+        actor_id="adult", actor_role="guardian", extras={"web_search": searcher}
+    )
+    with pytest.raises(HTTPException) as exc:
+        build_creative_document(
+            content="制作实拍卡片",
+            owner="adult",
+            tool_context=ctx,
+            generator=lambda **_: {
+                "title": "海岛",
+                "blocks": [{"kind": "photo", "query": "海岛"}],
+            },
+        )
+    assert detail in exc.value.detail and "上传" in exc.value.detail
+
+
+def test_preselected_photo_reuses_same_search_and_tries_other_candidates(monkeypatch):
+    from app.application.agent.registry import ToolContext
+    from app.application.workflows.creative_photos import photo_candidates
+    from app.infrastructure.ai.learning_search import LearningSearch
+
+    searcher = LearningSearch()
+    searcher.photos.update({"a": (), "b": ()})
+    searcher.photo_groups["b"] = ["a", "b"]
+    monkeypatch.setattr(searcher, "photo", lambda ref: ref)
+    ctx = ToolContext(
+        actor_id="adult", actor_role="teacher", extras={"web_search": searcher}
+    )
+    assert list(photo_candidates({"photo_ref": "b", "query": "海岛"}, ctx)) == [
+        "b",
+        "a",
+    ]
+
+
+def test_planner_image_search_accepts_empty_optional_reply():
+    from app.agent_specs.education_workspace import SkillChoice
+
+    step = SkillChoice.model_validate(
+        {
+            "skill": "general",
+            "action": "call_read_tool",
+            "answer": "",
+            "search": {
+                "query": "摄影",
+                "learning_purpose": "实拍举例",
+                "mode": "image",
+            },
+        }
+    )
+    assert step.answer is None and step.search.mode == "image"
+
+
+def test_rejected_photo_never_replaces_prior_version_or_writes_asset(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.infrastructure.storage.object_storage import storage
+
+    old = {"kind": "markdown", "block_id": "b", "text": "保留原版"}
+    monkeypatch.setattr(
+        "app.application.workflows.creative_photos.photo_candidates",
+        lambda *_: iter([("https://example.org", "来源存疑", b"pixels")]),
+    )
+    monkeypatch.setattr(
+        "app.application.workflows.creative_studio.review_delivery",
+        lambda *_: "地点与要求不符",
+    )
+    monkeypatch.setattr(
+        storage,
+        "write_reviewed_photo",
+        lambda *_: pytest.fail("rejected asset written"),
+    )
+    with pytest.raises(HTTPException, match="来源与画面核对"):
+        build_creative_document(
+            content="改成实拍",
+            owner="adult",
+            previous={"blocks": [old]},
+            generator=lambda **_: {
+                "title": "照片",
+                "blocks": [{"kind": "photo", "query": "海岛", "block_id": "b"}],
+            },
+        )
+    assert old == {"kind": "markdown", "block_id": "b", "text": "保留原版"}

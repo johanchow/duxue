@@ -580,7 +580,7 @@ export function Artifact({
                         )}
                       </figure>
                     )}
-                    {b.kind === 'illustration' && (
+                    {(b.kind === 'illustration' || b.kind === 'photo') && (
                       <figure className="creative-diagram">
                         {b.data_url ? (
                           <img
@@ -589,9 +589,12 @@ export function Artifact({
                             style={{ maxWidth: '100%', height: 'auto' }}
                           />
                         ) : (
-                          <p>{data?.media_message || b.note || '图片素材待生成'}</p>
+                          <p>{b.kind === 'photo' ? '照片暂不可用' : data?.media_message || b.note || '图片素材待生成'}</p>
                         )}
                         {b.caption && <figcaption>{b.caption}</figcaption>}
+                        {b.kind === 'photo' && b.source_url && (
+                          <small>来源　<a href={b.source_url} target="_blank" rel="noreferrer">{b.source_title}</a></small>
+                        )}
                       </figure>
                     )}
                     <Rich text={b.stem || b.text} />

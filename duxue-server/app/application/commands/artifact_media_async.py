@@ -185,14 +185,15 @@ def media_view(blocks, owner):
     for block in blocks:
         key = block.get("asset_key")
         if (
-            block.get("kind") == "illustration"
+            block.get("kind") in {"illustration", "photo"}
             and key
             and key.startswith(f"guardian/{owner}/creative/")
         ):
             raw = storage.read_limited(key, 10 * 1024 * 1024)
+            mime = "image/jpeg" if block["kind"] == "photo" else "image/png"
             block = {
                 **block,
-                "data_url": "data:image/png;base64," + base64.b64encode(raw).decode(),
+                "data_url": f"data:{mime};base64," + base64.b64encode(raw).decode(),
             }
         result.append(block)
     return result

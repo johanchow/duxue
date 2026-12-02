@@ -89,6 +89,7 @@ class LearningSearch:
         self.image_requested = False
         self.calls = 0
         self.photos = {}
+        self.photo_groups = {}
         self.cached = {}
         self.failed_photos = set()
 
@@ -138,6 +139,9 @@ class LearningSearch:
                 self.photos[ref] = (url, source, title)
                 item["photo_ref"] = ref
             matches.append(item)
+        if mode == "image":
+            refs = [item["photo_ref"] for item in matches]
+            self.photo_groups.update((ref, refs) for ref in refs)
         return {"status": "found" if matches else "no_match", "results": matches}
 
     def photo(self, ref):

@@ -200,7 +200,7 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
                 f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
             )
             parts.append(f"<figure class='diagram-block'>{body}{cap_html}</figure>")
-        elif kind == "illustration":
+        elif kind in {"illustration", "photo"}:
             data_url = str(block.get("data_url") or "")
             caption = str(block.get("caption") or "")
             if data_url.startswith("data:image/"):
@@ -211,7 +211,9 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             cap_html = (
                 f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
             )
-            parts.append(f"<figure class='image-block'>{img}{cap_html}</figure>")
+            credit = html.escape(str(block.get("source_title") or ""))
+            attribution = f"<small>来源：{credit}</small>" if kind == "photo" else ""
+            parts.append(f"<figure class='image-block'>{img}{cap_html}{attribution}</figure>")
         elif kind in {"variant_question", "grading_item"}:
             label = html.escape(str(block.get("label") or ""))
             stem = html.escape(str(block.get("stem") or ""))

@@ -281,3 +281,5 @@
 - 2026-12-02 发布前配置审计：测试发布 R17 与正式 R8 同为 digest 4bccacdf…，测试仍有 rev18 未发布草稿（45882c0b…）。Admin/Executor 已部署 d26873e，业务 API/Worker/Beat 仍 21f3fc4，GitHub Deploy Server 46689774933 尚在测试阶段，正式切换配置须等业务运行时部署完成。两边 Admin 迁移均 001–009，业务库 20261129_51，无本次新增结构迁移；线上生图三变量缺失，旧镜像 Playwright 缺 libatomic.so.1。差异与私有快照保存在 duxue-server/var/qa/config-promotion-20261202/，本轮只读审计，正式发布待用户确认。
 
 - 2026-12-02 正式同步前发现 Server CI 镜像构建失败：Playwright driver 的 Node 依赖 libatomic.so.1，需先 apt 安装 libatomic1，再执行 playwright install --with-deps。该 CI 中 Python 1651 passed / 4 skipped，部署被镜像失败阻断。Dockerfile 调整安装顺序，本地构建受 Docker Hub 代理不可用限制，需以 CI 构建与部署后的 Chromium 导出烟测验收。
+
+- 2026-12-02，成人实拍图修复见[产物工作区设计](../../docs/technical/domain-artifact-workspace.md)。测试 Admin 草稿 cb99fd48-af46-4da7-94f2-b5d540b054e3 revision 2，摘要 a9ce82c0e6144c1b7bdcc67e80f80c57de3ff6e04db62fcf3b1d48e073036b89，已回读并经 preflight 核对。原失败 trace 799bfe0b9243fcb137de015e47021e36 的请求与当时版本隔离回放成功，5 块中其余 4 块逐值保留，测试 OSS JPEG 回读和 PDF/PNG 导出通过。新建入口回放发现规划器在搜图步骤会返回空 answer；新草稿允许省略或归一化为空，既有发布契约按原样编译。成人复合新建入口也已真实生成带来源的照片卡片。草稿尚未发布。
