@@ -1,10 +1,11 @@
 """Adult teaching materials built from page-level evidence and independent problem solves."""
 
+import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from hashlib import sha256
-import json
 from dataclasses import dataclass
+from hashlib import sha256
 from fastapi import HTTPException
 
 from app.agent_specs.catalog import load_catalog
@@ -20,6 +21,8 @@ from app.application.commands.problem_solving import solve_and_verify_problem
 from app.contexts.problem_solving.domain.dossier import StructuredStem
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.ai import components
+
+logger = logging.getLogger(__name__)
 
 
 def proposal(unit, payload, images=None):
@@ -71,6 +74,25 @@ def evidence_digest(block):
     ).hexdigest()
 
 
+def _has_reliable_baseline(result) -> bool:
+    if not (result and result.final_answers):
+        return False
+    if result.status == "ready" and result.confidence == "high":
+        return True
+    if result.status not in {"ready", "low_confidence"}:
+        return False
+    evidence = result.evidence or {}
+    completeness = evidence.get("subproblem_completeness")
+    if isinstance(completeness, dict) and completeness.get("complete") is False:
+        return False
+    return (
+        int(evidence.get("route_count") or 0) >= 2
+        and evidence.get("comparison") == "consistent"
+        and not evidence.get("stem_disputed")
+        and evidence.get("anchor_verification") != "contradicted"
+    )
+
+
 def verify(stem):
     engine = _resolve_math_engine()
     result = solve_and_verify_problem(
@@ -79,12 +101,7 @@ def verify(stem):
         math_engine=engine,
         initial_tier="T2",
     )
-    if (
-        result
-        and result.confidence == "high"
-        and result.status == "ready"
-        and result.final_answers
-    ):
+    if _has_reliable_baseline(result):
         return dict(result.final_answers)
     # For an entire arithmetic expression, the isolated grammar can verify
     # the final answer directly even when route milestones lack anchors or
@@ -93,16 +110,30 @@ def verify(stem):
     if (
         result
         and len(result.final_answers) == 1
-        and not result.evidence.get("stem_disputed")
+        and not (result.evidence or {}).get("stem_disputed")
     ):
         expression = stem.strip().removesuffix("=").strip()
         answer = next(iter(result.final_answers.values()))
         if engine.check_arithmetic([(expression, answer)], 3) == ["equal"]:
             return dict(result.final_answers)
+    evidence = (result.evidence or {}) if result else {}
+    logger.warning(
+        "workspace.verify unverified stem=%r status=%s confidence=%s route_count=%s "
+        "comparison=%s anchor=%s disputed=%s timed_out=%s answers=%s",
+        stem[:80],
+        getattr(result, "status", None),
+        getattr(result, "confidence", None),
+        evidence.get("route_count"),
+        evidence.get("comparison"),
+        evidence.get("anchor_verification"),
+        evidence.get("stem_disputed"),
+        evidence.get("timed_out_routes"),
+        getattr(result, "final_answers", None),
+    )
     return {}
 
 
-def assess(item):
+def assess(item, *, request=None):
     reviewed = {**item, "status": "needs_manual_review", "needs_manual_review": True}
     if not item["legible"] or not item["stem"].strip():
         return {**reviewed, "explanation": "题面、图形或作答信息不足"}
@@ -117,9 +148,15 @@ def assess(item):
                 "status": "verified",
                 "needs_manual_review": False,
             }
-        comparison = proposal(
-            "edu.answer-compare", {**item, "reference_answers": answers}
-        )
+        compare_payload = {**item, "reference_answers": answers}
+        if request:
+            compare_payload["request"] = request
+        comparison = proposal("edu.answer-compare", compare_payload)
+        score_fields = {}
+        if comparison.score_earned is not None:
+            score_fields["score_earned"] = comparison.score_earned
+        if comparison.score_possible is not None:
+            score_fields["score_possible"] = comparison.score_possible
         return {
             **reviewed,
             "reference_answers": answers,
@@ -128,14 +165,18 @@ def assess(item):
             if comparison.verdict != "uncertain"
             else "needs_manual_review",
             "needs_manual_review": comparison.verdict == "uncertain",
+            **score_fields,
         }
     except Exception:
         return {**reviewed, "explanation": "独立核验暂不可用"}
 
 
-def verified_blocks(items):
+def verified_blocks(items, *, request=None):
     with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(copy_context().run, assess, item) for item in items]
+        jobs = [
+            pool.submit(copy_context().run, assess, item, request=request)
+            for item in items
+        ]
         blocks = [job.result() for job in jobs]
     return blocks, tuple(
         evidence_digest(block) for block in blocks if not block["needs_manual_review"]
@@ -145,7 +186,8 @@ def verified_blocks(items):
 def summarize_document(doc: Document) -> dict:
     if doc.kind == "grading_report":
         items = [b for b in doc.blocks if b.get("kind") == "grading_item"]
-        wrong = [b for b in items if b.get("status") == "incorrect"]
+        wrong = [b for b in items if b.get("status") in {"incorrect", "partial"}]
+        partial = [b for b in items if b.get("status") == "partial"]
         review = [b for b in items if b.get("needs_manual_review")]
         correct = [b for b in items if b.get("status") == "correct"]
         return {
@@ -153,6 +195,7 @@ def summarize_document(doc: Document) -> dict:
             "title": doc.title,
             "total_items": len(items),
             "correct_count": len(correct),
+            "partial_count": len(partial),
             "wrong_count": len(wrong),
             "needs_manual_review_count": len(review),
             "items": [
@@ -163,11 +206,21 @@ def summarize_document(doc: Document) -> dict:
                     **({"bbox": b["bbox"]} if b.get("bbox") else {}),
                     **({"mark_anchor": b["mark_anchor"]} if b.get("mark_anchor") else {}),
                     **(
+                        {"score_earned": b["score_earned"]}
+                        if b.get("score_earned") is not None
+                        else {}
+                    ),
+                    **(
+                        {"score_possible": b["score_possible"]}
+                        if b.get("score_possible") is not None
+                        else {}
+                    ),
+                    **(
                         {
                             "reference_answers": b.get("reference_answers") or {},
                             "explanation": str(b.get("explanation") or "")[:240],
                         }
-                        if b.get("status") == "incorrect"
+                        if b.get("status") in {"incorrect", "partial"}
                         else {}
                     ),
                 }
@@ -177,10 +230,21 @@ def summarize_document(doc: Document) -> dict:
                 {
                     "label": b.get("label", ""),
                     "page": b.get("page"),
+                    "status": b.get("status"),
                     "stem": str(b.get("stem") or "")[:300],
                     "student_answer": str(b.get("student_answer") or "")[:120],
                     "reference_answers": b.get("reference_answers") or {},
                     "explanation": str(b.get("explanation") or "")[:240],
+                    **(
+                        {"score_earned": b["score_earned"]}
+                        if b.get("score_earned") is not None
+                        else {}
+                    ),
+                    **(
+                        {"score_possible": b["score_possible"]}
+                        if b.get("score_possible") is not None
+                        else {}
+                    ),
                 }
                 for b in wrong[:10]
             ],
@@ -218,9 +282,12 @@ def delivery_summary(doc):
     reviewed = counts.get("needs_manual_review_count", 0)
     tail = f"，{reviewed} 题待人工复核" if reviewed else ""
     if doc.kind == "grading_report":
+        partial_count = counts.get("partial_count", 0)
+        partial_part = f"，{partial_count} 题部分正确" if partial_count else ""
+        incorrect_only = counts["wrong_count"] - partial_count
         return (
-            f"已批改 {counts['total_items']} 题：{counts['correct_count']} 题正确，"
-            f"{counts['wrong_count']} 题需订正{tail}。"
+            f"已批改 {counts['total_items']} 题：{counts['correct_count']} 题正确"
+            f"{partial_part}，{incorrect_only} 题需订正{tail}。"
         )
     if doc.kind == "lesson_pack":
         return f"讲义包含 {counts['variant_count']} 道变式练习，{counts['verified_count']} 道已通过自验{tail}。"
@@ -425,5 +492,5 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
                 }
             )
     notify_node_started("edu.verify-grading")
-    blocks, evidence = verified_blocks(items)
+    blocks, evidence = verified_blocks(items, request=content)
     return Document("grading_report", "作业批改诊断", blocks, images, evidence)

@@ -1,5 +1,9 @@
 # 平台
 
+- 2026-12-04 作业批改超时根因修复与 K-12 四态批改/红半勾补齐：`artifact.create_or_revise.json` `timeout_ms` 由 `30000` 提至 `90000`（解决 VLM 读图后 `collect_solve_routes` 仅剩 ~13–16s 导致 `T2_alternative` 超时降单路）；`image.annotate_overlay` 新增红半勾（`partial` / `half_check`）；`edu.answer-compare` 扩为四态 `correct|partial|incorrect|uncertain` 与可选分值 `score_earned`/`score_possible`，`verified_blocks` 透传用户 `request`，`workspace_documents.honest` 允许 `partial`；同步补充 `verify(stem)` 与 `problem_solving._invoke_once` 失败诊断日志。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-03 成人工作台逐题核验准入收敛（`education_workspace.verify`）：不再为乘号 `x` 等算式印刷格式写正则特例，改由通用证据规则判定——`ready + high` 直接采信；或 `status in {"ready", "low_confidence"}` 且满足双路独立求解一致（`route_count >= 2`、`comparison == "consistent"`）、无题干争议（`not stem_disputed`）、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`）时形成参考基准（解决模型未产出引擎可执行锚点导致 `anchor_verification="unknown"` 被 `DossierConfidencePolicy` 压成 `low_confidence` 的误杀）；不改变 `Tutoring` 学生答疑的 `high`-only 门禁。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
 - 2026-12-03 补齐四项 K12 核心教育资源与工具收编（318 passed + `duxue-web` 生产构建通过，零 DB 迁移）：
   - **PPTX / DOCX 确定性导出**：新增 `app/application/tools/office_export.py`（`python-pptx` / `python-docx`），支持将 `EduArtifact` 结构化块导出为 16:9 `.pptx`（含封面、题目卡、演讲者备注、图片嵌入与复核标注）与 A4 `.docx`，并经 `compile_artifact_bytes`、`/v1/artifacts/{id}/export?format=pptx|docx`、`artifact.compile_export.json` 及 `duxue-web/src/Artifact.tsx` 一键导出接通；导出后均执行 ZIP 魔数与回读校验。
   - **多格式附件解析 Tool（`media.parse_attachment`）**：新增 `app/application/tools/attachment_parser.py` 与声明 `tools/media.parse_attachment.json`（纳入 `_OPTIONAL_PHASE1_TOOLS` 兼容旧快照），基于 `pymupdf` / `python-docx` / `python-pptx` 实现 PDF（文本 + 页码切片 + 低文本扫描页自动光栅化 PNG）、DOCX（段落/表格/内嵌图）、PPTX（逐页文本/表格/演讲者备注）受控只读解析与 Zip 炸弹/体积上限防护，并挂入 `edu.worksheet_grading` / `edu.lesson_pack` / `edu.creative_studio`。

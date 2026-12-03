@@ -287,6 +287,22 @@ def _draw_cross(
     draw.line([(x2 - inset, y1 + inset), (x1 + inset, y2 - inset)], fill=color, width=stroke)
 
 
+def _draw_partial(
+    draw: ImageDraw.ImageDraw,
+    rect: tuple[int, int, int, int],
+    color: tuple[int, int, int, int],
+    stroke: int,
+) -> None:
+    """Draw a K-12 half-check mark (check with a short slash across its rising arm)."""
+    _draw_check(draw, rect, color, stroke)
+    x1, y1, x2, y2 = rect
+    w = max(8, x2 - x1)
+    h = max(8, y2 - y1)
+    s1 = (x1 + int(w * 0.48), y1 + int(h * 0.25))
+    s2 = (x1 + int(w * 0.86), y1 + int(h * 0.62))
+    draw.line([s1, s2], fill=color, width=stroke)
+
+
 def handle_image_annotate_overlay(
     args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
@@ -325,7 +341,7 @@ def handle_image_annotate_overlay(
         size = int(item.get("size") or max(20, min(36, int(height * 0.14))))
         stroke = max(2, min(6, size // 7))
 
-        if kind in {"check", "cross"}:
+        if kind in {"check", "cross", "partial", "half_check"}:
             if not isinstance(anchor, (list, tuple)) or len(anchor) not in {2, 4}:
                 return {"ok": False, "error": f"{kind} 的 anchor 必须为 [x, y] 或 [x1, y1, x2, y2]"}
             if len(anchor) == 2:
@@ -338,8 +354,10 @@ def handle_image_annotate_overlay(
             rect = _shift_clear_of_avoid_boxes(rect, avoid_rects, width, height)
             if kind == "check":
                 _draw_check(draw, rect, color, stroke)
-            else:
+            elif kind == "cross":
                 _draw_cross(draw, rect, color, stroke)
+            else:
+                _draw_partial(draw, rect, color, stroke)
             avoid_rects.append(rect)
             drawn += 1
         elif kind in {"rect", "circle"}:

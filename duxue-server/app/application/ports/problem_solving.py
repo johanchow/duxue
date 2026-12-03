@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import timezone
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,8 @@ from app.contexts.problem_solving.domain.dossier import (
 from app.contexts.tutoring.domain.blueprint import Approach, ProblemInvariant
 from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 from app.infrastructure.persistence.models import ProblemDossierRecord, now
+
+logger = logging.getLogger(__name__)
 
 
 class DistanceTargetPart(BaseModel):
@@ -206,8 +209,22 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
                 )
                 if is_retryable and attempt + 1 < max_attempts:
                     continue
+                logger.warning(
+                    "problem_solving.invoke_failed component=%s attempt=%d err=%s: %s",
+                    getattr(spec, "component_id", None),
+                    attempt + 1,
+                    type(exc).__name__,
+                    exc,
+                )
                 return None
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "problem_solving.invoke_error component=%s attempt=%d err=%s: %s",
+                    getattr(spec, "component_id", None),
+                    attempt + 1,
+                    type(exc).__name__,
+                    exc,
+                )
                 return None
         return None
 

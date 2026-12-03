@@ -82,6 +82,7 @@ class Question(Proposal):
     stem: str = Field(max_length=4000)
     student_answer: str = Field(max_length=2000)
     legible: bool
+    points: float | None = Field(default=None, ge=0, le=1000)
     bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
     mark_anchor: list[float] | None = Field(default=None, min_length=2, max_length=2)
 
@@ -98,8 +99,10 @@ class Lesson(Proposal):
 
 
 class Comparison(Proposal):
-    verdict: Literal["correct", "incorrect", "uncertain"]
+    verdict: Literal["correct", "partial", "incorrect", "uncertain"]
     explanation: str = Field(min_length=1, max_length=700)
+    score_earned: float | None = Field(default=None, ge=0, le=1000)
+    score_possible: float | None = Field(default=None, ge=0, le=1000)
 
 
 class CreativeBlock(BaseModel):

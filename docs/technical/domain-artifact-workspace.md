@@ -2,6 +2,8 @@
 
 当前 PostgreSQL 写模型使用 `edu_artifacts`、`edu_artifact_versions` 与 `edu_artifact_commands`。四类产物共用根、不可变版本和命令回执。交互课件保留异步制作与沙箱核验流程，批改单与教案逐题调用 ProblemSolving，修订后重新核验。来源对话只存 ID。
 
+逐题核验接收 `ProblemSolving` 的求解结果：`ready` 且高置信（`high`）直接采信；若双路独立求解均存活且答案一致（`route_count >= 2`、`comparison == "consistent"`）、无题干争议、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`，含锚点为 `not_applicable` / `unknown` 而被档案策略降为 `medium` 或 `low_confidence` 的场景），同样形成参考基准（不改变 `Tutoring` 学生答疑的 `high`-only 门禁）。未达上述条件但存在单一候选答案且题干无争议时，仍可由隔离算术引擎对纯数值题干做精确等值证明。批改判定支持四态（`correct` / `partial` / `incorrect` / `needs_manual_review`）与可选分值（`score_earned` / `score_possible`），原图红笔批注工具（`image.annotate_overlay`）同步支持红勾（`check`）、红半勾（`partial` / `half_check`）与红叉（`cross`）。
+
 
 > 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.2 · 2026-12-01  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  

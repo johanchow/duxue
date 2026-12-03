@@ -72,7 +72,7 @@ def honest(phase, doc):
                 in (
                     {"verified"}
                     if kind == "variant_question"
-                    else {"correct", "incorrect"}
+                    else {"correct", "partial", "incorrect"}
                 )
             )
             for b in items
