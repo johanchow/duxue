@@ -155,6 +155,24 @@ def summarize_document(doc: Document) -> dict:
             "correct_count": len(correct),
             "wrong_count": len(wrong),
             "needs_manual_review_count": len(review),
+            "items": [
+                {
+                    "label": b.get("label", ""),
+                    "page": b.get("page"),
+                    "status": b.get("status"),
+                    **({"bbox": b["bbox"]} if b.get("bbox") else {}),
+                    **({"mark_anchor": b["mark_anchor"]} if b.get("mark_anchor") else {}),
+                    **(
+                        {
+                            "reference_answers": b.get("reference_answers") or {},
+                            "explanation": str(b.get("explanation") or "")[:240],
+                        }
+                        if b.get("status") == "incorrect"
+                        else {}
+                    ),
+                }
+                for b in items[:30]
+            ],
             "wrong_items": [
                 {
                     "label": b.get("label", ""),
@@ -193,6 +211,20 @@ def summarize_document(doc: Document) -> dict:
         "verified_count": len(verified),
         "needs_manual_review_count": len(review),
     }
+
+
+def delivery_summary(doc):
+    counts = summarize_document(doc)
+    reviewed = counts.get("needs_manual_review_count", 0)
+    tail = f"，{reviewed} 题待人工复核" if reviewed else ""
+    if doc.kind == "grading_report":
+        return (
+            f"已批改 {counts['total_items']} 题：{counts['correct_count']} 题正确，"
+            f"{counts['wrong_count']} 题需订正{tail}。"
+        )
+    if doc.kind == "lesson_pack":
+        return f"讲义包含 {counts['variant_count']} 道变式练习，{counts['verified_count']} 道已通过自验{tail}。"
+    return f"已整理 {counts['block_count']} 个内容段落，可在资源中审阅。"
 
 
 def planner_allowed_skills(units: dict | None = None) -> frozenset[str]:
@@ -236,13 +268,18 @@ def choose_skill(
         for item in skills.visible_catalog(evaluate_role_policy(role=role))
         if item["id"] in executable
     ]
+    general_tools: list[str] = []
+    if len(tool_results or []) < 2:
+        general_tools.append("web.search")
+        if keys:
+            general_tools.append("image.inspect_crop")
     payload = {
         "message": content,
         "page_count": len(keys),
         "previous": previous or {},
         "skills": catalog,
         "tool_results": tool_results or [],
-        "general_tools": ["web.search"] if len(tool_results or []) < 2 else [],
+        "general_tools": general_tools,
     }
     if completed_steps is not None:
         payload["completed_steps"] = completed_steps
@@ -318,6 +355,7 @@ def prepare(
 
 
 def build_document(*, owner, content, keys, skill, previous, source_images=None, tool_context=None):
+    from app.agent_specs.runtime import notify_node_started
     from app.application.tools.core_tools import build_default_registries
 
     _, skills = build_default_registries()
@@ -328,6 +366,7 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
         else tuple(_image(owner, key) for key in keys)
     )
     if skill == "edu.creative_studio":
+        notify_node_started("edu.creative-author")
         from app.application.workflows.creative_studio import build_creative_document
 
         if any(image is None for image in images):
@@ -337,6 +376,7 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
             owner=owner, tool_context=tool_context,
         )
     if skill == "edu.lesson_pack":
+        notify_node_started("edu.lesson-author")
         lesson = proposal(
             "edu.lesson-author",
             {**request, "previous": previous or {}},
@@ -346,6 +386,7 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
             {"kind": "variant_question", "label": str(i), "stem": stem, "legible": True}
             for i, stem in enumerate(lesson.variants, 1)
         ]
+        notify_node_started("edu.verify-variants")
         blocks, evidence = verified_blocks(variants)
         return Document(
             "lesson_pack",
@@ -356,6 +397,7 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
         )
     if not keys:
         raise HTTPException(422, "请按顺序上传需要批改的作业页")
+    notify_node_started("edu.worksheet-page")
     items = []
     for page_no, image in enumerate(images, 1):
         try:
@@ -382,5 +424,6 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
                     "student_answer": "",
                 }
             )
+    notify_node_started("edu.verify-grading")
     blocks, evidence = verified_blocks(items)
     return Document("grading_report", "作业批改诊断", blocks, images, evidence)

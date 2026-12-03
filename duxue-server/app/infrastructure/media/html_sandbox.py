@@ -182,11 +182,8 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
   }
   try { window.alert = showToast; } catch (_) {}
   window.MathStageBridge = Object.freeze({
-    ask: function(promptText){
-      var text = String(promptText || '').trim();
-      if (!text) return;
-      post({ type: 'mathstage:prompt', prompt: text.slice(0, 600) });
-    },
+    // Older immutable lessons may still call this method.
+    ask: function(){},
     notice: showToast,
     resize: emitSize
   });
@@ -197,7 +194,20 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     var reason = e && e.reason ? (e.reason.message || String(e.reason)) : '异步脚本异常';
     post({ type: 'mathstage:error', message: String(reason) });
   });
+  function hideLegacyQuestionActions(){
+    var labels = ['追问老师', '追加问题', '问读学'];
+    for (var control of document.querySelectorAll('button, a, [role="button"]')) {
+      var label = (control.getAttribute('aria-label') || control.textContent || '').trim();
+      if (label.startsWith('💬')) label = label.slice('💬'.length).trim();
+      if (labels.includes(label)) control.style.setProperty('display', 'none', 'important');
+    }
+  }
   function boot(){
+    hideLegacyQuestionActions();
+    if (typeof MutationObserver === 'function' && document.body) {
+      new MutationObserver(hideLegacyQuestionActions)
+        .observe(document.body, { childList: true, characterData: true, subtree: true });
+    }
     post({ type: 'mathstage:ready' });
     emitSize();
     setInterval(function(){ post({ type: 'mathstage:heartbeat' }); }, 1000);

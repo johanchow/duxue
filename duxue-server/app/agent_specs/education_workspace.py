@@ -41,8 +41,16 @@ class SearchStep(Proposal):
     learning_purpose: str = Field(min_length=1, max_length=180)
 
 
+class InspectCropStep(Proposal):
+    image_ref: str | int = 0
+    box: list[float] = Field(min_length=4, max_length=4)
+    zoom: float = Field(default=2.0, ge=1.0, le=4.0)
+    reason: str = Field(default="", max_length=200)
+
+
 class SkillChoiceLegacy(SkillSelection):
     search: SearchStep | None = None
+    inspect_crop: InspectCropStep | None = None
     answer: str | None = Field(default=None, max_length=4000)
 
     @field_validator("answer", mode="before")
@@ -74,6 +82,8 @@ class Question(Proposal):
     stem: str = Field(max_length=4000)
     student_answer: str = Field(max_length=2000)
     legible: bool
+    bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    mark_anchor: list[float] | None = Field(default=None, min_length=2, max_length=2)
 
 
 class Page(Proposal):
@@ -94,7 +104,16 @@ class Comparison(Proposal):
 
 class CreativeBlock(BaseModel):
     model_config = ConfigDict(extra="allow")
-    kind: str = Field(min_length=1, max_length=40)
+    kind: Literal[
+        "diagram",
+        "markdown",
+        "photo",
+        "illustration",
+        "image_crop",
+        "image_annotate",
+        "image_edit",
+        "image_asset",
+    ]
 
 
 class CreativeDraft(BaseModel):

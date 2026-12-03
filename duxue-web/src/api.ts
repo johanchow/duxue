@@ -81,6 +81,15 @@ export async function turn(body: object, progress: (stage: string) => void) {
                 read: '读取材料',
                 solve: '核验解题过程',
                 explain: '组织讲解',
+                route: '理解任务',
+                draft: '拟定教学内容',
+                check: '检查教学内容',
+                revise: '修订草稿',
+                recheck: '复核修订结果',
+                verify_grading: '逐题核验作答',
+                author_lesson: '编排讲义与练习',
+                verify_variants: '独立自验变式题',
+                author_creative: '制作教学素材',
               } as Record<string, string>
             )[event.value] || '正在生成',
           );

@@ -48,6 +48,7 @@ class RequestCoursewareRevisionInput(BaseModel):
     expected_state_revision: int = Field(ge=1)
     target_step_id: str | None = Field(default=None, max_length=64)
     allow_unverified_override: bool = False
+    conversation_id: UUID | None = None
 
 
 class MoveCoursewareCursorInput(BaseModel):
@@ -151,6 +152,8 @@ class MentorCoursewareCommandService:
     def request_revision(self, cmd: RequestCoursewareRevisionInput) -> RequestRevisionResult:
         cw = self._load_owned(cmd.courseware_id, cmd.guardian_id)
         signature = cmd.model_dump(mode="json", exclude={"guardian_id", "courseware_id", "command_id"})
+        if cmd.conversation_id is None:
+            signature.pop("conversation_id")
         if cmd.command_id in cw.processed_command_ids:
             saved = cw.processed_command_ids[cmd.command_id]
             if saved.get("op") != "revision" or saved.get("request", signature) != signature:

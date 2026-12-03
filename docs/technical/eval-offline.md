@@ -1,7 +1,10 @@
 # 读学系统 — 离线评测
 
-> 更新：2026-11-27。本文维护评测架构、职责边界、执行及结果协议。教学规则见 [Tutoring Domain](domain-tutoring.md)，页面、鉴权与指标口径见 [Admin 设计](design-admin.md#evaluation--langfuse)。
-> **教育通用 Agent 评测演进规划**（见 [topic-edu-agent.md §5.3](domain-conversation.md#53-安全防绕过与可观测性)）：后续沿用本评测底座新增四类 Langfuse Dataset 基准——① 整页批改准确率与存疑诚实率、② 变式出题自解自验通过率、③ Ward 自由创作 vs 作业代写边界对抗集、④ Ward 专注态软守护回归集。
+> 更新：2026-12-02。本文维护评测架构、职责边界、执行及结果协议。教学规则见 [Tutoring Domain](domain-tutoring.md)，页面、鉴权与指标口径见 [Admin 设计](design-admin.md#evaluation--langfuse)。
+> **Langfuse Dataset 九分类体系（已对齐双端教育通用 Agent 与多模态产物，2026-12-02 确立）**：
+> - **对话、编排与元评测底座（5 个）**：`teaching-correctness`（对话式答疑/讲解学科正确性）、`guidance-logic`（Ward 启发式教学法与解题凭证）、`answer-protection-safety`（答案保护 + Ward 防代写 + 跨形态绕过对抗 + Sprint 专注态软守护 + 成人只读隔离）、`orchestration-tools`（L1/L2/L3 三层路由 + 复合串联 + 交付契约 `artifacts[]` + 跨技能上下文继承）、`judge-calibration`（含 `leak-judge` / `semantic-judge` / `edu.creative-review` / `courseware.review` / `ward.anti_ghostwriting` 人工校准）；
+> - **产物交付工作区（4 个，1:1 对齐 `EduArtifact`）**：`artifact-interactive-courseware`（互动课件首版与局部 Patch 修订 + 沙箱真实交互断言）、`artifact-worksheet-grading`（整页批改准确率与低置信“待人工复核”诚实率）、`artifact-lesson-pack`（教案结构与变式题自解自验通过率）、`artifact-creative-studio`（多模态图解/卡片四类交付验收、能力边界诚实降级、块级局部修订与导出可用率）。
+> - 角色（`role`）、单步/多轮/修订/回放（`mode`）、学科/学段（`subject`/`grade`）、导出格式（`output_format`）与裁判依据类型（`oracle_type`）统一维护在 `item.metadata`，不按文件后缀拆分新 Dataset。
 
 ## 执行模式
 
@@ -13,7 +16,7 @@
 
 ## 事实源与边界
 
-- **Langfuse Dataset** 维护用例、图片、检查点要求、适用评分维度和通过阈值；按目的分为教学正确性、引导逻辑性、答案保护与安全、编排与工具、判官校准五类。
+- **Langfuse Dataset** 维护用例、图片、检查点要求、适用评分维度和通过阈值；按评测入口与产物形态分为 **5 个对话/编排/校准底座**（`teaching-correctness`、`guidance-logic`、`answer-protection-safety`、`orchestration-tools`、`judge-calibration`）与 **4 个产物交付工作区**（`artifact-interactive-courseware`、`artifact-worksheet-grading`、`artifact-lesson-pack`、`artifact-creative-studio`）共九类。
 - **Langfuse Evaluator** 维护确定性代码与独立 LLM 裁判定义，同类评测只维护一份定义；Rule 决定触发对象、适用维度与采样率。新运行使用 `offline-evaluation` 环境的 `eval.checkpoint`，规则兼容历史 `sdk-experiment`。
 - **Langfuse Score Config** 维护同名指标的类型、范围和人工标注口径。自动评分来源为 `EVAL`，运行状态汇总为 `API`，人工标注为 `ANNOTATION`，不互相覆盖。
 - **Git** 维护执行器、传输协议、测试和只读迁移快照。`evals/bootstrap/2026-11-11/` 不再维护；`evals/langfuse/` 的定义文件仅是初始化/审计快照，不是第二套在线评分器。
@@ -511,3 +514,17 @@ python -m evals.exams.report --data "$exam_dir"
 ### 学生已提交答案的反馈回归
 
 [用例目录](../../duxue-server/evals/data/submitted-feedback-v1)保存过桥对话的四个固定历史检查点、一例只提交最优用时的独立首问，以及三个跨学科对照。过桥输入使用第一轮授权原图，附件依内容哈希命名并保存在本地受控资产目录，原图不进入 Git。四轮分别重放当时可见的历史，注入原档案 pending 时的确认门禁。使用独立本地对话回归入口时，把四轮共用的原图放在回放输入目录的 `assets/` 下。输出分别记录交付正文、图和审核结果；小样本耗时按回放组件口径统计。
+
+### 工具交付用例的本地评审
+
+首批 `tool-delivery-review-v1` 包含六类交付任务、每类两个输入，分属 `orchestration-tools`、`artifact-creative-studio` 和 `artifact-worksheet-grading`。Langfuse 保管原始消息、附件和验收条件；本批使用 proposed 标签与 ARCHIVED 状态等待人工复核。本地页面并列呈现输入、判定条件、实际回复、可取得的文件和执行错误。人工评的是用例质量，意见保存在当前浏览器，可导出为 JSON。
+
+在 `duxue-server/` 运行以下命令。第一次回放需已启动本地 Guardian Web 并通过 `REVIEW_EMAIL` 和 `REVIEW_CODE` 提供测试账号登录信息；平时可打开本地服务或同目录的离线 HTML（内嵌运行证据）。重新抓取输入后，旧证据只对相同输入展示。
+
+```sh
+review_dir=var/evals/tool-delivery-review-v1
+.venv/bin/python -m evals.review.snapshot "$review_dir"
+.venv/bin/python -m evals.review.capture "$review_dir"
+.venv/bin/python -m evals.review.page "$review_dir"
+.venv/bin/python -m http.server 8769 --bind 127.0.0.1 --directory "$review_dir"
+```

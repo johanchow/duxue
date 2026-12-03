@@ -163,7 +163,8 @@ def _generate_asset(owner, role, prompt, job_key):
     )
     data = outcome.data or {}
     if outcome.status != "ok" or data.get("status") != "ok":
-        raise ValueError(data.get("message") or "插画生成未完成")
+        detail = data.get("message") or outcome.error_code or "插画生成未完成"
+        raise ValueError(f"插画生成未完成（{detail}）" if detail != "插画生成未完成" else detail)
     raw = base64.b64decode(data["data_url"].split(",", 1)[1], validate=True)
     if len(raw) > 10 * 1024 * 1024:
         raise ValueError("插画文件过大")
@@ -185,7 +186,7 @@ def media_view(blocks, owner):
     for block in blocks:
         key = block.get("asset_key")
         if (
-            block.get("kind") in {"illustration", "photo"}
+            block.get("kind") in {"illustration", "photo", "image_asset"}
             and key
             and key.startswith(f"guardian/{owner}/creative/")
         ):
@@ -243,6 +244,10 @@ def render_illustrations(db, artifact_id, job_id):
     db.commit()  # Claim before external I/O. Redelivery must never repeat an uncertain provider call.
     try:
         blocks = []
+        single_illustration = (
+            len(payload["blocks"]) == 1
+            and payload["blocks"][0].get("kind") == "illustration"
+        )
         for block in payload["blocks"]:
             if (
                 block.get("kind") == "illustration"
@@ -255,7 +260,12 @@ def render_illustrations(db, artifact_id, job_id):
                     block["prompt"],
                     job_id + ":" + block["block_id"],
                 )
-                block = {**block, "asset_key": key, "note": ""}
+                block = {
+                    **block,
+                    "asset_key": key,
+                    "note": "",
+                    **({"direct_image_export": True} if single_illustration else {}),
+                }
             blocks.append(block)
         reason = review_delivery(
             job["instruction"],

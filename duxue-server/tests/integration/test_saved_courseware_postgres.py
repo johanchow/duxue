@@ -154,6 +154,44 @@ def test_saved_courseware_survives_source_thread_deletion(migrated_engine, monke
     }).is_success
     messages = client.get(f"{root}/{thread}/messages").json()["items"]
     assert messages[-1]["courseware_id"] == courseware
+    assert messages[-1]["artifacts"][0]["delivery_status"] == "ready"
+    assert messages[-1]["artifacts"][0]["version"] == 1
+    path = f"/guardian/courseware/{courseware}"
+    current = client.get(path).json()
+    revision = {
+        "command_id": "revision-in-conversation",
+        "instruction": "放慢演示",
+        "base_version_no": 1,
+        "expected_state_revision": current["state_revision"],
+        "conversation_id": thread,
+    }
+    submitted = client.post(path + "/revisions", json=revision)
+    assert submitted.status_code == 202
+    assert client.post(path + "/revisions", json=revision).json() == submitted.json()
+    revised = client.get(f"{root}/{thread}/messages").json()["items"]
+    assert len(revised) == len(messages) + 2
+    assert revised[-2]["content"] == "放慢演示"
+    assert "v1 修订至 v2" in revised[-1]["content"]
+    assert revised[-1]["artifacts"][0]["version"] == 2
+    assert client.get(path, params={"version": 1}).json()["current_version"]["version_no"] == 1
+
+    _, _, orchestrator = client.app.dependency_overrides[guardian_courseware.get_courseware_services]()
+    def fail_revision(**kwargs):
+        orchestrator._commands.fail_production(
+            courseware_id=kwargs["courseware_id"],
+            revision_id=kwargs["revision_id"],
+            reason_code="model_timeout",
+        )
+    monkeypatch.setattr(orchestrator, "run_revision", fail_revision)
+    current = client.get(path).json()
+    assert client.post(path + "/revisions", json={
+        **revision, "command_id": "failed-revision",
+        "base_version_no": 2, "expected_state_revision": current["state_revision"],
+    }).status_code == 202
+    failed = client.get(f"{root}/{thread}/messages").json()["items"][-1]
+    assert failed["failure_reason"] == "model_timeout"
+    assert failed["artifacts"][0]["delivery_status"] == "failed"
+    assert client.get(path).json()["current_version"]["version_no"] == 2
     assert client.delete(f"{root}/{thread}").status_code == 204
     assert client.get(f"{root}/{thread}/messages").status_code == 404
     assert client.get("/guardian/courseware/" + courseware).json()["retention_status"] == "saved"

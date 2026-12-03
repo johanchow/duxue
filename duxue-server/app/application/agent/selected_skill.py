@@ -254,7 +254,7 @@ def run_adult_composite_turn(
             # Legacy planner schema without `action` cannot signal finish; stop after 1 skill.
             return "finish"
         if choice.skill == "general":
-            if choice.search and search_count < 2:
+            if (choice.search or choice.inspect_crop) and search_count < 2:
                 return "call_read_tool"
             if choice.answer and not attachments:
                 return "finish"
@@ -263,9 +263,7 @@ def run_adult_composite_turn(
 
     def _default_summary() -> str:
         parts: list[str] = []
-        if documents:
-            titles = "、".join(doc.title for doc in documents)
-            parts.append(f"已为你生成：{titles}。")
+        parts.extend(ws.delivery_summary(doc) for doc in documents)
         if courseware_id:
             parts.append(_COURSEWARE_STARTED_TEXT)
         elif recommend_courseware:
@@ -278,11 +276,11 @@ def run_adult_composite_turn(
         nonlocal summary_content
         if not partial_failure_note and completed_steps and all(step.get("intermediate_only") for step in completed_steps):
             raise HTTPException(422, "已完成中间步骤，最终交付物尚未生成")
-        if any(doc.delivery_note for doc in documents):
-            summary_content = "；".join(filter(None, [*(doc.delivery_note for doc in documents), partial_failure_note]))
-        elif recommend_courseware or courseware_id:
-            # Keep the delivery description code-owned before the final gate.
+        if documents or recommend_courseware or courseware_id:
+            # Build delivery text from the artifacts that passed the domain gate.
             summary_content = _default_summary()
+            if documents and pending_choice and pending_choice.finish_reason == "precondition_unmet":
+                summary_content += "\n后续任务的触发条件未满足。"
         return OrchestratorStep(action="respond", content=summary_content)
 
     def _merged_previous() -> dict[str, Any]:
@@ -343,7 +341,7 @@ def run_adult_composite_turn(
             partial_failure_note = domain_reply["content"]
             return {"completed": False, "delivery_status": "not_completed"}
         except Exception as exc:
-            if completed_steps:
+            if documents or courseware_id or recommend_courseware:
                 partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
                 return {"completed": False, "partial_failure": True}
             first_failure = exc
@@ -418,7 +416,7 @@ def run_adult_composite_turn(
                     domain_reply["content"]
                     if domain_reply is not None
                     else (
-                        documents[0].title
+                        ws.delivery_summary(documents[0])
                         if len(documents) == 1 and not recommend_courseware and not courseware_id
                         else _default_summary()
                     )
@@ -455,11 +453,21 @@ def run_adult_composite_turn(
                         domain_reply = {"content": pending_choice.answer, "act": "answer"}
                 else:
                     summary_content = (
-                        documents[0].title
+                        ws.delivery_summary(documents[0])
                         if len(documents) == 1 and not recommend_courseware and not courseware_id
                         else _default_summary()
                     )
                 return _respond()
+
+            if action == "call_read_tool" and pending_choice.inspect_crop and search_count < 2:
+                crop_args = pending_choice.inspect_crop.model_dump()
+                search_count += 1
+                pending_choice = None
+                return OrchestratorStep(
+                    action="call_tool",
+                    tool_id="image.inspect_crop",
+                    tool_args=crop_args,
+                )
 
             if action == "call_read_tool" and pending_choice.search and search_count < 2:
                 search_args = pending_choice.search.model_dump()
@@ -621,6 +629,7 @@ def run_adult_composite_turn(
             extras={
                 "artifact.create_or_revise": _artifact_command,
                 "tutoring.run_homework_turn": _tutoring_command,
+                "attachment_keys": list(attachments),
             },
         ),
         message=message,

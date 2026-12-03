@@ -16,6 +16,7 @@ from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from app.infrastructure.persistence.models import (
     ArtifactCommand,
     ArtifactVersion,
+    ConversationThread,
     CreativeWork,
     EduArtifact,
     GradingReport,
@@ -120,7 +121,12 @@ def create(db, doc, owner, thread, keys, role="guardian"):
     return {
         "artifact_id": root.id,
         "artifact_type": doc.kind,
-        "content": doc.title,
+        "content": workspace.delivery_summary(doc),
+        "title": doc.title,
+        "version": 1,
+        "verification_status": "creative" if doc.kind == "creative_work" else (
+            "partial_needs_review" if any(block.get("needs_manual_review") for block in doc.blocks) else "verified"
+        ),
         "act": "artifact",
         "mode": "guardian_explain",
     }
@@ -153,8 +159,8 @@ def owned(db, owner, artifact_id, lock=False):
     return row
 
 
-def view(db, row, *, for_revision=False):
-    data = artifact_workspace.view(db, row)
+def view(db, row, *, for_revision=False, version_no=None):
+    data = artifact_workspace.view(db, row, version_no=version_no)
     version = data.pop("pages")
     blocks = artifact_media_async.media_view(version["blocks"], row.owner_id)
     for idx, block in enumerate(blocks):
@@ -187,6 +193,8 @@ def view(db, row, *, for_revision=False):
     return {
         **data,
         "blocks": blocks,
+        "page_count": len(row.photos or []),
+        "change_summary": version.get("change_summary"),
         "media_status": media_status,
         "media_message": media_message,
         "artifact_type": row.artifact_type,
@@ -199,29 +207,24 @@ def view(db, row, *, for_revision=False):
     }
 
 
-def _record_revision_reply(db, row, owner, body, reply, origin_thread):
-    """Only append to the open, owned source conversation in its original generation."""
+def _revision_thread(db, row, owner, origin_thread):
+    if not origin_thread or (not row.saved and str(origin_thread) != str(row.source_thread_id)):
+        return None
+    return db.query(ConversationThread).filter_by(
+        id=str(origin_thread), guardian_id=owner, deleted=False
+    )
+
+
+def _record_revision_reply(db, row, owner, body, reply, origin_thread, generation):
+    """Append the receipt only to the conversation generation that requested it."""
     from uuid import uuid4
 
-    from app.infrastructure.persistence.models import (
-        ConversationThread,
-        GuardianConversationTurn,
-    )
+    from app.infrastructure.persistence.models import GuardianConversationTurn
 
-    if not origin_thread or str(origin_thread) != str(row.source_thread_id):
+    query = _revision_thread(db, row, owner, origin_thread)
+    if query is None or generation is None:
         return
-    thread = (
-        db.query(ConversationThread)
-        .filter_by(
-            id=row.source_thread_id,
-            guardian_id=owner,
-            deleted=False,
-            history_generation=row.payload["generation"],
-        )
-        .with_for_update()
-        .populate_existing()
-        .one_or_none()
-    )
+    thread = query.filter_by(history_generation=generation).with_for_update().populate_existing().one_or_none()
     if thread is None:
         return
     thread.version += 1
@@ -263,6 +266,8 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
         return receipt.result
     blocks = None
     if body.action == "revise":
+        query = _revision_thread(db, row, owner, origin_thread)
+        origin_generation = query.with_entities(ConversationThread.history_generation).scalar() if query is not None else None
         original = view(db, row, for_revision=True)
         keys = row.payload["source_keys"]
         images = list(row.photos)
@@ -291,7 +296,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
             if receipt:
                 return receipt.result
             reply = error.reply(revision=True)
-            message_id = _record_revision_reply(db, row, owner, body, reply, origin_thread)
+            message_id = _record_revision_reply(db, row, owner, body, reply, origin_thread, origin_generation)
             result = {**view(db, row), **reply}
             if message_id:
                 result["message_id"] = message_id
@@ -306,6 +311,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
             "title": doc.title,
             "blocks": doc.blocks,
             "context": doc.context or {},
+            "change_summary": workspace.delivery_summary(doc),
         }
     if body.action == "rename":
         artifact_workspace.rename_saved(db, row, body.instruction)
@@ -321,6 +327,20 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
         )
     result = view(db, row)
     row.title = result["title"]
+    if blocks:
+        reply = {
+            "content": f"已从 v{original['version']} 修订至 v{result['version']}。{blocks['change_summary']}",
+            "artifacts": [{
+                "artifact_id": str(row.id),
+                "artifact_type": row.artifact_type,
+                "title": result["title"],
+                "version": result["version"],
+                "verification_status": result["verification_status"],
+            }],
+        }
+        message_id = _record_revision_reply(db, row, owner, body, reply, origin_thread, origin_generation)
+        if message_id:
+            result["message_id"] = message_id
     db.add(
         ArtifactCommand(
             artifact_id=row.id, command_id=body.command_id, digest=digest, result=result

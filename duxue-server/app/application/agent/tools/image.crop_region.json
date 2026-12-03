@@ -1,0 +1,47 @@
+{
+  "id": "image.crop_region",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "对授权原图按归一化坐标 [x1, y1, x2, y2] 进行确定性无损裁剪，产出独立可交付图片资产，不重绘或改动裁片内容。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian",
+    "ward"
+  ],
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "box"
+    ],
+    "properties": {
+      "image_ref": {
+        "type": "string"
+      },
+      "box": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "padding_px": {
+        "type": "integer"
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg"
+        ]
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 10000,
+  "handler_id": "image.crop_region"
+}

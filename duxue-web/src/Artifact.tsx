@@ -4,12 +4,17 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { api } from './api';
 import { ProgressBanner } from './ProgressBanner';
+import { ImagePreview } from './MaterialPreview';
+import { verificationLabels } from './workbench';
 export type Data = Record<string, any>;
 export type Resource = {
   artifact_id: string;
   artifact_type: string;
   title?: string;
   source?: string;
+  version?: number;
+  delivery_status?: string;
+  verification_status?: string;
 };
 export function Rich({ text }: { text?: string }) {
   const markdown = (text || '')
@@ -30,7 +35,7 @@ export function Rich({ text }: { text?: string }) {
     </div>
   );
 }
-const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
+export const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
   output_length_truncated:
     '本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。',
   model_timeout: '生成服务响应超时，可能是当前任务耗时过长或服务短暂繁忙。',
@@ -47,19 +52,25 @@ const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
 
 export function Artifact({
   resource,
-  threadId,
+  reload,
+  loaded,
+  selectVersion,
+  editInConversation,
+  editRetryPrompt,
   close,
   refresh,
   derive,
   retryCourseware,
-  revisionReply,
 }: {
   resource: Resource;
-  threadId?: string;
+  reload: number;
+  loaded: (snapshot?: Data) => void;
+  selectVersion: (version?: number) => void;
+  editInConversation: () => void;
+  editRetryPrompt: (prompt: string) => void;
   close: () => void;
   refresh: () => void;
-  derive: (prompt: string, course: boolean, material?: File) => void;
-  revisionReply?: () => void;
+  derive: (prompt: string, kind: string, material?: File) => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
 }) {
   const cw = resource.artifact_type === 'interactive_courseware',
@@ -67,9 +78,10 @@ export function Artifact({
       (cw ? 'guardian/courseware/' : 'v1/artifacts/') + resource.artifact_id;
   const [data, setData] = useState<Data>(),
     [error, setError] = useState(''),
-    [deliveryNotice, setDeliveryNotice] = useState(''),
     [busy, setBusy] = useState(false),
-    [instruction, setInstruction] = useState(''),
+    [reviewFilter, setReviewFilter] = useState(''),
+    [rename, setRename] = useState<string>(),
+    [deleting, setDeleting] = useState(false),
     [page, setPage] = useState(1),
     [epoch, setEpoch] = useState(0),
     [presentation, setPresentation] = useState(false),
@@ -79,6 +91,10 @@ export function Artifact({
     [dismissedRevErr, setDismissedRevErr] = useState('');
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
+  const actionMenu = useRef<HTMLDetailsElement>(null);
+  function closeMenu() {
+    if (actionMenu.current) actionMenu.current.open = false;
+  }
   const frameRef = useRef<HTMLIFrameElement>(null);
   const stageSeenAt = useRef(0);
   const stageReady = useRef(false);
@@ -103,26 +119,27 @@ export function Artifact({
         setStageHeight(clamped);
       } else if (msg.type === 'mathstage:error') {
         setStageError(String(msg.message || '互动舞台运行异常'));
-      } else if (
-        msg.type === 'mathstage:prompt' &&
-        typeof msg.prompt === 'string' &&
-        msg.prompt.trim()
-      ) {
-        derive(msg.prompt.trim().slice(0, 600), false);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [derive]);
+  }, []);
   useEffect(() => {
     let live = true,
       timer: ReturnType<typeof setTimeout>,
       mediaEvents: EventSource | undefined;
     async function load() {
       try {
-        const d = await api(path);
+        const d = await api(path + (resource.version ? "?version=" + resource.version : ""));
         if (!live) return;
         setData(d);
+        const number = cw ? d.current_version?.version_no : d.version;
+        const latest = d.active_version ?? number;
+        loaded({
+          id: resource.artifact_id, requested: resource.version, title: d.title, number,
+          courseware: cw, path, stateRevision: d.state_revision,
+          editable: Boolean(number && number === latest && !d.active_revision_pending && (!cw || d.status === 'ready')),
+        });
         if (['queued', 'running'].includes(d.media_status)) {
           mediaEvents = new EventSource('/api/' + path + '/media-events');
           mediaEvents.onmessage = (event) => {
@@ -171,7 +188,7 @@ export function Artifact({
       mediaEvents?.close();
       clearTimeout(timer);
     };
-  }, [path, epoch, cw]);
+  }, [path, epoch, cw, resource.version, reload, loaded]);
   useEffect(() => {
     const update = () => setPresentation(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', update);
@@ -181,41 +198,19 @@ export function Artifact({
     if (!data) return;
     setBusy(true);
     setError('');
-    setDeliveryNotice('');
     try {
       const common = { command_id: crypto.randomUUID() };
       if (cw)
-        await api(
-          path + '/' + (action === 'revise' ? 'revisions' : action),
-          'POST',
-          {
-            ...common,
-            expected_state_revision: data.state_revision,
-            ...(action === 'revise'
-              ? {
-                  instruction,
-                  base_version_no: data.current_version.version_no,
-                }
-              : {}),
-          },
-          action === 'revise' && threadId
-            ? { 'X-Duxue-Thread-Id': threadId }
-            : undefined,
-        );
-      else {
-        const result = await api(path + '/commands', 'POST', {
+        await api(path + '/' + action, 'POST', {
+          ...common,
+          expected_state_revision: data.state_revision,
+        });
+      else
+        await api(path + '/commands', 'POST', {
           ...common,
           action,
           expected_revision: data.state_revision,
-          instruction: action === 'revise' ? instruction : '',
-        }, action === 'revise' && threadId ? { 'X-Duxue-Thread-Id': threadId } : undefined);
-        if (result.delivery_status === 'not_completed') {
-          setDeliveryNotice(result.content);
-          if (result.message_id) revisionReply?.();
-          return;
-        }
-      }
-      setInstruction('');
+        });
       setEpoch((n) => n + 1);
       refresh();
     } catch (e) {
@@ -227,11 +222,8 @@ export function Artifact({
   }
   async function libraryChange(remove: boolean) {
     if (!data) return;
-    const title = remove ? '' : window.prompt('资源名称', data.title)?.trim();
-    if (
-      remove ? !window.confirm('确认删除这份已保存的资源及历史版本？') : !title
-    )
-      return;
+    const title = remove ? '' : rename?.trim();
+    if (!remove && !title) return;
     setBusy(true);
     try {
       await api(path, remove ? 'DELETE' : 'PATCH', {
@@ -241,7 +233,7 @@ export function Artifact({
       });
       refresh();
       if (remove) close();
-      else setEpoch((n) => n + 1);
+      else { setRename(undefined); setEpoch((n) => n + 1); }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -249,16 +241,18 @@ export function Artifact({
     }
   }
   const source =
-    resource.source ||
-    (resource.artifact_type === 'grading_report'
-      ? '/api/' + path + '/images/'
-      : undefined);
+    resource.artifact_type === 'grading_report'
+      ? data?.page_count ? '/api/' + path + '/images/' : resource.source
+      : undefined;
   async function continueFrom(block: Data, course: boolean) {
-    const prompt = course
-      ? block.stem
-      : '围绕以下题目出两道变式练习：' + block.stem;
+    const version = data?.version ?? data?.current_version?.version_no;
+    const action = course ? '制作讲解课件' : '出两道巩固变式题';
+    const kind = course ? 'interactive_courseware' : 'lesson_pack';
+    const reference = [data?.title, version && 'v' + version, block.page && '第 ' + block.page + ' 页', block.label].filter(Boolean).join(' · ');
+    const prompt = `针对「${reference}」中的这道题${action}。
+${block.stem}`.slice(0, 2400);
     if (!source || !block.page) {
-      derive(prompt, course);
+      derive(prompt, kind);
       return;
     }
     setBusy(true);
@@ -271,7 +265,7 @@ export function Artifact({
       const blob = await response.blob();
       derive(
         prompt,
-        course,
+        kind,
         new File(
           [blob],
           '材料第' + block.page + '页.' + (blob.type.split('/')[1] || 'png'),
@@ -288,6 +282,18 @@ export function Artifact({
     htmlStage = curVer?.rendered_html || curVer?.html_document || '',
     hasCourseware = Boolean(htmlStage),
     controls = cw ? data?.history_controls : data;
+  const version = curVer?.version_no ?? data?.version;
+  const historical = !!resource.version && data?.active_version !== undefined && version !== data.active_version;
+  const gradingItems: Data[] = data?.blocks?.filter((block: Data) => block.kind === 'grading_item') || [];
+  const verification = curVer?.verification_status ?? data?.verification_status;
+  const versions: number[] = cw
+    ? (controls?.version_summaries || []).map((item: Data) => item.version_no)
+    : controls?.versions || [];
+  const saved = data?.saved || data?.retention_status === 'saved';
+  const paperDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (deleting && !paperDialog.current?.open) paperDialog.current?.showModal();
+  }, [deleting]);
   useEffect(() => {
     if (!cw || !htmlStage || stageError) return;
     stageReady.current = false;
@@ -320,88 +326,126 @@ export function Artifact({
       ref={panel}
     >
       <div className="paperhead">
-        {!presentation && (
-          <button className="close" aria-label="关闭资源" onClick={close}>
-            ×
-          </button>
+        <div className="paper-heading">
+          <div className="paper-identity">
+            <small>{cw ? '互动课件' : resource.artifact_type === 'grading_report' ? '批改诊断' :
+              resource.artifact_type === 'creative_work' ? '图解与创作' : '教案与练习'}</small>
+            <h2>{data?.title || resource.title || '教学资源'}</h2>
+            <div className="paper-meta">
+              {version && <span>v{version}</span>}
+              {verificationLabels[verification] && (
+                <span className="status-badge" data-status={verification}>{verificationLabels[verification]}</span>
+              )}
+            </div>
+          </div>
+          <div className="paper-actions">
+            {cw && hasCourseware && (
+              <button onClick={() => {
+                if (presentation) {
+                  setPresentation(false);
+                  if (document.fullscreenElement) void document.exitFullscreen();
+                } else {
+                  setPresentation(true);
+                  panel.current?.requestFullscreen?.().catch(() => {});
+                }
+              }}>
+                {presentation ? '退出授课' : '全屏授课'}
+              </button>
+            )}
+            {!presentation && data && (
+              <details className="paper-menu" ref={actionMenu}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector('summary')?.focus();
+                  }
+                }}>
+                <summary aria-label="更多产物操作" title="更多产物操作"><span aria-hidden="true">•••</span></summary>
+                <div className="paper-menu-items">
+                  {(versions.length > 1 || historical) && (
+                    <label className="paper-version-select">
+                      查看版本
+                      <select aria-label="产物版本" value={resource.version || ''} onChange={(event) => {
+                        closeMenu();
+                        selectVersion(event.target.value ? Number(event.target.value) : undefined);
+                      }}>
+                        <option value="">当前版本</option>
+                        {[...new Set([...versions, ...(resource.version ? [resource.version] : [])])].map((number) =>
+                          <option key={number} value={number}>v{number}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {!historical && (!cw || hasCourseware) && (
+                    <>
+                      <button disabled={busy || saved} onClick={() => { closeMenu(); void command('save'); }}>
+                        {saved ? '已保存' : '保存到资源库'}
+                      </button>
+                      <button disabled={busy || data.active_revision_pending} onClick={() => { closeMenu(); editInConversation(); }}>
+                        在对话中修订
+                      </button>
+                      {['undo', 'redo'].map((action, i) => (
+                        <button key={action} disabled={busy || !controls?.['can_' + action]}
+                          onClick={() => { closeMenu(); void command(action); }}>
+                          {i ? '重做' : '撤销'}
+                        </button>
+                      ))}
+                      {saved && <>
+                        <button disabled={busy} onClick={() => { closeMenu(); setRename(data.title); }}>重命名</button>
+                        <button disabled={busy} onClick={() => { closeMenu(); setDeleting(true); }}>删除资源</button>
+                      </>}
+                    </>
+                  )}
+                  {resource.artifact_type === 'lesson_pack' && (
+                    <label className="paper-print-answers">
+                      <input type="checkbox" checked={printAnswers} onChange={(e) => setPrintAnswers(e.target.checked)} />
+                      打印参考答案
+                    </label>
+                  )}
+                  <button onClick={() => { closeMenu(); window.print(); }}>打印 / PDF</button>
+                  {!cw && !historical && ['pdf', 'png'].map((format) => (
+                    <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}`}
+                      download onClick={closeMenu}>导出 {format.toUpperCase()}</a>
+                  ))}
+                </div>
+              </details>
+            )}
+            {!presentation && (
+              <button className="paper-close" aria-label="关闭资源" title="关闭资源" onClick={close}>×</button>
+            )}
+          </div>
+        </div>
+        {rename !== undefined && (
+          <form className="tools" onSubmit={(event) => {
+            event.preventDefault();
+            void libraryChange(false);
+          }}>
+            <input aria-label="资源名称" maxLength={80} value={rename} onChange={(event) => setRename(event.target.value)} />
+            <button disabled={busy || !rename.trim()}>确认名称</button>
+            <button type="button" onClick={() => setRename(undefined)}>取消</button>
+          </form>
         )}
-        <small>
-          {cw
-            ? '互动课件'
-            : resource.artifact_type === 'grading_report'
-              ? '批改诊断'
-              : resource.artifact_type === 'creative_work'
-                ? '图解与创作'
-                : '教案与练习'}
-        </small>
-        <h2>{data?.title || resource.title || '教学资源'}</h2>
+        <dialog ref={paperDialog} onClose={() => setDeleting(false)} aria-label="删除资源">
+          <p>删除「{data?.title}」及其历史版本？</p>
+          <div className="tools">
+            <button onClick={() => paperDialog.current?.close()}>取消</button>
+            <button disabled={busy} onClick={() => void libraryChange(true)}>确认删除</button>
+          </div>
+        </dialog>
       </div>
-      {deliveryNotice && <p role="status">{deliveryNotice}</p>}
       {error && (
         <p role="alert">
           {error}{' '}
-          <button
-            onClick={() => {
-              setError('');
-              setEpoch((n) => n + 1);
-            }}
-          >
-            重新读取
-          </button>
+          <button onClick={() => { setError(''); setEpoch((n) => n + 1); }}>重新读取</button>
         </p>
       )}
       {!data && !error && <p>正在打开…</p>}
       {data && (
         <>
-          <div className="tools">
-            {resource.artifact_type === 'lesson_pack' && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={printAnswers}
-                  onChange={(e) => setPrintAnswers(e.target.checked)}
-                />
-                打印参考答案
-              </label>
-            )}
-            <button onClick={() => window.print()}>打印 / PDF</button>
-            {!cw && (
-              <>
-                <a
-                  className="export-link"
-                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=pdf`}
-                  download
-                >
-                  导出 PDF
-                </a>
-                <a
-                  className="export-link"
-                  href={`/api/v1/artifacts/${resource.artifact_id}/export?format=png`}
-                  download
-                >
-                  导出 PNG
-                </a>
-              </>
-            )}
-            {cw && (
-              <button
-                onClick={() => {
-                  if (presentation) {
-                    setPresentation(false);
-                    if (document.fullscreenElement) document.exitFullscreen();
-                  } else {
-                    setPresentation(true);
-                    panel.current?.requestFullscreen?.().catch(() => {});
-                  }
-                }}
-              >
-                {presentation ? '退出授课' : '全屏授课'}
-              </button>
-            )}
-          </div>
-          {cw && curVer && data.production_status?.stage === 'failed' && (
-            <p role="alert">本次修订未完成，已保留原版本。{data.production_status.message}</p>
-          )}
+          {(curVer?.change_summary || data.change_summary) &&
+            <p className="version-note">{curVer?.change_summary || data.change_summary}</p>}
           {cw &&
             stageLog.length > 0 &&
             (data.active_revision_pending ||
@@ -434,15 +478,9 @@ export function Artifact({
                       </button>
                     </div>
                   )}
-                {curVer?.verification_status !== 'verified' && (
-                  <p role="status" className="mathstage-verification">
-                    {curVer?.verification_status === 'unverified_custom' ? '自定义草稿，未核验' : '待人工复核'}
-                  </p>
-                )}
                 {curVer?.methodology_key && !presentation && (
                   <p className="mathstage-meta">
                     核心思路：{curVer.methodology_key}
-                    {curVer.change_summary ? ` · ${curVer.change_summary}` : ''}
                   </p>
                 )}
                 {stageError ? (
@@ -522,7 +560,7 @@ export function Artifact({
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => derive(basePrompt, false)}
+                        onClick={() => editRetryPrompt(basePrompt)}
                       >
                         修改要求
                       </button>
@@ -532,7 +570,7 @@ export function Artifact({
                         onClick={() =>
                           derive(
                             '请先生成一份可直接授课的分步板书与文字讲义：' + basePrompt,
-                            false,
+                            'lesson_pack',
                           )
                         }
                       >
@@ -553,13 +591,28 @@ export function Artifact({
             <div className={source ? 'review' : ''}>
               {source && (
                 <figure>
-                  <img src={source + (page - 1)} alt={'作业原页 ' + page} />
-                  <figcaption>第 {page} 页</figcaption>
+                  <ImagePreview src={source + (page - 1)} alt={'作业原页 ' + page} />
+                  <figcaption>
+                    <select aria-label="原卷页码" value={page} onChange={(event) => setPage(Number(event.target.value))}>
+                      {Array.from({ length: data.page_count || Math.max(1, ...gradingItems.map((item) => item.page || 1)) }, (_, i) =>
+                        <option key={i} value={i + 1}>第 {i + 1} 页</option>)}
+                    </select>
+                  </figcaption>
                 </figure>
               )}
               <div>
+                {gradingItems.length > 0 && (
+                  <div className="review-summary" aria-label="批改统计">
+                    {[['', '全部'], ['correct', '正确'], ['incorrect', '需订正'], ['needs_manual_review', '待人工复核']].map(([status, label]) => (
+                      <button key={status} type="button" data-status={status} aria-pressed={reviewFilter === status}
+                        onClick={() => setReviewFilter(status)}>
+                        {label} {status ? gradingItems.filter((item) => item.status === status).length : gradingItems.length}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {data.blocks?.map((b: Data, i: number) => (
-                  <article key={i}>
+                  <article key={b.block_id || i} className={reviewFilter && b.status !== reviewFilter ? 'filtered-question' : undefined}>
                     {b.label && (
                       <strong className="printonly">
                         {b.page ? '第 ' + b.page + ' 页 · ' : ''}
@@ -610,19 +663,8 @@ export function Artifact({
                     )}
                     <Rich text={b.stem || b.text} />
                     {b.student_answer && <p>学生作答　{b.student_answer}</p>}
-                    {b.status && (
-                      <small>
-                        {
-                          (
-                            {
-                              verified: '已核验',
-                              correct: '正确',
-                              incorrect: '需订正',
-                              needs_manual_review: '待人工复核',
-                            } as Data
-                          )[b.status]
-                        }
-                      </small>
+                    {verificationLabels[b.status] && (
+                      <span className="status-badge" data-status={b.status}>{verificationLabels[b.status]}</span>
                     )}
                     <Rich text={b.explanation} />
                     {b.reference_answers && (
@@ -678,64 +720,6 @@ export function Artifact({
                   <Rich text={curVer.fallback_summary} />
                 )}
               </article>
-            </div>
-          )}
-          {!presentation && (!cw || hasCourseware) && (
-            <div className="editing">
-              <div className="tools">
-                <button
-                  disabled={
-                    busy || data.saved || data.retention_status === 'saved'
-                  }
-                  onClick={() => command('save')}
-                >
-                  {data.saved || data.retention_status === 'saved'
-                    ? '已保存'
-                    : '保存到资源库'}
-                </button>
-                {(data.saved || data.retention_status === 'saved') && (
-                  <>
-                    <button
-                      disabled={busy}
-                      onClick={() => libraryChange(false)}
-                    >
-                      重命名
-                    </button>
-                    <button disabled={busy} onClick={() => libraryChange(true)}>
-                      删除资源
-                    </button>
-                  </>
-                )}
-                {['undo', 'redo'].map((a, i) => (
-                  <button
-                    key={a}
-                    disabled={busy || !controls?.['can_' + a]}
-                    onClick={() => command(a)}
-                  >
-                    {i ? '重做' : '撤销'}
-                  </button>
-                ))}
-              </div>
-              <label>
-                {cw ? '修订互动课件' : '修订教学资源'}
-                <textarea
-                  value={instruction}
-                  onChange={(e) => setInstruction(e.target.value)}
-                  placeholder={
-                    cw
-                      ? '例如：把进位数字标红、放慢动画节奏、增加自定义例题输入'
-                      : '写明要修改的部分和要求'
-                  }
-                />
-              </label>
-              <button
-                disabled={
-                  busy || !instruction.trim() || data.active_revision_pending
-                }
-                onClick={() => command('revise')}
-              >
-                提交修订
-              </button>
             </div>
           )}
         </>

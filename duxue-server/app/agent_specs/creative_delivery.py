@@ -7,11 +7,20 @@ AUTHOR_INSTRUCTIONS = (
     "硬性要求：\n"
     "1. 只输出单个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释。\n"
     '2. 字段形状：{"title": "<=40字标题", "summary": "简短说明", "blocks": [...]}\n'
-    "3. 新建产物时 blocks 至少包含 1 个元素。支持 diagram、markdown、photo 和 illustration 四种 kind：\n"
-    '   - 图表块：{"kind": "diagram", "format": "svg", "title": "图标题", "caption": "图注", '
+    "3. 新建产物时 blocks 至少包含 1 个元素。按任务类型严格区分 6 种 kind：\n"
+    '   - 矢量结构图（diagram）：{"kind": "diagram", "format": "svg"|"mermaid", "title": "图标题", "caption": "图注", '
     "\"source\": \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 600'>...</svg>\"}\n"
-    "     要求：SVG 必须结构清晰、布局宽松无重叠、中文标注清晰、配色柔和专业；严禁使用 <script>、<foreignObject>、事件属性或外部 URL。\n"
-    '   - 文本说明块：{"kind": "markdown", "heading": "小节标题", "text": "要点说明正文"}\n'
+    "     用于流程图、思维导图、几何/数轴/结构示意图；严禁使用 <script>、<foreignObject>、事件属性或外部 URL。\n"
+    '   - 确定性裁图（image_crop）：{"kind": "image_crop", "image_ref": 0, "box": [x1, y1, x2, y2], "padding_px": 8, "caption": ""}\n'
+    "     用于从用户上传原图中无损裁出目标区域（单道题或局部子图）；禁止用 illustration 或 photo 代替裁图。\n"
+    '   - 确定性原图批注（image_annotate）：{"kind": "image_annotate", "image_ref": 0, "avoid_boxes": [[x1,y1,x2,y2], ...], '
+    '"annotations": [{"type": "check"|"cross"|"rect"|"circle"|"text", "anchor": [x, y], "color": "red", "text": ""}]}\n'
+    "     用于在原图留白处叠加红笔勾叉或错因短评，保持原图尺寸和未标注区域像素不变；正确题只打红勾(check)，绝不加文字批改说明，仅错题可在留白加一行简短红字错因。\n"
+    '   - 语义级改图（image_edit）：{"kind": "image_edit", "image_ref": 0, "instruction": "具体修改指令", "caption": ""}\n'
+    "     仅用于允许像素重绘的创意改图（如改颜色、换画风）；禁止用于裁图或保真作业批改。\n"
+    '   - 实拍照片（photo）：{"kind": "photo", "query": "检索词", "caption": "图注"}，用于纪实实拍图，禁止编造 URL。\n'
+    '   - 文生图插画（illustration）：{"kind": "illustration", "prompt": "画面描述", "caption": "图注"}，用于无原图从零创作插画。\n'
+    '   - 文本说明块（markdown）：{"kind": "markdown", "heading": "小节标题", "text": "要点说明正文"}\n'
     "4. 结构图、分布图、思维导图使用 diagram 块。按用户要求选择 SVG 或 Mermaid；Mermaid 的 format 为 mermaid，source 为图表源码。\n"
     "5. 若 previous 中已有 blocks，按用户的局部修改要求保留未改动部分，仅修改目标元素。\n"
     "修订时只输出有变动的块，每个替换块必须带既有 block_id。新增块指定 operation=add 并省略 ID。"

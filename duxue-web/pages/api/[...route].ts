@@ -2,16 +2,12 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { resolve } from 'node:path';
 import { allowed } from '../../src/routes';
 import { clientAddress } from '../../src/client-address';
+import { sessionStore, type TokenPair } from '../../src/web-sessions';
 
 const base = process.env.DUXUE_API_URL || 'http://127.0.0.1:8000';
-type Pair = { access_token: string; refresh_token: string };
-type Session = { pair: Pair; expires: number; refreshing?: Promise<void> };
-const shared = globalThis as typeof globalThis & {
-  guardianSessions?: Map<string, Session>;
-};
-const sessions = (shared.guardianSessions ??= new Map());
 const cookie = 'duxue_web_session';
 export const config = { api: { bodyParser: false, responseLimit: false } };
 
@@ -48,6 +44,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       return res.status(400).end();
     }
   }
+  const loopback = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || '') &&
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+  const directory = process.env.DUXUE_WEB_SESSION_DIR ||
+    (loopback ? resolve('.local', 'guardian-web-sessions') : undefined);
+  const sessions = sessionStore(directory);
   const sid = req.cookies[cookie] || '';
   const session = sessions.get(sid);
   const setCookie = (value: string, age: number) =>
@@ -97,16 +98,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     });
     if (!r.ok || path.endsWith('/send'))
       return res.status(r.status).send(await r.text());
-    const pair = (await r.json()) as Pair;
-    for (const [key, s] of sessions)
-      if (s.expires <= Date.now()) sessions.delete(key);
+    const pair = (await r.json()) as TokenPair;
+    sessions.pruneExpired();
     sessions.delete(sid);
     const key = randomUUID();
     sessions.set(key, { pair, expires: Date.now() + 86400000 });
     setCookie(key, 86400);
     return res.status(200).json({ authenticated: true });
   }
-  if (!session || session.expires <= Date.now()) return res.status(401).end();
+  if (!session) return res.status(401).end();
   if (method === 'GET' && path === 'session')
     return res.json({ authenticated: true });
   const upload = path === 'materials' && method === 'POST';
@@ -123,12 +123,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const body = upload
     ? { extension, content_type: req.headers['content-type'] }
     : req.body;
-  const call = () =>
+  const call = (accessToken: string) =>
     fetch(base + '/' + endpoint + query, {
       method,
       redirect: 'error',
       headers: {
-        Authorization: 'Bearer ' + session.pair.access_token,
+        Authorization: 'Bearer ' + accessToken,
         'Content-Type': 'application/json',
         Accept: req.headers.accept || 'application/json',
         ...(typeof req.headers.traceparent === 'string'
@@ -140,9 +140,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       },
       body: method === 'GET' ? undefined : JSON.stringify(body),
     });
-  let response = await call();
+  const initialAccess = session.pair.access_token;
+  let response = await call(initialAccess);
   if (response.status === 401) {
-    session.refreshing ??= (async () => {
+    if (session.pair.access_token === initialAccess) session.refreshing ??= (async () => {
       const r = await fetch(
         base + '/auth/refresh',
         json({ refresh_token: session.pair.refresh_token }),
@@ -151,16 +152,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         if (r.status === 401) sessions.delete(sid);
         throw new Error('refresh');
       }
-      session.pair = await r.json();
+      const pair = (await r.json()) as TokenPair;
+      session.pair = pair;
+      if (sessions.get(sid) !== session) throw new Error('session ended');
+      sessions.set(sid, session);
     })().finally(() => {
       session.refreshing = undefined;
     });
     try {
       await session.refreshing;
     } catch {
-      return res.status(sessions.has(sid) ? 503 : 401).end();
+      return res.status(sessions.get(sid) ? 503 : 401).end();
     }
-    response = await call();
+    response = await call(session.pair.access_token);
   }
   if (upload && response.ok) {
     const target = await response.json();

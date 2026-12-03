@@ -117,16 +117,25 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
         handle_diagram_render_and_verify,
         handle_media_generate_image,
     )
+    from app.application.tools.image_tools import (
+        handle_image_annotate_overlay,
+        handle_image_crop_region,
+        handle_image_inspect_crop,
+        handle_media_edit_image,
+    )
 
     tool_reg.register_handler("diagram.render_and_verify", handle_diagram_render_and_verify)
     tool_reg.register_handler("artifact.compile_export", handle_artifact_compile_export)
     tool_reg.register_handler("media.generate_image", handle_media_generate_image)
+    tool_reg.register_handler("media.edit_image", handle_media_edit_image)
+    tool_reg.register_handler("image.inspect_crop", handle_image_inspect_crop)
+    tool_reg.register_handler("image.crop_region", handle_image_crop_region)
+    tool_reg.register_handler("image.annotate_overlay", handle_image_annotate_overlay)
     for name in (
         "problem_solving.solve_and_verify",
         "tutoring.run_homework_turn",
         "artifact.create_or_revise",
         "artifact.get_view",
-        "image.inspect_crop",
     ):
         tool_reg.register_handler(name, _unimplemented_placeholder(name))
     tool_reg.validate_alignment()

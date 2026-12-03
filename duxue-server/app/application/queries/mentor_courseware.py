@@ -36,7 +36,7 @@ class MentorCoursewareQueryService:
     def get_saved_photos(self, guardian_id, courseware_id):
         return self._repo.saved_photos(guardian_id, courseware_id)
 
-    def get_view(self, *, courseware_id: UUID, guardian_id: UUID) -> dict[str, Any]:
+    def get_view(self, *, courseware_id: UUID, guardian_id: UUID, version: int | None = None) -> dict[str, Any]:
         cw = self._repo.get(courseware_id)
         if cw is None:
             raise CoursewareNotFoundError(courseware_id)
@@ -44,7 +44,13 @@ class MentorCoursewareQueryService:
             raise CoursewareForbiddenError()
 
         cur = cw.current_version
-        baseline = cw.current_baseline
+        if version is not None:
+            cur = next((item for item in cw.versions if item.version_no == version), None)
+            if cur is None and hasattr(self._repo, "historical_version"):
+                cur = self._repo.historical_version(courseware_id, version)
+            if cur is None:
+                raise CoursewareNotFoundError(courseware_id)
+        baseline = cw.baselines.get(cur.baseline_hash) if cur else cw.current_baseline
         production = self._status_store.get_status(courseware_id)
 
         verification_summary = (
@@ -96,7 +102,7 @@ class MentorCoursewareQueryService:
         return {
             "courseware_id": str(cw.courseware_id),
             "status": cw.status,
-            "title": cw.title,
+            "title": cw.display_title,
             "prompt_text": cw.prompt_text,
             "retention_status": cw.retention_status,
             "saved_at": cw.saved_at,
@@ -105,6 +111,7 @@ class MentorCoursewareQueryService:
             "state_revision": cw.state_revision,
             "verification_summary": verification_summary,
             "current_version": current_version_dto,
+            "active_version": cw.current_version.version_no if cw.current_version else None,
             "history_controls": {
                 "cursor": cw.cursor,
                 "total_versions": len(cw.versions),

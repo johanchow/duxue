@@ -1,0 +1,43 @@
+{
+  "id": "image.annotate_overlay",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "在授权原图副本上确定性叠加红笔勾叉、框选或留白短评，保持原图尺寸不变且标注外像素 100% 一致，并在代码侧做防重叠校验。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian"
+  ],
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "annotations"
+    ],
+    "properties": {
+      "image_ref": {
+        "type": "string"
+      },
+      "avoid_boxes": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "annotations": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 15000,
+  "handler_id": "image.annotate_overlay"
+}

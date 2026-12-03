@@ -57,9 +57,10 @@ def document(
     artifact_id: UUID,
     actor: Principal = Depends(current_guardian),
     db: Session = Depends(get_db),
+    version: int | None = None,
 ):
     return workspace_documents.view(
-        db, workspace_documents.owned(db, actor.user_id, artifact_id)
+        db, workspace_documents.owned(db, actor.user_id, artifact_id), version_no=version
     )
 
 

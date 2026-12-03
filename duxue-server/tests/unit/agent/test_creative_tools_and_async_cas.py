@@ -100,9 +100,14 @@ def test_artifact_compile_export_real_pdf_png_svg_and_cache_key():
 
 
 def test_media_generate_image_reports_unavailable_honestly_when_unconfigured(monkeypatch):
-    monkeypatch.delenv("IMAGE_GENERATION_API_URL", raising=False)
-    monkeypatch.delenv("IMAGE_GENERATION_API_KEY", raising=False)
-    monkeypatch.delenv("IMAGE_GENERATION_MODEL", raising=False)
+    for key in (
+        "IMAGE_GENERATION_API_URL",
+        "IMAGE_GENERATION_API_KEY",
+        "IMAGE_GENERATION_MODEL",
+        "VLM_API_KEY",
+        "DASHSCOPE_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
     res = handle_media_generate_image({"prompt": "画一幅华尔街插画"}, _ctx())
     assert res["status"] == "unavailable"
     assert res["reason"] == "image_provider_not_configured"

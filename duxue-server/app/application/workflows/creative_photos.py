@@ -184,6 +184,32 @@ def _select_photo(block, ctx, assess):
     raise photo_failure(failure)
 
 
+def _lookup_requested_source(block, ctx, previous):
+    ref = block.get("photo_ref")
+    if not isinstance(ref, str) or not ref:
+        return None, None
+    searcher = ctx.extras.get("web_search") if ctx else None
+    if searcher and ref in getattr(searcher, "photos", {}):
+        _, orig_source, orig_title = searcher.photos[ref]
+        return orig_source, orig_title
+    for entry in (previous or {}).get("tool_results") or ():
+        data = entry.get("data") if isinstance(entry, dict) else None
+        rows = (data or {}).get("results") if isinstance(data, dict) else None
+        for row in rows or ():
+            if isinstance(row, dict) and row.get("photo_ref") == ref:
+                return row.get("source"), row.get("title")
+    return None, None
+
+
+def _rebind_source_text(text, orig_source, orig_title, new_source, new_title):
+    updated = str(text or "")
+    if orig_source and new_source and orig_source != new_source:
+        updated = updated.replace(orig_source, new_source)
+    if orig_title and new_title and orig_title != new_title:
+        updated = updated.replace(orig_title, new_title)
+    return updated
+
+
 def materialize_photos(
     blocks,
     preview_blocks,
@@ -205,10 +231,14 @@ def materialize_photos(
     ctx = ctx or ToolContext(actor_id=owner, actor_role="guardian")
     assets = {}
     requests = [b for b in blocks if b["block_id"] in requested]
+    base_markdown = {
+        i: dict(b) for i, b in enumerate(blocks) if b.get("kind") == "markdown"
+    }
     for block in requests:
         index = blocks.index(block)
         target = block["block_id"]
         caption = block["caption"]
+        orig_source, orig_title = _lookup_requested_source(block, ctx, previous)
 
         def assess(source, source_title, jpeg, digest, repair, block=block):
             nonlocal index, target, caption
@@ -219,10 +249,22 @@ def materialize_photos(
                     blocks, preview_blocks, target, repair.value, previous, prior_images
                 )
                 target = repair.value
+            fallback = bool(
+                (orig_source and source != orig_source)
+                or (orig_title and source_title != orig_title)
+            )
             if repair and repair.action == "caption":
-                caption = repair.value
+                caption = _rebind_source_text(
+                    repair.value, orig_source, orig_title, source, source_title
+                )
             elif not repair:
-                caption = block["caption"]
+                caption = (
+                    _rebind_source_text(
+                        block["caption"], orig_source, orig_title, source, source_title
+                    )
+                    if fallback
+                    else block["caption"]
+                )
             key = f"guardian/{owner}/creative/{digest}.jpg"
             photo = {
                 "kind": "photo",
@@ -237,7 +279,38 @@ def materialize_photos(
                 "data_url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
             }
             preview_blocks[index] = visible
-            context = {**previous, "photo_review_target": target}
+            rebound_markdown: dict[int, dict] = {}
+            for md_idx, orig_md in base_markdown.items():
+                if md_idx < len(preview_blocks):
+                    if fallback:
+                        rebound = {
+                            **orig_md,
+                            "text": _rebind_source_text(
+                                orig_md.get("text", ""),
+                                orig_source,
+                                orig_title,
+                                source,
+                                source_title,
+                            ),
+                        }
+                        preview_blocks[md_idx] = rebound
+                        rebound_markdown[md_idx] = rebound
+                    else:
+                        preview_blocks[md_idx] = dict(orig_md)
+            context = {
+                **previous,
+                "photo_review_target": target,
+                **(
+                    {
+                        "resolved_photo_source": {
+                            "source_url": source,
+                            "source_title": source_title,
+                        }
+                    }
+                    if fallback
+                    else {}
+                ),
+            }
             if len(requests) == 1:
                 rejection = review(content, context, title, preview_blocks, images)
             else:
@@ -250,6 +323,9 @@ def materialize_photos(
                 )
             if not rejection:
                 blocks[index] = photo
+                for md_idx, rebound in rebound_markdown.items():
+                    blocks[md_idx] = rebound
+                    base_markdown[md_idx] = rebound
                 assets[key] = jpeg
             return rejection
 

@@ -16,6 +16,11 @@ from app.application.tools.creative_tools import (
     render_mermaid,
     verify_svg_diagram,
 )
+from app.application.tools.image_tools import (
+    handle_image_annotate_overlay,
+    handle_image_crop_region,
+    handle_media_edit_image,
+)
 from app.application.workflows.creative_photos import (
     PhotoUnavailable,
     materialize_photos,
@@ -87,6 +92,18 @@ def review_delivery(content, previous, title, blocks, images):
 
     from app.infrastructure.ai.errors import ModelGatewayError
 
+    is_worksheet_annotation = (
+        len(blocks) == 1 and blocks[0].get("source_op") == "image_annotate"
+    )
+    payload = {"instruction": content, "context": previous}
+    if is_worksheet_annotation:
+        payload["review_scope"] = (
+            "这是原图红笔批注。对照原图审查是否只在留白叠加红色勾叉，"
+            "正确题只画勾，只有错题可以加红字说明。"
+            "题目的对错已有批改结果，原图学生写错的算式必须保留。"
+            "本次 JSON 严格只返回 passed、reason、calculations，"
+            "calculations 必须为空数组 []。不要转录任何算式。"
+        )
     try:
         preview, _ = compile_artifact_bytes(title=title, blocks=blocks, fmt="png")
         judge_blocks = [
@@ -96,12 +113,16 @@ def review_delivery(content, previous, title, blocks, images):
             "edu.creative-review",
             "edu.worksheet-page",
             REVIEW_INSTRUCTIONS,
-            {"instruction": content, "context": previous, "candidate": judge_blocks},
+            {**payload, "candidate": judge_blocks},
             (*images, "data:image/png;base64," + base64.b64encode(preview).decode()),
         )
         review = DeliveryReview.model_validate(result)
     except ValueError:
         return "未收到有效的独立交付核验结果"
+    except ModelGatewayError as exc:
+        if str(exc) == "invalid_model_candidate":
+            return "未收到有效的独立交付核验结果"
+        raise
     except RenderError as exc:
         raise ModelGatewayError("creative_preview_unavailable") from exc
     if (
@@ -112,7 +133,7 @@ def review_delivery(content, previous, title, blocks, images):
         return review.photo_repair
     if not review.passed:
         return review.reason or "交付验收未通过"
-    if review.calculations:
+    if review.calculations and not is_worksheet_annotation:
         from app.application.workflows.guardian_mentor import _resolve_math_engine
 
         pairs = [(c.expression, c.displayed_answer) for c in review.calculations]
@@ -166,6 +187,62 @@ def _validate_blocks(
                     "note": "插画待生成",
                 }
             )
+        elif kind == "image_crop":
+            box = block.get("box")
+            if not isinstance(box, list) or len(box) != 4:
+                errors.append(f"第 {idx} 个裁图块缺少有效归一化坐标 box")
+                continue
+            valid.append(
+                {
+                    "kind": "image_crop",
+                    "image_ref": block.get("image_ref", block.get("image_index", 0)),
+                    "box": box,
+                    "padding_px": int(block.get("padding_px", 0) or 0),
+                    "caption": str(block.get("caption") or "")[:200],
+                }
+            )
+        elif kind == "image_annotate":
+            annotations = block.get("annotations")
+            if not isinstance(annotations, list) or not annotations:
+                errors.append(f"第 {idx} 个原图批注块缺少有效 annotations")
+                continue
+            valid.append(
+                {
+                    "kind": "image_annotate",
+                    "image_ref": block.get("image_ref", block.get("image_index", 0)),
+                    "avoid_boxes": list(block.get("avoid_boxes") or []),
+                    "annotations": annotations,
+                    "caption": str(block.get("caption") or "")[:200],
+                }
+            )
+        elif kind == "image_edit":
+            instruction = str(block.get("instruction") or block.get("prompt") or "").strip()
+            if not instruction or len(instruction) > 2400:
+                errors.append(f"第 {idx} 个改图块需要有效的修改指令")
+                continue
+            valid.append(
+                {
+                    "kind": "image_edit",
+                    "image_ref": block.get("image_ref", block.get("image_index", 0)),
+                    "instruction": instruction,
+                    "mask_box": block.get("mask_box"),
+                    "preserve_style": bool(block.get("preserve_style", True)),
+                    "caption": str(block.get("caption") or "")[:200],
+                }
+            )
+        elif kind == "image_asset":
+            if not block.get("asset_key") and not block.get("data_url"):
+                errors.append(f"第 {idx} 个图片资产块缺少图片引用")
+                continue
+            valid.append(
+                {
+                    "kind": "image_asset",
+                    "asset_key": block.get("asset_key"),
+                    "data_url": block.get("data_url"),
+                    "caption": str(block.get("caption") or "")[:200],
+                    "direct_image_export": bool(block.get("direct_image_export", True)),
+                }
+            )
         elif kind == "photo":
             valid.append(
                 {
@@ -188,6 +265,99 @@ def _validate_blocks(
                     }
                 )
     return valid, errors
+
+
+def _materialize_image_ops(
+    blocks: list[dict[str, Any]],
+    preview_blocks: list[dict[str, Any]],
+    *,
+    owner: str | None,
+    tool_context: Any,
+    images: tuple[str, ...],
+) -> tuple[list[str], dict[str, bytes]]:
+    """Synchronously execute deterministic crop/annotate and image-edit blocks."""
+    from app.application.agent.registry import ToolContext
+
+    base_extras = dict(getattr(tool_context, "extras", None) or {})
+    base_extras.setdefault("source_images", list(images))
+    ctx = ToolContext(
+        actor_id=owner or getattr(tool_context, "actor_id", "guardian"),
+        actor_role=getattr(tool_context, "actor_role", "guardian"),
+        thread_id=getattr(tool_context, "thread_id", None),
+        extras=base_extras,
+    )
+    errors: list[str] = []
+    assets: dict[str, bytes] = {}
+    single_image = len(blocks) == 1
+
+    for idx, block in enumerate(blocks):
+        kind = block.get("kind")
+        if kind not in {"image_crop", "image_annotate", "image_edit"}:
+            continue
+        if kind == "image_crop":
+            res = handle_image_crop_region(
+                {
+                    "image_ref": block.get("image_ref", 0),
+                    "box": block["box"],
+                    "padding_px": block.get("padding_px", 0),
+                    "output_format": "png",
+                },
+                ctx,
+            )
+            ok = bool(res.get("ok"))
+            err = str(res.get("error") or "裁图失败")
+        elif kind == "image_annotate":
+            res = handle_image_annotate_overlay(
+                {
+                    "image_ref": block.get("image_ref", 0),
+                    "avoid_boxes": block.get("avoid_boxes") or [],
+                    "annotations": block["annotations"],
+                },
+                ctx,
+            )
+            ok = bool(res.get("ok"))
+            err = str(res.get("error") or "原图批注失败")
+        else:
+            res = handle_media_edit_image(
+                {
+                    "image_ref": block.get("image_ref", 0),
+                    "instruction": block["instruction"],
+                    "mask_box": block.get("mask_box"),
+                    "preserve_style": block.get("preserve_style", True),
+                },
+                ctx,
+            )
+            ok = res.get("status") == "ok"
+            err = str(res.get("message") or "语义改图暂不可用")
+            if res.get("status") == "unavailable":
+                raise HTTPException(422, err)
+
+        if not ok or not str(res.get("data_url") or "").startswith("data:image/"):
+            errors.append(err)
+            continue
+
+        data_url = str(res["data_url"])
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+        digest = str(res.get("content_hash") or "")
+        asset_block: dict[str, Any] = {
+            "kind": "image_asset",
+            "block_id": block["block_id"],
+            "source_op": kind,
+            "caption": block.get("caption") or "",
+            "width": res.get("width"),
+            "height": res.get("height"),
+            "direct_image_export": single_image,
+        }
+        if owner and digest:
+            key = f"guardian/{owner}/creative/{digest}.png"
+            asset_block["asset_key"] = key
+            assets[key] = raw
+        else:
+            asset_block["data_url"] = data_url
+        blocks[idx] = asset_block
+        preview_blocks[idx] = {**asset_block, "data_url": data_url}
+
+    return errors, assets
 
 
 def build_creative_document(
@@ -363,6 +533,16 @@ def build_creative_document(
             else block
             for block in blocks
         ]
+        image_op_errors, generated_assets = _materialize_image_ops(
+            blocks,
+            preview_blocks,
+            owner=owner,
+            tool_context=tool_context,
+            images=images,
+        )
+        if image_op_errors:
+            feedback = "；".join(image_op_errors)
+            continue
         if photo_requests:
             materialize_photos(
                 blocks,
@@ -381,12 +561,35 @@ def build_creative_document(
                 prior_images=prior_images,
             )
         else:
-            rejection = review_delivery(
-                content, previous, draft.title, preview_blocks, images
+            pending_illustrations = [
+                b["block_id"]
+                for b in blocks
+                if b.get("kind") == "illustration"
+                and b.get("prompt")
+                and not b.get("asset_key")
+            ]
+            has_materialized_visual = any(
+                b.get("kind") in {"diagram", "photo", "image_asset"}
+                or (b.get("kind") == "illustration" and b.get("asset_key"))
+                for b in blocks
             )
-            if rejection:
-                feedback = rejection
-                continue
+            if not (pending_illustrations and not has_materialized_visual):
+                review_context = (
+                    {**previous, "pending_illustration_ids": pending_illustrations}
+                    if pending_illustrations
+                    else previous
+                )
+                rejection = review_delivery(
+                    content, review_context, draft.title, preview_blocks, images
+                )
+                if rejection:
+                    feedback = rejection
+                    continue
+        if generated_assets:
+            from app.infrastructure.storage.object_storage import storage
+
+            for key, raw in generated_assets.items():
+                storage.write_generated_png(key, raw)
         note = "部分图形未通过校验：" + feedback if errors else None
         if note:
             blocks.append(

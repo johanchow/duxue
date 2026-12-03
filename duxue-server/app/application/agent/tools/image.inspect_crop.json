@@ -2,7 +2,7 @@
   "id": "image.inspect_crop",
   "kind": "tool",
   "owner_domain": "infrastructure",
-  "description": "对授权题目图片进行局部裁剪放大核查。",
+  "description": "对授权图片按归一化坐标进行只读裁剪与放大核查，供模型二次看清微小编号或模糊字迹，不直接作为最终交付产物。",
   "access": "read",
   "allowed_roles": [
     "teacher",
@@ -11,7 +11,29 @@
     "ward"
   ],
   "input_schema": {
-    "type": "object"
+    "type": "object",
+    "required": [
+      "box"
+    ],
+    "properties": {
+      "image_ref": {
+        "type": "string"
+      },
+      "box": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+      },
+      "zoom": {
+        "type": "number"
+      },
+      "reason": {
+        "type": "string"
+      }
+    }
   },
   "output_schema": {
     "type": "object"

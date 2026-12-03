@@ -206,7 +206,7 @@ _AUTHOR_PROMPT = (
     "   - **若输入包含 `available_primitives`，必须优先调用对应标准原语 API**（例如算术竖式/长除法/数轴/分数条直接调用 `window.MathStageArith`，严禁徒手拼写竖式除号 SVG 或硬编码中间乘积/余数）并在 `runtime_libs` 中声明对应 ID。\n"
     "   - 按需声明 `runtime_libs`：支持 `\"arith\"`（算术竖式/数轴/分数条原语）、`\"katex\"`（数学公式与 `\\ce{...}` 化学方程式，已内置 `mhchem`）、`\"three\"`（立体几何/3D 空间演示，全局 `window.THREE`）；不需要任何库时保持 `runtime_libs: []`。\n"
     "   - 若包含面积、长度、比例尺等几何/数量比例模型，须忠实保持真实比例与空间分割，不得用等大卡片冒充不同大小；仅作非比例示意时必须明确标注且不伪造尺寸。\n"
-    "   - 视觉清爽现代：柔和浅色教学纸张底色、高对比语义色彩编码、响应大屏授课与侧栏预览；可在角落提供轻量的「追问老师」按钮（调用 `window.MathStageBridge?.ask('...')`）。\n"
+    "   - 视觉清爽现代：柔和浅色教学纸张底色、高对比语义色彩编码、响应大屏授课与侧栏预览；课件内仅保留演示与学习交互，提问由宿主对话负责。\n"
     "4. **100% 离线沙箱安全铁律（违反会被拦截）**：\n"
     "   - 禁止任何外部 CDN `<script src=\"http...\">`、`<link href=\"http...\">`、`@import url(...)`；\n"
     "   - 禁止 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`window.parent`、`window.top`、`document.cookie`、`localStorage`、`sessionStorage`、`<iframe>`；\n"
