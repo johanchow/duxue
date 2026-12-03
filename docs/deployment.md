@@ -197,7 +197,7 @@ docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml 
 
 ### GitHub Actions
 
-合入 `main` 的 PR 涉及 `duxue-web/**` 或两个 Guardian Web 工作流时自动发布。`main` 支持手动补发。任务获得部署名额后取当前 `main` 提交，Web CI、镜像构建和部署使用同一提交。Actions 推送 `ghcr.io/<owner>/duxue-guardian-web:<git-sha>`，通过镜像运行测试后 ECS 按摘要拉取。拉取使用该次 Actions 的临时包凭据。SSH 使用现有 `production` 的部署账号，主机公钥固定在该 Environment 的 `GUARDIAN_WEB_SSH_KNOWN_HOSTS` 变量，首列为 `guardian-web-ecs`。轮换 ECS 主机密钥后，从可信管理通道核对新公钥再更新该变量。
+合入 `main` 的 PR 涉及 `duxue-web/**` 或两个 Guardian Web 工作流时自动发布。工作流按路径监听 `main` 推送，并通过 GitHub API 核对该提交是否是已合入 `main` 的 PR 最终提交。`main` 支持手动补发。任务获得部署名额后取当前 `main` 提交，Web CI、镜像构建和部署使用同一提交。Actions 推送 `ghcr.io/<owner>/duxue-guardian-web:<git-sha>`，通过镜像运行测试后 ECS 按摘要拉取。拉取使用该次 Actions 的临时包凭据。SSH 使用现有 `production` 的部署账号，主机公钥固定在该 Environment 的 `GUARDIAN_WEB_SSH_KNOWN_HOSTS` 变量，首列为 `guardian-web-ecs`。轮换 ECS 主机密钥后，从可信管理通道核对新公钥再更新该变量。
 
 ECS 部署根目录为 `/home/duxue/duxue-web`。`current` 指向通过容器健康检查和本机 HTTPS 检查的发布目录，目录内的 `image.env` 保存镜像摘要。健康检查失败时恢复上一发布。ECS 保留当前和上一版工作台镜像，部署脚本和 Nginx 配置模板见 [Web 部署目录](../duxue-web/deploy/)。
 

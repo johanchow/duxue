@@ -32,6 +32,7 @@ jobs:
       - run: npm run build
       - run: node --test tests/session-restart.mjs
       - run: bash tests/deployment.sh
+      - run: bash tests/release-trigger.sh
       - run: npx playwright install --with-deps chromium
       - run: |
           npm start > /tmp/guardian-web-ci.log 2>&1 &
