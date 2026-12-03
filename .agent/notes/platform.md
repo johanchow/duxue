@@ -295,3 +295,5 @@
 - 2026-12-02，trace a8511c64383afded0ce55e301f03c794 证明同 ID 原位替换仍可能选中未渲染的占位，留下用户可见的主图。测试 Admin 草稿 revision 6 已回读并通过 preflight（28bac1ed…）。使用该次重试交付后的实际块布局、原用户指令及真实来源照片做隔离回放，检查首块沿用原 SVG 的 ID 且变为 photo，正文三块逐值不变，无第二张视觉块，PDF/PNG 导出通过。规则归属[产物工作区设计](../../docs/technical/domain-artifact-workspace.md)。
 
 - 2026-12-02，按用户要求撤销视觉数量分类与据此批量删除配图的行为，改用既有目标块与显式删除列表。测试 Admin 草稿 revision 7（bd630083…）已回读并通过 preflight；旧字段仅用于历史快照契约兼容。回归覆盖替换主图时保留定位地图及正文。
+
+- 2026-12-03，PR 130 的 MathStage 测试固定快照仍为测试 Admin rev14，教育工作台新增裁图与批注契约后，55 个测试在共享夹具加载时被兼容性校验拒绝。按 [配置入口](../../duxue-server/agent_specs/README.md#通用交互课件工作流interactive-courseware) 从已校验的测试 Admin rev20 重新导出夹具。互动课件工作流、相关 Agent 与审核门禁逐项一致，导出摘要与实例加载回执一致。
