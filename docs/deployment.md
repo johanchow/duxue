@@ -10,6 +10,8 @@
 | `server-deploy.yml` | Server 相关 `main` 推送或手动触发 | 推送 GHCR 镜像、远端迁移、启动 API/Worker/Beat、健康检查 |
 | `app-ci.yml` | Guardian 相关 PR，或被 `app-release.yml` 调用 | Flutter 静态检查与测试 |
 | `app-release.yml` | 每次 `main` 推送或在 `main` 手动触发 | 测试后签名 APK，保留 Artifacts，并发布下载页、APK 与最新版本元数据到 OSS |
+| `guardian-web-ci.yml` | Guardian Web 相关 PR/推送及发布流程调用 | 单测、生产构建、会话重启和浏览器回归，在 PR 验证生产镜像 |
+| `guardian-web-deploy.yml` | Guardian Web 相关 PR 合入 `main`，或在 `main` 手动触发 | 测试、推送 GHCR 镜像、更新 ECS Web 容器和验证公网 HTTPS |
 | `download-ci.yml` | 下载页/发布脚本/相关工作流 PR，或被发布流程调用 | Node 页面分流测试、Python 发布及工作流回归 |
 | `sites-pages.yml` | `sites/**` 合入 `main` 或手动触发 | 将演示目录发布到 GitHub Pages |
 
@@ -188,6 +190,39 @@ docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml 
 `images.env`记录最后健康镜像；更新失败时部署脚本恢复该镜像组合。迁移不自动回滚，后续迁移须保持对上个镜像的兼容。初次ECS无法连接Docker Hub时，可从[Docker官方ECR仓库](https://gallery.ecr.aws/docker/library/node)获取相同Node版本；日常正式构建由GitHub Actions完成，ECS只从GHCR拉取镜像。
 
 正式环境首次验证脚本[production-smoke.mjs](../duxue-admin/scripts/production-smoke.mjs)在私有Docker网络执行：独立管理员登录/安全Cookie、未登录/跨站拒绝、35文件配置校验与真实意图模型调试、首次初始化发布、无业务写入的Workflow执行。首次管理员临时env在初始化后移除，登录凭据保存在本机忽略目录供用户领取。
+
+## Guardian Web 正式部署
+
+教师和家长工作台入口为 <https://create.duxuelai.xyz/>。阿里云公网 DNS 的 `create` A 记录指向 ECS `47.107.176.107`，TTL 10 分钟。Nginx 终止 TLS 并反代到 ECS 的 `127.0.0.1:3031`。上游是同台 ECS 的生产 FastAPI，账号和教学资源沿用生产业务库。Next.js 会话写入该单实例的 Docker 命名卷，容器重建后可恢复。
+
+### GitHub Actions
+
+合入 `main` 的 PR 涉及 `duxue-web/**` 或两个 Guardian Web 工作流时自动发布。`main` 支持手动补发。任务获得部署名额后取当前 `main` 提交，Web CI、镜像构建和部署使用同一提交。Actions 推送 `ghcr.io/<owner>/duxue-guardian-web:<git-sha>`，通过镜像运行测试后 ECS 按摘要拉取。拉取使用该次 Actions 的临时包凭据。SSH 使用现有 `production` 的部署账号，主机公钥固定在该 Environment 的 `GUARDIAN_WEB_SSH_KNOWN_HOSTS` 变量，首列为 `guardian-web-ecs`。轮换 ECS 主机密钥后，从可信管理通道核对新公钥再更新该变量。
+
+ECS 部署根目录为 `/home/duxue/duxue-web`。`current` 指向通过容器健康检查和本机 HTTPS 检查的发布目录，目录内的 `image.env` 保存镜像摘要。健康检查失败时恢复上一发布。ECS 保留当前和上一版工作台镜像，部署脚本和 Nginx 配置模板见 [Web 部署目录](../duxue-web/deploy/)。
+
+### ECS 首次准备
+
+首次准备和 Nginx 模板变更由运维在 ECS 应用。以下地址是该生产环境的固定布局。
+
+1. 以 `root` 创建部署目录和专用 Docker 网络。
+
+   ```sh
+   install -d -m 0750 -o duxue -g duxue /home/duxue/duxue-web
+   docker network create --driver bridge --subnet 172.30.31.0/29 --gateway 172.30.31.1 duxue-guardian-web-upstream
+   ```
+
+2. 将 [生产 API Compose 叠加文件](../duxue-server/docker-compose.guardian-web.yml) 放入 Server 部署目录。Server 发布用它将 API 接入专用网络的 `172.30.31.3`，只信任 Web 的 `172.30.31.2`。独立引导时沿用当前生产镜像和 `ENV_FILE=.env.prod`，在现有两个 Compose 文件之后加载此叠加文件，并用 `up -d --no-deps --no-build --pull never --wait api` 仅更新 API。Next.js 仅信任从 Docker 桥接网关 `172.30.31.1` 到达、由 Nginx 覆盖的 `X-Real-IP`。
+3. 在 Nginx 站点目录先启用 `create.http.nginx.conf`，校验配置并 reload。DNS 生效后运行下列命令申请证书，再切换到 `create.nginx.conf`。沿用现有 Certbot timer 与 Nginx reload 部署钩子。
+
+   ```sh
+   certbot certonly --webroot -w /var/www/letsencrypt \
+     -d create.duxuelai.xyz --agree-tos --register-unsafely-without-email --non-interactive
+   nginx -t && systemctl reload nginx
+   certbot renew --cert-name create.duxuelai.xyz --dry-run --run-deploy-hooks
+   ```
+
+4. 首次启动后检查 `https://create.duxuelai.xyz/`、匿名 `/api/session` 和现有 API/Admin 健康。
 
 ## 业务Redis与Celery运行环境
 

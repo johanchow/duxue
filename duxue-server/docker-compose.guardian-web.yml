@@ -1,0 +1,15 @@
+# Production only. The external network is provisioned before the Web rollout.
+services:
+  api:
+    environment:
+      FORWARDED_ALLOW_IPS: 172.30.31.2
+    networks:
+      default:
+        gw_priority: 1
+      guardian-web:
+        ipv4_address: 172.30.31.3
+        aliases: [guardian-web-api]
+networks:
+  guardian-web:
+    name: duxue-guardian-web-upstream
+    external: true

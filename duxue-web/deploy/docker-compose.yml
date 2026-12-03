@@ -1,0 +1,28 @@
+services:
+  web:
+    image: ${GUARDIAN_WEB_IMAGE:?Set by deploy.sh}
+    restart: unless-stopped
+    environment:
+      DUXUE_API_URL: http://guardian-web-api:8000
+      GUARDIAN_WEB_ORIGIN: https://create.duxuelai.xyz
+      GUARDIAN_TRUSTED_EDGE_IP: 172.30.31.1
+      DUXUE_WEB_SESSION_DIR: /var/lib/guardian-web/sessions
+    ports:
+      - "127.0.0.1:3031:3031"
+    volumes:
+      - sessions:/var/lib/guardian-web/sessions
+    networks:
+      upstream:
+        ipv4_address: 172.30.31.2
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all([fetch('http://127.0.0.1:3031/'), fetch(process.env.DUXUE_API_URL + '/health')]).then(responses => { if (responses.some(response => !response.ok)) process.exitCode = 1; }).catch(() => { process.exitCode = 1; });"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 6
+volumes:
+  sessions:
+networks:
+  upstream:
+    name: duxue-guardian-web-upstream
+    external: true
