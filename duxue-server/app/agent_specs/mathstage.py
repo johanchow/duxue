@@ -101,20 +101,8 @@ FILES = {
 }
 
 
-def _uses_legacy_primitives(files: dict | None) -> bool:
-    if files is None:
-        return False
-    author = files.get(f"agents/{AUTHOR}.json")
-    if not isinstance(author, dict):
-        return False
-    props = (author.get("output_schema") or {}).get("properties") or {}
-    enum = ((props.get("runtime_libs") or {}).get("items") or {}).get("enum")
-    return isinstance(enum, list) and "geom" not in enum
-
-
 def contracts(files=None):
     base = code_contract()["files"]
-    legacy_primitives = _uses_legacy_primitives(files)
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
@@ -147,14 +135,9 @@ def contracts(files=None):
                 else [{"component_id": name}, {"component_id": f"{name}-backup"}]
             ),
         )
-        schema_json = schema.model_json_schema()
-        if legacy_primitives and not gate:
-            props = schema_json.get("properties") or {}
-            if "recommended_primitives" in props:
-                props["recommended_primitives"]["items"]["enum"] = ["arith", "katex", "three"]
-            if "runtime_libs" in props:
-                props["runtime_libs"]["items"]["enum"] = ["katex", "three", "arith"]
-        doc["provider_output_schema" if gate else "output_schema"] = schema_json
+        doc["provider_output_schema" if gate else "output_schema"] = (
+            schema.model_json_schema()
+        )
         if gate:
             doc.update(on_error="deny", safety_class="protected")
         result[f"{'gates' if gate else 'agents'}/{name}.json"] = doc

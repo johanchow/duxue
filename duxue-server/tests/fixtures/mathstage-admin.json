@@ -861,7 +861,7 @@
         ],
         "prompt": {
           "id": "courseware.plan.prompt",
-          "template": "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n规则：\n1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条必选 `arith`；含复杂数学/物理/化学公式选 `katex`；需 3D 立体模型选 `three`）。\n2. `complexity`：\n   - 若命中 `arith` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
+          "template": "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n规则：\n1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条选 `arith`；平面坐标系/函数图像/三角形辅助线/圆周角选 `geom`；受力分析/串并联电路/透镜成像光路选 `physics`；化学发生集气装置/原子离子结构/酸碱滴定曲线选 `chem`；含数学公式或化学方程式选 `katex`；需 3D 立体模型选 `three`）。\n2. `complexity`：\n   - 若命中 `arith`/`geom`/`physics`/`chem` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
         },
         "operation": "courseware.plan",
         "risk_tier": "standard",
@@ -894,32 +894,35 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "CoursewarePlan",
+          "additionalProperties": false,
           "properties": {
-            "complexity": {
-              "enum": [
-                "standard",
-                "complex"
-              ],
-              "type": "string",
-              "title": "Complexity",
-              "default": "complex"
-            },
             "recommended_primitives": {
-              "type": "array",
               "items": {
                 "enum": [
                   "arith",
+                  "geom",
+                  "physics",
+                  "chem",
                   "katex",
                   "three"
                 ],
                 "type": "string"
               },
-              "title": "Recommended Primitives"
+              "title": "Recommended Primitives",
+              "type": "array"
+            },
+            "complexity": {
+              "default": "complex",
+              "enum": [
+                "standard",
+                "complex"
+              ],
+              "title": "Complexity",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "title": "CoursewarePlan",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -1689,37 +1692,13 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "HtmlDraft",
-          "required": [
-            "change_summary",
-            "fallback_summary",
-            "html_document"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "maxLength": 320000,
-              "minLength": 1
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -1730,17 +1709,44 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "maxLength": 320000,
+              "minLength": 1,
+              "title": "Html Document",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary",
+            "html_document"
+          ],
+          "title": "HtmlDraft",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -1806,71 +1812,35 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
           "$defs": {
             "Patch": {
-              "type": "object",
-              "title": "Patch",
+              "additionalProperties": false,
+              "properties": {
+                "search": {
+                  "minLength": 1,
+                  "title": "Search",
+                  "type": "string"
+                },
+                "replace": {
+                  "title": "Replace",
+                  "type": "string"
+                }
+              },
               "required": [
                 "search",
                 "replace"
               ],
-              "properties": {
-                "search": {
-                  "type": "string",
-                  "title": "Search",
-                  "minLength": 1
-                },
-                "replace": {
-                  "type": "string",
-                  "title": "Replace"
-                }
-              },
-              "additionalProperties": false
+              "title": "Patch",
+              "type": "object"
             }
           },
-          "title": "HtmlRevision",
-          "required": [
-            "change_summary",
-            "fallback_summary"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "patches": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Patch"
-              },
-              "title": "Patches",
-              "maxItems": 30
-            },
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "default": "",
-              "maxLength": 320000
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
-            },
-            "is_visual_only": {
-              "type": "boolean",
-              "title": "Is Visual Only",
-              "default": false
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -1881,22 +1851,61 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "default": "",
+              "maxLength": 320000,
+              "title": "Html Document",
+              "type": "string"
+            },
+            "patches": {
+              "items": {
+                "$ref": "#/$defs/Patch"
+              },
+              "maxItems": 30,
+              "title": "Patches",
+              "type": "array"
             },
             "requires_reverify": {
-              "type": "boolean",
+              "default": false,
               "title": "Requires Reverify",
-              "default": false
+              "type": "boolean"
+            },
+            "is_visual_only": {
+              "default": false,
+              "title": "Is Visual Only",
+              "type": "boolean"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary"
+          ],
+          "title": "HtmlRevision",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -4742,37 +4751,13 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "HtmlDraft",
-          "required": [
-            "change_summary",
-            "fallback_summary",
-            "html_document"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "maxLength": 320000,
-              "minLength": 1
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -4783,17 +4768,44 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "maxLength": 320000,
+              "minLength": 1,
+              "title": "Html Document",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary",
+            "html_document"
+          ],
+          "title": "HtmlDraft",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -6629,10 +6641,10 @@
         ]
       }
     },
-    "compatibility": "34278950b929186ca36398b8e3e50f302c5254f8e7abe24750058e7a0ee6dfa0",
+    "compatibility": "1d35d67e289c5b9c9a8e14d8004b774b7ed773b84b1c7e25d1a23d45db3c7099",
     "format_version": 3
   },
-  "digest": "f0a6fbeda7b06d0c3fbb2421c3e4b26e9373fd09519c8adad2e887f3aeb3cf28",
+  "digest": "bfae22d034771c4cb64f5e91a13dcee9629959c23b097da2fca698051f14d6e3",
   "kind": "draft",
   "environment": "test"
 }
