@@ -1,8 +1,7 @@
 name: Deploy Guardian Web
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
     paths:
       - duxue-web/**
@@ -19,21 +18,42 @@ concurrency:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true)
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     outputs:
       sha: ${{ steps.release.outputs.sha }}
     steps:
-      # Resolve the latest main after getting the deployment slot. Never check out the PR head.
+      # Resolve main after getting the deployment slot, using only trusted branch code.
       - uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
       - id: release
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            for attempt in 1 2 3 4 5; do
+              associated_prs=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls")
+              if printf '%s\n' "$associated_prs" | sh duxue-web/deploy/is-merged-pr.sh "$GITHUB_SHA"; then
+                break
+              fi
+              if [[ "$attempt" == 5 ]]; then
+                echo "Skipping production deployment because the push wasn't a PR merge."
+                exit 0
+              fi
+              sleep 2
+            done
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   test:
     needs: release
+    if: needs.release.outputs.sha != ''
     uses: ./.github/workflows/guardian-web-ci.yml
     with:
       ref: ${{ needs.release.outputs.sha }}
