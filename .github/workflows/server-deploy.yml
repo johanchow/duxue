@@ -73,7 +73,7 @@ jobs:
           ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
             "mkdir -p '$DEPLOY_PATH'"
           scp $SSH_OPTS -P "$DEPLOY_SERVER_PORT" \
-            duxue-server/docker-compose.yml duxue-server/docker-compose.math.yml \
+            duxue-server/docker-compose.yml duxue-server/docker-compose.math.yml duxue-server/docker-compose.guardian-web.yml \
             "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST:$DEPLOY_PATH/"
       - name: Migrate and start services
         env:
@@ -84,7 +84,7 @@ jobs:
           ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
             "cd '$DEPLOY_PATH' && \
              printf '%s' '$GHCR_PULL_TOKEN' | docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin && \
-             export ENV_FILE=.env.prod DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${GITHUB_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml && \
+             export ENV_FILE=.env.prod DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${GITHUB_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.guardian-web.yml && \
              docker compose --profile tools pull migrate && \
              docker compose --profile tools run --rm migrate && \
              docker compose pull api worker solving-worker beat math-engine && \

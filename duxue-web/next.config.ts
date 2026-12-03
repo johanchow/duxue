@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 const config: NextConfig = {
   devIndicators: false,
+  output: process.env.DUXUE_WEB_STANDALONE === '1' ? 'standalone' : undefined,
   turbopack: { root: process.cwd() },
   async headers() {
     return [

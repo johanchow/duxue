@@ -297,3 +297,5 @@
 - 2026-12-02，按用户要求撤销视觉数量分类与据此批量删除配图的行为，改用既有目标块与显式删除列表。测试 Admin 草稿 revision 7（bd630083…）已回读并通过 preflight；旧字段仅用于历史快照契约兼容。回归覆盖替换主图时保留定位地图及正文。
 
 - 2026-12-03，PR 130 的 MathStage 测试固定快照仍为测试 Admin rev14，教育工作台新增裁图与批注契约后，55 个测试在共享夹具加载时被兼容性校验拒绝。按 [配置入口](../../duxue-server/agent_specs/README.md#通用交互课件工作流interactive-courseware) 从已校验的测试 Admin rev20 重新导出夹具。互动课件工作流、相关 Agent 与审核门禁逐项一致，导出摘要与实例加载回执一致。
+
+- 2026-12-03，Guardian Web 正式部署入口、上游网络与运维步骤见 [部署文档](../../docs/deployment.md#guardian-web-正式部署)。部署使用仓库现有生产环境和单 ECS，Next.js 会话用命名卷持久化。API 与 Web 在专用桥接网络分别配置显式地址，避免新网络按顺序分配地址时 API 占用 Web 的可信地址。GitHub Linux runner 的宿主端口在 Node 就绪前可能返回连接重置，镜像启动测试对暂时的连接错误限次重试。
