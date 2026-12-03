@@ -163,7 +163,7 @@ def adult_reply(
                 return OrchestratorStep(
                     action="call_tool",
                     tool_id="web.search",
-                    tool_args={**step.search.model_dump(), "mode": "web"},
+                    tool_args=step.search.model_dump(),
                 )
             if (
                 step.skill == "general"
@@ -232,6 +232,8 @@ def run_adult_composite_turn(
     if role not in ADULT_ROLES:
         raise ValueError("adult identity required")
 
+    from app.application.workflows.creative_photos import PhotoUnavailable
+
     documents: list[Any] = []
     completed_steps: list[dict[str, Any]] = []
     executed_skills: list[str] = []
@@ -252,7 +254,7 @@ def run_adult_composite_turn(
             # Legacy planner schema without `action` cannot signal finish; stop after 1 skill.
             return "finish"
         if choice.skill == "general":
-            if choice.search and search_count < 2:
+            if (choice.search or choice.inspect_crop) and search_count < 2:
                 return "call_read_tool"
             if choice.answer and not attachments:
                 return "finish"
@@ -261,9 +263,7 @@ def run_adult_composite_turn(
 
     def _default_summary() -> str:
         parts: list[str] = []
-        if documents:
-            titles = "、".join(doc.title for doc in documents)
-            parts.append(f"已为你生成：{titles}。")
+        parts.extend(ws.delivery_summary(doc) for doc in documents)
         if courseware_id:
             parts.append(_COURSEWARE_STARTED_TEXT)
         elif recommend_courseware:
@@ -274,13 +274,13 @@ def run_adult_composite_turn(
 
     def _respond():
         nonlocal summary_content
-        if completed_steps and all(step.get("intermediate_only") for step in completed_steps):
+        if not partial_failure_note and completed_steps and all(step.get("intermediate_only") for step in completed_steps):
             raise HTTPException(422, "已完成中间步骤，最终交付物尚未生成")
-        if any(doc.delivery_note for doc in documents):
-            summary_content = "；".join(filter(None, [*(doc.delivery_note for doc in documents), partial_failure_note]))
-        elif recommend_courseware or courseware_id:
-            # Keep the delivery description code-owned before the final gate.
+        if documents or recommend_courseware or courseware_id:
+            # Build delivery text from the artifacts that passed the domain gate.
             summary_content = _default_summary()
+            if documents and pending_choice and pending_choice.finish_reason == "precondition_unmet":
+                summary_content += "\n后续任务的触发条件未满足。"
         return OrchestratorStep(action="respond", content=summary_content)
 
     def _merged_previous() -> dict[str, Any]:
@@ -291,6 +291,7 @@ def run_adult_composite_turn(
 
     def _artifact_command(args, _context):
         nonlocal first_failure, partial_failure_note, courseware_id, courseware_prompt
+        nonlocal domain_reply
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
         if target_skill == "edu.interactive_courseware" and create_courseware is not None:
@@ -330,11 +331,17 @@ def run_adult_composite_turn(
                 keys=attachments,
                 skill=target_skill,
                 previous=merged_prev,
+                **({"tool_context": _context} if target_skill == "edu.creative_studio" else {}),
             )
             if not honest("write", doc):
                 raise HTTPException(422, "无法交付尚未核验的产物")
+        except PhotoUnavailable as error:
+            domain_reply = error.reply()
+            first_failure = error
+            partial_failure_note = domain_reply["content"]
+            return {"completed": False, "delivery_status": "not_completed"}
         except Exception as exc:
-            if completed_steps:
+            if documents or courseware_id or recommend_courseware:
                 partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
                 return {"completed": False, "partial_failure": True}
             first_failure = exc
@@ -409,7 +416,7 @@ def run_adult_composite_turn(
                     domain_reply["content"]
                     if domain_reply is not None
                     else (
-                        documents[0].title
+                        ws.delivery_summary(documents[0])
                         if len(documents) == 1 and not recommend_courseware and not courseware_id
                         else _default_summary()
                     )
@@ -446,14 +453,24 @@ def run_adult_composite_turn(
                         domain_reply = {"content": pending_choice.answer, "act": "answer"}
                 else:
                     summary_content = (
-                        documents[0].title
+                        ws.delivery_summary(documents[0])
                         if len(documents) == 1 and not recommend_courseware and not courseware_id
                         else _default_summary()
                     )
                 return _respond()
 
+            if action == "call_read_tool" and pending_choice.inspect_crop and search_count < 2:
+                crop_args = pending_choice.inspect_crop.model_dump()
+                search_count += 1
+                pending_choice = None
+                return OrchestratorStep(
+                    action="call_tool",
+                    tool_id="image.inspect_crop",
+                    tool_args=crop_args,
+                )
+
             if action == "call_read_tool" and pending_choice.search and search_count < 2:
-                search_args = {**pending_choice.search.model_dump(), "mode": "web"}
+                search_args = pending_choice.search.model_dump()
                 search_count += 1
                 pending_choice = None
                 return OrchestratorStep(
@@ -574,6 +591,8 @@ def run_adult_composite_turn(
             return True
         if documents:
             return all(honest("respond", doc) for doc in documents)
+        if domain_reply and domain_reply.get("delivery_status") == "not_completed":
+            return candidate.artifact_id is None and candidate.content == partial_failure_note
         if courseware_id is not None or recommend_courseware:
             return candidate.artifact_id is None
         return False
@@ -610,13 +629,29 @@ def run_adult_composite_turn(
             extras={
                 "artifact.create_or_revise": _artifact_command,
                 "tutoring.run_homework_turn": _tutoring_command,
+                "attachment_keys": list(attachments),
             },
         ),
         message=message,
         attachments=attachments,
         planner=planner,
     )
-    if first_failure is not None:
+    if isinstance(first_failure, PhotoUnavailable):
+        last_tool = run.tool_results[-1] if run.tool_results else None
+        if (
+            run.status == "failed"
+            and last_tool
+            and last_tool.tool_id == "artifact.create_or_revise"
+            and last_tool.error_code == "tool_timeout"
+        ):
+            # A command deadline can expire after the photo workflow has already
+            # declined delivery. Return only its safe, domain-owned explanation.
+            return CompositeTurnOutcome(
+                reply=first_failure.reply(),
+                summary_content=partial_failure_note,
+                partial_failure_note=partial_failure_note,
+            )
+    elif first_failure is not None:
         raise first_failure
     if run.status != "completed":
         raise RuntimeError("adult composite turn did not pass its execution gates")

@@ -17,15 +17,19 @@ from app.infrastructure.persistence.models import (
 )
 
 
-def view(db, work):
-    version = db.get(ArtifactVersion, (work.id, work.branch[work.cursor]))
+def view(db, work, *, version_no=None):
+    version = db.get(ArtifactVersion, (work.id, work.branch[work.cursor] if version_no is None else version_no))
+    if version is None:
+        raise HTTPException(404, "资源版本不可用")
     return {
         "artifact_id": work.id,
         "title": work.title,
         "saved": work.saved,
         "state_revision": work.revision,
         "version": version.number,
+        "active_version": work.branch[work.cursor],
         "pages": version.pages,
+        "versions": work.branch,
         "can_undo": work.cursor > 0,
         "can_redo": work.cursor + 1 < len(work.branch),
     }

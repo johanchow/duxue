@@ -78,6 +78,11 @@ _MENTOR_STAGES = {
     "tutoring-blueprint.ordinary": "solve",
     "tutoring-blueprint.backup": "solve",
     "guardian-mentor.explain": "explain",
+    "edu.worksheet-page": "read",
+    "edu.verify-grading": "verify_grading",
+    "edu.lesson-author": "author_lesson",
+    "edu.verify-variants": "verify_variants",
+    "edu.creative-author": "author_creative",
 }
 
 
@@ -276,16 +281,23 @@ def execute_turn(
             else:
                 skill = skill_hint or "edu.homework_tutoring"
                 if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
-                    doc = education_workspace.prepare(
-                        owner=principal.user_id,
-                        content=body.content,
-                        keys=body.attachment_keys,
-                        skill_hint=skill,
-                        thread_id=thread_id,
-                        previous=previous,
-                        role=role,
+                    from app.application.workflows.creative_photos import (
+                        PhotoUnavailable,
                     )
-                    documents = (doc,) if doc is not None else ()
+
+                    try:
+                        doc = education_workspace.prepare(
+                            owner=principal.user_id,
+                            content=body.content,
+                            keys=body.attachment_keys,
+                            skill_hint=skill,
+                            thread_id=thread_id,
+                            previous=previous,
+                            role=role,
+                        )
+                        documents = (doc,) if doc is not None else ()
+                    except PhotoUnavailable as error:
+                        answer = error.reply()
                 else:
                     answer = (
                         adult_reply(
@@ -312,6 +324,16 @@ def execute_turn(
                             409, "conversation changed during generation"
                         )
                     if documents:
+                        # The workbench opens the first artifact returned in a turn.
+                        # Give a completed original-image annotation priority over its report.
+                        ordered_documents = sorted(
+                            documents,
+                            key=lambda doc: not (
+                                len(doc.blocks) == 1
+                                and doc.blocks[0].get("source_op") == "image_annotate"
+                                and doc.blocks[0].get("direct_image_export") is True
+                            ),
+                        )
                         created = [
                             workspace_documents.create(
                                 writer,
@@ -321,13 +343,15 @@ def execute_turn(
                                 body.attachment_keys,
                                 role=role,
                             )
-                            for doc in documents
+                            for doc in ordered_documents
                         ]
                         artifacts = [
                             {
                                 "artifact_id": item["artifact_id"],
                                 "artifact_type": item["artifact_type"],
-                                "title": item["content"],
+                                "title": item["title"],
+                                "version": item["version"],
+                                "verification_status": item["verification_status"],
                             }
                             for item in created
                         ]

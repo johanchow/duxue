@@ -11,6 +11,7 @@
   "tools": [
     "problem_solving.solve_and_verify",
     "image.inspect_crop",
+    "image.annotate_overlay",
     "math.compute",
     "artifact.create_or_revise"
   ],

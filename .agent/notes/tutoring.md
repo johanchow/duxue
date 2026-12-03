@@ -394,3 +394,5 @@
 - 2026-11-29 后续按用户要求把报告转反馈阶段固定为 `_thinking_effort=off`（替代原low上限），模型观测名改为 `tutoring.feedback.generate`；证据审核模型观测名改为 `tutoring.image_review.verify`，保留原Workflow节点/Agent配置身份以免伪造新节点。medium来源链为旧intent的thinking=default→normalize_thinking_effort默认medium→Coordinator turn→Tutoring envelope；回放继承原值，不是再次判断难度。前置证据审核与末尾正文审核对象不同，末尾math/text重复范围本轮未合并。
 - 同原图rev23单次回放新trace `e905f98f2f80bc5a973222144fbf3e7b` 已Langfuse回读：feedback新名称可见、thinking_effort=off/enable_thinking=false、无reasoning token、2.268秒（前次同阶段5.398秒）；evidence新名称可见。总73.05秒，首轮44.866秒后还有18.694秒结构重试，不能声称端到端提速。该次报告变为21题全对（前次19对2错），独立审核放行但模型判题不一致仍是质量风险，关闭反馈思考不代表首阶段或判题质量已验收。不再重抽结果，原始产物在ignored `duxue-server/var/qa/trace-ddf228eb-feedback-off-20261129/`。
   收尾：最终服务端全量1550 passed / 4 skipped、3 subtests passed；阶段命名、输出思考及导出白名单专项86 passed，修改Python Ruff F/E9/I与diff检查通过。未改Admin配置、未提交或发布。
+
+- 2026-12-02，作业辅导和成人批改沿用通用入口，已撤回按阅读题、作文题单独分流的试点。测试 Admin rev18 已回读并确认加载，辅导与答案比对的提示词同已发布基线；原作文样本回放进入通用的「需人工复核」路径。

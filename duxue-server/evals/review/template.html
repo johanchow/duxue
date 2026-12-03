@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>工具交付 · 用例评审</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f5f1;
+      color: #232c2c;
+      font:
+        15px/1.65 'PingFang SC',
+        'Microsoft YaHei',
+        sans-serif;
+    }
+    header {
+      background: #193737;
+      color: white;
+      padding: 18px clamp(16px, 4vw, 65px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 {
+      font-size: 23px;
+      margin: 0;
+    }
+    button,
+    select,
+    textarea {
+      font: inherit;
+    }
+    button,
+    select {
+      border: 1px solid #ced4cf;
+      border-radius: 6px;
+      background: white;
+      padding: 6px 11px;
+      color: inherit;
+      cursor: pointer;
+    }
+    header button {
+      color: #193737;
+    }
+    main {
+      max-width: 1510px;
+      margin: auto;
+      padding: 22px 3vw;
+      display: grid;
+      grid-template-columns: 235px minmax(0, 1fr);
+      gap: 26px;
+    }
+    nav {
+      align-self: start;
+      position: sticky;
+      top: 12px;
+      max-height: 95vh;
+      overflow: auto;
+    }
+    nav button {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      display: block;
+      background: none;
+      margin: 2px 0;
+    }
+    nav button.active {
+      background: #d6e7dc;
+      color: #163f35;
+      font-weight: 650;
+    }
+    h2 {
+      font-size: 27px;
+      margin: 0 0 4px;
+    }
+    h3 {
+      font-size: 17px;
+      margin: 0 0 10px;
+    }
+    section {
+      background: white;
+      border: 1px solid #dde1da;
+      border-radius: 10px;
+      padding: 18px;
+      margin-top: 16px;
+      overflow-wrap: anywhere;
+    }
+    p {
+      margin: 5px 0;
+      white-space: pre-wrap;
+    }
+    small,
+    .muted {
+      color: #52635e;
+    }
+    a {
+      color: #116454;
+      margin-right: 12px;
+    }
+    figure {
+      margin: 10px 0;
+    }
+    img {
+      max-width: 100%;
+      max-height: 470px;
+      object-fit: contain;
+      border: 1px solid #e2e5df;
+      border-radius: 5px;
+    }
+    pre {
+      background: #f2f5f2;
+      padding: 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font:
+        13px/1.5 ui-monospace,
+        monospace;
+    }
+    ol {
+      padding-left: 22px;
+    }
+    textarea {
+      width: 100%;
+      margin: 8px 0;
+      padding: 9px;
+      border: 1px solid #cbd4cf;
+      border-radius: 6px;
+    }
+    label {
+      display: block;
+      margin-top: 10px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .grid section {
+      min-width: 0;
+    }
+    aside {
+      padding-bottom: 6px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    nav strong {
+      display: block;
+      margin-top: 14px;
+      color: #52635e;
+      font-size: 12px;
+      letter-spacing: 0.07em;
+    }
+    button:focus-visible,
+    a:focus-visible {
+      outline: 3px solid #487886;
+    }
+    @media (max-width: 850px) {
+      main {
+        display: block;
+      }
+      nav {
+        position: static;
+        max-height: 190px;
+        border-bottom: 1px solid #bbc5be;
+        margin-bottom: 15px;
+      }
+      .grid {
+        display: block;
+      }
+    }
+  </style>
+  <header>
+    <h1>工具交付 · 用例评审</h1>
+    <button id="export">导出评审记录</button>
+  </header>
+  <main>
+    <nav aria-label="用例列表">
+      <aside id="count"></aside>
+      <div id="menu"></div>
+    </nav>
+    <article id="article"></article>
+  </main>
+  <script id="cases" type="application/json">
+    __REVIEW_DATA__
+  </script>
+  <script id="offline-files" type="application/json">__OFFLINE_FILES__</script>
+  <script>
+    const rows = JSON.parse(document.querySelector('#cases').textContent),
+      byKey = new Map(rows.map((r) => [r.key, r]));
+    const names = {
+      marks: '原图批改',
+      draw: '绘画',
+      search: '联网搜图',
+      crop: '裁图交付',
+      inspect: '局部读图',
+      slides: '可编辑 PPT',
+    };
+    const el = (tag, txt, cls) => {
+      let n = document.createElement(tag);
+      if (txt !== undefined) n.textContent = txt;
+      if (cls) n.className = cls;
+      return n;
+    };
+    const add = (p, t, text, cls) => p.appendChild(el(t, text, cls));
+    const offlineFiles = JSON.parse(document.querySelector('#offline-files').textContent);
+    function link(p, text, url) {
+      if (Object.hasOwn(offlineFiles, url)) {
+        const [type, bytes] = offlineFiles[url];
+        const anchor = add(p, 'a', text);
+        anchor.download = url.split('/').pop();
+        anchor.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(bytes), b => b.charCodeAt(0))], {type}));
+        return anchor;
+      }
+      if (!url) return;
+      let u = new URL(url, location.href);
+      if (!['https:', 'http:', 'file:'].includes(u.protocol)) return;
+      let a = add(p, 'a', text);
+      a.href = u.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      return a;
+    }
+    function picture(p, src, caption) {
+      let f = add(p, 'figure'),
+        n = add(f, 'img');
+      const file = offlineFiles[src];
+      n.src = file ? 'data:' + file[0] + ';base64,' + file[1] : src;
+      n.alt = caption;
+      add(f, 'figcaption', caption, 'muted');
+    }
+    function section(p, title) {
+      let s = add(p, 'section');
+      add(s, 'h3', title);
+      return s;
+    }
+    const storageKey = (r) => 'duxue.case-review.' + r.id + '.' + r.fingerprint;
+    function review(r) {
+      try {
+        return JSON.parse(localStorage.getItem(storageKey(r))) || {};
+      } catch {
+        return {};
+      }
+    }
+    const choices = ['待评审', '用例达标', '需要修改'];
+    function menu(key) {
+      let list = document.querySelector('#menu');
+      list.replaceChildren();
+      let done = rows.filter((r) =>
+        choices.slice(1).includes(review(r).decision),
+      ).length;
+      document.querySelector('#count').textContent =
+        rows.length + ' 条用例 · 已评 ' + done + ' 条';
+      for (let [group, title] of Object.entries(names)) {
+        add(list, 'strong', title);
+        for (let r of rows.filter((r) => r.key.split('-')[0] === group)) {
+          let b = add(
+            list,
+            'button',
+            (review(r).decision === '用例达标'
+              ? '✓ '
+              : review(r).decision === '需要修改'
+                ? '✎ '
+                : '') + r.title,
+            r.key === key ? 'active' : '',
+          );
+          b.onclick = () => (location.hash = r.key);
+        }
+      }
+    }
+    function render() {
+      let r = byKey.get(location.hash.slice(1)) || rows[0];
+      menu(r.key);
+      let root = document.querySelector('#article');
+      root.replaceChildren();
+      add(root, 'h2', r.title);
+      const label = r.label_status === 'confirmed' ? '已人工确认' : '拟标';
+      add(root, 'small', r.dataset + '　·　' + r.key + '　·　' + label);
+      let grid = add(root, 'div', undefined, 'grid'),
+        i = section(grid, '输入消息'),
+        e = section(grid, '验收依据');
+      for (let m of r.input.messages) {
+        add(i, 'small', m.role);
+        add(i, 'p', m.content);
+      }
+      for (let f of r.input.assets)
+        picture(i, f.data_url, '输入附件 · ' + f.name);
+      add(e, 'ol');
+      for (let check of r.expected.checks) add(e.lastChild, 'li', check);
+      let d = add(e, 'details');
+      d.open = true;
+      const {role, mode, ...reference} = r.input.parameters;
+      add(i, 'small', '执行入口 · ' + role + ' / ' + mode);
+      add(d, 'summary', '判定用参数（不随消息发送）');
+      add(d, 'pre', JSON.stringify(reference, null, 2));
+      link(e, 'Langfuse 原始用例 ↗', r.url);
+      let actual = section(root, '实际回复与产物');
+      if (r.reply) add(actual, 'p', r.reply);
+      if (r.captured.error) add(actual, 'pre', r.captured.error);
+      if (!r.artifacts.length)
+        add(
+          actual,
+          'p',
+          r.raw ? '本次回放没有返回独立产物。' : '当前输入没有对应的回放记录。',
+          'muted',
+        );
+      for (let a of r.artifacts) {
+        add(actual, 'h3', a.title || a.kind);
+        add(
+          actual,
+          'small',
+          [a.kind, a.status, a.media].filter(Boolean).join(' · '),
+        );
+        if (a.status === 'drafting') add(actual, 'p', '截至本次回读仍在生成，尚无可打开的成品。', 'muted');
+        if (a.detail) add(actual, 'p', a.detail);
+        if (a.courseware_html) {
+          let viewer = add(actual, 'details');
+          add(viewer, 'summary', '打开实际交互课件');
+          let f = add(viewer, 'iframe');
+          f.setAttribute('sandbox', 'allow-scripts');
+          f.title = '交互课件预览';
+          f.style = 'width:100%;height:620px;border:0';
+          f.srcdoc =
+            `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:">` +
+            a.courseware_html;
+        }
+        if (a.exports.png)
+          picture(actual, 'runs/' + a.exports.png, '产物 PNG 导出预览');
+        for (let [fmt, name] of Object.entries(a.exports))
+          link(actual, '打开 ' + fmt.toUpperCase(), 'runs/' + name);
+        if (a.errors) add(actual, 'pre', JSON.stringify(a.errors, null, 2));
+        let detail = add(actual, 'details');
+        add(detail, 'summary', '产物内容与来源（' + a.blocks.length + ' 块）');
+        for (let b of a.blocks) {
+          add(
+            detail,
+            'p',
+            Object.values(b)
+              .filter((x) => typeof x === 'string' && x !== b.source_url)
+              .join(' · '),
+          );
+          if (b.source_url) link(detail, '原始来源 ↗', b.source_url);
+        }
+      }
+      let run = add(actual, 'details');
+      add(run, 'summary', '回放参数与证据');
+      add(run, 'pre', JSON.stringify(r.captured, null, 2));
+      link(run, '完整响应 JSON', r.raw);
+      link(run, '调用链 ↗', r.trace_url);
+      let form = section(root, '人工评审 · 这条用例是否达标？');
+      add(
+        form,
+        'p',
+        '判断消息、输入和验收条件能否公平检验目标。产品这次是否完成任务，可在意见中另记。',
+        'muted',
+      );
+      let verdict = add(form, 'label', '用例结论　'),
+        sel = add(verdict, 'select');
+      for (let x of choices) add(sel, 'option', x);
+      let remark = add(form, 'label', '评审意见'),
+        ta = add(remark, 'textarea');
+      ta.rows = 3;
+      ta.placeholder = '例如：需要补充原始来源的判定条件';
+      let old = review(r);
+      ta.value = old.note || '';
+      sel.value = old.decision || choices[0];
+      let status = add(form, 'small', '记录保存在当前浏览器，可导出 JSON。');
+      function save() {
+        try {
+          localStorage.setItem(
+            storageKey(r),
+            JSON.stringify({
+              decision: sel.value,
+              note: ta.value,
+              at: new Date().toISOString(),
+            }),
+          );
+          status.textContent = '已保存到当前浏览器';
+          menu(r.key);
+        } catch {
+          status.textContent = '保存失败：当前浏览器存储不可用';
+        }
+      }
+      sel.onchange = save;
+      ta.oninput = save;
+    }
+    window.onhashchange = render;
+    document.querySelector('#export').onclick = () => {
+      let data = rows.map((r) => ({
+        id: r.id,
+        case: r.key,
+        item_fingerprint: r.fingerprint,
+        decision: '待评审',
+        ...review(r),
+      }));
+      let a = el('a');
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+      );
+      a.download = 'tool-delivery-review.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    render();
+  </script>
+</html>

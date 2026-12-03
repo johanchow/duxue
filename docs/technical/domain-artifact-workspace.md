@@ -255,6 +255,8 @@ sequenceDiagram
 | `Model Director, Render & Judge` | Infrastructure | 互动课件生成/精简重生成/Patch 修订、Headless JS 隔离预运行与异构质量审稿 |
 | `EduArtifact` | Aggregate Root | 守卫版本不可变、核验诚实不变量、并发修订槽位与终态保护 |
 
+Guardian Web 工作台从活动产物提交修订时携带目标产物、基准版本和对话。文档修订和回执在同一事务中提交。互动课件在接收命令时记录修订指令，发布、失败或因撤销和重做取消时在同一 CAS 事务更新回执。对话清空后，旧代际的回执不会重新出现在当前时间线。历史卡片可以读取指定的不可变版本；从当前活动指针提交写命令。互动课件的初版卡片从产物状态和版本记录投影，刷新对话可恢复制作结果。
+
 ### 3.3 跨领域 Outbox 编排流（Ward 创作足迹发布：Command–Event–Query Flow）
 
 ```mermaid
@@ -599,7 +601,7 @@ erDiagram
    - **沙箱墙钟与回收**：UDS 容器和本地开发共用独立进程看门狗。调用使用一个整体截止时间覆盖等待、浏览器启动、脚本执行与截图（请求运行预算加至多 2 秒启动余量，仍受调用者更短期限限制）；超时强杀整组执行进程，下一请求重新创建浏览器。生产禁网、文件系统与内存限制由独立容器负责，本地进程看门狗不能代替这些 OS 隔离。
 3. **双端统一隔离容器与宿主恢复**：
    - **Guardian Web（Next.js）**：使用 `<iframe sandbox="allow-scripts" srcDoc={html} />`（**严禁加 `allow-same-origin`**），配合严格 CSP（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:`）彻底隔离主站 Cookie/DOM 与外网访问，同源支持工作区嵌入与全屏授课；
-     注入的 Bridge 每秒发送心跳；宿主独立监测 10 秒启动期限与 7 秒心跳期限，后台标签暂停超时判断，回到前台重置期限。仅接受当前 iframe 窗口的消息，异常时卸载 iframe 并展示降级内容，重试创建新 iframe。宿主计时依赖浏览器宿主线程仍可调度；浏览器整体卡死的恢复不能据此视为已验证。
+     注入的 Bridge 每秒发送心跳；宿主独立监测 10 秒启动期限与 7 秒心跳期限，后台标签暂停超时判断，回到前台重置期限。仅接受当前 iframe 窗口的舞台状态消息，异常时卸载 iframe 并展示降级内容，重试创建新 iframe。课件提问统一由主对话处理，旧课件渲染时隐藏预填问题入口，原版本快照继续保留。宿主计时依赖浏览器宿主线程仍可调度；浏览器整体卡死的恢复不能据此视为已验证。
    - **读学 App（Flutter）**：使用 `webview_flutter` 离线加载同一份 HTML 字符串（禁外网、禁敏感原生 JSBridge），双端零重复开发特定学科组件；首帧截止时间、心跳与内容进程异常由宿主外部计时兜底，死循环/崩溃时切换静态降级并销毁重建容器；
    - **Ward 角色约束**：学生端作业上下文触发原理互动演示时共用同一容器，但仍受答案保护约束（仅演示原理结构，禁止将待求原题的最终答案算出来展示）。
 4. **后续演进（同源复用）**：P1 叠加逐 Beat TTS 音轨时间轴；P2 服务端 Headless Chromium 按同一渲染产物采样导出 MP4。
@@ -625,6 +627,7 @@ erDiagram
 | 材料类型 | 结构化 IR（存入 `ArtifactBlock`） | 生成方案 | 局部编辑方案（`ArtifactPatch`） | 确定性导出 / 交付形态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **架构图 / 结构图 / 思维导图 / 流程图** | `diagram` 块：声明式 DSL（Mermaid / Graphviz / 分层 SVG JSON） | 模型生成结构化图定义 → `diagram.render_and_verify` 渲染并校验语法（报错自动回环修复） | 修改 DSL 节点/连线/分组，重渲染受影响图形 | Web/App 内嵌矢量缩放画布 + 导出 SVG / 高清 PNG |
+| **检索实拍照片** | `photo` 块保存受控 JPEG 资产、图注、来源页与来源标题 | 在成人创作或修订中按需检索，同轮 `photo_ref` 仅用于取图。以实际像素、来源和合并后的交付预览核验，通过后保存 | 沿用目标 `block_id`；仅改图注可沿用照片。换图由模型指定旧视觉块，程序保持 ID 和位置；作者和审核均区分已显示图与待生成占位。局部替换保留未涉及的块；可复用本版已有且可显示的来源照片。目标不清则询问。画面不符尝试下一张，来源不足可改查一次，图注或位置使用同一照片修复并重新验收。候选耗尽返回 `delivery_status=not_completed`，保留原版本；在来源对话内发起的修订以同一命令回执记录说明 | Web 预览及 PDF / PNG |
 | **图片 / 教学插画 / 信息图** | `illustration` 块（prompt、风格约束、OSS `asset_id`） | 调用 `media.generate_image` 生成并落 OSS | 调用 `media.edit_image` 基于 `asset_id` 局部重绘，或单独替换目标图块 | PNG / WebP（独立交付或嵌入教案/PPT/绘本） |
 | **PDF（讲义 / 试卷 / 错题本 / 诊断单）** | 复用 `lesson_pack`、`grading_report`、`creative_work` 既有 Block | 复用文档内容 + 统一 HTML/CSS Paged Media 模板（含离线 KaTeX 公式与矢量 SVG） | 编辑对应 `ArtifactBlock`，复用未变上游素材并重新分页排版 | `artifact.compile_export(format="pdf")`（Playwright / WeasyPrint 确定性渲染） |
 | **PPT（教学课件演示稿）** | `slide_deck`（`slides[]`：模板 ID、标题/要点、配图/图表引用、演讲备注） | 模型生成结构化分页大纲与每页内容，按需调生图/图表 Tool 填充素材；涉及题目时须附带 `VerificationBaseline` | 按 `slide_id` 增删改单页文案、版式或配图；复用未变配图素材并重新编译 `.pptx` | `artifact.compile_export(format="pptx")`（`python-pptx` / `PptxGenJS` 编译 `.pptx` + PDF 预览） |

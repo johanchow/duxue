@@ -36,13 +36,27 @@ class SkillSelection(Proposal):
 
 
 class SearchStep(Proposal):
+    mode: Literal["web", "image"] = "web"
     query: str = Field(min_length=1, max_length=200)
     learning_purpose: str = Field(min_length=1, max_length=180)
 
 
+class InspectCropStep(Proposal):
+    image_ref: str | int = 0
+    box: list[float] = Field(min_length=4, max_length=4)
+    zoom: float = Field(default=2.0, ge=1.0, le=4.0)
+    reason: str = Field(default="", max_length=200)
+
+
 class SkillChoiceLegacy(SkillSelection):
     search: SearchStep | None = None
-    answer: str | None = Field(default=None, min_length=1, max_length=4000)
+    inspect_crop: InspectCropStep | None = None
+    answer: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def normalize_empty_answer(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 class SkillChoice(SkillChoiceLegacy):
@@ -68,6 +82,8 @@ class Question(Proposal):
     stem: str = Field(max_length=4000)
     student_answer: str = Field(max_length=2000)
     legible: bool
+    bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    mark_anchor: list[float] | None = Field(default=None, min_length=2, max_length=2)
 
 
 class Page(Proposal):
@@ -88,7 +104,16 @@ class Comparison(Proposal):
 
 class CreativeBlock(BaseModel):
     model_config = ConfigDict(extra="allow")
-    kind: str = Field(min_length=1, max_length=40)
+    kind: Literal[
+        "diagram",
+        "markdown",
+        "photo",
+        "illustration",
+        "image_crop",
+        "image_annotate",
+        "image_edit",
+        "image_asset",
+    ]
 
 
 class CreativeDraft(BaseModel):
@@ -104,7 +129,13 @@ class Calculation(Proposal):
     displayed_answer: str = Field(min_length=1, max_length=200)
 
 
+class PhotoRepair(Proposal):
+    action: Literal["next_photo", "new_source", "caption", "target", "clarify"]
+    value: str = Field(default="", max_length=200)
+
+
 class DeliveryReview(Proposal):
+    photo_repair: PhotoRepair | None = None
     passed: bool
     reason: str = Field(max_length=600)
     calculations: list[Calculation] = Field(max_length=30)
@@ -332,6 +363,15 @@ def contracts(files=None):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.creative-author" and files and "photo_scope" in files[path]["output_schema"]["properties"]:
+            # Reproduce the retired field only when validating an existing snapshot.
+            doc["output_schema"]["properties"]["photo_scope"] = {
+                "anyOf": [{"enum": ["single_visual", "preserve_other_visuals"], "type": "string"}, {"type": "null"}],
+                "default": None, "title": "Photo Scope",
+            }
+        if name == "edu.creative-review" and files and "photo_repair" not in files[path]["output_schema"]["properties"]:
+            doc["output_schema"]["properties"].pop("photo_repair")
+            doc["output_schema"]["$defs"].pop("PhotoRepair")
         result[path] = doc
     for gate_id, (handler_id, _label) in GATE_SPECS.items():
         gpath = f"gates/{gate_id}.json"
@@ -372,6 +412,13 @@ def contracts(files=None):
             prior = SkillChoiceLegacy.model_json_schema()
             prior["title"] = "SkillChoice"
             result[planner]["output_schema"] = prior
+        for branch in planner_props.get("answer", {}).get("anyOf", []):
+            if branch.get("type") == "string" and branch.get("minLength") == 1:
+                result[planner]["output_schema"]["properties"]["answer"]["anyOf"][0]["minLength"] = 1
+        search_schema = result[planner]["output_schema"].get("$defs", {}).get("SearchStep")
+        old_search = files[planner]["output_schema"].get("$defs", {}).get("SearchStep", {})
+        if search_schema and "mode" not in old_search.get("properties", {}):
+            search_schema["properties"].pop("mode", None)
         if (
             isinstance(existing_skill_enum, list)
             and "edu.creative_studio" not in existing_skill_enum

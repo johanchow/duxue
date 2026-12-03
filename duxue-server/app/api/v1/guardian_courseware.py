@@ -92,6 +92,7 @@ class RevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     command_id: str = Field(min_length=1, max_length=128)
     instruction: str = Field(min_length=1, max_length=1200)
+    conversation_id: UUID | None = None
     base_version_no: int = Field(ge=1)
     expected_state_revision: int = Field(ge=1)
     target_step_id: str | None = Field(default=None, max_length=64)
@@ -286,10 +287,12 @@ def get_courseware_view(
     courseware_id: UUID,
     principal: Annotated[Principal, Depends(current_guardian)],
     services: Annotated[tuple, Depends(get_courseware_services)],
+    version: int | None = None,
 ):
     _, queries, _ = services
     try:
-        return queries.get_view(courseware_id=courseware_id, guardian_id=UUID(principal.user_id))
+        kwargs = {"version": version} if version is not None else {}
+        return queries.get_view(courseware_id=courseware_id, guardian_id=UUID(principal.user_id), **kwargs)
     except CoursewareDomainError as exc:
         raise _translate_error(exc) from exc
 
@@ -328,6 +331,7 @@ def request_revision(
                 command_id=body.command_id,
                 instruction=body.instruction,
                 base_version_no=body.base_version_no,
+                conversation_id=body.conversation_id,
                 expected_state_revision=body.expected_state_revision,
                 target_step_id=body.target_step_id,
                 allow_unverified_override=body.allow_unverified_override,

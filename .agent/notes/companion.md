@@ -69,3 +69,12 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-01，成人 Agent 跨技能追问曾因普通回复没有生成新的续接令牌而漏掉刚推荐的曲目。线程回归需覆盖“领域讲解 → 普通推荐 → 回到讲解”，分别断言规划输入和领域窗口。窗口契约见 [Conversation 设计](../../docs/technical/domain-conversation.md)。
 
 - 成人创作验收须走 Guardian Web 代理实际下载，再打开文件检查内容。API 集成回归位于 `test_adult_creative_delivery.py`，其中浏览器用例在 Web 构建后以 `CREATIVE_WEB_E2E=1` 启用。插画任务先持久化并在提交后投递，未知供应商结果停止自动重发，需保留用户可见失败原因。
+
+- 2026-12-02，已撤回图片区域跨 Skill 引用试点。测试 Admin rev19 的配置摘要与试点前 rev7 一致，既有按需切图工具继续沿用。
+
+
+- 2026-12-02，Guardian Web 的历史卡片可打开交付时的产物版本。互动课件修订回执随产物 CAS 更新，刷新和切换对话从原线程恢复。契约见[产物工作区设计](../../docs/technical/domain-artifact-workspace.md#32-异步创建与局部修订时序图由-eduagentorchestrator-驱动本域与-problemsolving-零直接依赖)。真实两页批改联调触发一处既有判定矛盾，正确作答被标为需订正，而解释认为一致。工作台摘要按实际批改单统计，判定质量问题保留在[验收清单](../specs/guardian-web-artifact-workbench.md)。
+
+- 2026-12-02，Guardian Web 对话用左右气泡区分发言者，产物右上角菜单承载版本、保存和导出。验收时确认「追问老师」来自 MathStage 课件的 `MathStageBridge.ask`，会将预设问题填入对话框并退出授课状态，已有草稿和材料保留。相关检查见[工作台验收清单](../specs/guardian-web-artifact-workbench.md)。
+
+- 2026-12-02，按体验反馈移除 MathStage 预填问题入口，旧版按钮在沙箱渲染时隐藏。主输入框明确标出「修订当前产物」与「普通对话」，切换保留草稿。验收见[工作台清单](../specs/guardian-web-artifact-workbench.md)。

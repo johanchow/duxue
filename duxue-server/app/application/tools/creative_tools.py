@@ -6,13 +6,11 @@ import base64
 import gzip
 import html
 import json
-import os
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
-from urllib import request as urllib_request
 
 from app.application.agent.registry import ToolContext
 
@@ -200,7 +198,7 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
                 f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
             )
             parts.append(f"<figure class='diagram-block'>{body}{cap_html}</figure>")
-        elif kind == "illustration":
+        elif kind in {"illustration", "photo", "image_asset"}:
             data_url = str(block.get("data_url") or "")
             caption = str(block.get("caption") or "")
             if data_url.startswith("data:image/"):
@@ -211,7 +209,14 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             cap_html = (
                 f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
             )
-            parts.append(f"<figure class='image-block'>{img}{cap_html}</figure>")
+            credit = html.escape(str(block.get("source_title") or ""))
+            src_url = html.escape(str(block.get("source_url") or ""))
+            attribution = (
+                f"<small>来源：{credit}" + (f"（{src_url}）" if src_url else "") + "</small>"
+                if kind == "photo" and (credit or src_url)
+                else ""
+            )
+            parts.append(f"<figure class='image-block'>{img}{cap_html}{attribution}</figure>")
         elif kind in {"variant_question", "grading_item"}:
             label = html.escape(str(block.get("label") or ""))
             stem = html.escape(str(block.get("stem") or ""))
@@ -293,6 +298,27 @@ def compile_artifact_bytes(
     if normalized not in {"pdf", "png"}:
         raise ValueError(f"不支持的导出格式: {fmt}")
 
+    if (
+        normalized == "png"
+        and len(blocks) == 1
+        and blocks[0].get("kind") in {"image_asset", "illustration", "photo"}
+        and blocks[0].get("direct_image_export") is True
+    ):
+        data_url = str(blocks[0].get("data_url") or "")
+        if data_url.startswith("data:image/"):
+            header, _, encoded = data_url.partition(",")
+            raw_bytes = base64.b64decode(encoded, validate=True)
+            if raw_bytes.startswith(b"\x89PNG"):
+                return raw_bytes, "image/png"
+            import io
+
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                buf = io.BytesIO()
+                img.save(buf, format="PNG")
+                return buf.getvalue(), "image/png"
+
     document_html = render_artifact_html(title, blocks)
     from playwright.sync_api import sync_playwright
 
@@ -365,53 +391,12 @@ def handle_media_generate_image(
     if callable(delegate):
         return delegate(args, ctx)
 
-    api_url = os.getenv("IMAGE_GENERATION_API_URL", "").strip()
-    api_key = os.getenv("IMAGE_GENERATION_API_KEY", "").strip()
-    model = os.getenv("IMAGE_GENERATION_MODEL", "").strip()
-    if not (api_url and api_key and model):
-        return {
-            "status": "unavailable",
-            "reason": "image_provider_not_configured",
-            "message": "当前环境未配置外部生图服务，无法生成位图图片；可改用矢量结构图或文字卡片。",
-        }
+    from app.application.tools.image_tools import call_image_model
 
-    payload = json.dumps(
-        {
-            "model": model,
-            "prompt": prompt,
-            "size": args.get("size", "1024x1024"),
-            "response_format": "b64_json",
-        }
-    ).encode("utf-8")
-    req = urllib_request.Request(
-        api_url,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            **(
-                {"Idempotency-Key": ctx.extras["idempotency_key"]}
-                if ctx.extras.get("idempotency_key")
-                else {}
-            ),
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    return call_image_model(
+        prompt=prompt,
+        size=str(args.get("size") or "1024*1024"),
+        idempotency_key=ctx.extras.get("idempotency_key"),
+        unavailable_reason="image_provider_not_configured",
+        unavailable_message="当前环境未配置百炼/外部生图密钥，无法生成位图图片；可改用矢量结构图或文字卡片。",
     )
-    with urllib_request.urlopen(req, timeout=25) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    item = (body.get("data") or [{}])[0]
-    b64 = item.get("b64_json")
-    if not b64:
-        return {
-            "status": "unavailable",
-            "reason": "image_provider_empty_response",
-            "message": "生图服务未返回有效图片数据",
-        }
-    raw = base64.b64decode(b64)
-    digest = sha256(raw).hexdigest()
-    return {
-        "status": "ok",
-        "content_hash": digest,
-        "data_url": f"data:image/png;base64,{b64}",
-        "byte_size": len(raw),
-    }

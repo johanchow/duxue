@@ -122,7 +122,7 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
     def command(action, rev, **kwargs):
         return client.post(
             url + "/commands",
-            headers=headers,
+            headers={**headers, "X-Duxue-Thread-Id": thread},
             json=dict(
                 action=action, command_id=action, expected_revision=rev, **kwargs
             ),
@@ -132,7 +132,14 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
     assert saved.status_code == 200
     assert command("save", 1).json() == saved.json()
     assert command("revise", 1, instruction="再出一版").status_code == 409
-    assert command("revise", 2, instruction="再出一版").json()["version"] == 2
+    revised = command("revise", 2, instruction="再出一版").json()
+    assert revised["version"] == 2 and revised["message_id"]
+    assert command("revise", 2, instruction="再出一版").json() == revised
+    messages = client.get(f"/v1/conversations/{thread}/messages", headers=headers).json()["items"]
+    assert messages[-2]["content"] == "再出一版"
+    assert messages[-1]["artifacts"][0]["version"] == 2
+    historical = client.get(url, headers=headers, params={"version": 1}).json()
+    assert historical["version"] == 1 and historical["active_version"] == 2
     assert len(solves) > count
     assert command("undo", 3).json()["version"] == 1
     assert command("redo", 4).json()["version"] == 2
@@ -470,7 +477,8 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
     ]
     assert data["courseware_id"]
     assert "3+4" in data["courseware_prompt"]
-    assert "作业批改诊断" in data["content"] and "加法巩固练习" in data["content"]
+    assert "1 题需订正" in data["content"] and "1 道已通过自验" in data["content"]
+    assert [artifact["title"] for artifact in data["artifacts"][:2]] == ["作业批改诊断", "加法巩固练习"]
     # Second skill received structured grading summary from step 1
     assert lesson_inputs[0]["previous"]["completed_steps"][0]["summary"]["wrong_count"] == 1
     # Document artifacts are independently persisted and readable
@@ -547,7 +555,8 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     )
     assert r1.status_code == 200, r1.text
     assert len(r1.json()["artifacts"]) == 1
-    assert r1.json()["content"] == "全部做对，无需额外错题巩固。"
+    assert "1 题正确，0 题需订正" in r1.json()["content"]
+    assert "后续任务的触发条件未满足" in r1.json()["content"]
 
     # 2. Code deduplication stops repeated same-skill loop
     monkeypatch.setattr(

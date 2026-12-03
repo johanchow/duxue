@@ -19,11 +19,16 @@ try {
     <h1>乘法竖式互动舞台</h1>
     <p id="status">第 1 步：个位 4×23 = 92</p>
     <button id="next">下一步演示</button>
+    <button id="ask">💬 追问老师</button>
+    <button id="add-question">追加问题</button>
     <button id="crash">模拟运行异常</button>
     <button id="silence">停止心跳</button>
     <script>
       document.getElementById('next').addEventListener('click', () => {
         document.getElementById('status').textContent = '第 2 步：十位 10×23 = 230，合并 322';
+      });
+      document.getElementById('ask').addEventListener('click', () => {
+        window.MathStageBridge.ask('为什么十位部分积要向左移一位？');
       });
       document.getElementById('crash').addEventListener('click', () => {
         throw new Error('模拟脚本异常');
@@ -44,6 +49,21 @@ try {
   let delayedThreads = false;
   let authenticated = false;
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
+  const reportId = 'acc0ccbc-80e4-44c0-9667-722ecb315371';
+  let workbench = false;
+  let version = 1;
+  let messageItems = [];
+  let commands = 0;
+  let revisionPending = false;
+  const courseware = { artifact_id: id, artifact_type: 'interactive_courseware', title: '乘法竖式' };
+  const report = { artifact_id: reportId, artifact_type: 'grading_report', title: '两页批改', version: 1 };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
+  function historyTurn(user, artifacts, reply, attachment_keys = []) {
+    messageItems.push(
+      { role: 'user', message_id: id, content: user, attachment_keys },
+      { role: 'assistant', message_id: id, content: reply, artifacts, courseware_id: artifacts.find(r => r.artifact_type === 'interactive_courseware')?.artifact_id },
+    );
+  }
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
     const reply = (json, status = 200) => route.fulfill({ status, json });
@@ -59,14 +79,74 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (workbench && path === 'materials') return reply({ key: 'material-page' });
+    if (workbench && path.includes('/images/')) return route.fulfill({ contentType: 'image/png', body: png });
+    if (workbench && path === 'v1/agent/turns') {
+      const body = route.request().postDataJSON();
+      assert.equal(body.thread_id, id);
+      if (body.requested_artifacts?.[0] === 'interactive_courseware') {
+        assert(body.content.includes('第 2 页'));
+        assert(body.content.includes('v1'));
+        assert.equal(body.attachment_keys.length, 1);
+        historyTurn(body.content, [{ ...courseware, version: 1 }], '互动课件已就绪');
+      } else if (body.content === '保留此草稿') {
+        assert.equal(body.attachment_keys.length, 0);
+        historyTurn(body.content, [], '普通对话已回复');
+        return route.fulfill({
+          contentType: 'text/event-stream',
+          body: `data: ${JSON.stringify({ type: 'result', value: { content: '普通对话已回复' } })}
+
+`,
+        });
+      } else {
+        assert.equal(body.attachment_keys.length, 2);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        for (let previous = 0; previous < 8; previous++)
+          historyTurn('先检查材料 ' + previous, [], '准备好了。');
+        historyTurn(body.content, [report], '已批改 2 题', body.attachment_keys);
+      }
+      const result = body.requested_artifacts ? { courseware_id: id } : report;
+      return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'result', value: result })}
+
+` });
+    }
+    if (workbench && path === 'v1/artifacts/' + reportId) return reply({
+      ...report, page_count: 2, active_version: 1, state_revision: 1, verification_status: 'verified',
+      blocks: [
+        { kind: 'grading_item', page: 1, label: '第 1 题', status: 'correct', stem: '第一题题干' },
+        { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干' },
+        { kind: 'markdown', text: '教学补充内容。'.repeat(500) },
+      ],
+    });
+    if (workbench && path === 'guardian/courseware/' + id + '/revisions') {
+      const body = route.request().postDataJSON();
+      assert.equal(body.conversation_id, id);
+      assert.equal(body.base_version_no, version);
+      assert.equal(body.instruction, '放慢动画');
+      commands++;
+      revisionPending = true;
+      historyTurn(body.instruction, [{ ...courseware, version, delivery_status: 'revising' }], '正在修订 v1。');
+      setTimeout(() => {
+        version = 2;
+        revisionPending = false;
+        messageItems.at(-1).artifacts = [{ ...courseware, version, delivery_status: 'ready' }];
+        messageItems.at(-1).content = '已从 v1 修订至 v2。放慢动画节奏';
+      }, 1000);
+      return reply({ courseware_id: id }, 202);
+    }
     if (path === 'v1/conversations') {
+      if (workbench) {
+        if (route.request().method() === 'POST') return reply({ thread_id: id, title: '两页批改对话' });
+        return reply({ items: messageItems.length ? [{ thread_id: id, title: '两页批改对话' }] : [] });
+      }
       if (delayedThreads) {
         await new Promise(resolve => setTimeout(resolve, 700));
         return reply({items: [{thread_id: id, title: '最近对话'}]});
       }
       return reply({ items: [] });
     }
-    if (path === 'v1/conversations/' + id + '/messages') return reply({items: []});
+    if (path === 'v1/conversations/' + id + '/messages')
+      return reply({ items: workbench ? messageItems : [], title: '两页批改对话' });
     if (path === 'wards') return reply([]);
     if (path === 'v1/artifacts')
       return reply({
@@ -82,9 +162,12 @@ try {
       return reply({
         title: '乘法竖式',
         status: 'ready',
-        state_revision: 1,
+        state_revision: version,
+        active_version: version,
+        active_revision_pending: revisionPending,
+        history_controls: { version_summaries: Array.from({ length: version }, (_, i) => ({ version_no: i + 1 })) },
         current_version: {
-          version_no: 1,
+          version_no: Number(new URL(route.request().url()).searchParams.get('version') || version),
           verification_status: 'low_confidence',
           methodology_key: '拆位面积模型 + 进位动效',
           change_summary: '初版互动课件',
@@ -127,7 +210,7 @@ try {
   await page.getByRole('button', { name: /备一节勾股定理讲义/ }).click();
   assert((await page.getByLabel('教学任务').inputValue()).includes('勾股定理'));
   assert(await page.getByRole('button', { name: '开始生成 ↗' }).isEnabled());
-  await page.getByRole('button', { name: /▤资源库/ }).click();
+  await page.getByRole('button', { name: '资源库', exact: true }).click();
   await page.getByRole('button', { name: /立体几何/ }).click();
   const frameEl = page.locator('iframe.mathstage-frame');
   await frameEl.waitFor();
@@ -153,6 +236,13 @@ try {
   await page.getByRole('button', { name: '重新加载互动舞台' }).click();
   await frame.getByRole('button', { name: '下一步演示' }).click();
   await frame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+  const paper = page.locator('.paper');
+  const more = paper.getByLabel('更多产物操作');
+  assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
+  await more.click();
+  await paper.getByRole('button', { name: '打印 / PDF' }).waitFor();
+  await more.press('Escape');
+  assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
   await page.getByRole('button', { name: '全屏授课' }).click();
   await page.getByRole('button', { name: '退出授课' }).click();
   await page.emulateMedia({ media: 'print' });
@@ -170,7 +260,7 @@ try {
   await page.frameLocator('iframe.mathstage-frame').getByRole('button', {name: '下一步演示'}).waitFor();
   delayedThreads = true;
   await page.reload();
-  await page.getByRole('button', { name: /▤资源库/ }).click();
+  await page.getByRole('button', { name: '资源库', exact: true }).click();
   await page.getByRole('heading', {name: '我的资源库'}).waitFor();
   await page.waitForTimeout(1000);
   assert(await page.getByRole('heading', {name: '我的资源库'}).isVisible(), 'late conversation restore must not override resource navigation');
@@ -195,9 +285,88 @@ try {
   await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', {name:'登录工作台'}).click();
   await page.getByText('今天准备教什么？').waitFor();
+  workbench = true;
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.reload();
+  await page.getByLabel('教学任务').fill('批改这两页作业');
+  await page.locator('input[type=file]').setInputFiles([
+    { name: '第一页.png', mimeType: 'image/png', buffer: png },
+    { name: '第二页.png', mimeType: 'image/png', buffer: png },
+  ]);
+  assert.equal(await page.locator('.composer img').count(), 2);
+  await page.getByLabel('教学任务').press('Enter');
+  await page.getByLabel('正在发送的消息').getByText('批改这两页作业').waitFor();
+  await page.getByText('已批改 2 题').waitFor();
+  await page.getByRole('button', { name: '需订正 1' }).click();
+  assert.equal(await page.getByText('第一题题干').isVisible(), false);
+  await page.getByLabel('原卷页码').selectOption('2');
+  await page.getByRole('button', { name: '放大作业原页 2' }).click();
+  await page.getByRole('button', { name: '关闭预览' }).click();
+  await page.getByRole('button', { name: '全部 2' }).click();
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const layout = await page.evaluate(() => {
+      const paper = document.querySelector('.paper');
+      const composer = document.querySelector('.composer').getBoundingClientRect();
+      const history = document.querySelector('.conversation');
+      return {
+        paperScroll: paper.scrollHeight - paper.clientHeight,
+        historyScroll: history.scrollHeight - history.clientHeight,
+        composerVisible: composer.bottom <= innerHeight && composer.top >= 0,
+      };
+    });
+    assert(layout.paperScroll > 0 && layout.historyScroll > 0 && layout.composerVisible, JSON.stringify({ width, ...layout }));
+  }
+  await page.getByRole('button', { name: '需订正 1' }).click();
+  await page.getByLabel('教学任务').fill('保留此草稿');
+  await page.getByRole('button', { name: '制作讲解课件', exact: true }).click();
+  await page.getByText('互动课件已就绪', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('教学任务').inputValue(), '保留此草稿');
+  const composer = page.getByLabel('教学任务');
+  await frame.locator('#ask').waitFor({ state: 'attached' });
+  assert.equal(await frame.locator('#ask').isVisible(), false);
+  assert.equal(await frame.locator('#add-question').isVisible(), false);
+  await page.getByRole('button', { name: '普通对话', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '普通对话', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert(await page.getByRole('button', { name: '发送消息', exact: true }).isEnabled());
+  assert.equal(await composer.inputValue(), '保留此草稿');
+  await page.getByRole('button', { name: '发送消息', exact: true }).click();
+  await page.getByText('普通对话已回复', { exact: true }).waitFor();
+  assert.equal(commands, 0);
+  await page.getByRole('button', { name: '修订当前产物', exact: true }).click();
+  assert(await page.evaluate(() => {
+    const user = document.querySelector('.conversation .user .message-avatar').getBoundingClientRect();
+    const assistant = document.querySelector('.conversation .assistant .message-avatar').getBoundingClientRect();
+    const actions = document.querySelector('.paper-actions').getBoundingClientRect();
+    const heading = document.querySelector('.paper-heading').getBoundingClientRect();
+    return user.left > assistant.right && Math.abs(actions.right - heading.right) < 2;
+  }));
+  assert.equal(await page.locator('.artifact-card').filter({ hasText: '乘法竖式' }).count(), 1);
+  await page.getByLabel('教学任务').fill('放慢动画');
+  await page.getByRole('button', { name: '提交修订', exact: true }).click();
+  await page.getByText('已从 v1 修订至 v2。放慢动画节奏').waitFor();
+  assert.equal(commands, 1);
+  await page.getByLabel('更多产物操作').click();
+  await page.getByLabel('产物版本').selectOption('1');
+  await page.getByLabel('更多产物操作').click();
+  await page.getByLabel('产物版本').selectOption('');
+  await page.getByRole('button', { name: '全屏授课' }).click();
+  assert.equal(await frame.locator('#ask').isVisible(), false);
+  await frame.locator('#ask').evaluate((control) => control.click());
+  await page.getByRole('button', { name: '退出授课' }).click();
+  assert.equal(await composer.inputValue(), '');
+  assert.equal(commands, 1);
+  await page.reload();
+  await page.getByText('已从 v1 修订至 v2。放慢动画节奏').waitFor();
+  assert.equal(await page.locator('.artifact-card').filter({ hasText: '乘法竖式' }).count(), 2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.artifact-card').filter({ hasText: '乘法竖式' }).last().click();
+  assert.equal(await page.getByLabel('教学任务').isVisible(), false);
+  await page.getByRole('button', { name: '返回对话' }).click();
+  assert.equal(await page.getByLabel('教学任务').isVisible(), true);
   assert.deepEqual(errors.filter(e => e !== '模拟脚本异常'), []);
   console.log(
-    '通过：身份入口、资源重开、真实 CSP/Bridge、步骤交互、消息来源隔离、异常降级、启动超时、投屏、打印和手机布局。',
+    '通过：双视口工作台、两页批改、错题派生、对话内修订、版本恢复、手机切换、真实 CSP/Bridge 和互动舞台回归。',
   );
 } finally {
   await browser.close();

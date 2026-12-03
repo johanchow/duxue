@@ -17,9 +17,11 @@ page.on('pageerror', error => errors.push(error.message));
 const persist = (name, value) => writeFile(resolve(output, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
 const hash = text => createHash('sha256').update(text).digest('hex');
 let coursewareId;
-page.on('response', async response => {
-  if (new URL(response.url()).pathname === '/api/guardian/courseware' && response.request().method() === 'POST' && response.status() === 202) {
-    coursewareId = (await response.json()).courseware_id;
+page.on('response', response => {
+  const path = new URL(response.url()).pathname;
+  const resource = /^\/api\/guardian\/courseware\/([0-9a-f-]{36})$/.exec(path);
+  if (!coursewareId && resource && response.request().method() === 'GET' && response.ok()) {
+    coursewareId = resource[1];
     report.courseware_id = coursewareId;
   }
 });
@@ -66,7 +68,7 @@ try {
   await persist('v1.json', v1);
   const frame = await waitFrame();
   if (v1.current_version.verification_status === 'low_confidence') {
-    await page.getByText('待人工复核', { exact: true }).waitFor();
+    await page.locator('.paper').getByText('待人工复核', { exact: true }).waitFor();
   }
   await frame.locator('h1').first().waitFor();
   const originalText = await frame.locator('body').innerText();
@@ -82,10 +84,11 @@ try {
 
   // Reset transient playback before comparing presentation-only revision text.
   await frame.getByRole('button', { name: /重播|重新开始|重置/ }).first().click();
-  await page.getByLabel('修订互动课件').fill('仅把课件一级主标题 h1 的文字颜色改为 #dc2626。不要修改任何文案、步骤、数值、其他配色和交互。');
+  await page.getByLabel('教学任务').fill('仅把课件一级主标题 h1 的文字颜色改为 #dc2626。不要修改任何文案、步骤、数值、其他配色和交互。');
   await page.getByRole('button', { name: '提交修订' }).click();
   const v2 = await waitVersion(2);
   await persist('v2.json', v2);
+  await page.locator('.conversation').getByText(/已从 v1 修订至 v2/).waitFor();
   // The UI independently polls; wait until it has mounted the matching revision.
   await page.locator('iframe.mathstage-frame').waitFor();
   const revised = await waitFrame();
@@ -98,19 +101,23 @@ try {
   assert.equal(await revised.locator('h1').first().evaluate(el => getComputedStyle(el).color), 'rgb(220, 38, 38)');
   assert.equal(await revised.locator('body').innerText(), originalText, 'presentation-only revision changed teaching text');
   await page.screenshot({ path: resolve(output, '03-revised.png'), fullPage: true });
+  await page.getByLabel('更多产物操作').click();
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   assert.equal((await waitVersion(1)).current_version.html_document, v1.current_version.html_document);
+  await page.getByLabel('更多产物操作').click();
   await page.getByRole('button', { name: '重做', exact: true }).click();
   assert.equal((await waitVersion(2)).current_version.html_document, v2.current_version.html_document);
   report.features['CW-02'] = { passed: true, version: 2, content_sha256: hash(v2.current_version.html_document) };
   console.log('CW-02 passed: local revision, Undo and Redo');
 
+  await page.getByLabel('更多产物操作').click();
   await page.getByRole('button', { name: '保存到资源库', exact: true }).click();
+  await page.getByLabel('更多产物操作').click();
   await page.getByRole('button', { name: '已保存', exact: true }).waitFor();
   const saved = await readView();
   assert.equal(saved.retention_status, 'saved');
   await page.reload();
-  await page.getByRole('button', { name: /▤资源库/ }).click();
+  await page.getByRole('button', { name: '资源库', exact: true }).click();
   await page.locator(`button[data-artifact-id="${coursewareId}"]`).click();
   const reopenedFrame = await waitFrame();
   assert.equal(await reopenedFrame.locator('h1').first().evaluate(el => getComputedStyle(el).color), 'rgb(220, 38, 38)');

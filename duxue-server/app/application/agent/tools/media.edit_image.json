@@ -1,0 +1,41 @@
+{
+  "id": "media.edit_image",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "调用图像编辑模型基于授权原图进行语义级重绘（改色、换画风、增删画面元素），仅用于允许像素重绘的创意改图，不用于裁图或保真批改。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian",
+    "ward"
+  ],
+  "input_schema": {
+    "type": "object",
+    "required": [
+      "instruction"
+    ],
+    "properties": {
+      "image_ref": {
+        "type": "string"
+      },
+      "instruction": {
+        "type": "string"
+      },
+      "mask_box": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "preserve_style": {
+        "type": "boolean"
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 90000,
+  "handler_id": "media.edit_image"
+}

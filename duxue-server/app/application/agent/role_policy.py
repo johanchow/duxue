@@ -32,8 +32,11 @@ TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "ward_context.read_summary": ADULT_ROLES,
     "study.get_focus_state": frozenset({"ward"}),
     "image.inspect_crop": ALL_ROLES,
+    "image.crop_region": ALL_ROLES,
+    "image.annotate_overlay": ADULT_ROLES,
     "web.search": ALL_ROLES,
     "media.generate_image": ALL_ROLES,
+    "media.edit_image": ALL_ROLES,
     "diagram.render_and_verify": ALL_ROLES,
     "artifact.compile_export": ALL_ROLES,
 }
@@ -44,6 +47,7 @@ SAFE_BASE_TOOLS: frozenset[str] = frozenset(
         "agent.load_skill",
         "web.search",
         "math.compute",
+        "image.inspect_crop",
     }
 )
 

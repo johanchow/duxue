@@ -20,6 +20,9 @@ _OPTIONAL_PHASE1_TOOLS = frozenset(
     {
         "tools/diagram.render_and_verify.json",
         "tools/artifact.compile_export.json",
+        "tools/image.crop_region.json",
+        "tools/image.annotate_overlay.json",
+        "tools/media.edit_image.json",
     }
 )
 

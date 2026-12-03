@@ -102,5 +102,5 @@ def test_courseware_handoff_cannot_claim_generation_has_completed(monkeypatch):
     assert result.recommend_courseware
     assert result.documents == (document,)
     assert "ALREADY_GENERATED_UNSAVED_COURSEWARE" not in result.summary_content
-    assert "加法教案" in result.summary_content
+    assert "1 题待人工复核" in result.summary_content
     assert "打开课件编辑器" in result.summary_content

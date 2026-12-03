@@ -8,11 +8,13 @@ from sqlalchemy.exc import IntegrityError
 
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareConflictError,
+    CoursewareVersion,
     MentorCourseware,
 )
 from app.infrastructure.persistence.artifact_tables import artifacts as root
 from app.infrastructure.persistence.artifact_tables import receipts, versions
 from app.infrastructure.persistence.database import engine
+from app.infrastructure.persistence.models import ConversationThread, GuardianConversationTurn
 
 
 def live(now):
@@ -78,6 +80,13 @@ class PgCoursewareRepository:
             self.legacy.get(courseware_id) if self.legacy else None
         )
 
+    def historical_version(self, courseware_id, number):
+        with self.db.connect() as conn:
+            payload = conn.scalar(select(versions.c.payload).where(
+                versions.c.artifact_id == courseware_id, versions.c.version_no == number,
+            ))
+        return CoursewareVersion.from_dict(payload) if payload else None
+
     def get_by_create_command(self, guardian_id, command_id):
         return self._read(
             and_(root.c.owner_id == guardian_id, root.c.command_id == command_id)
@@ -141,7 +150,7 @@ class PgCoursewareRepository:
                     payload=payload,
                     branch=[v["version_no"] for v in chain],
                     cursor=courseware.cursor,
-                    title=courseware.title,
+                    title=courseware.display_title,
                     retention_status=courseware.retention_status,
                     state_revision=courseware.state_revision,
                     updated_at=now,
@@ -174,6 +183,7 @@ class PgCoursewareRepository:
             )
             for command_id, result in commands.items():
                 if command_id not in recorded:
+                    _record_revision_request(conn, courseware, result)
                     digest = sha256(
                         json.dumps(result, sort_keys=True, ensure_ascii=False).encode()
                     ).hexdigest()
@@ -185,6 +195,7 @@ class PgCoursewareRepository:
                             result=result,
                         )
                     )
+            _record_revision_outcome(conn, courseware)
             scope = versions.c.artifact_id == cid
             existing = set(
                 conn.execute(select(versions.c.version_no).where(scope)).scalars()
@@ -253,3 +264,75 @@ class PgCoursewareRepository:
                 )
                 or []
             )
+
+def _revision_reply(courseware, *, status, base, version=None, content):
+    artifact = {
+        "artifact_id": str(courseware.courseware_id),
+        "artifact_type": "interactive_courseware",
+        "title": courseware.display_title,
+        "delivery_status": status,
+        "version": version.version_no if version else base,
+    }
+    if version is not None:
+        artifact["verification_status"] = version.verification_status
+    return {"content": content, "artifacts": [artifact]}
+
+
+def _record_revision_request(conn, courseware, receipt):
+    request = receipt.get("request") or {}
+    thread_id = request.get("conversation_id") if receipt.get("op") == "revision" else None
+    if not thread_id:
+        return
+    threads = ConversationThread.__table__
+    turns = GuardianConversationTurn.__table__
+    thread = conn.execute(select(
+        threads.c.id, threads.c.version, threads.c.history_generation,
+    ).where(
+        threads.c.id == thread_id,
+        threads.c.guardian_id == str(courseware.guardian_id),
+        threads.c.deleted.is_(False),
+    ).with_for_update()).one_or_none()
+    if thread is None:
+        raise CoursewareConflictError("conversation_unavailable", "对话不可用，请重新打开")
+    position = thread.version + 1
+    revision_id = receipt["revision_id"]
+    conn.execute(update(threads).where(threads.c.id == thread.id).values(version=position))
+    conn.execute(insert(turns).values(
+        id=revision_id, thread_id=thread.id, command_id=revision_id,
+        position=position, generation=thread.history_generation, mode="guardian_explain",
+        content=request["instruction"], attachments=[], continuation={},
+        reply=_revision_reply(
+            courseware, status="revising", base=receipt["base_version_no"],
+            content=f"正在修订 v{receipt['base_version_no']}。",
+        ),
+    ))
+
+
+def _record_revision_outcome(conn, courseware):
+    turns = GuardianConversationTurn.__table__
+    for event in courseware.domain_events:
+        payload = event.payload
+        revision_id = payload.get("revision_id") or payload.get("discarded_revision_id")
+        if not revision_id:
+            continue
+        if event.event_type == "CoursewareVersionPublished":
+            version = courseware.current_version
+            text = f"已从 v{version.parent_version_no} 修订至 v{version.version_no}。"
+            reply = _revision_reply(
+                courseware, status="ready", base=version.parent_version_no, version=version,
+                content=text + (version.change_summary or ""),
+            )
+        elif event.event_type in {"CoursewareProductionFailed", "CoursewareCursorMoved"}:
+            version = courseware.current_version
+            reply = _revision_reply(
+                courseware, status="failed", base=version.version_no, version=version,
+                content=(
+                    "本次修订未完成，已保留可用版本。"
+                    if event.event_type == "CoursewareProductionFailed"
+                    else "已切换版本，本次修订已取消。"
+                ),
+            )
+            reply["failure_reason"] = payload.get("reason_code")
+        else:
+            continue
+        conn.execute(update(turns).where(turns.c.id == revision_id).values(reply=reply))

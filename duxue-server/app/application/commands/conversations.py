@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.application.commands.companion_history import lock_history, visible_threads
 from app.infrastructure.persistence.artifact_tables import artifacts as coursewares
+from app.infrastructure.persistence.artifact_tables import versions as artifact_versions
 from app.infrastructure.persistence.models import (
     CompanionCommand,
     ConversationThread,
@@ -227,7 +228,79 @@ def get_thread_messages(
         if keys
         else {}
     )
+    courseware_ids = {
+        str(artifact_id)
+        for turn in turns
+        for artifact_id in [
+            linked.get("turn-" + turn.id),
+            turn.reply.get("courseware_id"),
+            *(item.get("artifact_id") for item in (turn.reply.get("artifacts") or [])
+              if item.get("artifact_type") == "interactive_courseware"),
+        ]
+        if artifact_id
+    }
+    courseware_states = {}
+    if courseware_ids:
+        rows = db.execute(
+            select(
+                coursewares.c.artifact_id,
+                coursewares.c.title,
+                coursewares.c.payload["prompt_text"].as_string(),
+                coursewares.c.payload["status"].as_string(),
+                artifact_versions.c.payload["verification_status"].as_string(),
+                artifact_versions.c.payload["methodology_key"].as_string(),
+                coursewares.c.payload["failure_reason"].as_string(),
+            )
+            .outerjoin(artifact_versions, (artifact_versions.c.artifact_id == coursewares.c.artifact_id)
+                       & (artifact_versions.c.version_no == 1))
+            .where(
+                coursewares.c.artifact_id.in_(courseware_ids),
+                coursewares.c.owner_id == actor_id,
+                coursewares.c.artifact_type == "interactive_courseware",
+                or_(coursewares.c.retention_status == "saved", coursewares.c.expires_at > now()),
+            )
+        )
+        courseware_states = {
+            str(artifact_id): {
+                "artifact_id": str(artifact_id), "artifact_type": "interactive_courseware",
+                "title": title or (prompt or "").strip()[:80] or "互动课件",
+                "delivery_status": "ready" if verified else status,
+                "version": 1 if verified else None, "verification_status": verified,
+                "methodology": methodology, "failure_reason": reason,
+            }
+            for artifact_id, title, prompt, status, verified, methodology, reason in rows
+        }
     for turn in turns:
+        reply = dict(turn.reply)
+        references = list(reply.get("artifacts") or [])
+        courseware_id = linked.get("turn-" + turn.id) or reply.get("courseware_id")
+        if courseware_id and not any(str(ref["artifact_id"]) == str(courseware_id) for ref in references):
+            references.append({"artifact_id": str(courseware_id), "artifact_type": "interactive_courseware"})
+        if references:
+            reply["artifacts"] = [
+                {**ref, **{key: value for key, value in courseware_states.get(
+                    str(ref["artifact_id"]), {"delivery_status": "unavailable"}
+                ).items() if key not in {"methodology", "failure_reason"}}}
+                if ref["artifact_type"] == "interactive_courseware" and not ref.get("delivery_status")
+                else ref
+                for ref in references
+            ]
+        # Older turns used a fixed start line. The card now carries the live production state.
+        if courseware_id and str(courseware_id) in courseware_states:
+            from app.application.agent.selected_skill import _COURSEWARE_STARTED_TEXT
+
+            state = courseware_states[str(courseware_id)]
+            if state["failure_reason"]:
+                reply["failure_reason"] = state["failure_reason"]
+            if _COURSEWARE_STARTED_TEXT in reply.get("content", ""):
+                text = {
+                    "ready": "互动课件已就绪，可打开演示。",
+                    "failed": "互动课件未能完成，可打开资源查看原因并重试。",
+                }.get(state["delivery_status"], "正在制作互动课件。")
+                if state["delivery_status"] == "ready" and state["methodology"]:
+                    methodology = state["methodology"].rstrip("。.!！ ")
+                    text += f" 教学思路：{methodology}。"
+                reply["content"] = reply["content"].replace(_COURSEWARE_STARTED_TEXT, text)
         items.extend(
             [
                 {
@@ -238,12 +311,12 @@ def get_thread_messages(
                     "attachment_keys": turn.attachments,
                 },
                 {
-                    **turn.reply,
+                    **reply,
                     "role": "assistant",
                     "mode": turn.mode,
                     "source_prompt": turn.content,
                     "source_keys": turn.attachments,
-                    "courseware_id": linked.get("turn-" + turn.id),
+                    "courseware_id": courseware_id,
                 },
             ]
         )

@@ -699,6 +699,7 @@ class MentorCourseware:
                 courseware_id=str(self.courseware_id),
                 payload={
                     "version_no": published.version_no,
+                    "revision_id": revision_id,
                     "baseline_hash": published.baseline_hash,
                     "verification_status": published.verification_status,
                     "state_revision": self.state_revision,
@@ -779,13 +780,18 @@ class MentorCourseware:
             )
         )
 
+    @property
+    def display_title(self) -> str:
+        stem = self.current_baseline.stem_text if self.current_baseline else ""
+        return self.title or stem.strip()[:80] or self.prompt_text.strip()[:80] or "互动课件"
+
     def change_retention(self, action: str, title: str, expected_revision: int) -> None:
         if expected_revision != self.state_revision:
             raise CoursewareConflictError("revision_base_changed", "课件已更新，请刷新")
         if action == "save" and self.retention_status == "temporary":
             if self.status != "ready" or self.active_revision:
                 raise CoursewareConflictError("courseware_busy", "请等待课件制作完成")
-            self.title = (self.current_baseline.stem_text if self.current_baseline else "")[:80] or self.prompt_text[:80] or "导师课件"
+            self.title = self.display_title
             self.saved_at = datetime.now(timezone.utc).isoformat()
             self.retention_status = "saved"
         elif action == "rename" and self.retention_status == "saved" and 0 < len(title.strip()) <= 80:
