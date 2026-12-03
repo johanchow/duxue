@@ -12,6 +12,7 @@
     "problem_solving.solve_and_verify",
     "image.inspect_crop",
     "image.annotate_overlay",
+    "media.parse_attachment",
     "math.compute",
     "artifact.create_or_revise"
   ],

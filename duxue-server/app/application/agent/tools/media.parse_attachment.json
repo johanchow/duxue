@@ -1,0 +1,54 @@
+{
+  "id": "media.parse_attachment",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "只读解析上传的 PDF、Word（DOCX）或 PPT（PPTX）教学材料，提取结构化文本、表格、演讲备注与按需页图，支撑二次备课、出题与批改。",
+  "access": "read",
+  "allowed_roles": [
+    "teacher",
+    "coach",
+    "guardian",
+    "ward"
+  ],
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "filename": {
+        "type": "string"
+      },
+      "content_type": {
+        "type": "string"
+      },
+      "content_base64": {
+        "type": "string"
+      },
+      "data_url": {
+        "type": "string"
+      },
+      "attachment_key": {
+        "type": "string"
+      },
+      "start_page": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "end_page": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "render_pages": {
+        "type": "boolean"
+      },
+      "render_dpi": {
+        "type": "integer",
+        "minimum": 72,
+        "maximum": 200
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object"
+  },
+  "timeout_ms": 20000,
+  "handler_id": "media.parse_attachment"
+}

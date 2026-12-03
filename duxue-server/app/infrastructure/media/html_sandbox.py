@@ -12,11 +12,25 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset({"katex", "three", "arith"})
+SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
+    {"katex", "three", "arith", "geom", "physics", "chem"}
+)
 PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     {
         "id": "arith",
         "use_when": "小学/初中算术竖式（长除法厂字号、乘法竖式、加减进位退位竖式）、数轴、等分分数条",
+    },
+    {
+        "id": "geom",
+        "use_when": "初中/高中平面直角坐标系、函数图像（一次/二次/反比例/三角函数）、三角形辅助线（高线/中线）与圆/弦/圆周角几何演示",
+    },
+    {
+        "id": "physics",
+        "use_when": "初中/高中物理受力分析图（水平/斜面/悬挂与正交分解）、串并联电路图与欧姆定律仪表读数、凸/凹透镜成像光路图",
+    },
+    {
+        "id": "chem",
+        "use_when": "初中/高中化学实验发生与集气装置图、1–20号元素原子/离子结构示意图、酸碱中和滴定 pH 曲线与指示剂变色区间",
     },
     {
         "id": "katex",
@@ -40,6 +54,24 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "- `window.MathStageArith.fractionBar('#bar', { denominator: 4, numerator: 2, label: '2/4' })`\n"
         "- `window.MathStageArith.numberLine('#nl', { min: 0, max: 10, step: 1, marks: [{ value: 3, label: 'A' }] })`\n"
         "你只需编写清爽的页面布局、例题切换/数字输入框、上一步/下一步/播放/重播控制栏与口语化精讲条，并在状态变化时调用对应原语渲染即可。"
+    ),
+    "geom": (
+        "原语库 `geom`（在 runtime_libs 声明 `\"geom\"` 后自动挂载为全局 `window.MathStageGeom`）：\n"
+        "- `window.MathStageGeom.coordPlane('#stage', { xRange: [-6, 6], yRange: [-5, 5], functions: [{ type: 'quadratic', a: 1, b: -2, c: -3, label: 'y=x²-2x-3' }], points: [{ x: 1, y: -4, label: '顶点(1,-4)' }], segments: [{ from: [1,-5], to: [1,5], dashed: true }] })`\n"
+        "- `window.MathStageGeom.triangle('#stage', { A: [0,0], B: [6,0], C: [2,4], showAltitude: true, showMedian: true })` 返回 `{ sides, angles, area, centroid }`。\n"
+        "- `window.MathStageGeom.circleGeometry('#stage', { radius: 5, centralAngleDeg: 100, showInscribed: true })` 返回 `{ radius, chordLength, centralAngleDeg, inscribedAngleDeg }`。"
+    ),
+    "physics": (
+        "原语库 `physics`（在 runtime_libs 声明 `\"physics\"` 后自动挂载为全局 `window.MathStagePhysics`）：\n"
+        "- `window.MathStagePhysics.forceDiagram('#stage', { surface: 'incline', inclineDeg: 30, showComponents: true, forces: [{ label: 'G', angleDeg: -90, magnitude: 10 }, { label: 'N', angleDeg: 60, magnitude: 8.66 }] })` 返回 `{ netFx, netFy, netMagnitude, netAngleDeg }`。\n"
+        "- `window.MathStagePhysics.circuit('#stage', { mode: 'series', voltage: 6, switchClosed: true, resistors: [{ label: 'R1', ohms: 10 }, { label: 'R2', ohms: 20 }] })` 返回 `{ totalResistance, totalCurrent, branches }`。\n"
+        "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4 })` 返回 `{ imageDistance, magnification, nature }`。"
+    ),
+    "chem": (
+        "原语库 `chem`（在 runtime_libs 声明 `\"chem\"` 后自动挂载为全局 `window.MathStageChem`）：\n"
+        "- `window.MathStageChem.apparatus('#stage', { generator: 'solid_heat', collector: 'water_displacement', heating: true, bubbling: true, gasLabel: 'O₂' })`\n"
+        "- `window.MathStageChem.atomicShell('#stage', { atomicNumber: 11, charge: 1 })` 返回 `{ symbol, name, shells, totalElectrons }`。\n"
+        "- `window.MathStageChem.titrationCurve('#stage', { acidConc: 0.1, acidVol: 20, baseConc: 0.1, currentBaseVol: 20, indicator: 'phenolphthalein' })` 返回 `{ equivalenceVol, currentBaseVol, currentPh }`。"
     ),
     "katex": (
         "公式库 `katex`（已内置 `mhchem` 化学扩展，在 runtime_libs 声明 `\"katex\"` 后自动渲染 `$...$` / `$$...$$`）：\n"
@@ -262,9 +294,9 @@ def _offline_three_head_block() -> str:
     return f'<script data-mathstage-lib="three">{js}</script>'
 
 
-def _offline_arith_head_block() -> str:
-    js = _load_vendor_text("mathstage-arith.js")
-    return f'<script data-mathstage-lib="arith">{js}</script>'
+def _offline_primitive_head_block(lib: str) -> str:
+    js = _load_vendor_text(f"mathstage-{lib}.js")
+    return f'<script data-mathstage-lib="{lib}">{js}</script>'
 
 
 def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
@@ -279,7 +311,7 @@ def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
 
 
 def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None = None) -> str:
-    """Inject strict offline CSP, MathStageBridge, and requested local libraries (katex / three)."""
+    """Inject strict offline CSP, MathStageBridge, and requested local libraries."""
     libs = normalize_runtime_libs(runtime_libs)
     head_parts = [
         f'<meta http-equiv="Content-Security-Policy" content="{_SANDBOX_CSP}">',
@@ -289,8 +321,9 @@ def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())
-    if "arith" in libs:
-        head_parts.append(_offline_arith_head_block())
+    for primitive in ("arith", "geom", "physics", "chem"):
+        if primitive in libs:
+            head_parts.append(_offline_primitive_head_block(primitive))
     injection = "\n".join(head_parts) + "\n"
 
     doc = html_document.strip()
