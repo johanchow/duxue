@@ -15,8 +15,11 @@ container=$(docker run -d --rm -p '127.0.0.1::3031' \
     -e DUXUE_WEB_SESSION_DIR=/var/lib/guardian-web/sessions \
     -v "$volume:/var/lib/guardian-web/sessions" "$image")
 origin="http://$(docker port "$container" 3031/tcp)"
-homepage=$(curl --fail --silent --show-error --retry 8 --retry-delay 1 \
-    --retry-connrefused --max-time 5 "$origin/")
+if ! homepage=$(curl --fail --silent --show-error --retry 8 --retry-delay 1 \
+    --retry-all-errors --max-time 5 "$origin/"); then
+    docker logs "$container"
+    exit 1
+fi
 asset=$(printf '%s' "$homepage" | sed -n 's|.*src="\(/_next/static/[^"]*\.js\)".*|\1|p' | sed -n '1p')
 test -n "$asset"
 curl --fail --silent --show-error "$origin$asset" -o /dev/null
