@@ -1,6 +1,6 @@
 {
-  "id": "cb99fd48-af46-4da7-94f2-b5d540b054e3",
-  "revision": 20,
+  "id": "9da4c9dc-a041-46d6-8796-4b4ac140cdbc",
+  "revision": "28",
   "bundle": {
     "files": {
       "workflows/tutoring.json": {
@@ -861,7 +861,7 @@
         ],
         "prompt": {
           "id": "courseware.plan.prompt",
-          "template": "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n规则：\n1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条选 `arith`；平面坐标系/函数图像/三角形辅助线/圆周角选 `geom`；受力分析/串并联电路/透镜成像光路选 `physics`；化学发生集气装置/原子离子结构/酸碱滴定曲线选 `chem`；含数学公式或化学方程式选 `katex`；需 3D 立体模型选 `three`）。\n2. `complexity`：\n   - 若命中 `arith`/`geom`/`physics`/`chem` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
+          "template": "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n规则：\n1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条必选 `arith`；含复杂数学/物理/化学公式选 `katex`；需 3D 立体模型选 `three`）。\n2. `complexity`：\n   - 若命中 `arith` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
         },
         "operation": "courseware.plan",
         "risk_tier": "standard",
@@ -1938,7 +1938,7 @@
         ],
         "prompt": {
           "id": "edu.lesson-author.prompt",
-          "template": "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把答案写入题面。修订时结合原版和修改要求。\n只输出 JSON，按此形状填入实际内容，不添加字段或说明：{\"title\": \"主题\", \"teaching_notes\": \"教学设计\", \"variants\": [\"完整题目\"]}"
+          "template": "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把参考答案或解析写入 variants 题面，也不要在 teaching_notes 中自行编造「核验答案」或未经独立求解的答案。若输入包含 previous_variants 或处于局部修订模式：仅修改或替换用户明确要求改动的环节或题目，未要求修改的原有 variants 题目必须按原顺序逐字保留，禁止删减题数或改写未点名的题目。若输入包含 previous.artifact_summary（如前置批改报告），请优先依据其中的 wrong_items 与 review_items 题面来命题。\n只输出 JSON，按此形状填入实际内容，不添加字段或说明：{\"title\": \"主题\", \"teaching_notes\": \"教学设计\", \"variants\": [\"完整题目\"]}"
         },
         "operation": "edu.lesson-author",
         "risk_tier": "standard",
@@ -2403,6 +2403,7 @@
             "verdict": {
               "enum": [
                 "correct",
+                "partial",
                 "incorrect",
                 "uncertain"
               ],
@@ -2414,6 +2415,34 @@
               "title": "Explanation",
               "maxLength": 700,
               "minLength": 1
+            },
+            "score_earned": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Score Earned",
+              "default": null
+            },
+            "score_possible": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Score Possible",
+              "default": null
             }
           },
           "additionalProperties": false
@@ -2546,6 +2575,20 @@
                   "type": "string",
                   "title": "Student Answer",
                   "maxLength": 2000
+                },
+                "points": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "maximum": 1000,
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Points",
+                  "default": null
                 }
               },
               "additionalProperties": false
@@ -5620,7 +5663,7 @@
             "timeout_ms": 45000,
             "temperature": 0,
             "component_id": "tutoring.blueprint-backup",
-            "thinking_effort": "medium",
+            "thinking_effort": "off",
             "max_output_tokens": 16384
           }
         ],
@@ -6641,10 +6684,10 @@
         ]
       }
     },
-    "compatibility": "1d35d67e289c5b9c9a8e14d8004b774b7ed773b84b1c7e25d1a23d45db3c7099",
+    "compatibility": "acfe80c1f3cb5e839e0ac1a0b81c59e4b98d3b634e840e56b7c13408f5d8c91c",
     "format_version": 3
   },
-  "digest": "bfae22d034771c4cb64f5e91a13dcee9629959c23b097da2fca698051f14d6e3",
-  "kind": "draft",
+  "digest": "039503bfe4eddb10814a42ecf36e663f04864fb10015817961a2e2ce98836761",
+  "kind": "release",
   "environment": "test"
 }

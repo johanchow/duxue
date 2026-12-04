@@ -71,6 +71,6 @@ npm run config:import-upgrade -- ../duxue-server/var/qa/mathstage-candidate.json
 
 升级器从当前 Admin 草稿或测试发布读取基线，携带 `migration_source` 做并发校验；保存后须重新回读 draft_id/revision/digest，并与业务 API 的 `/internal/agent-admin/catalog` 加载回执一致。代码不从升级脚本读取运行默认值。HTML 生成与修订使用独立的非思考模型参数，避免直接继承答疑思考预算；独立 Judge 同时接收完整候选、受限尺寸的实际截图，修订时还接收原 HTML 与修改要求。
 
-单测新夹具为从已保存测试草稿导出的 `tests/fixtures/mathstage-admin.json`，只在相关用例内固定使用，不能成为运行配置入口。手动真实核心验证见 [Web feature map](../../duxue-web/tests/README.md)。
+单测夹具 `tests/fixtures/mathstage-admin.json` 从测试 Admin 已校验的草稿或发布导出，固定供相关用例使用。手动真实核心验证见 [Web feature map](../../duxue-web/tests/README.md)。
 
 部署前还须将匹配配置发布到目标环境，并按 `docker-compose.sandbox.yml` 接入独立沙箱。当前测试草稿的回执和本地进程/UDS 验证不能代替生产配置发布或容器 OS 隔离验收。

@@ -1,6 +1,29 @@
 """Inventory exposes real definitions and exact workflow topology."""
 
 
+def test_catalog_reports_running_release_generation(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent_specs import release_runtime
+    from app.agent_specs.admin_bundle import compile_bundle
+    from app.agent_specs.configuration import snapshot_bundle
+
+    compiled = compile_bundle(snapshot_bundle())
+    release = {"id": "test-release", "generation": "28"}
+    monkeypatch.setattr(
+        release_runtime, "runtime", SimpleNamespace(current=(release, compiled))
+    )
+    monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "inventory-test")
+    monkeypatch.setenv("APP_ENV", "test")
+
+    response = client.get(
+        "/internal/agent-admin/catalog",
+        headers={"Authorization": "Bearer inventory-test"},
+    )
+    assert response.status_code == 200
+    assert response.json()["runtime"]["revision"] == "28"
+
+
 def test_catalog_exposes_all_agents_and_workflows(client, monkeypatch):
     from app.agent_specs.catalog import load_catalog
     from app.agent_specs.definitions import base_definitions

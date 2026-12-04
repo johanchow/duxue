@@ -408,6 +408,11 @@ def main(argv=None):
     p.add_argument("--out")
     local = sub.add_parser("run-edu-local", help="Run the unified Agent and artifact review on a local test API")
     local.add_argument("--base-url", default="http://127.0.0.1:8109")
+    local.add_argument(
+        "--config-channel",
+        choices=("working-draft", "release"),
+        help="Admin channel also used by the local test API and worker",
+    )
     local.add_argument("--out", required=True)
     local.add_argument("--case", action="append")
     local.add_argument("--workers", type=int, default=4)

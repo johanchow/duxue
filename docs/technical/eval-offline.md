@@ -533,12 +533,12 @@ review_dir=var/evals/tool-delivery-review-v1
 
 `evals.platform run-edu-local` 通过本地业务 API 的 `/v1/agent/turns` 运行候选用例。同一用例的多轮对话复用线程。产物修订使用用户实际使用的修订接口，并保留首版与修订版的回执。Runner 等待异步交付、下载文件、记录每轮 SSE 和 trace。教师／家长与 Ward 使用隔离测试账号。默认批次现有 19 例，覆盖作业批改、备课、创作、安全护栏，以及基于 Langfuse 现有条目改编的互动课件。用例在本阶段由本地 HTML 复核。
 
-运行前，启动测试 Admin、本地 API 和专用 Celery worker。API 与 worker 使用同一套独立的本地 PostgreSQL、Redis 和文件存储配置，worker 监听 `celery` 和 `solving` 队列。Runner 使用相同测试数据库创建合成账号，在批次前后核对测试 Admin 快照与 API 实际加载的配置身份。课件交互需要已安装的 Playwright Chromium，评测浏览器隔离网络。独立模型裁判使用本机配置的模型端点，版本随评分记录。
+运行前，启动测试 Admin、本地 API 和专用 Celery worker。API、worker 和 Runner 通过 `AGENT_CONFIG_SOURCE_URL=http://127.0.0.1:3021/api/internal` 直读测试 Admin。启动 API 和 worker 时同时设置 `AGENT_CONFIG_SOURCE=admin` 和同一 `AGENT_CONFIG_CHANNEL`，Runner 的 `--config-channel` 选择这个渠道。API、worker 和 Runner 使用同一套独立的本地 PostgreSQL、Redis 和文件存储配置，worker 采用 `prefork` 并监听 `celery` 和 `solving` 队列。Runner 在批次前后核对 Admin 快照与 API 的 ID、revision 和 digest，落盘的 `config-snapshot.json` 用于审计。课件交互需要已安装的 Playwright Chromium，评测浏览器隔离网络。独立模型裁判使用本机配置的模型端点，版本随评分记录。
 
 ```sh
 cd duxue-server
 .venv/bin/python -m evals.platform run-edu-local \
-  --base-url http://127.0.0.1:8109 --workers 4 \
+  --base-url http://127.0.0.1:8109 --config-channel release --workers 4 \
   --out var/evals/edu-agent-review
 open var/evals/edu-agent-review/index.html
 ```

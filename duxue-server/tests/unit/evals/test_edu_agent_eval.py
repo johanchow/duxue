@@ -4,7 +4,7 @@ from collections import Counter
 import httpx
 import pytest
 
-from evals.platform import edu_scoring
+from evals.platform import edu_local, edu_scoring
 from evals.platform.edu_agent import execute_case, read_agent_turn
 from evals.platform.edu_cases import (
     ARTIFACT_TYPES,
@@ -37,6 +37,39 @@ def test_default_batch_distinct_cases_per_dataset():
         for row in all_cases
         if row["expected"]["artifact_type"]
     } == set(ARTIFACT_TYPES.values())
+
+
+def test_runtime_requires_matching_admin_revision(monkeypatch):
+    from app.agent_specs import configuration
+
+    snapshot = {"id": "test-release", "digest": "test-digest", "revision": 28}
+    runtime = {
+        "release_id": snapshot["id"],
+        "digest": snapshot["digest"],
+        "revision": "28",
+    }
+    monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "test-token")
+
+    def fetch_admin_snapshot(channel):
+        assert channel == "release"
+        return snapshot
+
+    def get(url, **_kwargs):
+        assert url == "http://127.0.0.1:8109/internal/agent-admin/catalog"
+        return httpx.Response(
+            200, json={"runtime": runtime}, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(configuration, "fetch_admin_snapshot", fetch_admin_snapshot)
+    monkeypatch.setattr(edu_local.httpx, "get", get)
+    assert edu_local._runtime("http://127.0.0.1:8109", channel="release") == (
+        snapshot,
+        runtime,
+    )
+
+    runtime["revision"] = "27"
+    with pytest.raises(ValueError, match="Admin"):
+        edu_local._runtime("http://127.0.0.1:8109", channel="release")
 
 
 def test_turn_without_final_result_is_an_execution_error():

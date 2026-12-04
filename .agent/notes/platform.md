@@ -321,3 +321,7 @@
 - 用户移除作业批改页的独立概览。现直接在 `solve_verify` 节点显示应用层求解调用和批改基线检验两个详情入口，按实际配置节点绘制控制边。展示约定见[管理台设计](../../docs/technical/design-admin.md)。
 
 - 批改评测中三道乘法题双路均算对，算术兜底因抄读保留 ASCII `x` 拒绝核验。已在工作区的纯数值算式边界规范明确的乘号位置；保留未知数、含单位题面和原始转写，仍由隔离引擎给出等值证明。规则见[产物领域设计](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-04，Server CI 的 55 个初始化错误来自 MathStage 共享夹具早于教育工作区代码契约。已从测试 Admin R28 导出并校验完整夹具。另一条失败来自 Ubuntu runner 缺少 Noto Sans CJK，CI 安装 `fonts-noto-cjk` 供生成中文作业图。
+
+- 统一 Agent 复跑已验证 API、prefork worker 和 Runner 全程直读测试 Admin R28。发布回执以 `generation` 展示 revision，Runner 在批次前后核对 ID、revision 和 digest。旧本地快照 HTTP 服务与重复 JSON 已清理，报告内的审计快照保留。运行方式见[离线评测设计](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。

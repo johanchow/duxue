@@ -110,13 +110,13 @@ def _ward_snapshot(ward_id):
     return data
 
 
-def _runtime(base_url):
+def _runtime(base_url, *, channel=None):
     from dotenv import load_dotenv
 
     from app.agent_specs.configuration import fetch_admin_snapshot
 
     load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
-    snapshot = fetch_admin_snapshot()
+    snapshot = fetch_admin_snapshot(channel=channel)
     response = httpx.get(
         base_url + "/internal/agent-admin/catalog",
         timeout=30,
@@ -128,6 +128,7 @@ def _runtime(base_url):
     if (
         runtime["digest"] != snapshot["digest"]
         or (runtime.get("draft_id") or runtime.get("release_id")) != snapshot["id"]
+        or str(runtime.get("revision")) != str(snapshot["revision"])
     ):
         raise ValueError("测试 API 加载的配置与本次 Admin 快照不一致")
     return snapshot, runtime
@@ -147,7 +148,7 @@ def run(args):
     runs = destination / "runs"
     runs.mkdir()
     write_json(destination / "items.json", cases)
-    snapshot, runtime = _runtime(base_url)
+    snapshot, runtime = _runtime(base_url, channel=args.config_channel)
     write_json(destination / "config-snapshot.json", snapshot)
     write_json(destination / "runtime.json", runtime)
     guardian = _guardian()
@@ -198,7 +199,7 @@ def run(args):
     render(destination)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         results = list(pool.map(run_one, cases))
-    final_snapshot, final_runtime = _runtime(base_url)
+    final_snapshot, final_runtime = _runtime(base_url, channel=args.config_channel)
     changed = final_snapshot["digest"] != snapshot["digest"] or final_runtime != runtime
     counts = {
         key: sum(r["status"] == key for r in results)

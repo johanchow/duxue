@@ -61,7 +61,7 @@ jobs:
         with:
           go-version-file: duxue-gateway/go.mod
           cache-dependency-path: duxue-gateway/go.sum
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-cjk
       - name: Build gateway for cross-language contract tests
         working-directory: duxue-gateway
         run: CGO_ENABLED=0 go build -o dist/duxue-gateway ./cmd/duxue-gateway

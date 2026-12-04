@@ -59,7 +59,7 @@ def _catalog(bundle):
     data["runtime"] = {
         "release_id": current[0]["id"] if current and current[0].get("kind") != "draft" else None,
         "draft_id": current[0]["id"] if current and current[0].get("kind") == "draft" else None,
-        "revision": current[0].get("revision") if current else None,
+        "revision": current[0].get("generation", current[0].get("revision")) if current else None,
         "digest": current[1].digest if current else None,
         "source": "admin" if release_runtime.runtime else "snapshot",
     }
