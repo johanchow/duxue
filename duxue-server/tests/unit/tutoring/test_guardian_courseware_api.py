@@ -250,7 +250,7 @@ def test_saved_courseware_survives_reopen_and_is_owner_private(monkeypatch):
     base = "/guardian/courseware"
     cid = client.post(base, json={"command_id":"initial", "prompt_text":"测试原题"}).json()["courseware_id"]
     path = f"{base}/{cid}"
-    assert client.get(base).json()["items"] == []
+    assert gc_api._queries.list_saved(active[0], None)["items"] == []
     view = client.get(path).json()
     save = {"command_id":"save", "expected_state_revision":view["state_revision"]}
     saved = client.post(path+"/save", json=save).json()
@@ -258,15 +258,15 @@ def test_saved_courseware_survives_reopen_and_is_owner_private(monkeypatch):
     assert saved["current_version"] == view["current_version"]
     assert client.post(path+"/save", json=save).json() == saved
     active[0] = uuid4()
-    assert client.get(base).json()["items"] == []
+    assert gc_api._queries.list_saved(active[0], None)["items"] == []
     assert client.patch(path,json=dict(save,title="越权")).status_code == 403
     active[0] = owner
-    assert client.get(base).json()["items"][0]["courseware_id"] == cid
+    assert gc_api._queries.list_saved(active[0], None)["items"][0]["courseware_id"] == cid
     renamed = client.patch(path,json={"command_id":"rename","title":"备课","expected_state_revision":saved["state_revision"]}).json()
     assert renamed["title"] == "备课"
-    assert client.get(base).json()["items"][0]["question_text"] == "测试原题"
+    assert gc_api._queries.list_saved(active[0], None)["items"][0]["question_text"] == "测试原题"
     assert client.request("DELETE",path,json={"command_id":"delete","expected_state_revision":renamed["state_revision"]}).status_code == 204
-    assert client.get(base).json()["items"] == []
+    assert gc_api._queries.list_saved(active[0], None)["items"] == []
     assert client.get(path).status_code == 404
 
 

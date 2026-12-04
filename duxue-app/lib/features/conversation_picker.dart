@@ -1,3 +1,4 @@
+import 'conversation_ward_context.dart';
 import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
@@ -104,11 +105,14 @@ class _ConversationPickerState extends State<ConversationPicker> {
                       enabled: !busy,
                       onTap: () => Navigator.pop(context, row['thread_id']),
                       trailing: PopupMenuButton<String>(
-                          onSelected: (action) => edit(row, action),
-                          itemBuilder: (_) => const [
-                                PopupMenuItem(
+                          onSelected: (action) => action == 'ward'
+                            ? change(() => showWardContext(context, widget.api, row['thread_id'] as String))
+                            : edit(row, action),
+                          itemBuilder: (_) => [
+                                if (widget.adult) const PopupMenuItem(value: "ward", child: Text("关联学生")),
+                                const PopupMenuItem(
                                     value: 'rename', child: Text('重命名')),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                     value: 'delete', child: Text('删除'))
                               ])),
                 if (snap.data!.next case final String cursor)

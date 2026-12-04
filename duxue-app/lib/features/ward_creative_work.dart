@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
 import '../shared/voice_composer.dart';
 import 'visual_block.dart';
+import 'artifact_destination.dart';
+import '../core/api/models/artifact_ref.dart';
 
 class WardWorksLibrary extends ConsumerStatefulWidget {
   const WardWorksLibrary({super.key});
@@ -102,8 +104,8 @@ class _LibraryState extends ConsumerState<WardWorksLibrary> {
                     onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => WardStoryPage(
-                                id: row['artifact_id'] as String))))
+                            builder: (_) => artifactDestination(ArtifactRole.ward,
+                                ArtifactRef(row['artifact_id'] as String, ArtifactType.creative, null)))))
             ]);
           }));
 }

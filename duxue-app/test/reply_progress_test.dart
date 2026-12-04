@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:duxue_app/shared/reply_progress.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +23,16 @@ Widget _preview(List<ReplyStage> stages, {bool reduceMotion = false}) {
 }
 
 void main() {
+  test('every published reply stage has a distinct visible progress state', () {
+    final contract = jsonDecode(
+        File('../contracts/render/contract.json').readAsStringSync());
+    final stages = List<String>.from(contract['sse_stages']);
+    final mapped = stages.map(ReplyStage.fromWire).toSet();
+    expect(mapped, isNot(contains(null)));
+    expect(mapped.length, stages.length);
+    expect(ReplyStage.fromWire('future_stage'), isNull);
+  });
+
   testWidgets('a single real status takes up one line', (tester) async {
     await tester.pumpWidget(_preview([ReplyStage.preparing]));
     await tester.pump(const Duration(milliseconds: 250));

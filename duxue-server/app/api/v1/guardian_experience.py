@@ -1,4 +1,8 @@
-"""Authenticated adult experience, isolated from every Ward aggregate."""
+"""LEGACY / DO NOT EXTEND — 仅维持成人端附件上传与朗读过渡兼容（`execute_turn` 供 `/v1/agent/turns` 调用）。
+
+新成人对话回合统一走 `app/api/v1/agent.py`（`POST /v1/agent/turns`）。
+严禁在此模块新增 HTTP 端点；严格隔离于 Ward 聚合。
+"""
 
 import secrets
 from datetime import datetime, timezone
@@ -10,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.agent_specs.release_runtime import configured_call
-from app.api.deps import Principal, current_guardian, expose_turn_trace, get_db
+from app.api.deps import Principal, current_guardian
 from app.api.reply_events import GUIDE_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
@@ -119,17 +123,6 @@ def _history_windows(recent):
     return [
         {"author": row["author"], "text": row["text"]} for row in transcript
     ], window
-
-
-@router.post("/turn", dependencies=[Depends(expose_turn_trace)])
-def turn(
-    body: ExperienceTurnRequest,
-    request: Request,
-    response: Response,
-    principal: Annotated[Principal, Depends(current_guardian)],
-    db: Annotated[Session, Depends(get_db)],
-):
-    return execute_turn(body, request, response, principal, db)
 
 
 def execute_turn(

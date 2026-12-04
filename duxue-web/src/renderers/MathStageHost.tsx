@@ -1,0 +1,98 @@
+import { stageEvent } from '../api/mathstage';
+import { useEffect, useRef, useState } from 'react';
+
+export function MathStageHost({
+  htmlStage,
+  title,
+  screenshot,
+  summary,
+  presentation,
+}: {
+  htmlStage: string;
+  title: string;
+  screenshot?: string;
+  summary?: string;
+  presentation: boolean;
+}) {
+  const [stageHeight, setStageHeight] = useState<number | null>(null);
+  const [stageError, setStageError] = useState('');
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const stageSeenAt = useRef(0);
+  const stageReady = useRef(false);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow)
+        return;
+      const msg = stageEvent(e.data);
+      if (!msg) return;
+      if (
+        msg.type === 'mathstage:ready' ||
+        msg.type === 'mathstage:heartbeat'
+      ) {
+        stageReady.current = true;
+        stageSeenAt.current = Date.now();
+      } else if (msg.type === 'mathstage:size' && msg.height !== undefined) {
+        const clamped = Math.max(
+          480,
+          Math.min(1200, Math.ceil(msg.height) + 24),
+        );
+        setStageHeight(clamped);
+      } else if (msg.type === 'mathstage:error') {
+        setStageError(String(msg.message || '互动舞台运行异常'));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+  useEffect(() => {
+    if (stageError) return;
+    stageReady.current = false;
+    stageSeenAt.current = Date.now();
+    const check = () => {
+      if (document.hidden) {
+        stageSeenAt.current = Date.now();
+        return;
+      }
+      const limit = stageReady.current ? 7000 : 10000;
+      if (Date.now() - stageSeenAt.current > limit) {
+        setStageError(
+          stageReady.current ? '互动舞台失去响应' : '互动舞台启动超时',
+        );
+      }
+    };
+    const resume = () => {
+      stageSeenAt.current = Date.now();
+    };
+    const timer = setInterval(check, 1000);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [htmlStage, stageError]);
+  return stageError ? (
+    <figure className="mathstage-fallback">
+      {screenshot && (
+        <img src={screenshot} alt={title} style={{ maxWidth: '100%' }} />
+      )}
+      <figcaption>
+        互动舞台运行时已安全降级：{stageError}
+        {summary ? `（${summary}）` : ''}
+      </figcaption>
+      <button onClick={() => setStageError('')}>重新加载互动舞台</button>
+    </figure>
+  ) : (
+    <iframe
+      ref={frameRef}
+      className="mathstage-frame"
+      style={
+        !presentation && stageHeight
+          ? { height: stageHeight + 'px' }
+          : undefined
+      }
+      title={title}
+      sandbox="allow-scripts"
+      srcDoc={htmlStage}
+    />
+  );
+}

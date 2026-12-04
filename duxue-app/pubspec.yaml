@@ -28,7 +28,13 @@ dependencies:
   just_audio: ^0.9.46
   xml: ^6.5.0
   path_parsing: ^1.1.0
+  webview_flutter: ^4.14.1
+  share_plus: ^12.0.2
+  path_provider: ^2.1.6
+  gal: ^3.0.1
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0

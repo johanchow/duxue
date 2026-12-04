@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - "duxue-server/**"
+      - "contracts/render/**"
       - "duxue-gateway/**"
       - "docs/technical/design-agent.md"
       - "docs/technical/agent-flow-current.md"

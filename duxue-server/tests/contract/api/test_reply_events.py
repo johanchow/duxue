@@ -26,7 +26,7 @@ def test_ward_turn_streams_allowlisted_stages_and_preserves_json_callers(client,
     monkeypatch.setattr("app.api.v1.companion.CompanionCoordinator.handle", handle)
     for stream in (False, True):
         response = client.post(
-            "/companion/turn", json={"content": "继续"},
+            "/v1/agent/turns", json={"content": "继续"},
             headers={**headers, "Accept": "text/event-stream"} if stream else headers,
         )
         assert response.status_code == 200
@@ -44,7 +44,7 @@ def test_ward_turn_streams_allowlisted_stages_and_preserves_json_callers(client,
             assert response.json() == reply
 
     failed = client.post(
-        "/companion/turn", json={"content": "过期"},
+        "/v1/agent/turns", json={"content": "过期"},
         headers={**headers, "Accept": "text/event-stream"},
     )
     last = failed.text.strip().splitlines()[-1]

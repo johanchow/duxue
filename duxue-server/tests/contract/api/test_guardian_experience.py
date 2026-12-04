@@ -38,7 +38,7 @@ def model():
 def test_adult_without_children_uses_checked_tutoring_without_any_business_writes(client, db, adult, model):
     from app.infrastructure.persistence.database import Base
     before = {table.name: db.execute(table.select()).all() for table in Base.metadata.sorted_tables}
-    response = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "比较3/4与2/3，给我提示"})
+    response = client.post("/v1/agent/turns", headers=adult[1], json={"content": "比较3/4与2/3，给我提示"})
     assert response.status_code == 200, response.text
     assert response.json()["content"] == "先想想怎样把分母变成相同的数？"
     state = unseal(response.json()["state_token"], adult[0], "conversation")
@@ -49,7 +49,7 @@ def test_adult_without_children_uses_checked_tutoring_without_any_business_write
 
 
 def test_student_experience_streams_tutoring_stages_before_final_reply(client, adult, model):
-    response = client.post(f"{BASE}/turn", headers={**adult[1], "Accept": "text/event-stream"},
+    response = client.post("/v1/agent/turns", headers={**adult[1], "Accept": "text/event-stream"},
                            json={"content": "比较3/4与2/3，给我提示"})
     assert response.headers["content-type"].startswith("text/event-stream")
     events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines() if line]
@@ -59,9 +59,9 @@ def test_student_experience_streams_tutoring_stages_before_final_reply(client, a
 
 
 def test_multi_turn_keeps_protection_and_only_the_signed_adult_window(client, adult, model):
-    first = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "比较3/4与2/3"}).json()
+    first = client.post("/v1/agent/turns", headers=adult[1], json={"content": "比较3/4与2/3"}).json()
     model[0].complete.return_value["turn"]["relation"] = "same"
-    second = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "我不知道怎么通分", "state_token": first["state_token"]})
+    second = client.post("/v1/agent/turns", headers=adult[1], json={"content": "我不知道怎么通分", "state_token": first["state_token"]})
     assert second.status_code == 200, second.text
     call = model[0].complete.call_args.kwargs
     assert json.loads(call["instruction"])["permit"]["answer_protected"] is True
@@ -73,20 +73,20 @@ def test_multi_turn_keeps_protection_and_only_the_signed_adult_window(client, ad
 @pytest.mark.parametrize("body", [{}, {"content": " "}, {"content": "hi", "ward_id": "child"},
                                   {"content": "hi", "history": []}])
 def test_rejects_empty_input_and_client_injected_ward_or_history(client, adult, body):
-    assert client.post(f"{BASE}/turn", headers=adult[1], json=body).status_code == 422
+    assert client.post("/v1/agent/turns", headers=adult[1], json=body).status_code == 422
 
 
 def test_tokens_are_account_purpose_expiry_and_signature_bound(client, adult):
     for token in [seal("other", "conversation", {}), seal(adult[0], "speech", {}),
                   seal(adult[0], "conversation", {}) + "x", "not-a-token"]:
-        assert client.post(f"{BASE}/turn", headers=adult[1], json={"content": "hi", "state_token": token}).status_code == 409
+        assert client.post("/v1/agent/turns", headers=adult[1], json={"content": "hi", "state_token": token}).status_code == 409
     with patch("app.infrastructure.security.experience_tokens.time.time", return_value=0):
         token = seal(adult[0], "conversation", {})
-    assert client.post(f"{BASE}/turn", headers=adult[1], json={"content": "hi", "state_token": token}).status_code == 409
+    assert client.post("/v1/agent/turns", headers=adult[1], json={"content": "hi", "state_token": token}).status_code == 409
 
 
 def test_all_experience_endpoints_require_adult_auth(client, adult):
-    for path, body in [("turn", {"content": "hi"}), ("attachments/upload-url", {"extension": "jpg", "content_type": "image/jpeg"}),
+    for path, body in [("attachments/upload-url", {"extension": "jpg", "content_type": "image/jpeg"}),
                        ("speech", {"speech_ref": "x"})]:
         assert client.post(f"{BASE}/{path}", json=body).status_code == 401
         headers = {"Authorization": f"Bearer {create_access_token(user_id=adult[0], role='ward')}"}
@@ -95,7 +95,7 @@ def test_all_experience_endpoints_require_adult_auth(client, adult):
 
 @pytest.mark.parametrize("key", ["ward/child/companion/a.jpg", "guardian/other/experience/a.jpg", "../a.jpg"])
 def test_images_cannot_cross_guardians_or_read_child_media(client, adult, key):
-    assert client.post(f"{BASE}/turn", headers=adult[1], json={"attachment_keys": [key]}).status_code == 400
+    assert client.post("/v1/agent/turns", headers=adult[1], json={"attachment_keys": [key]}).status_code == 400
 
 
 def test_uploaded_images_use_guardian_namespace_and_reject_mime_mismatch(client, adult):
@@ -113,7 +113,7 @@ def test_approved_image_reaches_model_and_independent_judge(client, adult, model
     result = TurnResult(ModelCall(candidate), Vetting(candidate, None))
     key = f"guardian/{adult[0]}/experience/a.png"
     with patch("app.api.v1.guardian_experience.storage.exists", return_value=True), patch(f"{FLOW}.storage.read_bytes", return_value=b"image"), patch(f"{FLOW}.run_tutor_turn", return_value=result) as run:
-        result = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "请给一个提示", "attachment_keys": [key]})
+        result = client.post("/v1/agent/turns", headers=adult[1], json={"content": "请给一个提示", "attachment_keys": [key]})
     assert result.status_code == 200, result.text
     assert run.call_args.args[4][0].startswith("data:image/png;base64,")
     assert run.call_args.kwargs["judge_images"] == run.call_args.args[4]
@@ -121,7 +121,7 @@ def test_approved_image_reaches_model_and_independent_judge(client, adult, model
 
 def test_judge_failure_never_shows_rejected_draft_or_advances_problem(client, adult, model):
     model[1].leaks.return_value = None
-    response = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "比较分数"})
+    response = client.post("/v1/agent/turns", headers=adult[1], json={"content": "比较分数"})
     assert response.status_code == 200
     assert response.json()["act"] == "unavailable"
     assert "先想想" not in response.json()["content"]
@@ -131,7 +131,7 @@ def test_judge_failure_never_shows_rejected_draft_or_advances_problem(client, ad
 def test_checked_diagram_is_returned_and_pronunciation_has_its_own_scoped_token(client, adult, model):
     diagram = {"kind": "steps", "alt": "比较分数的两个步骤", "steps": [{"label": "通分"}, {"label": "比较"}]}
     model[0].complete.return_value["visual"] = diagram
-    response = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "怎么比较两个分数？"})
+    response = client.post("/v1/agent/turns", headers=adult[1], json={"content": "怎么比较两个分数？"})
     assert response.status_code == 200, response.text
     assert response.json()["visual"]["steps"][0]["label"] == "通分"
     model[0].complete.return_value = {
@@ -139,7 +139,7 @@ def test_checked_diagram_is_returned_and_pronunciation_has_its_own_scoped_token(
             "source_text": "apple", "locale": "en-US", "introduction": "读一读", "reading_guide": "注意第一个音节。",
         }},
     }
-    response = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "apple怎么读？"})
+    response = client.post("/v1/agent/turns", headers=adult[1], json={"content": "apple怎么读？"})
     assert response.status_code == 200, response.text
     lesson = response.json()["lessons"][0]
     assert unseal(lesson["speech_ref"], adult[0], "speech")["source_text"] == "apple"
@@ -211,7 +211,7 @@ def test_guardian_explain_mode_reuses_problem_solving_with_zero_db_writes_and_is
         mentor_cls.return_value.explain.return_value = mentor_reply
 
         res = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "求 f(x)=x**2-4*x 的对称轴", "mode": "guardian_explain"},
         )
@@ -236,7 +236,7 @@ def test_guardian_explain_mode_reuses_problem_solving_with_zero_db_writes_and_is
     assert len(state["window"]) == 2
     assert (
         client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "继续问", "mode": "student_guide", "state_token": mentor_token},
         ).status_code
@@ -245,7 +245,7 @@ def test_guardian_explain_mode_reuses_problem_solving_with_zero_db_writes_and_is
     student_token = seal(adult[0], "conversation", {"window": []})
     assert (
         client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "看完整解析", "mode": "guardian_explain", "state_token": student_token},
         ).status_code
@@ -313,7 +313,7 @@ def test_guardian_explain_enforces_confidence_honesty_gate_and_never_reads_ward_
             "visual": {"kind": "unknown_illegal_kind", "alt": "坏图"},  # bad visual is dropped cleanly
         }
         res = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "模糊图题 f(x)=ax^2", "attachment_keys": [key], "mode": "guardian_explain"},
         )
@@ -343,7 +343,7 @@ def test_guardian_explain_safety_and_rate_limit_and_no_student_permit_backdoor(c
 
     # Safety screening still blocks unsafe adult input
     unsafe = client.post(
-        f"{BASE}/turn",
+        "/v1/agent/turns",
         headers=adult[1],
         json={"content": "我想自杀伤害自己", "mode": "guardian_explain"},
     )
@@ -363,9 +363,9 @@ def test_guardian_explain_safety_and_rate_limit_and_no_student_permit_backdoor(c
             s_cls.return_value.extract_stem.return_value = None
             s_cls.return_value.solve_route.return_value = None
             m_cls.return_value.explain.return_value = {"act": "answer", "content": "概念解释。"}
-            assert client.post(f"{BASE}/turn", headers=adult[1], json={"content": "问题1", "mode": "guardian_explain"}).status_code == 200
-            assert client.post(f"{BASE}/turn", headers=adult[1], json={"content": "问题2", "mode": "guardian_explain"}).status_code == 200
-            limited = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "问题3", "mode": "guardian_explain"})
+            assert client.post("/v1/agent/turns", headers=adult[1], json={"content": "问题1", "mode": "guardian_explain"}).status_code == 200
+            assert client.post("/v1/agent/turns", headers=adult[1], json={"content": "问题2", "mode": "guardian_explain"}).status_code == 200
+            limited = client.post("/v1/agent/turns", headers=adult[1], json={"content": "问题3", "mode": "guardian_explain"})
             assert limited.status_code == 429
             assert limited.json()["detail"]["code"] == "mentor_rate_limited"
     finally:
@@ -417,7 +417,7 @@ def test_guardian_explain_reuses_ready_bank_dossier_without_rerunning_solver_rou
             "content": "### 完整破题思路与解答\n最终结果为 42。",
         }
         res = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "已知题库真题求极值", "mode": "guardian_explain"},
         )
@@ -479,9 +479,9 @@ def test_qwen_mentor_explain_gateway_supports_both_legacy_snapshot_and_upgraded_
 
 
 def test_mentor_handoff_keeps_original_and_followup(client, adult, model):
-    first = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "比较3/4与2/3"}).json()
+    first = client.post("/v1/agent/turns", headers=adult[1], json={"content": "比较3/4与2/3"}).json()
     model[0].complete.return_value["turn"]["relation"] = "same"
-    second = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "我觉得是6", "state_token": first["state_token"]}).json()
+    second = client.post("/v1/agent/turns", headers=adult[1], json={"content": "我觉得是6", "state_token": first["state_token"]}).json()
     handoff = unseal(second["mentor_start_token"], adult[0], "conversation_mentor")
     assert handoff["origin"]["text"] == "比较3/4与2/3"
     assert any(row["text"] == "我觉得是6" for row in handoff["window"])
@@ -519,7 +519,7 @@ def test_solver_runs_after_auth_and_lookup_checkout_released(client, db, adult):
         solver.return_value.extract_stem.side_effect = extract
         solver.return_value.solve_route.side_effect = solve
         mentor.return_value.explain.return_value = {"act": "clarify", "content": "请补充题目"}
-        client.post(f"{BASE}/turn", headers=adult[1], json={"content": "2+3", "mode": "guardian_explain"})
+        client.post("/v1/agent/turns", headers=adult[1], json={"content": "2+3", "mode": "guardian_explain"})
     assert transactions and not any(transactions)
 
 
@@ -529,7 +529,7 @@ def test_mentor_delivers_directly_without_blocking_llm_review(client, adult):
         solver.return_value.extract_stem.return_value = {"subject": "math", "raw_text": "3×4"}
         solver.return_value.solve_route.return_value = None
         mentor.return_value.explain.return_value = {"act": "answer", "content": "3×4=12"}
-        result = client.post(f"{BASE}/turn", headers=adult[1], json={"content": "求3×4", "mode": "guardian_explain"}).json()
+        result = client.post("/v1/agent/turns", headers=adult[1], json={"content": "求3×4", "mode": "guardian_explain"}).json()
     mentor.return_value.review.assert_not_called()
     assert result["act"] == "answer"
     assert "3×4=12" in result["content"]
@@ -553,19 +553,19 @@ def test_mentor_photo_followup_reaches_solver_with_original_and_current_request(
                 return_value={"target_image_ids": [1], "ambiguous": False}),
           patch(f"{flow}.QwenProblemSolverGateway") as solver,
           patch(f"{flow}.QwenMentorExplainGateway") as mentor):
-        first = client.post(f"{BASE}/turn", headers=adult[1], json={
+        first = client.post("/v1/agent/turns", headers=adult[1], json={
             "content": "比较图中两个分数", "attachment_keys": [key],
         }).json()
         # The student model may label a new attempt on the selected old photo as new.
         model[0].complete.return_value["turn"]["relation"] = "new"
-        second = client.post(f"{BASE}/turn", headers=adult[1], json={
+        second = client.post("/v1/agent/turns", headers=adult[1], json={
             "content": "我觉得是6", "state_token": first["state_token"],
         }).json()
         solver.return_value.extract_stem.return_value = {"raw_text": "比较图中两个分数", "tier": "T1"}
         solver.return_value.solve_route.return_value = None
         mentor.return_value.explain.return_value = {"act": "explain", "content": "题图中需要先通分。"}
         mentor.return_value.review.return_value = True
-        result = client.post(f"{BASE}/turn", headers=adult[1], json={
+        result = client.post("/v1/agent/turns", headers=adult[1], json={
             "content": "我觉得是6", "mode": "guardian_explain", "state_token": second["mentor_start_token"],
         }).json()
         assert result["act"] == "explain"
@@ -574,7 +574,7 @@ def test_mentor_photo_followup_reaches_solver_with_original_and_current_request(
         assert len(call["images"]) == 1
         assert "完整解析" in mentor.return_value.explain.call_args.kwargs["content"]
         solver.reset_mock()
-        result = client.post(f"{BASE}/turn", headers=adult[1], json={
+        result = client.post("/v1/agent/turns", headers=adult[1], json={
             "content": "为什么这里要通分", "mode": "guardian_explain", "state_token": result["state_token"],
         }).json()
         call = solver.return_value.extract_stem.call_args_list[0].kwargs
@@ -635,7 +635,7 @@ def test_legacy_mentor_review_and_notice_are_independent(client, adult, act):
         }
         mentor.return_value.review.return_value = True
         result = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={
                 "content": "什么是比喻",
@@ -670,7 +670,7 @@ def test_mentor_new_photo_retires_expired_first_topic(client, adult):
         }
         mentor.return_value.review.return_value = True
         result = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={
                 "content": "第二题",
@@ -772,7 +772,7 @@ def test_only_turn_deadline_maps_to_503_for_both_snapshots(
         patch.object(components, "complete_json_chat", side_effect=slow_call),
     ):
         result = client.post(
-            f"{BASE}/turn",
+            "/v1/agent/turns",
             headers=adult[1],
             json={"content": "解释比喻", "mode": "guardian_explain"},
         )
@@ -793,7 +793,7 @@ def test_mentor_text_topic_switch_and_long_followups(client, adult):
         token = None
         for question, relation in [("第一道题", "new"), ("第二道题", "new"), *[("继续解释这一步", "same")] * 5]:
             gateway.explain.return_value = {"act": "answer", "content": "解释。", "topic_relation": relation}
-            response = client.post(f"{BASE}/turn", headers=adult[1], json={
+            response = client.post("/v1/agent/turns", headers=adult[1], json={
                 "mode": "guardian_explain", "state_token": token, "content": question,
             })
             assert response.status_code == 200
@@ -832,7 +832,7 @@ def test_mentor_stream_only_exposes_stages_and_checked_terminal(client, adult, m
         return {"act": "explain", "content": "已校验正文", "state_token": "signed"}
 
     monkeypatch.setattr("app.api.v1.guardian_experience.experience_turn", invoke)
-    res = client.post(f"{BASE}/turn", headers={**adult[1], "Accept": "text/event-stream"},
+    res = client.post("/v1/agent/turns", headers={**adult[1], "Accept": "text/event-stream"},
                       json={"content": "解题", "mode": "guardian_explain"})
     assert res.status_code == 200
     events = [json.loads(line.removeprefix("data: ")) for line in res.text.splitlines() if line]
@@ -850,9 +850,9 @@ def test_named_threads_isolate_turns_and_survive_navigation(client, adult, model
 
     a, b = create("几何"), create("分数")
     body = {"thread_id": a, "content": "试试通分", "command_id": "retry-1"}
-    first = client.post(f"{BASE}/turn", headers=headers, json=body)
+    first = client.post("/v1/agent/turns", headers=headers, json=body)
     assert first.status_code == 200, first.text
-    assert client.post(f"{BASE}/turn", headers=headers, json=body).json() == first.json()
+    assert client.post("/v1/agent/turns", headers=headers, json=body).json() == first.json()
     def messages(thread):
         return client.get(f"/v1/conversations/{thread}/messages", headers=headers).json()["items"]
     assert len(messages(a)) == 2 and messages(b) == []
@@ -873,7 +873,7 @@ def test_clear_fences_model_result_even_if_response_arrives_late(client, adult, 
         return {"content": "迟到的结果"}
 
     monkeypatch.setattr(guardian_experience, "experience_turn", late)
-    result = client.post(f"{BASE}/turn", headers=headers, json={
+    result = client.post("/v1/agent/turns", headers=headers, json={
         "thread_id": thread, "mode": "guardian_explain", "command_id": "late", "content": "做一份课件"})
     assert result.status_code == 409
     assert all(client.get(f"{root}/{t}/messages", headers=headers).json()["items"] == [] for t in (thread, other))
@@ -887,7 +887,7 @@ def test_thread_photo_reopens_and_clear_revokes_source_read(client, adult, monke
     monkeypatch.setattr(storage, "exists", lambda key: True)
     monkeypatch.setattr(storage, "read_limited", lambda key, limit: b"photo")
     monkeypatch.setattr(guardian_experience, "experience_turn", lambda **kw: {"content":"题图讲解"})
-    r = client.post(f"{BASE}/turn", headers=headers, json={"thread_id":t, "command_id":"photo",
+    r = client.post("/v1/agent/turns", headers=headers, json={"thread_id":t, "command_id":"photo",
         "mode":"guardian_explain", "attachment_keys":[f"guardian/{adult[0]}/experience/test.png"]})
     url = f"/v1/conversations/{t}/messages/{r.json()['message_id']}/images/0"
     assert client.get(url, headers=headers).content == b"photo"

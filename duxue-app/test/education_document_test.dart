@@ -36,6 +36,35 @@ class _Documents extends ApiClient {
 }
 
 void main() {
+  testWidgets('未知块后继续显示 Markdown 公式、部分正确与零分', (tester) async {
+    final api = _Documents();
+    api.doc['blocks'] = [
+      {'kind': 'future_kind'},
+      {'kind': 'markdown', 'heading': '试题说明', 'text': r'公式 $x^2$'},
+      {
+        'kind': 'grading_item',
+        'status': 'partial',
+        'label': '2',
+        'stem': '第二题',
+        'score_earned': 0,
+        'score_possible': 2,
+        'reference_answers': {'a': '参考值'}
+      },
+    ];
+    await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(api)],
+        child: const MaterialApp(home: EducationDocumentPage(id: 'mixed'))));
+    await tester.pumpAndSettle();
+    expect(find.text('当前版本暂不支持此内容'), findsOneWidget);
+    expect(find.text('试题说明'), findsOneWidget);
+    expect(find.text('部分正确'), findsOneWidget);
+    expect(find.text('得分：0 / 2'), findsOneWidget);
+    expect(find.text('参考值'), findsNothing);
+    await tester.tap(find.text('参考答案'));
+    await tester.pumpAndSettle();
+    expect(find.text('参考值'), findsOneWidget);
+  });
+
   testWidgets('批改保留所在页、题号与人工复核原因，可以独立保存', (tester) async {
     await tester.pumpWidget(ProviderScope(
         overrides: [apiProvider.overrideWithValue(_Documents())],

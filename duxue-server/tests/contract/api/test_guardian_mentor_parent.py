@@ -261,7 +261,7 @@ def test_http_turn_obeys_parent_retry_budget(client, db, releases, monkeypatch):
     monkeypatch.setattr(mentor.QwenMentorExplainGateway, "explain", gateway)
     monkeypatch.setattr(mentor.QwenProblemSolverGateway, "extract_stem", lambda *a, **kw: {"tier": "T0"})
     with use_definitions(compile_bundle(bundle).catalog):
-        result = client.post("/guardian/experience/turn", headers={
+        result = client.post("/v1/agent/turns", headers={
             "Authorization": f"Bearer {create_access_token(user_id=identifier, role='guardian')}",
         }, json={"content": "解释一个概念", "mode": "guardian_explain"})
     assert result.status_code == 200

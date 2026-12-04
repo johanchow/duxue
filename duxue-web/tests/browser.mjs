@@ -55,6 +55,8 @@ try {
   let messageItems = [];
   let commands = 0;
   let revisionPending = false;
+  let sentMedia = false;
+  let reportUnavailable = true;
   const courseware = { artifact_id: id, artifact_type: 'interactive_courseware', title: '乘法竖式' };
   const report = { artifact_id: reportId, artifact_type: 'grading_report', title: '两页批改', version: 1 };
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
@@ -110,12 +112,24 @@ try {
 
 ` });
     }
+    if (workbench && path === 'v1/artifacts/' + reportId + '/media-events') {
+      sentMedia = true;
+      return route.fulfill({contentType:'text/event-stream', body:'data: invalid\n\ndata: null\n\ndata: {"status":"ready"}\n\n'});
+    }
+    if (workbench && path === 'v1/artifacts/' + reportId && reportUnavailable)
+      return reply({detail:'暂时无法读取测试报告'}, 503);
     if (workbench && path === 'v1/artifacts/' + reportId) return reply({
+      media_status: sentMedia ? 'ready' : 'queued',
       ...report, page_count: 2, active_version: 1, state_revision: 1, verification_status: 'verified',
       blocks: [
-        { kind: 'grading_item', page: 1, label: '第 1 题', status: 'correct', stem: '第一题题干' },
+        { kind: 'grading_item', page: 1, label: '第 1 题', status: 'correct', reference_answers: {}, stem: '第一题题干' },
         { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干' },
-        { kind: 'markdown', text: '教学补充内容。'.repeat(500) },
+        { kind: 'image_asset', data_url: 'data:image/png;base64,' + png.toString('base64'), caption: '红笔批注图' },
+        { kind: 'diagram', title: '无源结构图' },
+        { kind: 'photo', source_url: 'javascript:void(0)', source_title: '无效来源', data_url: 'data:image/png;base64,AAAA', caption: '损坏照片' },
+        { kind: 'photo', source_url: 'https://example.org/picture' },
+        { kind: 'future_block' },
+        { kind: 'markdown', text: '|元素|式子|\n|---|---|\n|水|$\\ce{H2O}$|\n\n' + '教学补充内容。'.repeat(500) },
       ],
     });
     if (workbench && path === 'guardian/courseware/' + id + '/revisions') {
@@ -297,6 +311,19 @@ try {
   await page.getByLabel('教学任务').press('Enter');
   await page.getByLabel('正在发送的消息').getByText('批改这两页作业').waitFor();
   await page.getByText('已批改 2 题').waitFor();
+  await page.getByRole('button', {name:'重新读取'}).waitFor();
+  reportUnavailable = false;
+  await page.getByRole('button', {name:'重新读取'}).click();
+  await page.getByRole('img', { name: '红笔批注图' }).waitFor();
+  await page.getByText('当前版本暂不支持此内容').waitFor();
+  assert.equal(await page.getByRole('button', {name:'重新读取'}).count(), 0);
+  assert.equal(await page.getByRole('img', {name:'无源结构图'}).count(), 0);
+  assert.equal(await page.locator('.paper details.answers').count(), 0);
+  assert.equal(await page.getByRole('link', {name:'无效来源'}).count(), 0);
+  await page.getByRole('link', {name:'example.org'}).waitFor();
+  await page.locator('figure').filter({hasText:'损坏照片'}).getByText('照片暂不可用').waitFor();
+  await page.locator('.paper table .katex').waitFor();
+  assert.equal(await page.locator('.paper .katex-error').count(), 0);
   await page.getByRole('button', { name: '需订正 1' }).click();
   assert.equal(await page.getByText('第一题题干').isVisible(), false);
   await page.getByLabel('原卷页码').selectOption('2');
@@ -317,6 +344,10 @@ try {
     });
     assert(layout.paperScroll > 0 && layout.historyScroll > 0 && layout.composerVisible, JSON.stringify({ width, ...layout }));
   }
+  await page.getByRole('img', { name: '红笔批注图' }).waitFor();
+  await page.getByText('当前版本暂不支持此内容').waitFor();
+  await page.locator('.paper table .katex').waitFor();
+  assert.equal(await page.locator('.paper .katex-error').count(), 0);
   await page.getByRole('button', { name: '需订正 1' }).click();
   await page.getByLabel('教学任务').fill('保留此草稿');
   await page.getByRole('button', { name: '制作讲解课件', exact: true }).click();

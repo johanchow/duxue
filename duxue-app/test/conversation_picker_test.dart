@@ -34,14 +34,14 @@ void main() {
     expect(find.text('加载更多对话'), findsNothing);
   });
 
-  testWidgets('成人历史对话菜单不展示关联学生和近期学情', (tester) async {
+  testWidgets('成人历史对话可显式关联学生后读取近期学情', (tester) async {
     final api = _Pages();
     await tester.pumpWidget(
         MaterialApp(home: ConversationPicker(api: api, adult: true)));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(PopupMenuButton<String>).first);
     await tester.pumpAndSettle();
-    expect(find.text('关联学生'), findsNothing);
+    expect(find.text('关联学生'), findsOneWidget);
     expect(find.text('近期学情'), findsNothing);
     expect(find.text('重命名'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);

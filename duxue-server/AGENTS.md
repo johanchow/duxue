@@ -48,7 +48,17 @@
 
 生产代码只在 `app/`：`api` 接入，`application` 编排，`contexts/*/domain` 放不变量，`infrastructure` 放数据库、模型和外部适配，`workers` 只调用 application。`app/agent_specs/` 是运行时契约和加载，不是第二份可编辑流程。
 
-一个 path 只注册一次。共享 HTTP 辅助放 `app/api/v1/common.py`，应用装配只在 `bootstrap`。
+`app/application/` 各子目录硬边界（新增代码必须对号入座，不得混放）：
+
+- `commands/`：单次状态写入用例（含事务、幂等与乐观锁），不写多步模型编排
+- `queries/`：只读视图组装与列表查询，严禁产生写入副作用
+- `workflows/`：具体业务场景的多步模型/工具/门禁编排（如解题、答疑、批改、备课、创作、MathStage 生成），只产出经过校验的结果或草稿，不管跨事务持久状态机
+- `process_managers/`：跨 Context、跨事务的持久状态机与总调度（管理 `Run`/Checkpoint/CAS 写回/派单，如 `companion_coordinator`、`mentor_courseware_orchestrator`），不写具体业务的 Prompt 或推理细节
+- `tools/`：供模型调用的原子确定性工具或受控外部工具处理器（无业务流程编排）
+- `agent/`：统一 Agent 编排底座（`EduAgentOrchestrator`、代码级 `RolePolicy`、Skill/Tool 注册目录与安全门禁），不放具体业务场景的写作实现
+- `ports/`：应用层对基础设施/外部能力的抽象接口（Protocol/DTO），零实现逻辑
+
+一个 path 只注册一次。共享 HTTP 辅助放 `app/api/v1/common.py`，应用装配只在 `bootstrap`。标注了 `LEGACY / DO NOT EXTEND` 的路由模块仅维持存量客户端兼容，严禁在其中新增字段、端点或新业务能力。
 
 ## 怎样算改完
 

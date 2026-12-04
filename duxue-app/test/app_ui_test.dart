@@ -52,7 +52,6 @@ class _FakePlayback implements SpeechPlayback {
 class _WardHomeApi extends ApiClient {
   _WardHomeApi()
       : super(baseUrl: 'http://localhost', tokens: const TokenStorage());
-  var startedAssignment = false;
   String? lastRouteHint;
   String? lastTutoringIntent;
   String? lastDisplay;
@@ -66,9 +65,6 @@ class _WardHomeApi extends ApiClient {
   }
 
   final speechRates = <double>[];
-  String? startedPlanItem;
-  String? pausedSessionId;
-  String? finishedSessionId;
   bool showPlanSuggestions = false;
   bool showClarifyAdvice = false;
   bool suggestMissingDuration = false;
@@ -106,35 +102,6 @@ class _WardHomeApi extends ApiClient {
           {'id': 'guardian-1', 'name': '林妈妈'},
         ],
       };
-
-  @override
-  Future<Map<String, dynamic>> startAssignmentSession(
-      String assignmentId) async {
-    startedAssignment = true;
-    return {'id': 'session-1', 'status': 'active', 'active_seconds': 0};
-  }
-
-  @override
-  Future<Map<String, dynamic>> startSession(String itemId) async {
-    startedPlanItem = itemId;
-    return {'id': 'session-plan', 'status': 'active', 'active_seconds': 0};
-  }
-
-  @override
-  Future<Map<String, dynamic>> pauseSession(
-      String sessionId, int seconds) async {
-    pausedSessionId = sessionId;
-    return {
-      'id': sessionId,
-      'status': 'paused',
-      'active_seconds': seconds,
-    };
-  }
-
-  @override
-  Future<void> finishSession(String sessionId, int seconds) async {
-    finishedSessionId = sessionId;
-  }
 
   @override
   Future<Map<String, dynamic>> companionTurn({
@@ -2582,7 +2549,6 @@ void main() {
     await tester.tap(find.text('结束本轮'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('active-sprint-card')), findsNothing);
-    expect(api.finishedSessionId, isNull);
   });
 
   for (final status in ['active', 'paused']) {

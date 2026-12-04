@@ -1,3 +1,7 @@
+import '../../core/api/models/courseware_failure.dart';
+import '../../core/api/models/artifact_ref.dart';
+import '../artifact_destination.dart';
+import '../../shared/renderers/math_stage_host.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -22,6 +26,7 @@ class GuardianCoursewarePage extends ConsumerStatefulWidget {
     required this.promptText,
     this.attachmentKeys = const [],
     this.initialCoursewareId,
+    this.initialVersion,
     this.onCreated,
     this.sourceMessageId,
     super.key,
@@ -31,6 +36,7 @@ class GuardianCoursewarePage extends ConsumerStatefulWidget {
   final String promptText;
   final List<String> attachmentKeys;
   final String? initialCoursewareId;
+  final int? initialVersion;
   final ValueChanged<String>? onCreated;
 
   @override
@@ -69,6 +75,10 @@ class _GuardianCoursewarePageState
   Timer? _pollTimer;
   Timer? _flashTimer;
   String? _coursewareId;
+  int? _selectedVersion;
+  int _loadEpoch = 0;
+  bool get _historical => _selectedVersion != null && _selectedVersion != _view?['active_version'];
+
   Map<String, dynamic>? _view;
   Map<String, dynamic>? _preRevisionView;
   Map<String, dynamic>? _status;
@@ -98,6 +108,7 @@ class _GuardianCoursewarePageState
   void initState() {
     super.initState();
     _coursewareId = widget.initialCoursewareId;
+    _selectedVersion = widget.initialVersion;
     unawaited(_bootstrap());
   }
 
@@ -172,9 +183,13 @@ class _GuardianCoursewarePageState
     if (cid == null) return;
     try {
       final api = ref.read(apiProvider);
-      final view = await api.getMentorCourseware(cid);
-      final status = await api.getMentorCoursewareStatus(cid);
-      if (!mounted) return;
+      final epoch = ++_loadEpoch;
+      final version = _selectedVersion;
+      final view = version == null ? await api.getMentorCourseware(cid) :
+          await api.mentorCoursewareVersion(cid, version);
+      final status = version == null ? await api.getMentorCoursewareStatus(cid) :
+          Map<String,dynamic>.from(view['production_status'] as Map? ?? {});
+      if (!mounted || epoch != _loadEpoch) return;
 
       final prevView = _preRevisionView ?? _view;
       final prevVer = (prevView?['current_version'] as Map?)?['version_no'];
@@ -204,6 +219,7 @@ class _GuardianCoursewarePageState
       }
 
       setState(() {
+        if (version == view['active_version']) _selectedVersion = null;
         _view = view;
         _status = status;
         _error = null;
@@ -432,7 +448,7 @@ class _GuardianCoursewarePageState
         ? Map<String, dynamic>.from(_view!['current_version'] as Map)
         : null;
     final verNo = cv?['version_no'];
-    final temporary = _view?['retention_status'] == 'temporary' && cv != null;
+    final temporary = !_historical && _view?['retention_status'] == 'temporary' && cv != null;
 
     return PopScope(
       canPop: !temporary || _allowLeave,
@@ -454,14 +470,23 @@ class _GuardianCoursewarePageState
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           actions: [
-            IconButton(
+            if ((history['version_summaries'] as List? ?? []).length > 1)
+              PopupMenuButton<int>(tooltip: '历史版本', icon: const Icon(Icons.history),
+                onSelected: (number) {
+                  _selectedVersion = number == _view?['active_version'] ? null : number;
+                  _pollTimer?.cancel();
+                  setState(() { _view = null; _activeDiff = null; });
+                  unawaited(_refresh());
+                }, itemBuilder: (_) => [for (final v in history['version_summaries'])
+                  PopupMenuItem(value: v['version_no'] as int, child: Text('v${v["version_no"]}'))]),
+            if (!_historical) IconButton(
               tooltip: '撤销',
               onPressed: canUndo && !_movingCursor
                   ? () => _moveCursor(undo: true)
                   : null,
               icon: const Icon(Icons.undo),
             ),
-            IconButton(
+            if (!_historical) IconButton(
               tooltip: '重做',
               onPressed: canRedo && !_movingCursor
                   ? () => _moveCursor(undo: false)
@@ -515,7 +540,7 @@ class _GuardianCoursewarePageState
             padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
             child: _buildRevisionReceiptBanner(_activeDiff!, canUndo: canUndo),
           ),
-        if (cv != null) _buildRevisionBar(),
+        if (cv != null && !_historical) _buildRevisionBar(),
       ],
     );
   }
@@ -545,7 +570,7 @@ class _GuardianCoursewarePageState
             ],
           ),
         ),
-        if (cv != null)
+        if (cv != null && !_historical)
           Container(
             key: const ValueKey('courseware-wide-sidebar'),
             width: 360,
@@ -776,21 +801,100 @@ class _GuardianCoursewarePageState
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xfffde68a)),
               ),
-              child: Text(
-                (_view?['degraded_text'] as String?) ??
-                    '深度课件暂未生成成功，请返回查看常规解析。',
-              ),
+              child: _failureActions(),
             ),
           ),
         if (cv != null) ...[
           const SizedBox(height: 12),
-          if (_deckMode)
+          if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
+            Align(alignment: Alignment.centerRight, child: TextButton.icon(
+              icon: const Icon(Icons.fullscreen), label: const Text('全屏授课'),
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                Scaffold(appBar: AppBar(title: const Text('全屏授课')), body: SafeArea(
+                  child: SizedBox.expand(child: MathStageHost(html: html,
+                    screenshot: cv['fallback_screenshot'] as String?, summary: cv['fallback_summary'] as String?)))))))),
+          if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
+            MathStageHost(key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
+              html: html, summary: cv['fallback_summary'] as String?,
+              screenshot: cv['fallback_screenshot'] as String?)
+          else if (_deckMode)
             _buildDeckStep()
           else
             for (final step in _steps) _buildCollapsibleStep(step),
         ],
       ],
     );
+  }
+
+  bool _recovering = false;
+  String? _retryCommand, _retryPayload, _retryThread;
+  Future<void> _recover(String prompt, {bool lesson = false}) async {
+    if (_recovering || prompt.trim().isEmpty) return;
+    final signature = '$_coursewareId/$lesson/$prompt';
+    if (_retryPayload != signature) {
+      _retryPayload = signature;
+      _retryCommand = _nextCmdId('retry');
+    }
+    setState(() => _recovering = true);
+    try {
+      final api = ref.read(apiProvider);
+      final keys = widget.attachmentKeys;
+      if (lesson) {
+        _retryThread ??= (await api.createConversation())['thread_id'] as String;
+        final result = await api.guardianExperienceTurn(content: prompt,
+          attachmentKeys: keys, threadId: _retryThread, mode: 'guardian_explain',
+          requestedArtifact: 'lesson_pack', commandId: _retryCommand);
+        final resources = (result['artifacts'] as List? ?? [result]).whereType<Map>()
+          .map(ArtifactRef.parse).whereType<ArtifactRef>();
+        final resource = resources.where((r) => r.type == ArtifactType.lesson).firstOrNull;
+        if (resource == null) throw StateError('missing lesson');
+        if (mounted) {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+            artifactDestination(ArtifactRole.guardian, resource)));
+        }
+      } else {
+        final result = await api.createMentorCourseware(commandId: _retryCommand!,
+          promptText: prompt, attachmentKeys: keys);
+        if (!mounted) return;
+        _coursewareId = result['courseware_id'] as String;
+        _selectedVersion = null;
+        widget.onCreated?.call(_coursewareId!);
+        await _refresh();
+        _ensurePolling();
+      }
+      _retryPayload = null;
+    } catch (_) {
+      if (mounted) setState(() => _error = '本次请求未完成，请重试。');
+    } finally {
+      if (mounted) setState(() => _recovering = false);
+    }
+  }
+
+  Widget _failureActions() {
+    final code = _view?['failure_reason'];
+    final compact = code == 'output_length_truncated' || code == 'mathstage_budget_exhausted';
+    final prompt = (_view?['prompt_text'] ?? _view?['title'] ?? widget.promptText) as String;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(coursewareFailures[code] ?? coursewareFailures['production_failed']!),
+      Wrap(children: [
+        TextButton(onPressed: _recovering ? null : () => _recover(compact
+          ? '$prompt（聚焦一个典型例题，保留分步演播、上一步、下一步与重播。）' : prompt),
+          child: Text(compact ? '精简版重试' : '原样重试')),
+        TextButton(onPressed: _recovering ? null : () async {
+          var edited = prompt;
+          final result = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+            title: const Text('修改课件要求'),
+            content: TextFormField(initialValue: prompt, maxLines: 4, onChanged: (v) => edited = v),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+              TextButton(onPressed: () => Navigator.pop(ctx, edited.trim()), child: const Text('重新生成'))]));
+          if (mounted && result != null) await _recover(result);
+        }, child: const Text('修改要求')),
+        TextButton(onPressed: _recovering ? null : () => _recover('生成可直接授课的文字讲义：$prompt', lesson: true),
+          child: const Text('先生成文字讲义')),
+      ]),
+      if (_view?['degraded_text'] case final String text when text.isNotEmpty)
+        ExpansionTile(title: const Text('查看题目核验结论'), children: [ChatMarkdownBody(text: text)]),
+    ]);
   }
 
   Widget _buildPendingCard({required bool isRevision}) {
