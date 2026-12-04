@@ -36,17 +36,15 @@ def test_clear_hides_all_history_but_keeps_data_and_is_idempotent(db, client):
     db.commit()
     app.dependency_overrides[current_ward] = lambda: Principal(ward.id, 'ward')
     try:
-        command = {'command_id': uid()}
-        response = client.post('/companion/history/clear', json=command)
-        assert response.status_code == 200, response.text
-        assert response.json()['history_generation'] == 1
+        command_id = uid()
+        cleared = clear_history(db, ward_id=ward.id, command_id=command_id)
+        assert cleared['history_generation'] == 1
         assert client.get('/companion/threads/current/messages').json()['messages'] == []
         for thread_id in (first.thread_id, second.thread_id, foreign.thread_id):
             assert client.get(f'/companion/threads/{thread_id}/messages').status_code == 404
         with patch('app.api.v1.companion.storage.read_bytes') as read:
             assert client.get(f'/companion/messages/{message.id}/attachments/0').status_code == 404
             read.assert_not_called()
-        assert client.get(f'/companion/runs/{first.run_id}/events').status_code == 404
         assert db.query(CompanionMessage).count() == messages_before
         assert db.get(type(task), task.id) is not None
         assert db.get(AgentRun, foreign.run_id).status != 'cancelled'
@@ -54,7 +52,7 @@ def test_clear_hides_all_history_but_keeps_data_and_is_idempotent(db, client):
         fresh = start(db, ward.id)
         assert load_visible_utterances(db, ward_id=ward.id, thread_id=fresh.thread_id, exclude_turn_id=db.get(AgentRun, fresh.run_id).current_turn_id) == []
         assert fresh.thread_id not in (first.thread_id, second.thread_id)
-        assert client.post('/companion/history/clear', json=command).json() == response.json()
+        assert clear_history(db, ward_id=ward.id, command_id=command_id) == cleared
         visible = client.get('/companion/threads/current/messages').json()
         assert visible['thread_id'] == fresh.thread_id
         assert visible['previous_thread_id'] is None
@@ -70,7 +68,7 @@ def test_clear_rejects_stale_turn_and_completed_command_replay(db, client):
     first = start(db, ward.id, command_id=command_id)
     app.dependency_overrides[current_ward] = lambda: Principal(ward.id, 'ward')
     try:
-        assert client.post('/companion/history/clear', json={'command_id': uid()}).status_code == 200
+        clear_history(db, ward_id=ward.id, command_id=uid())
         with pytest.raises(HTTPException) as error:
             start(db, ward.id, command_id=command_id)
         assert error.value.status_code == 409
@@ -110,10 +108,11 @@ def test_clear_command_validation_and_ward_isolation(db, client):
     command_id = uid()
     app.dependency_overrides[current_ward] = lambda: Principal(ward.id, 'ward')
     try:
-        assert client.post('/companion/history/clear', json={'command_id': 'x' * 36}).status_code == 422
-        assert client.post('/companion/history/clear', json={'command_id': command_id}).status_code == 200
-        app.dependency_overrides[current_ward] = lambda: Principal(other.id, 'ward')
-        assert client.post('/companion/history/clear', json={'command_id': command_id}).status_code == 409
+        assert clear_history(db, ward_id=ward.id, command_id=command_id)['history_generation'] == 1
+        with pytest.raises(HTTPException) as error:
+            clear_history(db, ward_id=other.id, command_id=command_id)
+        assert error.value.status_code == 409
+        db.rollback()
         assert db.get(type(other), other.id).history_generation == 0
     finally:
         app.dependency_overrides.pop(current_ward, None)

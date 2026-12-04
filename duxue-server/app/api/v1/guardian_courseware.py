@@ -1,6 +1,7 @@
-"""Authenticated Adult MentorCourseware API (/guardian/courseware/*).
+"""LEGACY / DO NOT EXTEND — 仅维持互动课件详情/修订过渡兼容（`/guardian/courseware/*`）。
 
-Strictly isolated from Ward threads, TutoringSession, and Memory facts.
+资源库列表已统一至 `app/api/v1/artifacts.py`（`GET /v1/artifacts`）；新产物类型与通用工作台能力
+必须接入 `artifacts.py`，严禁在此模块继续扩展新产物或新端点。
 """
 
 from __future__ import annotations
@@ -216,18 +217,6 @@ def create_courseware(
 
 class LibraryMutation(CursorMoveRequest):
     title: str = Field(default="", max_length=80)
-
-
-@router.get("")
-def list_saved(principal: Annotated[Principal, Depends(current_guardian)], cursor: str | None = None):
-    try:
-        before = None
-        if cursor:
-            stamp, cid = cursor.split("|")
-            before = datetime.fromisoformat(stamp), UUID(cid)
-    except ValueError:
-        raise HTTPException(422, "分页位置无效") from None
-    return _queries.list_saved(UUID(principal.user_id), before)
 
 
 def _load_photos(keys):

@@ -1,5 +1,9 @@
+"""LEGACY / DO NOT EXTEND — 仅维持 App 存量自定义分析配置页兼容。
+
+严禁在此模块新增端点、字段或业务逻辑；新行为观察与报告主路径见 `observation.py`。
+"""
+
 from .common import *
-from .common import _report
 
 router = APIRouter(tags=["behavior-analysis"])
 
@@ -70,29 +74,3 @@ def delete_label(profile_id: str, label_id: str, principal: Principal = Depends(
     label = db.query(BehaviorLabelConfig).join(AnalysisProfile).filter(BehaviorLabelConfig.id == label_id, BehaviorLabelConfig.profile_id == profile_id, AnalysisProfile.created_by == principal.user_id).one_or_none()
     if label is None: raise HTTPException(404, "behavior label not found")
     db.delete(label); db.commit(); return Response(status_code=204)
-
-
-@router.get("/frames")
-def list_frames(ward_id: str, report_date: date = Query(alias="date"), limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id); start, end = utc_bounds(report_date)
-    rows = db.query(Frame, FramePrediction).outerjoin(FramePrediction, FramePrediction.frame_id == Frame.id).filter(Frame.ward_id == ward_id, Frame.captured_at >= start, Frame.captured_at < end).order_by(Frame.captured_at).offset(offset).limit(limit).all()
-    return [{"id": frame.id, "captured_at": frame.captured_at, "analyzed": frame.analyzed, "structured_fields": frame.structured_fields, "prediction": None if prediction is None else {"label": prediction.behavior_label, "confidence": prediction.confidence, "source": prediction.source, "model_version": prediction.model_version}} for frame, prediction in rows]
-
-
-@router.post("/analysis/run")
-def run_analysis(body: AnalyzeDayRequest, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, body.ward_id)
-    return _report(analyze_and_generate(db, ward_id=body.ward_id, report_date=body.report_date, supplied_results=body.results))
-
-
-@router.get("/admin/summary")
-def admin_summary(principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    if principal.role != "admin":
-        raise HTTPException(403, "admin role required")
-    return {
-        "wards": db.query(Ward).join(GuardianWard, GuardianWard.ward_id == Ward.id).filter(GuardianWard.guardian_id == principal.user_id).count(),
-        "devices": db.query(Device).join(GuardianWard, GuardianWard.ward_id == Device.ward_id).filter(GuardianWard.guardian_id == principal.user_id).count(),
-        "online_devices": db.query(Device).join(GuardianWard, GuardianWard.ward_id == Device.ward_id).filter(GuardianWard.guardian_id == principal.user_id, Device.status == "online").count(),
-        "frames_pending": db.query(Frame).join(GuardianWard, GuardianWard.ward_id == Frame.ward_id).filter(GuardianWard.guardian_id == principal.user_id, Frame.analyzed.is_(False)).count(),
-        "reports": db.query(Report).join(GuardianWard, GuardianWard.ward_id == Report.ward_id).filter(GuardianWard.guardian_id == principal.user_id).count(),
-    }

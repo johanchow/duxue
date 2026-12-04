@@ -67,6 +67,7 @@ duxue/                          # 项目根目录
 | 用户核心价值与故事 | [`docs/product/user-story.md`](docs/product/user-story.md) | 四类角色（学生/家长/教师/伴学师）JTBD 与核心旅程 |
 | 摄像设备接入与操作手册 | [`docs/camera-setup-guide.md`](docs/camera-setup-guide.md) | 标准摄像头采购、机位指引、家庭单机实验步骤与验收 |
 | 全系统技术架构概览 | [`docs/technical/ARCHITECTURE.md`](docs/technical/ARCHITECTURE.md) | 四端分工、领域模型（限界上下文）、会话即时分析管线、Guardian-Ward 绑定与权限模型 |
+| 前端统一架构设计（Web & App） | [`docs/technical/ARCHITECTURE-frontend.md`](docs/technical/ARCHITECTURE-frontend.md) | L0–L4 五层前端分层（共享渲染契约、`api/`、`stores/`+`hooks/`、`ui/`+`renderers/`、`features/`+`pages/`）、单向依赖铁律与新增渲染能力 SOP |
 | 可观测性方案 | [`docs/observability.md`](docs/observability.md) | 三端日志/链路/指标统一方案，Grafana + Loki + Tempo |
 
 ### Guardian Web
@@ -101,7 +102,7 @@ duxue/                          # 项目根目录
 
 | 文档 | 路径 | 内容摘要 |
 |------|------|---------|
-| App 端详细技术设计 (v3.0) | [`docs/technical/design-app.md`](docs/technical/design-app.md) | 双角色路由与隔离、Riverpod 2.x 响应式状态机、SSE 流式与 LaTeX 混排、双轨对比 CustomPainter、多 Ward 切换与共管 |
+| App 端详细技术设计 (v3.2) | [`docs/technical/design-app.md`](docs/technical/design-app.md) | Flutter 技术栈、单 App 双角色 3 Tab 隔离、Ward 安静首页与 Sprint、ASR/流式朗读、`ChatMarkdownBody`/`VisualBlock` 实现、Dio 并发刷新与 Riverpod 状态图谱 |
 | CI/CD 方案 | [`duxue-app/docs/ci_cd.md`](duxue-app/docs/ci_cd.md) | Codemagic 双端流水线、iOS/Android 证书管理、TestFlight 与 Google Play 自动发布、接入准备步骤 |
 
 ---

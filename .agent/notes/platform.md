@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-04 服务端应用层边界与旧路由清理：在 `duxue-server/AGENTS.md` 固化 `app/application/` 七个子目录（`commands`/`queries`/`workflows`/`process_managers`/`tools`/`agent`/`ports`）硬边界及 `LEGACY / DO NOT EXTEND` 禁令；为仍被客户端依赖的过渡期路由（`evaluation.py`、`behavior.py`、`companion.py`、`guardian_experience.py`、`guardian_courseware.py`、`creative_works.py` 及 `study.py` 的 `start-cues`）添加文件头/端点 `LEGACY / DO NOT EXTEND` 标注；删除已退场/无调用的旧端点（`memory.py` 整文件、`behavior.py` 3 个、`device_ingestion.py` 4 个、`study.py` 7 个、`companion.py` 4 个、`guardian_experience.py` `/turn`、`guardian_courseware.py` 与 `creative_works.py` 旧列表端点）并同步迁移受影响测试至 `/v1/agent/turns` 与 `/v1/artifacts`。
+
 - 2026-12-04 作业批改超时根因修复与 K-12 四态批改/红半勾补齐：`artifact.create_or_revise.json` `timeout_ms` 由 `30000` 提至 `90000`（解决 VLM 读图后 `collect_solve_routes` 仅剩 ~13–16s 导致 `T2_alternative` 超时降单路）；`image.annotate_overlay` 新增红半勾（`partial` / `half_check`）；`edu.answer-compare` 扩为四态 `correct|partial|incorrect|uncertain` 与可选分值 `score_earned`/`score_possible`，`verified_blocks` 透传用户 `request`，`workspace_documents.honest` 允许 `partial`；同步补充 `verify(stem)` 与 `problem_solving._invoke_once` 失败诊断日志。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
 
 - 2026-12-03 成人工作台逐题核验准入收敛（`education_workspace.verify`）：不再为乘号 `x` 等算式印刷格式写正则特例，改由通用证据规则判定——`ready + high` 直接采信；或 `status in {"ready", "low_confidence"}` 且满足双路独立求解一致（`route_count >= 2`、`comparison == "consistent"`）、无题干争议（`not stem_disputed`）、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`）时形成参考基准（解决模型未产出引擎可执行锚点导致 `anchor_verification="unknown"` 被 `DossierConfidencePolicy` 压成 `low_confidence` 的误杀）；不改变 `Tutoring` 学生答疑的 `high`-only 门禁。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
@@ -325,3 +327,5 @@
 - 2026-12-04，Server CI 的 55 个初始化错误来自 MathStage 共享夹具早于教育工作区代码契约。已从测试 Admin R28 导出并校验完整夹具。另一条失败来自 Ubuntu runner 缺少 Noto Sans CJK，CI 安装 `fonts-noto-cjk` 供生成中文作业图。
 
 - 统一 Agent 复跑已验证 API、prefork worker 和 Runner 全程直读测试 Admin R28。发布回执以 `generation` 展示 revision，Runner 在批次前后核对 ID、revision 和 digest。旧本地快照 HTTP 服务与重复 JSON 已清理，报告内的审计快照保留。运行方式见[离线评测设计](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。
+
+- 2026-12-04，测试 Admin 发布序号 21（运行版本 28）已无待发布草稿。8 份测试侧变更经正式执行器校验后发布到正式 R11，84 份配置逐项一致，摘要 `039503bfe4ed…`。正式库备份和加载回执在 `duxue-server/var/qa/admin-promotion-main.t6xLXx/`。Server 流水线两次拉取慢；第二次构建令依赖层摘要变化，最终用首次流水线生成的 `f795e21` 不可变镜像摘要按 Compose 切换。带 Guardian Web 固定地址的叠加配置用于启动正式容器，一次性预检只接服务端基础网络，避免争抢在线 API 的静态地址。正式 API、常规 Worker、解题 Worker 均已上报 R11，公开健康检查通过。

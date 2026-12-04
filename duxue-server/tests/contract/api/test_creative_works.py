@@ -62,13 +62,12 @@ def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypat
     reply = r.json()["interaction"]
     assert reply["kind"] == "creative_work"
     assert (
-        client.post("/companion/turn", headers=h, json=body).json()["interaction"]
+        client.post("/v1/agent/turns", headers=h, json=body).json()["interaction"]
         == reply
     )
     path = root + "/" + reply["artifact_id"]
     assert client.get(path, headers=other).status_code == 404
     assert client.get("/v1/artifacts", headers=h).json() == {"items": [], "next_cursor": None}
-    assert client.get(root, headers=h).json()["items"] == []
     ref = client.get("/v1/conversations/" + thread + "/messages", headers=h).json()[
         "items"
     ][-1]
@@ -117,10 +116,6 @@ def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypat
     after_save = command({**update, "command_id": "next", "expected_revision": version})
     assert after_save["version"] == 3
     assert client.delete("/v1/conversations/" + thread, headers=h).is_success
-    assert (
-        client.get(root, headers=h).json()["items"][0]["artifact_id"]
-        == reply["artifact_id"]
-    )
     assert client.get(result_url, headers=h).status_code == 404
     library = client.get("/v1/artifacts", headers=h, params={"artifact_type": "creative_work"}).json()
     assert library["items"][0]["artifact_id"] == reply["artifact_id"]

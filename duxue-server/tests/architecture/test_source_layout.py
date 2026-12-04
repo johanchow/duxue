@@ -50,7 +50,6 @@ def test_context_routers_are_aggregated_without_duplicate_operations():
         "conversations",
         "study",
         "evaluation",
-        "memory",
         "companion",
         "behavior",
     )

@@ -115,7 +115,7 @@ def verify_courseware_transactions(engine):
 def test_saved_courseware_survives_source_thread_deletion(migrated_engine, monkeypatch):  # noqa: F811
     from sqlalchemy.orm import Session
     from app.api.deps import Principal, current_guardian_or_ward, get_db
-    from app.api.v1 import conversations, guardian_courseware, guardian_experience
+    from app.api.v1 import agent, conversations, guardian_courseware, guardian_experience
     from app.infrastructure.persistence.models import Guardian, User
 
     owner = uuid4()
@@ -134,6 +134,7 @@ def test_saved_courseware_survives_source_thread_deletion(migrated_engine, monke
     commands, queries, _ = client.app.dependency_overrides[guardian_courseware.get_courseware_services]()
     monkeypatch.setattr(guardian_courseware, "_commands", commands)
     monkeypatch.setattr(guardian_courseware, "_queries", queries)
+    client.app.include_router(agent.router)
     client.app.include_router(conversations.router)
     client.app.include_router(guardian_experience.router)
     client.app.dependency_overrides[current_guardian_or_ward] = lambda: principal
@@ -141,8 +142,9 @@ def test_saved_courseware_survives_source_thread_deletion(migrated_engine, monke
     monkeypatch.setattr(guardian_experience, "experience_turn", lambda **kw: {"content": "画图理解通分"})
     root = "/v1/conversations"
     thread = client.post(root, json={}).json()["thread_id"]
-    answer = client.post("/guardian/experience/turn", json={
-        "thread_id": thread, "mode": "guardian_explain", "content": "演示通分", "command_id": "turn-a",
+    answer = client.post("/v1/agent/turns", json={
+        "thread_id": thread, "mode": "guardian_explain", "content": "演示通分",
+        "command_id": "turn-a", "skill_hint": "edu.homework_tutoring",
     }).json()
     courseware = client.post("/guardian/courseware", json={
         "command_id": "turn-" + answer["message_id"], "prompt_text": "演示通分",

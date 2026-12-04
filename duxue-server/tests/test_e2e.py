@@ -55,193 +55,6 @@ class EndToEndTest(unittest.TestCase):
             headers["Authorization"] = f"Bearer {auth}"
         return self.client.request(method, path, headers=headers, **kwargs)
 
-    def test_complete_capture_to_report_flow_and_guardian_ward_isolation(self):
-        registration = self.request(
-            "POST",
-            "/auth/register",
-            json={
-                "name": "监护人",
-                "email": "guardian@example.com",
-            },
-        )
-        self.assertEqual(registration.status_code, 201, registration.text)
-        guardian_token = registration.json()["access_token"]
-        self.assertEqual(
-            self.request("GET", "/admin/summary", token=guardian_token).status_code, 200
-        )
-
-        ward_response = self.request(
-            "POST",
-            "/wards",
-            token=guardian_token,
-            json={"display_name": "小读", "grade_stage": "primary"},
-        )
-        self.assertEqual(ward_response.status_code, 201, ward_response.text)
-        self.assertEqual(ward_response.json()["grade_stage"], "primary")
-        ward_id = ward_response.json()["id"]
-        invalid_grade = self.request(
-            "POST",
-            "/wards",
-            token=guardian_token,
-            json={"display_name": "无效学段", "grade_stage": "college"},
-        )
-        self.assertEqual(invalid_grade.status_code, 422)
-
-        invite = self.request(
-            "POST", f"/wards/{ward_id}/devices/invite", token=guardian_token
-        )
-        self.assertEqual(invite.status_code, 201, invite.text)
-        bound = self.request(
-            "POST",
-            "/devices/bind",
-            json={
-                "invite_code": invite.json()["invite_code"],
-                "elapsed_realtime": 1_000,
-            },
-        )
-        self.assertEqual(bound.status_code, 200, bound.text)
-        device_token = bound.json()["device_token"]
-        heartbeat = self.request(
-            "POST", "/devices/heartbeat", device_token=device_token
-        )
-        self.assertEqual(heartbeat.json()["status"], "online")
-
-        frame_ids = []
-        base = datetime.now(timezone.utc).replace(microsecond=0)
-        descriptions = [
-            {"hand_action": "右手握笔书写", "seat_status": "在座"},
-            {"hand_action": "双手捧着手机", "seat_status": "在座"},
-            {"hand_action": "右手握笔书写", "seat_status": "在座"},
-        ]
-        for index in range(3):
-            signed = self.request(
-                "POST",
-                "/frames/upload-url",
-                device_token=device_token,
-                json={"extension": "jpg"},
-            )
-            self.assertEqual(signed.status_code, 200, signed.text)
-            upload = self.client.put(
-                signed.json()["upload_url"], content=b"fake-jpeg-bytes"
-            )
-            self.assertEqual(upload.status_code, 204, upload.text)
-            ingested = self.request(
-                "POST",
-                "/frames",
-                device_token=device_token,
-                json={
-                    "oss_key": signed.json()["oss_key"],
-                    "captured_at": (base + timedelta(seconds=index * 15)).isoformat(),
-                    "elapsed_realtime": 1_000 + index * 15_000,
-                },
-            )
-            self.assertEqual(ingested.status_code, 201, ingested.text)
-            frame_ids.append(ingested.json()["id"])
-
-        pending = self.request(
-            "GET",
-            f"/reports/daily?ward_id={ward_id}&date={base.date()}",
-            token=guardian_token,
-        )
-        self.assertEqual(pending.json()["status"], "processing")
-        analysis = self.request(
-            "POST",
-            "/analysis/run",
-            token=guardian_token,
-            json={
-                "ward_id": ward_id,
-                "report_date": str(base.date()),
-                "results": dict(zip(frame_ids, descriptions)),
-            },
-        )
-        self.assertEqual(analysis.status_code, 200, analysis.text)
-        report = analysis.json()
-        self.assertEqual(report["status"], "ready")
-        self.assertEqual(report["total_seconds"], 45)
-        # The isolated phone frame is removed by the three-frame majority smoother.
-        self.assertEqual(report["label_breakdown"], {"学习": 45})
-
-        outsider = self.request(
-            "POST",
-            "/auth/register",
-            json={
-                "name": "其他家长",
-                "email": "other@example.com",
-            },
-        ).json()["access_token"]
-        forbidden_by_isolation = self.request(
-            "GET",
-            f"/reports/daily?ward_id={ward_id}&date={base.date()}",
-            token=outsider,
-        )
-        self.assertEqual(forbidden_by_isolation.status_code, 404)
-
-    def test_study_tutoring_records_evidence_without_a_ward_review(self):
-        token = self.request(
-            "POST",
-            "/auth/register",
-            json={
-                "name": "家长2",
-                "email": "story@example.com",
-            },
-        ).json()["access_token"]
-        ward = self.request(
-            "POST",
-            "/wards",
-            token=token,
-            json={"display_name": "小读2", "grade_stage": "middle"},
-        ).json()["id"]
-        invite = self.request("POST", f"/wards/{ward}/login-invite", token=token).json()
-        ward_token = self.request(
-            "POST", "/ward-auth/bind", json={"invite_code": invite["invite_code"]}
-        ).json()["access_token"]
-        from tests.support.factories import create_study_session, create_task
-        from app.infrastructure.persistence.models import Ward
-        with SessionLocal() as db:
-            student = db.get(Ward, ward)
-            session = create_study_session(db, ward=student, task=create_task(db, ward=student)).id
-            db.commit()
-        self.assertEqual(
-            self.request(
-                "POST",
-                f"/sessions/{session}/messages",
-                token=ward_token,
-                json={"content": "我不会这题"},
-            ).json()["mode"],
-            "socratic",
-        )
-        with SessionLocal() as db:
-            tutoring = (
-                db.query(TutoringSession).filter_by(study_session_id=session).one()
-            )
-            self.assertEqual(
-                db.query(TutoringMessage)
-                .filter_by(tutoring_session_id=tutoring.id)
-                .count(),
-                2,
-            )
-            self.assertEqual(
-                db.query(OutboxEvent)
-                .filter_by(
-                    aggregate_type="tutoring_message",
-                    aggregate_id=db.query(TutoringMessage)
-                    .filter_by(tutoring_session_id=tutoring.id, role="ward")
-                    .one()
-                    .id,
-                    event_type="LearningFactRecorded.v1",
-                )
-                .count(),
-                1,
-            )
-        self.assertEqual(
-            self.request(
-                "POST",
-                f"/sessions/{session}/finish",
-                token=ward_token,
-                json={"active_seconds": 1800},
-            ).status_code,
-            200,
-        )
     def test_ward_controls_sprint_without_an_assignment(self):
         guardian = self.request(
             "POST",
@@ -360,7 +173,7 @@ class EndToEndTest(unittest.TestCase):
 
         planning = self.request(
             "POST",
-            "/companion/turn",
+            "/v1/agent/turns",
             token=ward_token,
             json={
                 "content": "帮我安排明天的复习",
@@ -422,7 +235,7 @@ class EndToEndTest(unittest.TestCase):
 
         ambiguous = self.request(
             "POST",
-            "/companion/turn",
+            "/v1/agent/turns",
             token=ward_token,
             json={
                 "thread_id": first["thread_id"],
@@ -436,7 +249,7 @@ class EndToEndTest(unittest.TestCase):
 
         continued = self.request(
             "POST",
-            "/companion/turn",
+            "/v1/agent/turns",
             token=ward_token,
             json={
                 "thread_id": first["thread_id"],
@@ -450,7 +263,7 @@ class EndToEndTest(unittest.TestCase):
 
         handoff = self.request(
             "POST",
-            "/companion/turn",
+            "/v1/agent/turns",
             token=ward_token,
             json={
                 "thread_id": first["thread_id"],
@@ -465,7 +278,7 @@ class EndToEndTest(unittest.TestCase):
 
         stale = self.request(
             "POST",
-            "/companion/turn",
+            "/v1/agent/turns",
             token=ward_token,
             json={
                 "thread_id": first["thread_id"],

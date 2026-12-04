@@ -1,11 +1,13 @@
+"""LEGACY / DO NOT EXTEND — 仅维持 App Ward 端存量消息读取、附件与朗读兼容。
+
+新对话回合统一走 `app/api/v1/agent.py`（`POST /v1/agent/turns`），多对话管理走
+`app/api/v1/conversations.py`（`/v1/conversations/*`）。严禁在此模块新增端点或字段。
+"""
+
 from app.application.queries.ward_messages import chat_messages, readable_reply, thread_messages_payload
-from app.api.deps import expose_turn_trace
 from app.api.reply_events import GUIDE_STAGES, stream_reply
 from .common import (
     APIRouter,
-    AgentRun,
-    AgentRunCancelRequest,
-    AgentStreamEvent,
     CompanionCoordinator,
     CompanionMessage,
     CompanionTurnRequest,
@@ -23,14 +25,12 @@ from .common import (
     current_ward,
     datetime,
     get_db,
-    json,
     secrets,
     settings,
     storage,
     timezone,
 )
-from app.api.schemas import CompanionHistoryClearRequest
-from app.application.commands.companion_history import clear_history, history_is_visible, visible_threads
+from app.application.commands.companion_history import history_is_visible, visible_threads
 from contextlib import aclosing
 import re
 from uuid import UUID
@@ -230,25 +230,11 @@ def companion_messages(
         limit=limit,
     )
 
-@router.post("/companion/history/clear")
-def clear_companion_history(
-    body: CompanionHistoryClearRequest,
-    principal: Principal = Depends(current_ward),
-    db: Session = Depends(get_db),
-):
-    try:
-        return clear_history(db, ward_id=principal.user_id, command_id=body.command_id)
-    except Exception:
-        db.rollback()
-        raise
-
-
-@router.post("/companion/turn", dependencies=[Depends(expose_turn_trace)])
 def companion_turn(
     body: CompanionTurnRequest, request: Request, response: Response,
     principal: Principal = Depends(current_ward), db: Session = Depends(get_db),
 ):
-    """Create or continue exactly one controlled companion domain Run."""
+    """Create or continue exactly one controlled companion domain Run (invoked by /v1/agent/turns)."""
     def invoke(db):
         try:
             _companion_attachments(principal.user_id, body.attachment_keys)
@@ -289,68 +275,3 @@ def companion_turn(
 
         return stream_reply(invoke_stream, response, stages=GUIDE_STAGES, error_code="companion_error")
     return invoke(db)
-
-@router.post("/companion/runs/{run_id}/cancel")
-def cancel_companion_run(
-    run_id: str,
-    body: AgentRunCancelRequest,
-    principal: Principal = Depends(current_ward),
-    db: Session = Depends(get_db),
-):
-    try:
-        return CompanionCoordinator(db).cancel(
-            ward_id=principal.user_id,
-            run_id=run_id,
-            command_id=body.command_id,
-            expected_thread_version=body.expected_thread_version,
-        ).model_dump()
-    except HTTPException:
-        db.rollback()
-        raise
-
-
-@router.get("/companion/runs/{run_id}/events")
-def replay_companion_events(
-    run_id: str,
-    after_sequence: int = Query(default=0, ge=0),
-    attempt: int | None = Query(default=None, ge=1),
-    principal: Principal = Depends(current_ward),
-    db: Session = Depends(get_db),
-):
-    """Replay redacted events for the current or requested Run attempt.
-
-    The client treats this as SSE replay, not a write model.  A stale attempt
-    is rejected so an old handoff cannot be appended to the current UI.
-    """
-    run = db.get(AgentRun, run_id)
-    if run is None or run.ward_id != principal.user_id:
-        raise HTTPException(404, "agent run not found")
-    if not history_is_visible(db, principal.user_id, run.thread_id):
-        raise HTTPException(404, "agent run not found")
-    cutoff = db.get(ConversationThread, run.thread_id).clear_version
-    if cutoff and not db.query(CompanionMessage.id).filter(
-        CompanionMessage.run_id == run.id, CompanionMessage.thread_version > cutoff
-    ).first():
-        raise HTTPException(404, "agent run not found")
-    selected_attempt = attempt or run.attempt
-    if selected_attempt != run.attempt:
-        raise HTTPException(409, "requested attempt is no longer current")
-    events = db.query(AgentStreamEvent).filter(
-        AgentStreamEvent.run_id == run_id,
-        AgentStreamEvent.attempt == selected_attempt,
-        AgentStreamEvent.sequence > after_sequence,
-    ).order_by(AgentStreamEvent.sequence).all()
-
-    def stream():
-        for event in events:
-            payload = {
-                "thread_id": run.thread_id,
-                "run_id": run.id,
-                "attempt": selected_attempt,
-                "sequence": event.sequence,
-                "policy_version": event.policy_version,
-                "payload": event.payload,
-            }
-            yield f"id: {event.sequence}\nevent: {event.event_type}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(stream(), media_type="text/event-stream")

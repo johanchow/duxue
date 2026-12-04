@@ -1,3 +1,9 @@
+"""LEGACY / DO NOT EXTEND — 仅维持 App 存量日报/周趋势页面兼容。
+
+新报告主路径已迁至 `app/api/v1/observation.py`（`GET /evaluation/evening-reports`）。
+严禁在此模块新增端点、字段或业务逻辑。
+"""
+
 from .common import *
 from .common import _report
 

@@ -1,4 +1,8 @@
-"""Student-owned storybooks, saved library and block-addressed revision commands."""
+"""LEGACY / DO NOT EXTEND — 仅维持 App Ward 端绘本详情与单页修订过渡兼容（`/v1/creative-works/*`）。
+
+列表已统一至 `app/api/v1/artifacts.py`（`GET /v1/artifacts?artifact_type=creative_work`）。
+新产物能力必须接入 `artifacts.py`，严禁在此模块新增端点或字段。
+"""
 
 import hashlib
 from typing import Literal
@@ -64,16 +68,6 @@ def owned(db, actor, work_id, lock=False):
         ):
             raise HTTPException(404, "work unavailable")
     return row
-
-
-@router.get("")
-def library(actor: Principal = Depends(current_ward), db: Session = Depends(get_db)):
-    rows = (
-        db.query(CreativeWork)
-        .filter_by(ward_id=actor.user_id, saved=True)
-        .order_by(CreativeWork.updated_at.desc())
-    )
-    return {"items": [{"artifact_id": row.id, "title": row.title} for row in rows]}
 
 
 @router.get("/{work_id}")
