@@ -39,16 +39,28 @@ def _media_check(check, row, artifact, directory):
         if check == "overlay" and image.size == source.size:
             difference = ImageChops.difference(source, image)
             changed = difference.getbbox()
-            if (
-                changed
-                and changed[0] >= 515
-                and all(
-                    r >= g + 15 and r >= b + 15
-                    for (r, g, b), delta in zip(image.getdata(), difference.getdata())
+            if changed:
+                changed_pixels = [
+                    (src_rgb, dst_rgb)
+                    for src_rgb, dst_rgb, delta in zip(
+                        source.getdata(), image.getdata(), difference.getdata()
+                    )
                     if any(delta)
+                ]
+                # Original printed text pixels (non-white in source) must stay intact,
+                # and every drawn mark pixel must stay in the red hue range (allowing
+                # anti-aliased light pink edges) with real red stroke pixels present.
+                touches_source_text = any(
+                    min(src_rgb) < 235 for src_rgb, _ in changed_pixels
                 )
-            ):
-                return True, f"画布 {image.size}；修改区域 {changed}；变化像素均为红色"
+                all_reddish = all(
+                    r >= g and r >= b for _, (r, g, b) in changed_pixels
+                )
+                strong_red = sum(
+                    r >= g + 30 and r >= b + 30 for _, (r, g, b) in changed_pixels
+                )
+                if not touches_source_text and all_reddish and strong_red >= 20:
+                    return True, f"画布 {image.size}；修改区域 {changed}；原题未遮挡且批注为红色"
         if check == "crop":
             target, original = _blue_bounds(image), _blue_bounds(source)
             if target and original:

@@ -115,6 +115,38 @@ def test_compare_answers_invokes_semantic_fallback_for_objective_semantic_only()
     assert called == []
 
 
+def test_compare_answers_matches_same_length_multi_subproblem_values_across_different_keys():
+    det_stem = StructuredStem(
+        subject="math",
+        raw_text="一个长方形的周长是24厘米，长是8厘米。它的宽是多少厘米？面积是多少平方厘米？",
+        profile=ProblemProfile(
+            subject="math",
+            tier="T2",
+            verifiability="deterministic",
+            question_form="problem_solving",
+        ),
+    )
+    assert (
+        ps_cmd._compare_answers(
+            None,
+            {"(1)": "4", "(2)": "32"},
+            {"宽": "4", "面积": "32"},
+            stem=det_stem,
+        )
+        == "consistent"
+    )
+    # Different values or reversed order must not falsely pass as consistent.
+    assert (
+        ps_cmd._compare_answers(
+            None,
+            {"(1)": "4", "(2)": "32"},
+            {"面积": "32", "宽": "4"},
+            stem=det_stem,
+        )
+        == "incomparable"
+    )
+
+
 def test_assess_open_rubric_variant_skips_solver_and_passes_honesty_gate(monkeypatch):
     def fail_if_called(*args, **kwargs):
         raise AssertionError("verify should not be called for open_rubric activity")

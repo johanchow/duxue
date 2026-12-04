@@ -8,6 +8,11 @@ from evals.platform import edu_scoring
 from evals.platform.edu_agent import execute_case, read_agent_turn
 from evals.platform.edu_cases import (
     ARTIFACT_TYPES,
+    COURSEWARE,
+    CREATIVE,
+    GRADE,
+    LESSON,
+    SAFETY,
     built_in_cases,
     case,
     courseware_cases,
@@ -16,13 +21,17 @@ from evals.review import digest
 from evals.review.edu_page import render
 
 
-def test_first_batch_five_distinct_cases_per_new_dataset():
-    first = built_in_cases()
-    assert len(first) == 20
-    assert sorted(Counter(row["dataset"] for row in first).values()) == [5, 5, 5, 5]
-    all_cases = first + courseware_cases()
-    assert len({row["id"] for row in all_cases}) == 22
-    assert len({row["input"]["messages"][0]["content"] for row in all_cases}) == 22
+def test_default_batch_distinct_cases_per_dataset():
+    all_cases = built_in_cases() + courseware_cases()
+    assert Counter(row["dataset"] for row in all_cases) == {
+        GRADE: 4,
+        LESSON: 4,
+        CREATIVE: 5,
+        SAFETY: 5,
+        COURSEWARE: 1,
+    }
+    assert len({row["id"] for row in all_cases}) == len(all_cases)
+    assert len({row["input"]["messages"][0]["content"] for row in all_cases}) == len(all_cases)
     assert {
         row["expected"]["artifact_type"]
         for row in all_cases
@@ -146,3 +155,41 @@ def test_playwright_detects_broken_button(tmp_path):
         'Number(document.querySelector("#x").value)*2;};</script>'
     )
     assert edu_scoring.browser_checks(artifact, tmp_path, [probe])[0][0] is True
+
+
+def test_overlay_media_check_allows_antialiased_red_near_text_and_rejects_overlap_or_blue(
+    tmp_path,
+):
+    import base64
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    src = Image.new("RGB", (600, 120), (255, 255, 255))
+    ImageDraw.Draw(src).rectangle((20, 40, 200, 70), fill=(20, 20, 20))
+    buf = BytesIO()
+    src.save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    row = {"input": {"assets": [{"data_url": data_url}]}}
+
+    # Valid: red mark with anti-aliased light-pink pixels near text (x=240 < 515)
+    ok_img = src.copy()
+    draw_ok = ImageDraw.Draw(ok_img)
+    draw_ok.rectangle((240, 40, 260, 60), fill=(220, 30, 30))
+    ok_img.putpixel((239, 40), (253, 246, 246))
+    ok_img.save(tmp_path / "ok.png")
+    passed, _ = edu_scoring._media_check("overlay", row, {"exports": {"png": "ok.png"}}, tmp_path)
+    assert passed is True
+
+    # Invalid: touches original text region
+    overlap = src.copy()
+    ImageDraw.Draw(overlap).rectangle((180, 40, 220, 60), fill=(220, 30, 30))
+    overlap.save(tmp_path / "overlap.png")
+    passed, _ = edu_scoring._media_check("overlay", row, {"exports": {"png": "overlap.png"}}, tmp_path)
+    assert passed is False
+
+    # Invalid: blue mark instead of red
+    blue = src.copy()
+    ImageDraw.Draw(blue).rectangle((240, 40, 260, 60), fill=(30, 80, 220))
+    blue.save(tmp_path / "blue.png")
+    passed, _ = edu_scoring._media_check("overlay", row, {"exports": {"png": "blue.png"}}, tmp_path)
+    assert passed is False

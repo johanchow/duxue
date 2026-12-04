@@ -470,26 +470,34 @@ def _compare_answers(
         fn = semantic_comparator or _semantic_compare_answers
         return fn(stem, ans_a, ans_b)
 
+    def _compare_pair(va: str, vb: str) -> str:
+        if va.strip() == vb.strip():
+            return "equal"
+        if engine is None:
+            return "incomparable"
+        try:
+            res = engine.execute(MathInput(op="equivalent", args={"left": va, "right": vb}))
+            if res.status == "ok" and not res.conditions and res.verdict in {"equal", "not_equal"}:
+                return res.verdict
+        except Exception:  # noqa: BLE001
+            pass
+        return "incomparable"
+
     if set(ans_a) != set(ans_b):
+        if len(ans_a) == len(ans_b) and all(
+            _compare_pair(va, vb) == "equal"
+            for va, vb in zip(ans_a.values(), ans_b.values())
+        ):
+            return "consistent"
         return _try_semantic()
     saw_incomparable = False
     for key, va in ans_a.items():
-        vb = ans_b[key]
-        if va.strip() == vb.strip():
+        verdict = _compare_pair(va, ans_b[key])
+        if verdict == "equal":
             continue
-        if engine is None:
-            saw_incomparable = True
-            continue
-        try:
-            res = engine.execute(MathInput(op="equivalent", args={"left": va, "right": vb}))
-            if res.status == "ok" and not res.conditions:
-                if res.verdict == "equal":
-                    continue
-                if res.verdict == "not_equal":
-                    return "contradicted"
-            saw_incomparable = True
-        except Exception:  # noqa: BLE001
-            saw_incomparable = True
+        if verdict == "not_equal":
+            return "contradicted"
+        saw_incomparable = True
     if not saw_incomparable:
         return "consistent"
     return _try_semantic()

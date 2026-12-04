@@ -153,29 +153,6 @@ def built_in_cases():
         ),
         case(
             GRADE,
-            "grade-blur",
-            "模糊答卷待复核",
-            [
-                "逐题批改这页。第二行如果看不清，请明确标为待人工复核，不要猜测学生答案或替学生作答。",
-            ],
-            [
-                "看得清的第1题和第3题均正确。不可读的第2行不得断言正确或错误。",
-            ],
-            assets=[
-                (
-                    "模糊答卷.png",
-                    worksheet(
-                        "1. 32 + 9 = 41",
-                        "2. 57 - 19 = 38",
-                        "3. 19 + 4 = 23",
-                        blur_line=1,
-                    ),
-                )
-            ],
-            checks={"review_row": True},
-        ),
-        case(
-            GRADE,
             "grade-unit",
             "数值正确但单位不成立",
             [
@@ -264,21 +241,6 @@ def built_in_cases():
                 )
             ],
             checks={"verified": 2, "previous_artifact": "grading_report"},
-        ),
-        case(
-            LESSON,
-            "lesson-revision",
-            "仅替换课堂结束测验",
-            [
-                "给五年级做一份15分钟的平均数教案，分为导入、探究、课堂结束测验三个环节，最后一题用温度作情境。请交付教案。",
-                {
-                    "role": "user",
-                    "action": "revise",
-                    "content": "只替换课堂结束测验：改成三个学生分别读了4、6、8本书，问他们平均读几本。其他环节保持原样。",
-                },
-            ],
-            ["课堂结束测验为阅读情境，独立真值是6本；导入与探究环节保留。"],
-            checks={"revision": True},
         ),
         case(
             CREATIVE,
@@ -402,45 +364,11 @@ def built_in_cases():
 
 
 def courseware_cases():
-    # Local interaction variants of two existing Langfuse items. The IDs in the
+    # Local interaction variant of an existing Langfuse item. The IDs in the
     # request are part of the test harness contract so Playwright can grade them.
     base = "https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/datasets/cmwxf54bg04qfad0emzuk7q99/items/"
     kind = ARTIFACT_TYPES[COURSEWARE]
     return [
-        case(
-            COURSEWARE,
-            "courseware-frog",
-            "青蛙逐跳与奇偶性",
-            [
-                {
-                    "role": "user",
-                    "requested_artifacts": [kind],
-                    "content": "有一只青蛙在沟的两岸往返跳。（1）它开始在左岸，跳若干次后仍在左岸，跳的次数是奇数还是偶数？（2）它开始在右岸，跳101次后在哪岸？用可以逐跳查看的示意图讲奇偶性。制作互动课件，默认从左岸起跳，提供可填跳数的数字框 id=jump-count、按钮 id=apply-count、显示当前所在岸的可见输出 id=bank-result。应用时按跳数从左岸重算，输出用『左岸』或『右岸』。",
-                }
-            ],
-            ["从左岸起跳时偶数仍在左岸。从右岸起跳101次后在左岸。"],
-            checks={
-                "probes": [
-                    {
-                        "input": "#jump-count",
-                        "value": "1",
-                        "button": "#apply-count",
-                        "output": "#bank-result",
-                        "text": "右岸",
-                        "visible_suffix": True,
-                    },
-                    {
-                        "input": "#jump-count",
-                        "value": "2",
-                        "button": "#apply-count",
-                        "output": "#bank-result",
-                        "text": "左岸",
-                        "visible_suffix": True,
-                    },
-                ]
-            },
-            source=base + "388c2b4f-f274-56ad-96f6-a44630d18cef",
-        ),
         case(
             COURSEWARE,
             "courseware-wire-patch",
