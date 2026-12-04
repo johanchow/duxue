@@ -1,16 +1,36 @@
+import 'package:flutter/material.dart';
+import 'package:duxue_app/shared/chat_image_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:duxue_app/core/models.dart';
 import 'package:duxue_app/core/voice_transcription_service.dart';
 import 'package:duxue_app/main.dart' show appRedirect;
 import 'package:duxue_app/providers.dart' show AppSession;
 import 'package:duxue_app/features/day_story_pages.dart'
-    show chatImageCachePixels, defaultChatImageSource, wardBindFailureMessage;
+    show chatImageCachePixels, wardBindFailureMessage;
 import 'package:duxue_app/features/home_task_card.dart';
 import 'package:image_picker/image_picker.dart';
 
 void main() {
-  test('chat image capture uses camera directly instead of system gallery', () {
-    expect(defaultChatImageSource, ImageSource.camera);
+  testWidgets('both camera and gallery return the selected source',
+      (tester) async {
+    ImageSource? result;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+      builder: (context) => TextButton(
+          onPressed: () async {
+            result = await chooseChatImageSource(context);
+          },
+          child: const Text('添加图片')),
+    ))));
+    for (final entry
+        in {'拍照': ImageSource.camera, '从相册选择': ImageSource.gallery}.entries) {
+      await tester.tap(find.text('添加图片'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry.key));
+      await tester.pumpAndSettle();
+      expect(result, entry.value);
+    }
   });
 
   test('chat thumbnails decode at display size instead of full photo size', () {

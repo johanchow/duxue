@@ -1,3 +1,4 @@
+import '../shared/chat_image_source.dart';
 import 'dart:async';
 
 import 'dart:math';
@@ -29,7 +30,6 @@ import 'pronunciation_player.dart';
 import 'start_cue_card.dart';
 import 'visual_block.dart';
 
-const ImageSource defaultChatImageSource = ImageSource.camera;
 
 int chatImageCachePixels(double logicalPixels, double devicePixelRatio) {
   final pixels = (logicalPixels * devicePixelRatio).ceil();
@@ -791,6 +791,12 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                                 : Icons.hourglass_top,
                             color: Colors.white,
                             size: 18))),
+              if (index > 0)
+                Positioned(left: 0, bottom: 0, child: IconButton(
+                  tooltip: '前移一页', icon: const Icon(Icons.arrow_back, size: 14),
+                  onPressed: _chatBusy ? null : () => setState(() {
+                    stagedImages.insert(index - 1, stagedImages.removeAt(index));
+                  }))),
               Positioned(
                   top: 2,
                   right: 2,
@@ -1366,8 +1372,10 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
   }
 
   Future<PickedChatImage?> _defaultPickChatImage() async {
+    final source = await chooseChatImageSource(context);
+    if (!mounted || source == null) return null;
     final image = await ImagePicker().pickImage(
-      source: defaultChatImageSource,
+      source: source,
       imageQuality: 85,
       maxWidth: 1600,
       maxHeight: 1600,

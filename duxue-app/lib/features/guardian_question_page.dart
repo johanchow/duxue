@@ -1,10 +1,15 @@
+import 'artifact/controllers/delivery_poll.dart';
+import 'conversation_ward_context.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'education_document.dart';
+import '../core/api/models/artifact_ref.dart';
+import 'artifact_destination.dart';
+import 'chat_image_viewer.dart';
+import '../shared/chat_image_source.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -65,9 +70,11 @@ class GuardianQuestionPage extends ConsumerStatefulWidget {
       _GuardianQuestionPageState();
 }
 
-class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
+class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> with WidgetsBindingObserver {
   static const _studentMode = 'student_guide';
   static const _mentorMode = 'guardian_explain';
+  static const deliveryLabels = {'drafting':'制作中','revising':'修订中','ready':'已就绪','failed':'未完成','unavailable':'不可用'};
+  static const verificationLabels = {'verified':'已核验','needs_manual_review':'待人工复核','partial_needs_review':'待人工复核','creative':'创作内容','low_confidence':'待人工复核','unverified_custom':'未核验'};
   static const _exampleQuestion = '3/4 和 2/3 哪个大？';
   static const _mentorStarters = <({String label, String prompt})>[
     (
@@ -96,14 +103,38 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
   String? _threadId, _threadError;
   int _navigation = 0;
   bool _loading = true;
+  final _delivery = DeliveryPoll();
+  bool _resumed = true;
+
+  void _scheduleDelivery() {
+    final thread = _threadId;
+    if (thread == null) { _delivery.cancel(); return; }
+    final session = _sessions[_mentorMode]!;
+    _delivery.schedule(
+      active: () => mounted && !_loading && widget.active && _resumed &&
+        mode == _mentorMode && !session.busy && DeliveryPoll.hasPending(session.messages),
+      fetch: () async {
+        final page = await ref.read(apiProvider).conversationMessages(thread);
+        return List<Map<String,dynamic>>.from(page['items'] as List);
+      },
+      apply: (rows) => setState(() => DeliveryPoll.merge(session.messages, rows)),
+    );
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    _scheduleDelivery();
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.active) unawaited(_openThread());
   }
 
   Future<void> _openThread([String? requested]) async {
+    _delivery.cancel();
     final epoch = ++_navigation;
     _cur.draftText = input.text;
     setState(() { _loading = true; _threadError = null; });
@@ -126,10 +157,12 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
       }
       setState(() {
         _threadId = id;
+        _paper = null;
         _sessions = sessions;
         input.text = _cur.draftText;
         _loading = false;
       });
+      _scheduleDelivery();
       _bottom();
     } catch (_) {
       if (mounted && epoch == _navigation) setState(() { _loading = false; _threadError = '对话加载失败，点击重试'; });
@@ -151,6 +184,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
   @override
   void didUpdateWidget(GuardianQuestionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _scheduleDelivery();
     if (widget.active && !oldWidget.active && _threadId == null) unawaited(_openThread());
     if (!widget.active) {
       focus.unfocus();
@@ -160,6 +194,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _delivery.cancel();
     for (final s in _sessions.values) {
       s.timing?.finish('cancelled');
       s.generation++;
@@ -196,6 +232,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
 
   void _switchMode(String nextMode) {
     if (mode == nextMode) return;
+    _paper = null;
     _cur.draftText = input.text;
     _playback?.stop();
     focus.unfocus();
@@ -207,6 +244,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
         selection: TextSelection.collapsed(offset: restored.length),
       );
     });
+    _scheduleDelivery();
     _bottom();
   }
 
@@ -228,6 +266,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
     try {
       final id = _threadId;
       if (id == null) return;
+      _delivery.cancel();
       if (mode == _mentorMode) await ref.read(apiProvider).clearConversation(id);
       if (!mounted || id != _threadId) return;
     } catch (_) {
@@ -246,8 +285,10 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
     if (session.busy || session.pictures.length >= 4) return;
     final epoch = session.generation;
     try {
+      final source = await chooseChatImageSource(context);
+      if (!mounted || source == null || epoch != session.generation) return;
       final file = await ImagePicker().pickImage(
-          source: ImageSource.camera, maxWidth: 1920, imageQuality: 85);
+          source: source, maxWidth: 1920, imageQuality: 85);
       if (file == null) return;
       final bytes = await file.readAsBytes();
       if (!mounted || epoch != session.generation) return;
@@ -305,6 +346,12 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
   Future<void> _send([String? spoken]) async {
     final session = _cur;
     if (session.busy || session.expired) return;
+    if (_paperSending) return;
+    if (mode == _mentorMode && _editingPaper && _paper != null && MediaQuery.sizeOf(context).width >= 860) {
+      if (session.pictures.isNotEmpty) { showMessage(context, '修订当前产物请使用文字要求'); return; }
+      await _revisePaper(_paper!, (spoken ?? input.text).trim());
+      return;
+    }
     if (spoken == null &&
         input.text.trim().isEmpty &&
         session.pictures.isEmpty &&
@@ -352,6 +399,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
     final uploadsImages = preUploadedKeys == null &&
         session.pictures.any((picture) => picture.key == null);
     setState(() {
+      _delivery.cancel();
       session.busy = true;
       session.stages
         ..clear()
@@ -468,9 +516,76 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
             session.pendingQuestion = null;
           }
         });
+        _scheduleDelivery();
       }
     }
   }
+
+  ArtifactRef? _paper;
+  bool _editingPaper = true;
+  bool _paperSending = false;
+  int _paperEpoch = 0;
+  String? _paperSignature, _paperCommand;
+  int? _baseRevision, _baseVersion;
+  Future<void> _revisePaper(ArtifactRef paper, String instruction) async {
+    final thread = _threadId;
+    if (_paperSending || thread == null || instruction.isEmpty) return;
+    final signature = jsonEncode([thread,paper.id,paper.version,instruction]);
+    final api = ref.read(apiProvider);
+    setState(() => _paperSending = true);
+    try {
+      final courseware = paper.type == ArtifactType.courseware;
+      if (_paperSignature != signature) {
+        final view = courseware ? await api.getMentorCourseware(paper.id) :
+            await api.educationDocument(paper.id);
+        if (!mounted || thread != _threadId || !identical(paper, _paper)) return;
+        final version = view['active_version'] ?? view['version'] ?? view['current_version']?['version_no'];
+        if (version is! int || (paper.version != null && paper.version != version)) {
+          showMessage(context, '请打开当前版本后再修订');
+          return;
+        }
+        _baseVersion = version;
+        _baseRevision = view['state_revision'] as int;
+        _paperCommand = DateTime.now().microsecondsSinceEpoch.toString();
+        _paperSignature = signature;
+      }
+      await api.reviseConversationArtifact(thread:thread, id:paper.id, courseware:courseware,
+        selectedVersion:paper.version, commandId:_paperCommand!, instruction:instruction,
+        revision:_baseRevision!, version:_baseVersion!);
+      if (!mounted || thread != _threadId || !identical(paper, _paper)) return;
+      final history = await api.conversationMessages(thread);
+      if (!mounted || thread != _threadId || !identical(paper, _paper)) return;
+      setState(() {
+        _paper = ArtifactRef(paper.id,paper.type,null);
+        _paperEpoch++;
+        _paperSignature = null;
+        if (input.text.trim() == instruction) { input.clear(); _cur.draftText = ''; }
+        _sessions[_mentorMode]!.messages
+          ..clear()..addAll((history['items'] as List).whereType<Map>().where((m) => m['mode'] == _mentorMode)
+              .map((m) => Map<String,dynamic>.from(m)));
+      });
+      _scheduleDelivery();
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 409) _paperSignature = null;
+      if (mounted && thread == _threadId) showMessage(context,'修订未完成，请刷新版本后重试');
+    } finally {
+      if (mounted) setState(() => _paperSending = false);
+    }
+  }
+
+  void _openResource(ArtifactRef resource) {
+    if (MediaQuery.sizeOf(context).width >= 860) {
+      setState(() { _paper = resource; _editingPaper = true; });
+    } else {
+      Navigator.push(context, MaterialPageRoute(builder: (_) =>
+        artifactDestination(ArtifactRole.guardian, resource, threadId: _threadId)));
+    }
+  }
+
+  Widget _photo(Uint8List bytes, int count, int index, Future<Uint8List> Function(int) load) =>
+    GestureDetector(onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+      ChatImageViewer(imageCount: count, initialIndex: index, loadImage: load))),
+      child: Image.memory(bytes, width: 160, height: 160, cacheWidth: 320, fit: BoxFit.cover));
 
   Widget _modeChip({
     required String value,
@@ -528,7 +643,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
     if (!widget.active && _loading) return const SizedBox.shrink();
     if (_loading) return const Center(child: CircularProgressIndicator());
     if (_threadError != null) return Center(child: TextButton(onPressed: () => _openThread(), child: Text(_threadError!)));
-    return Column(children: [
+    final chat = Column(children: [
       Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
           child: Row(children: [
@@ -560,6 +675,12 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
                 ),
               ),
             ),
+            if (isMentor && _threadId != null)
+              IconButton(tooltip: '关联学生', icon: const Icon(Icons.person_search_outlined),
+                onPressed: session.busy ? null : () async {
+                  try { await showWardContext(context, ref.read(apiProvider), _threadId!); }
+                  catch (_) { if (context.mounted) showMessage(context, '学生关联或学情读取失败，请重试'); }
+                }),
             IconButton(tooltip: '历史对话', icon: const Icon(Icons.forum_outlined), onPressed: _pickThread),
             IconButton(tooltip:'我的资源库',icon:const Icon(Icons.folder_outlined),
               onPressed:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const CoursewareLibraryPage()))),
@@ -686,6 +807,13 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
                               borderRadius: BorderRadius.circular(10),
                               child: Image.memory(session.pictures[i].bytes,
                                   width: 80, height: 80, fit: BoxFit.cover)),
+                          if (i > 0)
+                            Positioned(left: 0, bottom: 0, child: IconButton.filledTonal(
+                              tooltip: '前移一页', icon: const Icon(Icons.arrow_back, size: 16),
+                              onPressed: session.busy ? null : () => setState(() {
+                                final moved = session.pictures.removeAt(i);
+                                session.pictures.insert(i - 1, moved);
+                              }))),
                           Positioned(
                               right: 0,
                               top: 0,
@@ -762,6 +890,27 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
             onPressed: session.busy || session.expired ? null : () => _send(),
             child: const Text('发送照片')),
     ]);
+    final paper = _paper;
+    if (paper == null || MediaQuery.sizeOf(context).width < 860) return chat;
+    return Row(children: [
+      Expanded(child: chat),
+      const VerticalDivider(width: 1),
+      Expanded(child: Column(children: [
+        Row(children: [
+          Expanded(child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('修订当前产物')),
+              ButtonSegment(value: false, label: Text('普通对话')),
+            ], selected: {_editingPaper},
+            onSelectionChanged: (value) => setState(() => _editingPaper = value.first))),
+          IconButton(tooltip: '关闭资源', icon: const Icon(Icons.close),
+            onPressed: () => setState(() => _paper = null)),
+        ]),
+        Expanded(child: KeyedSubtree(key: ValueKey('${paper.id}/${paper.version}/$_paperEpoch'),
+          child: artifactDestination(ArtifactRole.guardian, paper, threadId: _threadId))),
+
+      ])),
+    ]);
   }
 
   Widget _verificationBadge(Map<String, dynamic> verification) {
@@ -825,21 +974,18 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
               if (!mine && message['verification'] is Map)
                 _verificationBadge(
                     Map<String, dynamic>.from(message['verification'] as Map)),
-              for (final bytes in (message['pictures'] as List? ?? const [])
-                  .cast<Uint8List>())
-                Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.memory(bytes,
-                            width: 160, height: 160, fit: BoxFit.cover))),
+              if (message['pictures'] case final List pictures)
+                for (var i = 0; i < pictures.length; i++)
+                  if (pictures[i] case final Uint8List bytes)
+                    _photo(bytes, pictures.length, i, (index) async => pictures[index] as Uint8List),
               if (mine && message['pictures'] == null && message['message_id'] is String)
                 for (var i = 0; i < (message['attachment_keys'] as List? ?? const []).length; i++)
                   FutureBuilder<Uint8List>(
                     future: (message['photo-$i'] ??= ref.read(apiProvider)
                       .conversationImage(_threadId!, message['message_id'] as String, i)) as Future<Uint8List>,
                     builder: (_, snapshot) => snapshot.hasData
-                      ? Image.memory(snapshot.data!, width: 160, height: 160, fit: BoxFit.cover)
+                      ? _photo(snapshot.data!, (message['attachment_keys'] as List).length, i,
+                          (index) => ref.read(apiProvider).conversationImage(_threadId!, message['message_id'], index))
                       : Text(snapshot.hasError ? '题图加载失败' : '正在加载题图'),
                   ),
               if (text.isNotEmpty) ChatMarkdownBody(text: text),
@@ -854,39 +1000,29 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> {
                     children: [
                       for (final item
                           in (message['artifacts'] as List).whereType<Map>())
-                        if (item['artifact_id'] is String)
+                        if (ArtifactRef.parse(item) case final resource?)
                           OutlinedButton.icon(
-                            onPressed: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => EducationDocumentPage(
-                                  id: item['artifact_id'] as String,
-                                ),
-                              ),
-                            ),
-                            icon: Icon(
-                              item['artifact_type'] == 'lesson_pack'
-                                  ? Icons.menu_book_outlined
-                                  : Icons.fact_check_outlined,
-                              size: 16,
-                            ),
-                            label: Text(
-                              '${item['artifact_type'] == 'lesson_pack' ? '打开备课包' : '打开批改诊断'}${item['title'] is String && (item['title'] as String).isNotEmpty ? '：${item['title']}' : ''}',
-                            ),
+                            onPressed: () => _openResource(resource),
+                            icon: Icon(switch (resource.type) {
+                              ArtifactType.courseware => Icons.slideshow,
+                              ArtifactType.grading => Icons.fact_check_outlined,
+                              ArtifactType.lesson => Icons.menu_book_outlined,
+                              _ => Icons.image_outlined,
+                            }, size: 16),
+                            label: Text([
+                              '打开${resource.type?.label ?? "资源"}${item["title"] is String && item["title"].isNotEmpty ? "：${item["title"]}" : ""}',
+                              if (resource.version != null) 'v${resource.version}',
+                              if (deliveryLabels[item['delivery_status']] case final String status) status,
+                              if (verificationLabels[item['verification_status']] case final String status) status,
+                            ].join(' · ')),
                           ),
                     ],
                   ),
                 )
               else if (!mine && message['artifact_id'] is String)
-                TextButton(
-                    onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => EducationDocumentPage(
-                                id: message['artifact_id'] as String))),
-                    child: Text(message['artifact_type'] == 'lesson_pack'
-                        ? '打开备课包'
-                        : '打开批改诊断')),
+                if (ArtifactRef.parse(message) case final resource?)
+                  TextButton(onPressed: () => _openResource(resource),
+                    child: Text('打开${resource.type?.label ?? "资源"}')),
               if (message['visual'] is Map)
                 Padding(
                     padding: const EdgeInsets.only(top: 12),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { Data } from './Artifact';
+import type { Data } from './api/resources';
 export default function Family({ changed }: { changed: () => Promise<void> }) {
   const [house, setHouse] = useState<Data>({ wards: [], incoming: [] }),
     [id, setId] = useState(''),

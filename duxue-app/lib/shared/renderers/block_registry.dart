@@ -1,0 +1,192 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import '../../core/api/models/artifact_block.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:xml/xml.dart';
+import 'svg_markers.dart';
+import 'chat_markdown.dart';
+
+const gradingLabels = {
+  'correct': '正确',
+  'partial': '部分正确',
+  'incorrect': '需订正',
+  'needs_manual_review': '待人工复核',
+  'verified': '已自验',
+  'not_applicable': '开放题免自验',
+};
+
+class BlockRenderer extends StatelessWidget {
+  const BlockRenderer(this.block,
+      {super.key,
+      required this.loadPicture,
+      required this.openPicture,
+      this.onPage,
+      this.onDerive,
+      required this.mediaMessage});
+  final ArtifactBlock block;
+  final Future<Uint8List?> Function(PictureBlock) loadPicture;
+  final ValueChanged<Uint8List> openPicture;
+  final String mediaMessage;
+  final ValueChanged<int>? onPage;
+  final void Function(QuestionBlock, bool)? onDerive;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = switch (block) {
+      DocumentText b => ChatMarkdownBody(text: b.text),
+      DiagramBlock b => Column(children: [
+          _Diagram(b, key: ObjectKey(b)),
+          if (b.caption.isNotEmpty) Text(b.caption),
+        ]),
+      QuestionBlock b =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (onPage != null && b.page != null)
+            TextButton(
+                onPressed: () => onPage!(b.page!),
+                child: Text('第 ${b.page} 页 · 第 ${b.label} 项'))
+          else
+            Text([if (b.page != null) '第 ${b.page} 页', '第 ${b.label} 项']
+                .join(' · ')),
+          ChatMarkdownBody(text: b.stem),
+          if (b.response.isNotEmpty)
+            ChatMarkdownBody(text: '学生作答：${b.response}'),
+          Text(gradingLabels[b.status] ?? '判定状态未知'),
+          if (b.earned != null || b.possible != null)
+            Text('得分：${b.earned ?? "—"} / ${b.possible ?? "—"}'),
+          ChatMarkdownBody(text: b.explanation),
+          if (b.answers.isNotEmpty)
+            ExpansionTile(
+                title: const Text('参考答案'),
+                children: [ChatMarkdownBody(text: b.answers)]),
+          if (b.stem.isNotEmpty)
+            Wrap(children: [
+              for (final lesson in [false, true])
+                TextButton(
+                    onPressed:
+                        onDerive == null ? null : () => onDerive!(b, lesson),
+                    child: Text(lesson ? '生成巩固题' : '制作讲解课件'))
+            ]),
+        ]),
+      PictureBlock b => _Picture(b,
+          key: ObjectKey(b),
+          load: loadPicture,
+          open: openPicture,
+          message: mediaMessage),
+      UnknownBlock() => const Text('当前版本暂不支持此内容'),
+    };
+    return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (block.heading.isNotEmpty)
+            Text(block.heading, style: Theme.of(context).textTheme.titleMedium),
+          content,
+        ]));
+  }
+}
+
+class _Diagram extends StatefulWidget {
+  const _Diagram(this.block, {super.key});
+  final DiagramBlock block;
+  @override
+  State<_Diagram> createState() => _DiagramState();
+}
+
+class _DiagramState extends State<_Diagram> {
+  late final String? svg = readSvg(widget.block.source);
+
+  // Document diagrams use the server's document budget and original viewBox.
+  String? readSvg(String source) {
+    if (source.isEmpty || source.length > 120000) return null;
+    try {
+      final doc = XmlDocument.parse(source);
+      if (doc.doctypeElement != null || doc.rootElement.name.local != 'svg') {
+        return null;
+      }
+      for (final node in doc.descendants.whereType<XmlElement>()) {
+        if (const {
+          'image',
+          'script',
+          'foreignobject',
+          'iframe',
+          'object',
+          'embed',
+          'audio',
+          'video'
+        }.contains(node.name.local.toLowerCase())) {
+          return null;
+        }
+        for (final attr in node.attributes) {
+          final name = attr.name.local.toLowerCase();
+          if (name.startsWith('on') ||
+              (const {'href', 'src'}.contains(name) &&
+                  !attr.value.startsWith('#'))) {
+            return null;
+          }
+        }
+      }
+      return expandSvgMarkers(source);
+    } on XmlException {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.block;
+    if (b.source.trim().isNotEmpty &&
+        b.format.isNotEmpty &&
+        b.format != 'svg') {
+      return SelectableText(b.source);
+    }
+    const fallback = Text('结构图暂不可用');
+    final source = svg;
+    return source == null
+        ? fallback
+        : SvgPicture.string(source,
+            semanticsLabel: b.title.isEmpty ? '结构图' : b.title,
+            errorBuilder: (_, error, stack) => fallback);
+  }
+}
+
+class _Picture extends StatefulWidget {
+  const _Picture(this.block,
+      {super.key,
+      required this.load,
+      required this.open,
+      required this.message});
+  final PictureBlock block;
+  final Future<Uint8List?> Function(PictureBlock) load;
+  final ValueChanged<Uint8List> open;
+  final String message;
+
+  @override
+  State<_Picture> createState() => _PictureState();
+}
+
+class _PictureState extends State<_Picture> {
+  late final bytes = widget.load(widget.block);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+      future: bytes,
+      builder: (context, snapshot) => Column(children: [
+            if (snapshot.data case final data?)
+              GestureDetector(
+                  onTap: () => widget.open(data),
+                  child: Image.memory(data,
+                      cacheWidth: 720,
+                      errorBuilder: (context, error, stack) =>
+                          const Text('图片暂不可用')))
+            else if (snapshot.connectionState == ConnectionState.waiting)
+              const LinearProgressIndicator()
+            else
+              Text(widget.message.isNotEmpty
+                  ? widget.message
+                  : widget.block.note.isEmpty
+                      ? '图片暂不可用'
+                      : widget.block.note),
+            if (widget.block.caption.isNotEmpty) Text(widget.block.caption),
+            if (widget.block.credit.isNotEmpty)
+              Text('来源　${widget.block.credit}'),
+          ]));
+}

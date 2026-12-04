@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'models.dart';
+import 'api/models/edu_artifact_view.dart';
 import 'token_storage.dart';
 import 'telemetry.dart';
 import 'conversation_latency.dart';
@@ -529,6 +530,7 @@ class ApiClient {
     String? threadId,
     String? commandId,
     String? skillHint,
+    String? requestedArtifact,
     List<String> attachmentKeys = const [],
     String mode = 'student_guide',
     void Function(String)? onStage,
@@ -538,6 +540,7 @@ class ApiClient {
           'content': content,
           'state_token': stateToken,
           if (skillHint != null) 'skill_hint': skillHint,
+          if (requestedArtifact != null) 'requested_artifacts': [requestedArtifact],
           if (threadId != null) 'thread_id': threadId,
           if (commandId != null) 'command_id': commandId,
           'attachment_keys': attachmentKeys,
@@ -682,11 +685,6 @@ class ApiClient {
       }))
           .data as Map);
 
-  Future<Map<String, dynamic>> clearCompanionHistory(String commandId) async =>
-      Map<String, dynamic>.from((await dio.post('/companion/history/clear',
-              data: {'command_id': commandId}))
-          .data as Map);
-
   Future<Map<String, dynamic>> currentCompanionMessages({
     int? beforeThreadVersion,
     int limit = 50,
@@ -756,26 +754,6 @@ class ApiClient {
               data: {'command': command, 'expected_version': expectedVersion}))
           .data as Map);
 
-  Future<Map<String, dynamic>> startSession(String itemId) async =>
-      Map<String, dynamic>.from(
-          (await dio.post('/plan-items/$itemId/sessions')).data);
-  Future<Map<String, dynamic>> startAssignmentSession(
-          String assignmentId) async =>
-      Map<String, dynamic>.from(
-          (await dio.post('/assignments/$assignmentId/sessions')).data);
-  Future<Map<String, dynamic>> resumeSession(String sessionId) async =>
-      Map<String, dynamic>.from(
-          (await dio.post('/sessions/$sessionId/resume')).data);
-  Future<Map<String, dynamic>> pauseSession(
-          String sessionId, int seconds) async =>
-      Map<String, dynamic>.from((await dio.post('/sessions/$sessionId/pause',
-              data: {'active_seconds': seconds}))
-          .data);
-  Future<String> ask(String sessionId, String content) async => (await dio
-          .post('/sessions/$sessionId/messages', data: {'content': content}))
-      .data['content'] as String;
-  Future<void> finishSession(String sessionId, int seconds) => dio
-      .post('/sessions/$sessionId/finish', data: {'active_seconds': seconds});
   Future<Map<String, dynamic>> createMentorCourseware({
     required String commandId,
     required String promptText,
@@ -795,6 +773,67 @@ class ApiClient {
 
   Future<Map<String,dynamic>> educationDocument(String id) async =>
       Map<String,dynamic>.from((await dio.get('/v1/artifacts/$id')).data as Map);
+
+  Future<EduArtifactView> artifactView(String id, int? version) async =>
+      EduArtifactView.fromJson(version == null ? await educationDocument(id) : await educationDocumentVersion(id, version));
+
+  Stream<String> artifactMedia(String id, CancelToken cancellation) async* {
+    final res = await dio.get<ResponseBody>('/v1/artifacts/$id/media-events',
+        cancelToken: cancellation, options: Options(responseType: ResponseType.stream, receiveTimeout: Duration.zero));
+    final lines = res.data!.stream.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter());
+    await for (final line in lines) {
+      if (!line.startsWith('data:')) continue;
+      try {
+        final event = jsonDecode(line.substring(5));
+        if (event is Map && event['status'] is String) yield event['status'] as String;
+      } on FormatException {
+        continue;
+      }
+    }
+  }
+
+  Future<void> reviseConversationArtifact({required String thread, required String id,
+    required bool courseware, required int? selectedVersion, required String commandId,
+    required String instruction, required int revision, required int version}) async {
+    final path = courseware ? '/guardian/courseware/$id/revisions' : '/v1/artifacts/$id/commands';
+    if (selectedVersion != null && selectedVersion != version) {
+      throw StateError('历史版本只读');
+    }
+    await dio.post(path, data: {
+      'command_id': commandId, 'instruction': instruction,
+      if (courseware) ...{'conversation_id':thread, 'base_version_no':version, 'expected_state_revision':revision}
+      else ...{'action':'revise', 'expected_revision':revision},
+    }, options: Options(headers:{'X-Duxue-Thread-Id':thread}, receiveTimeout:const Duration(minutes:5)));
+  }
+
+  Future<Uint8List> exportArtifact(String id, String format) async {
+    final res = await dio.get<List<int>>('/v1/artifacts/$id/export',
+        queryParameters: {'format': format},
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(res.data!);
+  }
+
+  Future<void> manageDocument(String id, String action, int revision, String title) async {
+    final body = {'command_id': '$action-${DateTime.now().microsecondsSinceEpoch}',
+      'expected_state_revision': revision, if (action == 'rename') 'title': title};
+    if (action == 'rename') {
+      await dio.patch('/v1/artifacts/$id', data: body);
+    } else if (action == 'delete') {
+      await dio.delete('/v1/artifacts/$id', data: body);
+    } else {
+      throw ArgumentError.value(action);
+    }
+  }
+
+  Future<Uint8List> artifactImage(String id, int index) async {
+    final res = await dio.get<List<int>>('/v1/artifacts/$id/images/$index',
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(res.data!);
+  }
+
+  Future<Map<String, dynamic>> educationDocumentVersion(String id, int version) async =>
+      Map<String, dynamic>.from((await dio.get('/v1/artifacts/$id',
+          queryParameters: {'version': version})).data as Map);
 
   Future<Map<String,dynamic>> changeEducationDocument(String id, Map<String,dynamic> body) async =>
       Map<String,dynamic>.from((await dio.post('/v1/artifacts/$id/commands', data:body,
@@ -830,6 +869,10 @@ class ApiClient {
       Map<String, dynamic>.from(
         (await dio.get('/guardian/courseware/$coursewareId')).data as Map,
       );
+
+  Future<Map<String, dynamic>> mentorCoursewareVersion(String id, int version) async =>
+      Map<String, dynamic>.from((await dio.get('/guardian/courseware/$id',
+          queryParameters: {'version': version})).data as Map);
 
   Future<Map<String, dynamic>> getMentorCoursewareStatus(
           String coursewareId) async =>

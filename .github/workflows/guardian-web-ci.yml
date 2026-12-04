@@ -1,9 +1,9 @@
 name: Guardian Web CI
 on:
   push:
-    paths: ['duxue-web/**', '.github/workflows/guardian-web-ci.yml', '.github/workflows/guardian-web-deploy.yml']
+    paths: ['duxue-web/**', 'contracts/render/**', '.github/workflows/guardian-web-ci.yml', '.github/workflows/guardian-web-deploy.yml']
   pull_request:
-    paths: ['duxue-web/**', '.github/workflows/guardian-web-ci.yml', '.github/workflows/guardian-web-deploy.yml']
+    paths: ['duxue-web/**', 'contracts/render/**', '.github/workflows/guardian-web-ci.yml', '.github/workflows/guardian-web-deploy.yml']
   workflow_call:
     inputs:
       ref:

@@ -26,13 +26,13 @@
 | **实时语音与朗读** | `record` + `web_socket_channel` + `just_audio` + `audioplayers` + `flutter_tts` | 实时 ASR 转写、本地 loopback HTTP 流式 MP3 边下边播与系统 TTS 兜底 |
 | **图表可视化** | `fl_chart` | 晚间/日报告与周趋势统计可视化 |
 | **图片采集与缩放** | `image_picker` + `InteractiveViewer` | 拍照采集与 `ChatImageViewer` 全屏手势缩放查看 |
-| **互动课件沙盒** | WebView 沙盒（待补齐，见 [前端架构 §六](ARCHITECTURE-frontend.md#六渐进式演进路线不推倒重来)） | 承载 `MathStage` 离线 HTML 互动课件与 Bridge 通信 |
+| **互动课件沙盒** | [MathStageHost](../../duxue-app/lib/shared/renderers/math_stage_host.dart) + webview_flutter | 承载 `MathStage` 离线 HTML 互动课件与 Bridge 通信 |
 
 ### 1.2 App 端目录分层
 
 App 端目录演进严格服从 [`ARCHITECTURE-frontend.md §三`](ARCHITECTURE-frontend.md#三双端目录映射与各层职责)：
 - `lib/core/`：L1 协议与传输（`api_client.dart`、强类型模型、SSE/重试）、Token 存储、语音转写与朗读基础设施、遥测。
-- `lib/shared/`：L3 通用基础组件（`app_ui.dart`、`reply_progress.dart`、`voice_composer.dart`）与内容渲染引擎（`chat_markdown.dart` 及演进中的 `renderers/` 注册表）。
+- `lib/shared/`：L3 通用基础组件（`app_ui.dart`、`reply_progress.dart`、`voice_composer.dart`）与内容渲染引擎（[`renderers/`](../../duxue-app/lib/shared/renderers)）。
 - `lib/features/`：L4 按业务域组织的页面与组件（Ward 安静首页与 Sprint、Ward 作品库、Guardian 孩子报告与晚报、Guardian 独立问答、资源库与 `EduArtifact`/课件、多对话切换、共管成员、设备管理）。
 
 ---

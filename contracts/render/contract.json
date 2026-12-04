@@ -1,0 +1,9 @@
+{
+  "sse_stages": ["route", "draft", "check", "revise", "recheck", "read", "solve", "explain", "verify_grading", "author_lesson", "verify_variants", "author_creative"],
+  "artifact_types": ["interactive_courseware", "grading_report", "lesson_pack", "creative_work"],
+  "artifact_blocks": ["teaching_notes", "variant_question", "grading_item", "diagram", "markdown", "photo", "illustration", "image_asset"],
+  "grading_statuses": ["correct", "partial", "incorrect", "needs_manual_review", "verified", "not_applicable"],
+  "courseware_failure_reasons": ["output_length_truncated", "model_timeout", "model_output_invalid", "html_sandbox_failed", "pedagogical_review_failed", "mathstage_budget_exhausted", "output_safety_blocked", "production_failed"],
+  "visual_kinds": ["steps", "compare", "segment", "number_line", "svg", "web_photo"],
+  "mathstage_bridge_events": ["mathstage:ready", "mathstage:size", "mathstage:heartbeat", "mathstage:error"]
+}

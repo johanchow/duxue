@@ -6,11 +6,13 @@ class ChatImageViewer extends StatefulWidget {
   const ChatImageViewer({
     super.key,
     required this.imageCount,
+    this.embedded = false,
     required this.initialIndex,
     required this.loadImage,
   });
 
   final int imageCount;
+  final bool embedded;
   final int initialIndex;
   final Future<Uint8List> Function(int index) loadImage;
 
@@ -26,6 +28,10 @@ class _ChatImageViewerState extends State<ChatImageViewer> {
 
   @override
   void dispose() {
+    for (final load in _loads.values) {
+      load.then((bytes) => MemoryImage(bytes).evict(), onError: (Object _) => false);
+    }
+    _loads.clear();
     _pages.dispose();
     super.dispose();
   }
@@ -62,7 +68,7 @@ class _ChatImageViewerState extends State<ChatImageViewer> {
                 },
               ),
             ),
-            Positioned(
+            if (!widget.embedded) Positioned(
               top: 0,
               left: 0,
               child: IconButton(

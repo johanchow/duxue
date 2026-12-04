@@ -1,11 +1,15 @@
+import { chatVisualCaption } from './api/visual';
+import { useChatTurn } from './features/chat/hooks/useChatTurn';
 import { useEffect, useRef, useState } from 'react';
-import { api, turn } from './api';
-import { Artifact, COURSEWARE_FAILURE_MESSAGES, Data, Resource, Rich } from './Artifact';
+import { api } from './api';
+import { Artifact, COURSEWARE_FAILURE_MESSAGES } from './Artifact';
+import { Rich } from './renderers/Rich';
+import type { Data, Resource } from './api/resources';
 import { ProgressBanner } from './ProgressBanner';
 import Family from './Family';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
-import { artifactReferences, deliveryLabels, verificationLabels } from './workbench';
+import { artifactLabels as kinds, artifactReferences, deliveryLabels, verificationLabels } from './workbench';
 const starters = [
   {
     title: '批改作业并诊断错因',
@@ -49,12 +53,6 @@ function WorkbenchIcon({ path }: { path: string }) {
     <path d={path} />
   </svg>;
 }
-const kinds: Data = {
-  lesson_pack: '教案与练习',
-  grading_report: '批改诊断',
-  interactive_courseware: '互动课件',
-  creative_work: '图解与创作',
-};
 export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
@@ -102,10 +100,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     alive = useRef(true);
   const active = useRef({ id: tid, section });
   active.current = { id: tid, section };
-  const attempts = useRef(
-    new Map<string, { signature: string; command: string; keys: string[] }>(),
-  );
-  const drafts = useRef(new Map<string, { text: string; files: File[] }>());
+  const { drafts, submit, complete } = useChatTurn();
   const busy = creating || !!pending[tid],
     progress = pending[tid] || '准备材料';
   const fail = (e: unknown) => setError((e as Error).message);
@@ -285,42 +280,10 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
         id, text, derived?.kind, revision?.id, revision?.stateRevision,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      let pending = attempts.current.get(id);
-      if (!pending || pending.signature !== signature) {
-        pending = { signature, command: crypto.randomUUID(), keys: [] };
-        attempts.current.set(id, pending);
-      }
-      for (const f of materials.slice(pending.keys.length)) {
-        if (!alive.current) return;
-        pending.keys.push((await api('materials', 'POST', f)).key);
-      }
-      if (!alive.current) return;
-      const keys = pending.keys;
-      status(revision ? '正在提交修订' : '已提交，正在处理');
-      const answer = revision
-        ? await api(
-            revision.path + (revision.courseware ? '/revisions' : '/commands'), 'POST',
-            revision.courseware ? {
-              command_id: pending.command, instruction: content,
-              conversation_id: id, base_version_no: revision.number,
-              expected_state_revision: revision.stateRevision,
-            } : {
-              command_id: pending.command, action: 'revise', instruction: content,
-              expected_revision: revision.stateRevision,
-            },
-            { 'X-Duxue-Thread-Id': id },
-          )
-        : await turn(
-        {
-          thread_id: id,
-          command_id: pending.command,
-          mode: 'guardian_explain',
-          content,
-          attachment_keys: keys,
-          ...(derived ? { requested_artifacts: [derived.kind] } : {}),
-        },
-        status,
-      );
+      const result = await submit({ id, signature, materials, content, revision, kind: derived?.kind,
+        status, isAlive: () => alive.current });
+      if (!result) return;
+      const { keys, answer } = result;
       if (!alive.current) return;
       const history = await api('v1/conversations/' + id + '/messages');
       if (visible()) setMessages(history.items);
@@ -333,8 +296,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
         setDraft('');
         setFiles([]);
       }
-      attempts.current.delete(id);
-      if (!derived) drafts.current.delete(id);
+      complete(id, !derived);
       if (!alive.current) return;
       if (revision) {
         if (visible()) {
@@ -508,6 +470,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                       <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? '你' : '读'}</span>
                       <div className="message-bubble">
                         <Rich text={m.content} />
+                        {chatVisualCaption(m.visual) && <p>{chatVisualCaption(m.visual)}</p>}
                         {COURSEWARE_FAILURE_MESSAGES[m.failure_reason] &&
                           <p className="version-note">{COURSEWARE_FAILURE_MESSAGES[m.failure_reason]}</p>}
                         {m.role === 'user' &&

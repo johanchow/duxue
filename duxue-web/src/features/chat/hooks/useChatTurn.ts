@@ -1,0 +1,79 @@
+import { useRef } from 'react';
+import { api, turn } from '../../../api';
+import type { Data } from '../../../api/resources';
+
+export function useChatTurn() {
+  const attempts = useRef(
+    new Map<string, { signature: string; command: string; keys: string[] }>(),
+  );
+  const drafts = useRef(new Map<string, { text: string; files: File[] }>());
+  async function submit({
+    id,
+    signature,
+    materials,
+    content,
+    revision,
+    kind,
+    status,
+    isAlive,
+  }: {
+    id: string;
+    signature: string;
+    materials: File[];
+    content: string;
+    revision?: Data;
+    kind?: string;
+    status: (value: string) => void;
+    isAlive: () => boolean;
+  }) {
+    let pending = attempts.current.get(id);
+    if (!pending || pending.signature !== signature) {
+      pending = { signature, command: crypto.randomUUID(), keys: [] };
+      attempts.current.set(id, pending);
+    }
+    for (const f of materials.slice(pending.keys.length)) {
+      if (!isAlive()) return;
+      pending.keys.push((await api('materials', 'POST', f)).key);
+    }
+    if (!isAlive()) return;
+    const keys = pending.keys;
+    status(revision ? '正在提交修订' : '已提交，正在处理');
+    const answer = revision
+      ? await api(
+          revision.path + (revision.courseware ? '/revisions' : '/commands'),
+          'POST',
+          revision.courseware
+            ? {
+                command_id: pending.command,
+                instruction: content,
+                conversation_id: id,
+                base_version_no: revision.number,
+                expected_state_revision: revision.stateRevision,
+              }
+            : {
+                command_id: pending.command,
+                action: 'revise',
+                instruction: content,
+                expected_revision: revision.stateRevision,
+              },
+          { 'X-Duxue-Thread-Id': id },
+        )
+      : await turn(
+          {
+            thread_id: id,
+            command_id: pending.command,
+            mode: 'guardian_explain',
+            content,
+            attachment_keys: keys,
+            ...(kind ? { requested_artifacts: [kind] } : {}),
+          },
+          status,
+        );
+    return { keys, answer };
+  }
+  function complete(id: string, clearDraft: boolean) {
+    attempts.current.delete(id);
+    if (clearDraft) drafts.current.delete(id);
+  }
+  return { drafts, submit, complete };
+}

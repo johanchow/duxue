@@ -179,8 +179,8 @@ flowchart LR
 
 ## 六、渐进式演进路线（不推倒重来）
 
-现有 `duxue-web` 与 `duxue-app` 按以下三步平滑向本架构收敛，不做大爆炸重写：
+新能力从[共享展示契约](../../contracts/render/contract.json)开始注册，测试覆盖服务端实际输出和客户端分发。Web 的阶段映射、文档块、Bridge、消息配图文字降级由[契约测试](../../duxue-web/tests/render-contract.test.ts)检查。
 
-1. **建立 L0 共享契约与双端契约覆盖单测**：先将当前已有的 `sse_stages`、`artifact_types`、`artifact_blocks`、`grading_statuses`、`courseware_failure_reasons` 固化到 `contracts/render/`，让缺失项自动可见。
-2. **以 App 端 P0 补齐作为首块样板**：借补齐 App 端 `EduArtifact` 多块渲染与 `MathStage` WebView 沙盒的机会，将 [education_document.dart](../../duxue-app/lib/features/education_document.dart) 重构为 `sealed class ArtifactBlock` + `BlockRendererRegistry`（复用已有 `ChatMarkdownBody`、`VisualBlock`、`ChatImageViewer`）+ `MathStageHost`。
-3. **Web 端按模块拆薄**：将 `duxue-web/src/Artifact.tsx` 中的 `blocks` 分支逐步抽离为 `renderers/blocks/` 注册表，将 `Workspace.tsx` 中的对话/修订状态机抽离为 `features/chat/hooks/` 与 `features/artifact/hooks/`。
+App 的首个纵向切片由[产物路由](../../duxue-app/lib/features/artifact_destination.dart)、[状态控制器](../../duxue-app/lib/features/artifact/controllers/artifact_controller.dart)、[文档块渲染器](../../duxue-app/lib/shared/renderers/block_registry.dart)和[互动舞台](../../duxue-app/lib/shared/renderers/math_stage_host.dart)组成。角色参与资源详情分发，旧版分步课件保留原生视图。
+
+Web 的[回合提交与重试](../../duxue-web/src/features/chat/hooks/useChatTurn.ts)、[产物加载和媒体更新](../../duxue-web/src/features/artifact/hooks/useArtifactWorkbench.ts)、[内容块](../../duxue-web/src/renderers/blocks/BlockRenderer.tsx)与[互动舞台](../../duxue-web/src/renderers/MathStageHost.tsx)已独立。后续改动沿同一方向逐步收敛存量页面。

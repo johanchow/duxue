@@ -20,19 +20,23 @@ class _Api extends ApiClient {
   Completer<Map<String, dynamic>>? pending;
   void Function(String)? stageListener;
   int planReads = 0;
+  int historyReads = 0;
   final history = <String, List<Map<String,dynamic>>>{};
   @override
   Future<ConversationPage> conversationPage({String? cursor}) async => (items: await conversations(), next: null);
   @override
   Future<List<Map<String, dynamic>>> conversations() async => [{'thread_id':'test', 'title':'备课 A'}, {'thread_id':'second', 'title':'备课 B'}];
   @override
-  Future<Map<String, dynamic>> conversationMessages(String id) async => {'items': history[id] ?? []};
+  Future<Map<String, dynamic>> conversationMessages(String id) async {
+    historyReads++;
+    return {'items': history[id] ?? []};
+  }
   @override
   Future<Map<String, dynamic>> clearConversation(String id) async => {};
   @override
   Future<Map<String, dynamic>> guardianExperienceTurn(
       {required String content,
-      String? stateToken, String? threadId, String? commandId, String? skillHint,
+      String? stateToken, String? threadId, String? commandId, String? skillHint, String? requestedArtifact,
       List<String> attachmentKeys = const [],
       String mode = 'student_guide', void Function(String)? onStage}) async {
     stageListener = onStage;
@@ -111,6 +115,28 @@ Future<void> _tab(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('同线程两张制作中卡片只轮询一次，终态停止', (tester) async {
+    final api = _Api();
+    List<Map<String,dynamic>> rows(String status) => [
+      {'role':'assistant','mode':'guardian_explain','content':'教学资源',
+       'artifacts': [for (final id in ['a','b']) {
+         'artifact_id':id, 'artifact_type':'creative_work','delivery_status':status,'version':1,
+       }]},
+    ];
+    api.history['test'] = rows('drafting');
+    await _home(tester, api);
+    await _tab(tester, '问答');
+    expect(find.textContaining('制作中'), findsNWidgets(2));
+    final before = api.historyReads;
+    api.history['test'] = rows('ready');
+    await tester.pump(const Duration(milliseconds: 1800));
+    await tester.pump();
+    expect(api.historyReads, before + 1);
+    expect(find.textContaining('已就绪'), findsNWidgets(2));
+    await tester.pump(const Duration(seconds: 4));
+    expect(api.historyReads, before + 1);
+  });
+
   testWidgets('工作台切换线程时，迟到的课件回答只显示在来源线程', (tester) async {
     final api = _Api()..pending = Completer<Map<String,dynamic>>();
     await _home(tester, api);

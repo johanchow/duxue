@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:duxue_app/features/visual_block.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,6 +86,16 @@ Future<void> pump(WidgetTester tester, Map<String, dynamic> visual,
 }
 
 void main() {
+  test('shared visual vocabulary has a parseable fixture for each kind', () {
+    final contract = jsonDecode(File('../contracts/render/contract.json').readAsStringSync());
+    final fixtures = [steps, compare, segment, numberLine, svgVisual,
+      {'kind':'web_photo','alt':'照片','source_title':'来源','source':'https://example.org/photo'}];
+    expect(fixtures.map((f) => f['kind']), unorderedEquals(contract['visual_kinds']));
+    for (final fixture in fixtures) {
+      expect(VisualData.tryParse(Map<String,dynamic>.from(fixture)), isNotNull);
+    }
+  });
+
   testWidgets('photo shows its caption and source page', (tester) async {
     const photo = {'kind': 'web_photo', 'alt': '代表会议', 'source_title': '会议照片',
       'source': 'https://www.apec.org/example'};
