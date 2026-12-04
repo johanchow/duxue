@@ -69,6 +69,21 @@ try {
       { timeout: 15000 },
     );
   }
+  if (state.catalog.workflows['edu-worksheet-grading']) {
+    await page.goto(origin + '/workflows/edu-worksheet-grading');
+    const gradingGraph = page.getByLabel('edu-worksheet-grading 流程图');
+    await gradingGraph.waitFor();
+    assert.equal(await page.getByRole('region', { name: '作业批改执行概览' }).count(), 0);
+    if (state.catalog.workflows['tutoring-blueprint']) {
+      const solveStep = gradingGraph.locator('[data-id="edu-worksheet-grading.solve_verify"]');
+      assert.equal(
+        await solveStep.getByRole('link', { name: /基线检验.*edu.solve_verify/ }).getAttribute('href'),
+        '/agents/edu.solve_verify',
+      );
+      await solveStep.getByRole('link', { name: /独立求解.*tutoring-blueprint/ }).click();
+      await page.waitForURL((url) => url.pathname === '/workflows/tutoring-blueprint');
+    }
+  }
   await page.goto(origin + '/workflows/tutoring');
   const tutorCard = page.locator(
     '.react-flow__node[data-id="tutoring.attempt"]',

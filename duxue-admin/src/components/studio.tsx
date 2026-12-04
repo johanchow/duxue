@@ -162,6 +162,7 @@ export default function Studio() {
     (node: Doc) => node.id === nodeId && node.kind === 'action',
   );
   const canEdit = state?.user.role === 'admin';
+  const readOnlyCatalog = state?.catalog?.read_only === true;
   useEffect(() => {
     setPublishedDebug(null);
     setRun(null);
@@ -417,7 +418,7 @@ export default function Studio() {
         )
       : [];
   const agentCapability =
-    agent && state?.catalog
+    agent && state?.catalog && !readOnlyCatalog
       ? debugCapability(
           { kind: 'agent', id: agent.id },
           state.catalog.bundle,
@@ -563,7 +564,7 @@ export default function Studio() {
                   navigate={navigate}
                 />
               )}
-              {!draftId && canEdit && (
+              {!draftId && canEdit && !readOnlyCatalog && (
                 <button disabled={busy} onClick={() => action(editAgent)}>
                   <IconEdit />
                   编辑配置
@@ -593,7 +594,7 @@ export default function Studio() {
                 <IconArrowLeft />
                 返回 Workflow 列表
               </button>
-              {!draftId &&
+              {!readOnlyCatalog && !draftId &&
                 state.environment.release_id &&
                 (pinnedReleaseId ||
                   state.catalog?.source !== 'admin-draft') && (
@@ -606,7 +607,7 @@ export default function Studio() {
                     调试已发布配置
                   </button>
                 )}
-              {!draftId && pending && (
+              {!readOnlyCatalog && !draftId && pending && (
                 <button
                   className="secondary"
                   onClick={() =>
@@ -617,7 +618,7 @@ export default function Studio() {
                   调试已保存草稿
                 </button>
               )}
-              {draftId && draft && (
+              {!readOnlyCatalog && draftId && draft && (
                 <button
                   className="secondary"
                   onClick={() => setDebugOpen(true)}
@@ -694,6 +695,11 @@ export default function Studio() {
         {tab !== 'evaluation' && state?.catalogError && (
           <div className="notice error">
             配置目录暂不可用：{state.catalogError}
+          </div>
+        )}
+        {tab !== 'evaluation' && readOnlyCatalog && (
+          <div className="notice" role="status">
+            已发布配置与当前执行器版本不兼容。流程和组件按已发布快照只读展示，调试需要兼容的配置。
           </div>
         )}
         {tab === 'agent-detail' &&

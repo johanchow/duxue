@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   Background,
   BaseEdge,
@@ -62,6 +62,17 @@ function WorkflowCard({ data, sourcePosition, targetPosition }: NodeProps) {
   const typeLabel = data.typeLabel as string | undefined;
   const reference = data.reference as string | undefined;
   const href = data.href as string | undefined;
+  const applicationWorkflowHref = data.applicationWorkflowHref as
+    | string
+    | undefined;
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    event.stopPropagation();
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    (data.navigate as (url: string) => void)(
+      event.currentTarget.getAttribute('href')!,
+    );
+  }
   const content = (
     <>
       <strong className="workflow-card-title" title={title}>
@@ -88,22 +99,31 @@ function WorkflowCard({ data, sourcePosition, targetPosition }: NodeProps) {
   return (
     <>
       <Handle id="in" type="target" position={targetPosition!} />
-      {href ? (
+      {href && applicationWorkflowHref ? (
+        <div className="workflow-card workflow-card-stages">
+          <strong className="workflow-card-title">逐题求解与核验</strong>
+          <a
+            className="nodrag nopan"
+            href={applicationWorkflowHref}
+            onClick={follow}
+            title="应用层调用求解流程，取得候选答案与核验证据"
+          >
+            独立求解 <code>tutoring-blueprint</code>
+          </a>
+          <a
+            className="nodrag nopan"
+            href={href}
+            onClick={follow}
+            title="判断求解结果能否作为批改的参考答案"
+          >
+            基线检验 <code>{reference}</code>
+          </a>
+        </div>
+      ) : href ? (
         <a
           className="workflow-card nodrag nopan"
           href={href}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
-            event.preventDefault();
-            (data.navigate as (url: string) => void)(href);
-          }}
+          onClick={follow}
         >
           {content}
         </a>
@@ -794,6 +814,11 @@ export function WorkflowExplorer({
       draftId || catalog.source_draft?.id,
       catalog.source_release?.id,
     );
+  const worksheetSolverHref =
+    !replay && workflowId === 'edu-worksheet-grading' &&
+    catalog.workflows?.['tutoring-blueprint']
+      ? detailHref({ kind: 'workflow', ref: 'tutoring-blueprint' })
+      : undefined;
   const graph = useMemo(
     () =>
       flow
@@ -859,6 +884,9 @@ export function WorkflowExplorer({
       data: {
         ...node.data,
         href: replay ? undefined : detailHref(config),
+        applicationWorkflowHref:
+          config?.id === 'edu-worksheet-grading.solve_verify' &&
+          config.ref === 'edu.solve_verify' ? worksheetSolverHref : undefined,
         navigate,
       },
       className:
@@ -941,7 +969,7 @@ export function WorkflowExplorer({
         <p className="muted">
           {replay
             ? '点击节点查看输入、输出和本次调用的子流程。'
-            : '点击带箭头的节点打开详情，点击连线查看分支配置。'}
+            : '点击节点链接查看详情，点击连线查看分支配置。'}
         </p>
         {!replay && hierarchy && workflowId === hierarchy.loop.ref && (
           <div

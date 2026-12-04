@@ -67,3 +67,20 @@ def test_inventory_includes_gate_and_tool_types_and_workflow_descriptions():
     ]
     for item in data["components"]:
         assert item["description"] and item["name"] and item["type"]
+
+
+def test_workflow_descriptions_require_admin_and_do_not_compile_a_bundle(client, monkeypatch):
+    from app.api.v1 import agent_admin
+
+    monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "inventory-test")
+    monkeypatch.setenv("APP_ENV", "test")
+
+    def reject(_bundle):
+        raise ValueError("code compatibility mismatch")
+
+    monkeypatch.setattr(agent_admin, "compile_bundle", reject)
+    url = "/internal/agent-admin/workflow-descriptions"
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers={"Authorization": "Bearer inventory-test"})
+    assert response.status_code == 200
+    assert "逐页读卷" in response.json()["edu-worksheet-grading"]

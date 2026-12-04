@@ -74,6 +74,13 @@ def catalog_from_bundle(body: BundleInput):
         raise HTTPException(422, str(error)[:1500]) from error
 
 
+@router.get("/workflow-descriptions")
+def workflow_descriptions() -> dict[str, str]:
+    from app.agent_specs.inventory import WORKFLOW_DESCRIPTIONS
+
+    return WORKFLOW_DESCRIPTIONS
+
+
 @router.get("/catalog")
 def catalog():
     try:
