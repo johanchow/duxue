@@ -2,7 +2,7 @@
   "id": "artifact.compile_export",
   "kind": "tool",
   "owner_domain": "artifact_workspace",
-  "description": "将结构化 EduArtifact 确定性编译导出为可打开的 PDF、PNG 或 SVG 文件。",
+  "description": "将结构化 EduArtifact 确定性编译导出为可打开的 PDF、DOCX、PPTX、PNG 或 SVG 文件。",
   "access": "read",
   "allowed_roles": [
     "teacher",
@@ -22,6 +22,8 @@
         "type": "string",
         "enum": [
           "pdf",
+          "docx",
+          "pptx",
           "png",
           "svg"
         ]

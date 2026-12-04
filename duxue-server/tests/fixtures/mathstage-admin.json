@@ -1,6 +1,6 @@
 {
-  "id": "cb99fd48-af46-4da7-94f2-b5d540b054e3",
-  "revision": 20,
+  "id": "9da4c9dc-a041-46d6-8796-4b4ac140cdbc",
+  "revision": "28",
   "bundle": {
     "files": {
       "workflows/tutoring.json": {
@@ -894,32 +894,35 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "CoursewarePlan",
+          "additionalProperties": false,
           "properties": {
-            "complexity": {
-              "enum": [
-                "standard",
-                "complex"
-              ],
-              "type": "string",
-              "title": "Complexity",
-              "default": "complex"
-            },
             "recommended_primitives": {
-              "type": "array",
               "items": {
                 "enum": [
                   "arith",
+                  "geom",
+                  "physics",
+                  "chem",
                   "katex",
                   "three"
                 ],
                 "type": "string"
               },
-              "title": "Recommended Primitives"
+              "title": "Recommended Primitives",
+              "type": "array"
+            },
+            "complexity": {
+              "default": "complex",
+              "enum": [
+                "standard",
+                "complex"
+              ],
+              "title": "Complexity",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "title": "CoursewarePlan",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -1689,37 +1692,13 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "HtmlDraft",
-          "required": [
-            "change_summary",
-            "fallback_summary",
-            "html_document"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "maxLength": 320000,
-              "minLength": 1
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -1730,17 +1709,44 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "maxLength": 320000,
+              "minLength": 1,
+              "title": "Html Document",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary",
+            "html_document"
+          ],
+          "title": "HtmlDraft",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -1806,71 +1812,35 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
           "$defs": {
             "Patch": {
-              "type": "object",
-              "title": "Patch",
+              "additionalProperties": false,
+              "properties": {
+                "search": {
+                  "minLength": 1,
+                  "title": "Search",
+                  "type": "string"
+                },
+                "replace": {
+                  "title": "Replace",
+                  "type": "string"
+                }
+              },
               "required": [
                 "search",
                 "replace"
               ],
-              "properties": {
-                "search": {
-                  "type": "string",
-                  "title": "Search",
-                  "minLength": 1
-                },
-                "replace": {
-                  "type": "string",
-                  "title": "Replace"
-                }
-              },
-              "additionalProperties": false
+              "title": "Patch",
+              "type": "object"
             }
           },
-          "title": "HtmlRevision",
-          "required": [
-            "change_summary",
-            "fallback_summary"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "patches": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/Patch"
-              },
-              "title": "Patches",
-              "maxItems": 30
-            },
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "default": "",
-              "maxLength": 320000
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
-            },
-            "is_visual_only": {
-              "type": "boolean",
-              "title": "Is Visual Only",
-              "default": false
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -1881,22 +1851,61 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "default": "",
+              "maxLength": 320000,
+              "title": "Html Document",
+              "type": "string"
+            },
+            "patches": {
+              "items": {
+                "$ref": "#/$defs/Patch"
+              },
+              "maxItems": 30,
+              "title": "Patches",
+              "type": "array"
             },
             "requires_reverify": {
-              "type": "boolean",
+              "default": false,
               "title": "Requires Reverify",
-              "default": false
+              "type": "boolean"
+            },
+            "is_visual_only": {
+              "default": false,
+              "title": "Is Visual Only",
+              "type": "boolean"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary"
+          ],
+          "title": "HtmlRevision",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -1929,7 +1938,7 @@
         ],
         "prompt": {
           "id": "edu.lesson-author.prompt",
-          "template": "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把答案写入题面。修订时结合原版和修改要求。\n只输出 JSON，按此形状填入实际内容，不添加字段或说明：{\"title\": \"主题\", \"teaching_notes\": \"教学设计\", \"variants\": [\"完整题目\"]}"
+          "template": "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把参考答案或解析写入 variants 题面，也不要在 teaching_notes 中自行编造「核验答案」或未经独立求解的答案。若输入包含 previous_variants 或处于局部修订模式：仅修改或替换用户明确要求改动的环节或题目，未要求修改的原有 variants 题目必须按原顺序逐字保留，禁止删减题数或改写未点名的题目。若输入包含 previous.artifact_summary（如前置批改报告），请优先依据其中的 wrong_items 与 review_items 题面来命题。\n只输出 JSON，按此形状填入实际内容，不添加字段或说明：{\"title\": \"主题\", \"teaching_notes\": \"教学设计\", \"variants\": [\"完整题目\"]}"
         },
         "operation": "edu.lesson-author",
         "risk_tier": "standard",
@@ -2394,6 +2403,7 @@
             "verdict": {
               "enum": [
                 "correct",
+                "partial",
                 "incorrect",
                 "uncertain"
               ],
@@ -2405,6 +2415,34 @@
               "title": "Explanation",
               "maxLength": 700,
               "minLength": 1
+            },
+            "score_earned": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Score Earned",
+              "default": null
+            },
+            "score_possible": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "maximum": 1000,
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Score Possible",
+              "default": null
             }
           },
           "additionalProperties": false
@@ -2537,6 +2575,20 @@
                   "type": "string",
                   "title": "Student Answer",
                   "maxLength": 2000
+                },
+                "points": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "maximum": 1000,
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Points",
+                  "default": null
                 }
               },
               "additionalProperties": false
@@ -4742,37 +4794,13 @@
           "additionalProperties": false
         },
         "output_schema": {
-          "type": "object",
-          "title": "HtmlDraft",
-          "required": [
-            "change_summary",
-            "fallback_summary",
-            "html_document"
-          ],
+          "additionalProperties": false,
           "properties": {
-            "runtime_libs": {
-              "type": "array",
-              "items": {
-                "enum": [
-                  "katex",
-                  "three",
-                  "arith"
-                ],
-                "type": "string"
-              },
-              "title": "Runtime Libs"
-            },
-            "html_document": {
-              "type": "string",
-              "title": "Html Document",
-              "maxLength": 320000,
-              "minLength": 1
-            },
             "change_summary": {
-              "type": "string",
-              "title": "Change Summary",
               "maxLength": 500,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Change Summary",
+              "type": "string"
             },
             "methodology_key": {
               "anyOf": [
@@ -4783,17 +4811,44 @@
                   "type": "null"
                 }
               ],
-              "title": "Methodology Key",
-              "default": null
+              "default": null,
+              "title": "Methodology Key"
+            },
+            "runtime_libs": {
+              "items": {
+                "enum": [
+                  "katex",
+                  "three",
+                  "arith",
+                  "geom",
+                  "physics",
+                  "chem"
+                ],
+                "type": "string"
+              },
+              "title": "Runtime Libs",
+              "type": "array"
             },
             "fallback_summary": {
-              "type": "string",
-              "title": "Fallback Summary",
               "maxLength": 4000,
-              "minLength": 1
+              "minLength": 1,
+              "title": "Fallback Summary",
+              "type": "string"
+            },
+            "html_document": {
+              "maxLength": 320000,
+              "minLength": 1,
+              "title": "Html Document",
+              "type": "string"
             }
           },
-          "additionalProperties": false
+          "required": [
+            "change_summary",
+            "fallback_summary",
+            "html_document"
+          ],
+          "title": "HtmlDraft",
+          "type": "object"
         },
         "accepts_images": false,
         "implementation": "llm",
@@ -5608,7 +5663,7 @@
             "timeout_ms": 45000,
             "temperature": 0,
             "component_id": "tutoring.blueprint-backup",
-            "thinking_effort": "medium",
+            "thinking_effort": "off",
             "max_output_tokens": 16384
           }
         ],
@@ -6629,10 +6684,10 @@
         ]
       }
     },
-    "compatibility": "34278950b929186ca36398b8e3e50f302c5254f8e7abe24750058e7a0ee6dfa0",
+    "compatibility": "acfe80c1f3cb5e839e0ac1a0b81c59e4b98d3b634e840e56b7c13408f5d8c91c",
     "format_version": 3
   },
-  "digest": "f0a6fbeda7b06d0c3fbb2421c3e4b26e9373fd09519c8adad2e887f3aeb3cf28",
-  "kind": "draft",
+  "digest": "039503bfe4eddb10814a42ecf36e663f04864fb10015817961a2e2ce98836761",
+  "kind": "release",
   "environment": "test"
 }

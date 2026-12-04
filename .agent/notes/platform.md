@@ -1,5 +1,15 @@
 # 平台
 
+- 2026-12-04 作业批改超时根因修复与 K-12 四态批改/红半勾补齐：`artifact.create_or_revise.json` `timeout_ms` 由 `30000` 提至 `90000`（解决 VLM 读图后 `collect_solve_routes` 仅剩 ~13–16s 导致 `T2_alternative` 超时降单路）；`image.annotate_overlay` 新增红半勾（`partial` / `half_check`）；`edu.answer-compare` 扩为四态 `correct|partial|incorrect|uncertain` 与可选分值 `score_earned`/`score_possible`，`verified_blocks` 透传用户 `request`，`workspace_documents.honest` 允许 `partial`；同步补充 `verify(stem)` 与 `problem_solving._invoke_once` 失败诊断日志。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-03 成人工作台逐题核验准入收敛（`education_workspace.verify`）：不再为乘号 `x` 等算式印刷格式写正则特例，改由通用证据规则判定——`ready + high` 直接采信；或 `status in {"ready", "low_confidence"}` 且满足双路独立求解一致（`route_count >= 2`、`comparison == "consistent"`）、无题干争议（`not stem_disputed`）、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`）时形成参考基准（解决模型未产出引擎可执行锚点导致 `anchor_verification="unknown"` 被 `DossierConfidencePolicy` 压成 `low_confidence` 的误杀）；不改变 `Tutoring` 学生答疑的 `high`-only 门禁。事实源见 [domain-artifact-workspace](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-03 补齐四项 K12 核心教育资源与工具收编（318 passed + `duxue-web` 生产构建通过，零 DB 迁移）：
+  - **PPTX / DOCX 确定性导出**：新增 `app/application/tools/office_export.py`（`python-pptx` / `python-docx`），支持将 `EduArtifact` 结构化块导出为 16:9 `.pptx`（含封面、题目卡、演讲者备注、图片嵌入与复核标注）与 A4 `.docx`，并经 `compile_artifact_bytes`、`/v1/artifacts/{id}/export?format=pptx|docx`、`artifact.compile_export.json` 及 `duxue-web/src/Artifact.tsx` 一键导出接通；导出后均执行 ZIP 魔数与回读校验。
+  - **多格式附件解析 Tool（`media.parse_attachment`）**：新增 `app/application/tools/attachment_parser.py` 与声明 `tools/media.parse_attachment.json`（纳入 `_OPTIONAL_PHASE1_TOOLS` 兼容旧快照），基于 `pymupdf` / `python-docx` / `python-pptx` 实现 PDF（文本 + 页码切片 + 低文本扫描页自动光栅化 PNG）、DOCX（段落/表格/内嵌图）、PPTX（逐页文本/表格/演讲者备注）受控只读解析与 Zip 炸弹/体积上限防护，并挂入 `edu.worksheet_grading` / `edu.lesson_pack` / `edu.creative_studio`。
+  - **统一 Agent Tool Placeholder 收编**：移除 `app/application/tools/core_tools.py` 中的 `_unimplemented_placeholder`；`math.compute` 默认回退 `app.bootstrap.math_engine.math_engine()`，`problem_solving.solve_and_verify` 默认校验成人角色并调 `education_workspace.verify`，`artifact.get_view` 默认走 `workspace_documents` / `artifact_workspace` 只读视图，同时保留 `ctx.extras` 注入覆盖以兼容现有编排与单测。
+  - **初高中数理化视觉原语（`geom` / `physics` / `chem`）**：在 `app/infrastructure/media/vendor/` 新增离线零依赖原语 `mathstage-geom.js`（坐标系/函数/三角形辅助线/圆周角）、`mathstage-physics.js`（受力分析/串并联电路欧姆定律/透镜成像光路）与 `mathstage-chem.js`（发生与集气装置/1–20号原子离子结构/酸碱滴定 pH 曲线），接入 `html_sandbox.py` 渐进披露目录与 `mathstage.py` 契约；直接切为统一 6 原语契约（不再兼容旧 3 原语快照），并同步更新 `scripts/upgrade_mathstage.py` 与 `tests/fixtures/mathstage-admin.json`。
+
 - 2026-12-03 评测三组失败定向修复：`media.generate_image.json` / `media.edit_image.json` `timeout_ms` 由 `30000` 提至 `90000`（`call_image_model` HTTP 超时 `85s`）以覆盖百炼 `qwen-image-3.0` 约 40s 实测耗时，单图 `illustration` 补 `direct_image_export=True`；`creative_studio.py` `review_delivery` 对 `source_op=="image_annotate"` 原图批改跳过 `check_arithmetic` 全等式误杀（避免学生错答被当 AI 算错）并把 `invalid_model_candidate` 转为可重试反馈；`creative_photos.py` 在 `photo_ref` 下载失败切备选图时同步重绑 `caption` 与相邻 `markdown` 块中的 `source_url`/`source_title`，避免元数据张冠李戴，且 `render_artifact_html` 在照片来源栏附带真实 URL。
 
 - 2026-12-02 图像工具体系补齐与原图交付优化：落地 `app/application/tools/image_tools.py` 四个确定性/编辑工具（`image.inspect_crop` 只读放大看图、`image.crop_region` 无损裁片、`image.annotate_overlay` 原图红笔叠加与防重叠校验、`media.edit_image` 语义改图），并在 `tool_catalog.py`/`role_policy.py`/`core_tools.py` 注册；`CreativeBlock.kind` 收紧为 8 种闭集 `Literal`（移除 `inspect_crop`/`bbox`/`mark_anchor` 旧快照兼容垫片）；`creative_studio.py` 同步物化裁图与批注块并跳过纯待生成 `illustration` 的前置占位符验收死循环；`creative_tools.py` 对 `direct_image_export=True` 的单图资产直接返回原 PNG 字节而非 HTML 卡片截图；`media.generate_image` 与 `media.edit_image` 默认复用百炼 `VLM_API_KEY` + `VLM_API_BASE_URL` 域名派生 `/api/v1/services/aigc/multimodal-generation/generation` 并默认模型 `qwen-image-3.0`，无需单独配置 URL/Key。注：线上 Admin 模式需将新 Schema/Prompt 同步更新至 Admin 草稿并校验发布。
@@ -301,3 +311,17 @@
 - 2026-12-03，Guardian Web 正式部署入口、上游网络与运维步骤见 [部署文档](../../docs/deployment.md#guardian-web-正式部署)。部署使用仓库现有生产环境和单 ECS，Next.js 会话用命名卷持久化。API 与 Web 在专用桥接网络分别配置显式地址，避免新网络按顺序分配地址时 API 占用 Web 的可信地址。GitHub Linux runner 的宿主端口在 Node 就绪前可能返回连接重置，镜像启动测试对暂时的连接错误限次重试。
 
 - 2026-12-03，PR #131 的首次 Guardian Web 自动发布在分配 runner 前被 GitHub 的公开仓库事件策略拦截。首次发布从 `main` 手动补发，后续在 `main` 的路径过滤后核对推送提交对应的已合并 PR。触发条件见 [部署文档](../../docs/deployment.md#github-actions)。
+
+- 作业批改 Admin 的业务概览按当前应用层实现标出求解调用，版本链接沿用配置图的快照路由。用 rev26 快照隔离验证节点配置、蓝图跳转和窄屏布局；登录态端到端受本地测试账号认证失败影响。展示口径见[管理台设计](../../docs/technical/design-admin.md)。
+
+- 本地 Admin 连接 8000 调试执行器时，测试 R26 的旧契约指纹与移除旧 MathStage 兼容后的当前代码不匹配，导致整个配置目录不可见。已补兼容性错误的已发布快照只读回退，优先保留兼容草稿路径，执行器仍拒绝旧配置。定位和恢复入口见[管理台设计](../../docs/technical/design-admin.md)。
+
+- R26 只读回退最初缺少 Workflow 简介字段，因为简介由服务端目录补齐。只读目录改为读取与正常目录共用的展示元数据，并补齐教育工作区的简介；批改页标明应用层执行概览及所选版本的 Workflow 配置图。展示协议见[管理台设计](../../docs/technical/design-admin.md)。
+
+- 用户移除作业批改页的独立概览。现直接在 `solve_verify` 节点显示应用层求解调用和批改基线检验两个详情入口，按实际配置节点绘制控制边。展示约定见[管理台设计](../../docs/technical/design-admin.md)。
+
+- 批改评测中三道乘法题双路均算对，算术兜底因抄读保留 ASCII `x` 拒绝核验。已在工作区的纯数值算式边界规范明确的乘号位置；保留未知数、含单位题面和原始转写，仍由隔离引擎给出等值证明。规则见[产物领域设计](../../docs/technical/domain-artifact-workspace.md)。
+
+- 2026-12-04，Server CI 的 55 个初始化错误来自 MathStage 共享夹具早于教育工作区代码契约。已从测试 Admin R28 导出并校验完整夹具。另一条失败来自 Ubuntu runner 缺少 Noto Sans CJK，CI 安装 `fonts-noto-cjk` 供生成中文作业图。
+
+- 统一 Agent 复跑已验证 API、prefork worker 和 Runner 全程直读测试 Admin R28。发布回执以 `generation` 展示 revision，Runner 在批次前后核对 ID、revision 和 digest。旧本地快照 HTTP 服务与重复 JSON 已清理，报告内的审计快照保留。运行方式见[离线评测设计](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。

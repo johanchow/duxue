@@ -18,10 +18,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
+from app.contexts.problem_solving.domain.taxonomy import (
+    DifficultyTier,
+    ProblemProfile,
+    QuestionForm,
+    VerifiabilityKind,
+    VerificationRoutingPolicy,
+)
 from app.contexts.tutoring.domain.blueprint import Approach, ProblemInvariant
 
 DossierScope = Literal["ward", "institution", "bank"]
-DifficultyTier = Literal["T0", "T1", "T2", "T3"]
 DossierConfidence = Literal["high", "medium", "low"]
 DossierStatus = Literal["pending", "ready", "low_confidence", "failed"]
 RouteComparisonStatus = Literal["consistent", "contradicted", "incomparable"]
@@ -62,10 +68,24 @@ class StructuredStem:
     needs_student_confirmation: bool = False
     disputed_conditions: tuple[str, ...] = ()
     distance_evidence: dict | None = None
+    profile: ProblemProfile | None = None
 
     @classmethod
-    def from_request(cls, text: str, subject: str = "general") -> StructuredStem:
-        return cls(subject=subject, raw_text=text.strip()[:4000])
+    def from_request(
+        cls,
+        text: str,
+        subject: str = "general",
+        *,
+        profile: ProblemProfile | None = None,
+    ) -> StructuredStem:
+        return cls(subject=subject, raw_text=text.strip()[:4000], profile=profile)
+
+    def resolved_profile(self, *, default_tier: DifficultyTier = "T1") -> ProblemProfile:
+        if self.profile is not None:
+            return self.profile
+        return ProblemProfile.infer_from_text(
+            self.raw_text, subject=self.subject, tier=default_tier
+        )
 
     def to_dict(self) -> dict:
         return {
@@ -78,6 +98,7 @@ class StructuredStem:
             "needs_student_confirmation": self.needs_student_confirmation,
             "disputed_conditions": list(self.disputed_conditions),
             **({"distance_evidence": self.distance_evidence} if self.distance_evidence else {}),
+            **({"profile": self.profile.to_dict()} if self.profile is not None else {}),
         }
 
     @classmethod
@@ -103,6 +124,7 @@ class StructuredStem:
             needs_student_confirmation=bool(raw.get("needs_student_confirmation", False)),
             disputed_conditions=disputed,
             distance_evidence=raw.get("distance_evidence"),
+            profile=ProblemProfile.from_dict(raw.get("profile")),
         )
 
 

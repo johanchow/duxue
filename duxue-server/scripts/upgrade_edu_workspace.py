@@ -75,15 +75,15 @@ PROMPTS = {
     ),
     "edu.worksheet-page": (
         "逐页抄读作业",
-        "读取本页所有可见题目，按顺序返回 questions，对应 label、stem、student_answer 和 legible。保留题号、小问、单位和必要图形条件，学生手写真迹与印刷题干分开。纯算式填空的 stem 仅抄完整左侧算式，不添加题号、等号或作答。无法可靠转述图形、遮挡、未作答或难辨字迹时 legible=false。整页有遗漏或无法定位题目时 complete=false。禁止补猜。",
+        "读取本页所有可见题目，按顺序返回 questions，对应 label、stem、student_answer 和 legible。保留题号、小问、单位和必要图形条件，学生手写真迹与印刷题干分开。若题面标有分值（如 2 pts、4分），将数值填入 points。纯算式填空的 stem 仅抄完整左侧算式，不添加题号、等号或作答。无法可靠转述图形、遮挡、未作答或难辨字迹时 legible=false。整页有遗漏或无法定位题目时 complete=false。禁止补猜。",
     ),
     "edu.lesson-author": (
         "备课教案与变式题",
-        "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把答案写入题面。修订时结合原版和修改要求。",
+        "根据教学目标生成 title、teaching_notes 和 variants。讲义包含教学目标、例题说明、易错点和课堂活动。每道变式为独立可解的完整题面；不要把答案写入题面。修订时结合原版和修改要求，若替换了某道测验或变式题，须同步更新 teaching_notes 中对应题目的情境描述，保持正文与题目一致。",
     ),
     "edu.answer-compare": (
         "作答等价性与错因",
-        "比较学生作答与独立核验基准。返回 verdict 和 explanation。允许等价表达，依据题目约束、单位与步骤。部分信息、不足以判断或参考答案与题面矛盾时选 uncertain；仅在证据明确时给 correct 或 incorrect。错误项说明具体差异。",
+        "比较学生作答与独立核验基准。返回 verdict、explanation 及可选的 score_earned、score_possible。允许等价表达，依据题目约束、单位与步骤。若学生解题过程有正确步骤但末步计算或单位错误，verdict 判为 partial（部分正确）；信息不足或参考答案与题面矛盾时选 uncertain；仅在证据明确时给 correct、partial 或 incorrect。若输入带有题面分值 points 或用户 request 要求按分值/部分分批改，填写 score_earned 与 score_possible，并在 explanation 中写明每题得分与具体对错步骤（含数值与单位分别核验）。",
     ),
 }
 

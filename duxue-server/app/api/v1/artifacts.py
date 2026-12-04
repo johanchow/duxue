@@ -136,7 +136,7 @@ def source_page(
 @router.get("/{artifact_id}/export")
 def export_document(
     artifact_id: UUID,
-    format: Literal["pdf", "png", "svg"] = "pdf",
+    format: Literal["pdf", "png", "svg", "pptx", "docx"] = "pdf",
     actor: Principal = Depends(current_guardian),
     db: Session = Depends(get_db),
 ):

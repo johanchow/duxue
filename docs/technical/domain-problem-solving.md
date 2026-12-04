@@ -205,6 +205,23 @@ erDiagram
 - T2 多路结论不一致或关键锚点仍无法核验，状态置为 `low_confidence`，Tutoring 按 T3 行为处理。
 - 分档、升级原因和耗时写入 `evidence`，供评测按档统计。
 
+#### 4.2.1 统一题目分类模型（`ProblemProfile`）与核验路由策略（`VerificationRoutingPolicy`）
+
+全系统（Tutoring、ArtifactWorkspace 备课/批改、Guardian Mentor、Evaluation）共享同一套纯领域题目分类契约，定义在 `app/contexts/problem_solving/domain/taxonomy.py`，以可选值对象 `profile: ProblemProfile` 挂载在 `StructuredStem` 上（不影响既有 `fingerprint` 哈希计算）：
+
+| 维度 | 取值 | 职责 |
+|---|---|---|
+| `subject` | `math \| physics \| chemistry \| biology \| chinese \| english \| politics \| history \| geography \| general` | 学科标识，决定科学计算算子与语义裁判上下文 |
+| `tier` | `T0 \| T1 \| T2 \| T3` | 求解复杂度分档（与 §4.2 一致） |
+| `verifiability` | `deterministic \| objective_semantic \| open_rubric` | 决定核验与比对链路：<br>• `deterministic`：纯算式/可符号化题，确定性引擎可直接证明<br>• `objective_semantic`：有明确结论但含单位/中文/多问/概念表述，需独立求解 + 程序优先/全学科语义等价裁判兜底<br>• `open_rubric`：动手课堂活动、开放说理、作文等无唯一数值解，跳过重型数值求解并标记 `not_applicable` |
+| `question_form` | `calculation \| choice \| fill_blank \| problem_solving \| reading_writing \| activity` | 题型形态，供展示、批改粒度与学情统计使用 |
+
+上游入口复用同一份 schema：读题链路（`tutoring.stem-extract`）与出题链路（`edu.lesson-author`）均可显式产出 `ProblemProfile`；未显式提供时，由 `StructuredStem.resolved_profile()` 执行确定性启发式兜底推断。
+
+`VerificationRoutingPolicy` 是唯一消费 `ProblemProfile` 的路由与比对策略：
+- **求解路由**：`open_rubric` → `skip_open`（跳过 T2 求解）；`deterministic` 且 `T0/T1` → 优先确定性验证；其余客观题按需走 `single_route_t1` 或 `dual_route_t2`。
+- **双路比对策略**：保持主路（`tutoring.blueprint-planner`）与备路（`tutoring.blueprint-backup`）并行且互相独立（防锚定偏见）；比对时先走零延迟的字符串精确匹配与 `math_engine` 符号等价，仅在 `objective_semantic` 返回 `incomparable` 时触发轻量全学科语义一致性裁判（输出 `consistent | contradicted | incomparable`）。
+
 ### 4.3 置信度判定
 
 **求解器**指专门求解的模型调用，与导师分开：

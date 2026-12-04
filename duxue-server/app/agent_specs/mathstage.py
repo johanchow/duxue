@@ -23,9 +23,9 @@ MAX_MODEL_CALLS = 6
 
 class CoursewarePlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    recommended_primitives: list[Literal["arith", "katex", "three"]] = Field(
-        default_factory=list
-    )
+    recommended_primitives: list[
+        Literal["arith", "geom", "physics", "chem", "katex", "three"]
+    ] = Field(default_factory=list)
     complexity: Literal["standard", "complex"] = "complex"
 
 
@@ -33,7 +33,9 @@ class HtmlDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     change_summary: str = Field(min_length=1, max_length=500)
     methodology_key: str | None = None
-    runtime_libs: list[Literal["katex", "three", "arith"]] = Field(default_factory=list)
+    runtime_libs: list[
+        Literal["katex", "three", "arith", "geom", "physics", "chem"]
+    ] = Field(default_factory=list)
     fallback_summary: str = Field(min_length=1, max_length=4000)
     html_document: str = Field(min_length=1, max_length=320000)
 

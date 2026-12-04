@@ -1,6 +1,29 @@
 """Inventory exposes real definitions and exact workflow topology."""
 
 
+def test_catalog_reports_running_release_generation(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent_specs import release_runtime
+    from app.agent_specs.admin_bundle import compile_bundle
+    from app.agent_specs.configuration import snapshot_bundle
+
+    compiled = compile_bundle(snapshot_bundle())
+    release = {"id": "test-release", "generation": "28"}
+    monkeypatch.setattr(
+        release_runtime, "runtime", SimpleNamespace(current=(release, compiled))
+    )
+    monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "inventory-test")
+    monkeypatch.setenv("APP_ENV", "test")
+
+    response = client.get(
+        "/internal/agent-admin/catalog",
+        headers={"Authorization": "Bearer inventory-test"},
+    )
+    assert response.status_code == 200
+    assert response.json()["runtime"]["revision"] == "28"
+
+
 def test_catalog_exposes_all_agents_and_workflows(client, monkeypatch):
     from app.agent_specs.catalog import load_catalog
     from app.agent_specs.definitions import base_definitions
@@ -67,3 +90,20 @@ def test_inventory_includes_gate_and_tool_types_and_workflow_descriptions():
     ]
     for item in data["components"]:
         assert item["description"] and item["name"] and item["type"]
+
+
+def test_workflow_descriptions_require_admin_and_do_not_compile_a_bundle(client, monkeypatch):
+    from app.api.v1 import agent_admin
+
+    monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "inventory-test")
+    monkeypatch.setenv("APP_ENV", "test")
+
+    def reject(_bundle):
+        raise ValueError("code compatibility mismatch")
+
+    monkeypatch.setattr(agent_admin, "compile_bundle", reject)
+    url = "/internal/agent-admin/workflow-descriptions"
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers={"Authorization": "Bearer inventory-test"})
+    assert response.status_code == 200
+    assert "逐页读卷" in response.json()["edu-worksheet-grading"]

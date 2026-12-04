@@ -1,4 +1,4 @@
-"""MathStage tests pin the exact exported Admin draft; other suites keep their snapshot."""
+"""MathStage tests pin an exported Admin snapshot; other suites keep their own."""
 
 import json
 from functools import lru_cache

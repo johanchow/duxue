@@ -14,6 +14,7 @@
     "diagram.render_and_verify",
     "media.generate_image",
     "media.edit_image",
+    "media.parse_attachment",
     "image.inspect_crop",
     "image.crop_region",
     "image.annotate_overlay",

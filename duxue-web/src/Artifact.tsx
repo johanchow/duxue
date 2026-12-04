@@ -405,7 +405,7 @@ ${block.stem}`.slice(0, 2400);
                     </label>
                   )}
                   <button onClick={() => { closeMenu(); window.print(); }}>打印 / PDF</button>
-                  {!cw && !historical && ['pdf', 'png'].map((format) => (
+                  {!cw && !historical && ['pdf', 'docx', 'pptx', 'png'].map((format) => (
                     <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}`}
                       download onClick={closeMenu}>导出 {format.toUpperCase()}</a>
                   ))}

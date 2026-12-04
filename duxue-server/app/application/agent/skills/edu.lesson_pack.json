@@ -11,8 +11,10 @@
   "tools": [
     "ward_context.read_summary",
     "problem_solving.solve_and_verify",
+    "media.parse_attachment",
     "math.compute",
-    "artifact.create_or_revise"
+    "artifact.create_or_revise",
+    "artifact.compile_export"
   ],
   "required_gates": [
     "artifact.verification_honesty"

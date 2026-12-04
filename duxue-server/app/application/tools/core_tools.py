@@ -1,14 +1,16 @@
-"""Initial 5 Skills & 11 Tools composition root and core read-only ToolHandlers."""
+"""Unified Tool composition root and default domain-backed ToolHandlers."""
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 from app.application.agent.registry import SkillRegistry, ToolContext, ToolRegistry
 from app.application.agent.role_policy import ADULT_ROLES
 from app.application.agent.tool_catalog import bootstrap_tools
 from app.infrastructure.persistence.models import (
     ConversationThread,
+    EduArtifact,
     GuardianWard,
     LearningEvent,
     Sprint,
@@ -73,9 +75,36 @@ def handle_ward_context_read_summary(args: dict[str, Any], ctx: ToolContext) -> 
 
 def handle_math_compute(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     engine = ctx.extras.get("math_engine")
-    if engine is None:
-        raise NotImplementedError("math engine unavailable")
-    return engine.execute(args)
+    if engine is not None:
+        result = engine.execute(args)
+        if hasattr(result, "model_dump"):
+            return result.model_dump()
+        return result
+
+    from app.application.ports.math_engine import MathInput
+    from app.bootstrap.math_engine import math_engine
+
+    engine = math_engine()
+    ctx.extras["math_engine"] = engine
+    payload = dict(args)
+    if "args" not in payload:
+        op = payload.pop("op")
+        symbols = payload.pop("symbols", [])
+        assumptions = payload.pop("assumptions", [])
+        image_ref = payload.pop("image_ref", None)
+        step_ref = payload.pop("step_ref", None)
+        math_input = MathInput(
+            op=op,
+            args=payload,
+            symbols=symbols,
+            assumptions=assumptions,
+            image_ref=image_ref,
+            step_ref=step_ref,
+        )
+    else:
+        math_input = MathInput.model_validate(payload)
+    result = engine.execute(math_input)
+    return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
 
 def handle_web_search(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
@@ -88,14 +117,95 @@ def handle_web_search(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return searcher.search(args)
 
 
-def _unimplemented_placeholder(name: str):
-    def _handler(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-        delegate = ctx.extras.get(name)
-        if callable(delegate):
-            return delegate(args, ctx)
-        raise NotImplementedError(name)
+def handle_problem_solving_solve_and_verify(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    delegate = ctx.extras.get("problem_solving.solve_and_verify")
+    if callable(delegate):
+        return delegate(args, ctx)
+    if ctx.actor_role not in ADULT_ROLES:
+        raise PermissionError("problem_solving.solve_and_verify requires adult role")
+    prompt = str(args.get("prompt") or "").strip()
+    if not prompt:
+        raise ValueError("求解题面 prompt 不能为空")
+    from app.application.workflows.education_workspace import verify
 
-    return _handler
+    answers = verify(prompt)
+    return {
+        "verified": bool(answers),
+        "final_answers": dict(answers or {}),
+        "prompt": prompt,
+    }
+
+
+def handle_artifact_get_view(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    delegate = ctx.extras.get("artifact.get_view")
+    if callable(delegate):
+        return delegate(args, ctx)
+    if ctx.db is None:
+        raise ValueError("artifact.get_view requires active database session")
+    raw_id = str(args.get("artifact_id") or "").strip()
+    if not raw_id:
+        raise ValueError("artifact_id 不能为空")
+    artifact_uuid = UUID(raw_id)
+    version_no = args.get("version_no")
+    if version_no is not None:
+        version_no = int(version_no)
+
+    from app.application.commands import artifact_workspace, workspace_documents
+
+    row = (
+        ctx.db.query(EduArtifact)
+        .filter(
+            EduArtifact.id == str(artifact_uuid),
+            EduArtifact.owner_id == ctx.actor_id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise LookupError("产物不存在或无访问权限")
+    if row.artifact_type in {"grading_report", "lesson_pack", "creative_work"}:
+        owned_row = workspace_documents.owned(ctx.db, ctx.actor_id, artifact_uuid)
+        return workspace_documents.view(ctx.db, owned_row, version_no=version_no)
+    return artifact_workspace.view(ctx.db, row, version_no=version_no)
+
+
+def handle_artifact_create_or_revise(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    delegate = ctx.extras.get("artifact.create_or_revise")
+    if callable(delegate):
+        return delegate(args, ctx)
+    if ctx.db is None:
+        raise ValueError("artifact.create_or_revise requires active database session")
+    artifact_id = str(args.get("artifact_id") or "").strip()
+    if artifact_id:
+        from app.api.v1.artifacts import DocumentCommand
+        from app.application.commands import workspace_documents
+
+        command = DocumentCommand(
+            action="revise",
+            command_id=str(args.get("command_id") or f"tool-revise-{artifact_id}"),
+            expected_revision=int(args.get("expected_revision") or 1),
+            instruction=str(args.get("instruction") or "").strip(),
+        )
+        return workspace_documents.change(
+            ctx.db,
+            ctx.actor_id,
+            UUID(artifact_id),
+            command,
+            origin_thread=UUID(ctx.thread_id) if ctx.thread_id else None,
+        )
+    raise ValueError("新建产物请通过所属 Skill 编排或提供 artifact_id 与修订要求")
+
+
+def handle_tutoring_run_homework_turn(
+    args: dict[str, Any], ctx: ToolContext
+) -> dict[str, Any]:
+    delegate = ctx.extras.get("tutoring.run_homework_turn")
+    if callable(delegate):
+        return delegate(args, ctx)
+    raise ValueError("tutoring.run_homework_turn requires session turn dispatcher context")
 
 
 def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
@@ -112,6 +222,7 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("ward_context.read_summary", handle_ward_context_read_summary)
     tool_reg.register_handler("math.compute", handle_math_compute)
     tool_reg.register_handler("web.search", handle_web_search)
+    from app.application.tools.attachment_parser import handle_media_parse_attachment
     from app.application.tools.creative_tools import (
         handle_artifact_compile_export,
         handle_diagram_render_and_verify,
@@ -128,16 +239,20 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("artifact.compile_export", handle_artifact_compile_export)
     tool_reg.register_handler("media.generate_image", handle_media_generate_image)
     tool_reg.register_handler("media.edit_image", handle_media_edit_image)
+    tool_reg.register_handler("media.parse_attachment", handle_media_parse_attachment)
     tool_reg.register_handler("image.inspect_crop", handle_image_inspect_crop)
     tool_reg.register_handler("image.crop_region", handle_image_crop_region)
     tool_reg.register_handler("image.annotate_overlay", handle_image_annotate_overlay)
-    for name in (
-        "problem_solving.solve_and_verify",
-        "tutoring.run_homework_turn",
-        "artifact.create_or_revise",
-        "artifact.get_view",
-    ):
-        tool_reg.register_handler(name, _unimplemented_placeholder(name))
+    tool_reg.register_handler(
+        "problem_solving.solve_and_verify", handle_problem_solving_solve_and_verify
+    )
+    tool_reg.register_handler(
+        "tutoring.run_homework_turn", handle_tutoring_run_homework_turn
+    )
+    tool_reg.register_handler(
+        "artifact.create_or_revise", handle_artifact_create_or_revise
+    )
+    tool_reg.register_handler("artifact.get_view", handle_artifact_get_view)
     tool_reg.validate_alignment()
 
     skill_reg = SkillRegistry()

@@ -59,7 +59,7 @@ def _catalog(bundle):
     data["runtime"] = {
         "release_id": current[0]["id"] if current and current[0].get("kind") != "draft" else None,
         "draft_id": current[0]["id"] if current and current[0].get("kind") == "draft" else None,
-        "revision": current[0].get("revision") if current else None,
+        "revision": current[0].get("generation", current[0].get("revision")) if current else None,
         "digest": current[1].digest if current else None,
         "source": "admin" if release_runtime.runtime else "snapshot",
     }
@@ -72,6 +72,13 @@ def catalog_from_bundle(body: BundleInput):
         return _catalog(body.bundle)
     except (ValueError, KeyError, TypeError) as error:
         raise HTTPException(422, str(error)[:1500]) from error
+
+
+@router.get("/workflow-descriptions")
+def workflow_descriptions() -> dict[str, str]:
+    from app.agent_specs.inventory import WORKFLOW_DESCRIPTIONS
+
+    return WORKFLOW_DESCRIPTIONS
 
 
 @router.get("/catalog")

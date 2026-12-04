@@ -34,7 +34,7 @@ from tests.support.factories import create_guardian, create_ward
 
 def test_default_registries_validate_5_skills_and_11_tools():
     tool_reg, skill_reg = build_default_registries()
-    assert len(tool_reg.list_specs()) == 16
+    assert len(tool_reg.list_specs()) == 17
     adult_policy = evaluate_role_policy(role="teacher", context_ward_bound=True)
     ward_policy = evaluate_role_policy(role="ward", context_ward_bound=False)
     assert len(skill_reg.visible_catalog(adult_policy)) == 5
@@ -335,7 +335,7 @@ def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     from app.application.agent.tool_catalog import bootstrap_tools, configured_tools
 
     catalog = deepcopy(bootstrap_tools())
-    assert len(catalog) == 16
+    assert len(catalog) == 17
     assert catalog["tools/web.search.json"]["input_schema"] == SEARCH_CONTRACT["input_schema"]
 
     # Narrowing timeout and updating description is allowed

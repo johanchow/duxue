@@ -658,6 +658,9 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                 def _validate(data):
                     if unit.id == "tutoring.turn" and not has_user_images and isinstance(data, dict):
                         data.pop("image_review", None)
+                    if isinstance(data, dict) and isinstance(data.get("subproblem_label"), list):
+                        parts = [str(item).strip() for item in data["subproblem_label"] if str(item).strip()]
+                        data["subproblem_label"] = ", ".join(parts) if parts else None
                     return validate_output(unit, data)
 
                 payload, outcome, abrupt_detail = validate_json_completion(

@@ -891,6 +891,21 @@ select {
   text-decoration: none;
   border-radius: 6px;
 }
+.workflow-card-stages { gap: 3px; }
+.workflow-card-stages a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 12px;
+  color: #18583f;
+}
+.workflow-card-stages a code {
+  font-size: 11px;
+  background: transparent;
+  padding: 0;
+}
 a.workflow-card { padding-right: 34px; }
 a.workflow-card:hover, a.workflow-card:focus-visible {
   background: #eaf5ef;

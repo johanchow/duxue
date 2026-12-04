@@ -23,6 +23,7 @@ _OPTIONAL_PHASE1_TOOLS = frozenset(
         "tools/image.crop_region.json",
         "tools/image.annotate_overlay.json",
         "tools/media.edit_image.json",
+        "tools/media.parse_attachment.json",
     }
 )
 

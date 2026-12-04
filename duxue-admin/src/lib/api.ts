@@ -253,8 +253,10 @@ export async function handle(request: Request, parts: string[]) {
           )
         ).rows[0];
         const pending = drafts.rows[0];
-        const selected = await resolveCatalogSource(active, pending, (bundle) =>
-          serverCall('catalog', { bundle }),
+        const selected = await resolveCatalogSource(
+          active, pending,
+          (bundle) => serverCall('catalog', { bundle }),
+          () => serverCall('workflow-descriptions'),
         );
         catalog = selected.catalog;
         const draftCatalog = selected.draftCatalog;

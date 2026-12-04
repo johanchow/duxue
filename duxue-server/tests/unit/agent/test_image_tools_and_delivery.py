@@ -122,6 +122,29 @@ def test_image_annotate_overlay_preserves_dimensions_and_avoids_protected_boxes(
     assert any(r > 180 and g < 80 and b < 80 for r, g, b in right_region.getdata())
 
 
+def test_image_annotate_overlay_draws_partial_half_check_mark():
+    data_url, orig = _make_png_data_url(300, 120)
+    res = handle_image_annotate_overlay(
+        {
+            "image_ref": 0,
+            "annotations": [
+                {"type": "partial", "anchor": [0.5, 0.5], "color": "red", "size": 32},
+                {"type": "half_check", "anchor": [0.8, 0.5], "color": "red", "size": 32},
+            ],
+        },
+        _ctx(data_url),
+    )
+    assert res["ok"] is True
+    assert res["annotation_count"] == 2
+    raw = base64.b64decode(res["data_url"].split(",", 1)[1])
+    out = Image.open(io.BytesIO(raw))
+    assert out.size == orig.size
+    red_pixels = [
+        px for px in out.getdata() if px[0] > 180 and px[1] < 80 and px[2] < 80
+    ]
+    assert len(red_pixels) > 20
+
+
 def test_media_edit_image_honest_unavailable_and_delegate(monkeypatch):
     data_url, _ = _make_png_data_url(120, 120)
     for key in (

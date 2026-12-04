@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>读学统一 Agent · 本地评测复核</title>
+<style>
+  :root { color-scheme: light; font: 15px/1.6 system-ui, sans-serif; color: #182b29; background: #f4f6f3; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; }
+  .top { background: #193737; color: #fff; }
+  .top-inner, .layout { max-width: 1500px; margin: auto; padding: 20px clamp(14px, 3vw, 44px); }
+  .top-inner, article header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+  .top h1 { font-size: 22px; margin: 0; }
+  .top p { font-size: 13px; color: #d5e2df; margin: 3px 0 0; }
+  .top button { color: #193737; }
+  .layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); align-items: start; gap: 25px; padding-bottom: 52px; }
+  .sidebar { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; padding: 0 7px 6px 0; }
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .filters label { display: grid; gap: 3px; font-size: 13px; }
+  .filters select { width: 100%; }
+  .nav-group { margin-bottom: 10px; }
+  .nav-group h3 { color: #52635e; font-size: 13px; margin: 9px 7px 3px; }
+  nav a { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; padding: 6px 7px; border-radius: 6px; text-decoration: none; color: #182b29; }
+  nav a:hover { background: #e9eeea; }
+  nav a[aria-current="location"] { color: #163f35; background: #d7e8df; font-weight: 650; }
+  nav a small { padding-top: 2px; white-space: nowrap; font-size: 11px; }
+  a:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid #116454; outline-offset: 2px; }
+  main { min-width: 0; }
+  article { scroll-margin-top: 12px; overflow-wrap: anywhere; }
+  article header { margin-bottom: 13px; }
+  article h2 { font-size: clamp(22px, 3vw, 27px); margin: 0; }
+  h3 { font-size: 17px; margin: 0 0 8px; }
+  h4 { font-size: 14px; margin: 0; }
+  .review-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .panel { min-width: 0; border: 1px solid #dce3dd; background: #fff; border-radius: 10px; margin-bottom: 14px; padding: 16px; }
+  .panel ol { margin: 6px 0 10px; padding-left: 24px; }
+  select, button, textarea { font: inherit; color: inherit; background: #fff; border: 1px solid #b9c7c1; border-radius: 6px; padding: 6px 8px; }
+  button, summary { cursor: pointer; }
+  textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; }
+  small, .muted, figcaption { color: #526375; }
+  .status, .pass, .fail, .error, .unverified { font-weight: 600; }
+  .pass { color: #176240; } .fail, .error { color: #9e3028; } .unverified { color: #805800; }
+  .turn { margin: 10px 0; padding: 10px 12px; background: #f3f6f4; border-radius: 8px; }
+  .message, pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
+  pre { padding: 10px; background: #f2f4f8; max-height: 26rem; overflow: auto; }
+  img { max-width: 100%; max-height: 360px; object-fit: contain; }
+  figure { margin: 12px 0; }
+  details { margin: 8px 0; }
+  a { color: #116454; }
+  @media (max-width: 950px) {
+    .layout { grid-template-columns: 210px minmax(0, 1fr); gap: 16px; }
+  }
+  @media (max-width: 760px) {
+    .layout { display: block; }
+    .sidebar { position: static; max-height: 225px; margin-bottom: 16px; }
+    .review-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
+</style>
+<header class="top">
+  <div class="top-inner">
+    <div><h1>读学统一 Agent 本地评测复核</h1><p><!--SUMMARY--></p></div>
+    <button type="button" id="export">导出复核意见</button>
+  </div>
+</header>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="filters">
+      <label>工作区 <select id="group"><option value="">全部</option><!--GROUPS--></select></label>
+      <label>结果 <select id="status"><option value="">全部</option><!--STATUSES--></select></label>
+    </div>
+    <nav aria-label="评测用例"><!--MENU--></nav>
+    <!--RUNTIME-->
+  </aside>
+  <main>
+    <p id="no-cases" class="muted" hidden>没有符合筛选条件的用例。</p>
+    <!--CASES-->
+  </main>
+</div>
+<script>
+  const group = document.querySelector('#group');
+  const status = document.querySelector('#status');
+  const articles = [...document.querySelectorAll('article')];
+  const links = [...document.querySelectorAll('[data-case-link]')];
+  const navigationGroups = [...document.querySelectorAll('.nav-group')];
+  const byKey = new Map(articles.map(article => [encodeURIComponent(article.id), article]));
+  function showCase() {
+    const matches = articles.filter(article =>
+      (!group.value || group.value === article.dataset.group) &&
+      (!status.value || status.value === article.dataset.status)
+    );
+    const matched = new Set(matches);
+    const linked = byKey.get(location.hash.slice(1));
+    const active = matched.has(linked) ? linked : matches[0];
+    for (const link of links) {
+      const article = byKey.get(link.dataset.caseLink);
+      link.hidden = !matched.has(article);
+      if (article === active) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+    for (const navGroup of navigationGroups) navGroup.hidden = !navGroup.querySelector('a:not([hidden])');
+    for (const article of articles) article.hidden = article !== active;
+    document.querySelector('#no-cases').hidden = Boolean(active);
+    // Keep the selected case shareable without inserting filter changes into browser history.
+    if (active && active !== linked) history.replaceState(null, '', '#' + encodeURIComponent(active.id));
+  }
+  group.addEventListener('change', showCase);
+  status.addEventListener('change', showCase);
+  window.addEventListener('hashchange', () => {
+    showCase();
+    window.scrollTo(0, 0);
+  });
+  showCase();
+  const reviews = [...document.querySelectorAll('textarea[data-case]')];
+  for (const review of reviews) {
+    const key = 'duxue-edu-review:' + review.dataset.case + ':' + review.dataset.input;
+    try {
+      review.value = localStorage.getItem(key) || '';
+      review.addEventListener('input', () => localStorage.setItem(key, review.value));
+    } catch {}
+  }
+  document.querySelector('#export').addEventListener('click', () => {
+    const notes = reviews.filter(el => el.value.trim()).map(el => ({
+      case_id: el.dataset.case, fingerprint: el.dataset.input, note: el.value
+    }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(notes, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'duxue-edu-review.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+</script>
+</html>

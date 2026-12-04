@@ -295,6 +295,15 @@ def compile_artifact_bytes(
                 raise ValueError(f"SVG 校验失败: {err}")
         raise ValueError("当前产物不包含可导出的 SVG 图表")
 
+    if normalized == "pptx":
+        from app.application.tools.office_export import compile_artifact_pptx
+
+        return compile_artifact_pptx(title=title, blocks=blocks)
+    if normalized == "docx":
+        from app.application.tools.office_export import compile_artifact_docx
+
+        return compile_artifact_docx(title=title, blocks=blocks)
+
     if normalized not in {"pdf", "png"}:
         raise ValueError(f"不支持的导出格式: {fmt}")
 
