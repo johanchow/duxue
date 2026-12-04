@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 
+from evals.platform.edu_agent import read_agent_turn
 from evals.review import digest
 
 
@@ -55,23 +56,12 @@ def capture(client, row, directory):
             "attachment_keys": keys,
         }
         result["thread_id"] = thread
-        with client.stream(
-            "POST", "v1/agent/turns", json=body, headers={"Accept": "text/event-stream"}
-        ) as response:
-            response.raise_for_status()
-            result["traceparent"] = response.headers.get("x-duxue-traceparent", "")
-            for line in response.iter_lines():
-                if not line.startswith("data: "):
-                    continue
-                event = json.loads(line[6:])
-                if event["type"] == "stage":
-                    result["stages"].append(event["value"])
-                elif event["type"] == "error":
-                    raise ValueError(str(event["value"]))
-                elif event["type"] == "result":
-                    result["answer"] = event["value"]
-                    break
-        answer = result["answer"]
+        try:
+            answer = read_agent_turn(client, body, result)
+        finally:
+            result["stages"] = [
+                event["value"] for event in result["stages"] if event["type"] == "stage"
+            ]
         refs = list(answer.get("artifacts") or [])
         if answer.get("artifact_id") and not any(
             r.get("artifact_id") == answer["artifact_id"] for r in refs

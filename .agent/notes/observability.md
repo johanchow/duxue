@@ -187,3 +187,10 @@
 - 2026-12-03，用户确认两条绘画与两条搜图，Langfuse 原条目已标记 confirmed。原图批改复跑时，批注形态的审核明确要求 calculations 为空，避免将原图学生作答当作待核验输出；工作台首个交付项为完成的原图批注。两张 800×196 原图的变化全为留白处的红色像素，原题文字像素一致，正确题只有勾。测试接口与相关单测通过，图片等用户复核。
 
 - 2026-12-03，两条红笔原图批改已获用户确认。Langfuse 原条目已标记 confirmed 并回读验证，保留测试实例、最新 trace、实际批改图资源 ID 与 PNG SHA-256。评审页已同步标签。此前定稿的两条 PPT 保留原条目及回放。
+
+- 2026-12-03，统一 Agent 本地自动评测首批使用测试 Admin release rev26 执行 22 条，11 通过、11 未通过。配置回读、报告和逐例证据留在 `duxue-server/var/evals/unified-agent-artifact-review-20261203-final/`，等待用户复核。Celery 使用 `prefork` 启动配置加载生命周期，本地 `threads` 试跑漏载配置导致异步插画失败。互动课件应以浏览器真实操作为准，青蛙课件解释正确但应用跳数只重置到起点。运行入口见[离线评测设计](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。
+- 统一 Agent 评审页按用户反馈采用工具交付评审的阅读顺序。以原路径重新生成，沿用用例指纹与复核意见存储键；只读既有批次证据，运行命令见[离线评测设计](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。
+
+- 作业批改五例按用户当前 `education_workspace.py` 复跑。为复用 R26，在兼容运行时 b6557b0 上覆盖该文件并校验文件 SHA-256；五例输入、评分标准与前次一致。新证据留在 `duxue-server/var/evals/worksheet-grading-rerun.7V8mOp/report/`。五例均完成且未通过，三道原乘法题仍未形成参考基准。
+
+- 2026-12-04，作业批改用当前工作区新启动的隔离 API 与独占队列 Worker 复跑。两进程运行前后回读同一工作区模块、`verify()` 字节码哈希和配置摘要。旧 R26 在当前代码下不兼容，评测用本地升级副本，仅四份课件 Agent 配置发生差异，批改输入和评分标准沿用上一轮。五例 2 通过、3 未通过、0 执行错误，报告与进程回执在 `duxue-server/var/evals/worksheet-latest-code.afdwFi/`。
