@@ -29,6 +29,7 @@ from app.contexts.problem_solving.domain.dossier import (
     RouteComparisonStatus,
     ScoringPoint,
     StructuredStem,
+    VerificationRoutingPolicy,
     compare_critical_conditions,
     image_request_fingerprint,
 )
@@ -389,12 +390,88 @@ def _parse_and_verify_route(
     )
 
 
-def _compare_answers(
-    engine: MathEnginePort | None, ans_a: dict[str, str], ans_b: dict[str, str]
+def _semantic_compare_answers(
+    stem: StructuredStem,
+    ans_a: dict[str, str],
+    ans_b: dict[str, str],
 ) -> RouteComparisonStatus:
-    """Three-state route comparison: consistent | contradicted | incomparable."""
-    if not ans_a or not ans_b or set(ans_a) != set(ans_b):
+    """Subject-agnostic semantic equivalence fallback when deterministic comparison is incomparable.
+
+    Reuses the lightweight non-thinking `edu.answer-compare` model slot so it works across
+    all K12 subjects (units, multi-value answers, conceptual explanations) without requiring
+    a new admin release slot. Safely degrades to `incomparable` if unavailable.
+    """
+    try:
+        from app.infrastructure.ai import components
+        from app.infrastructure.ai.client import remaining_model_time
+
+        remaining = remaining_model_time()
+        if remaining is not None and remaining < 2.0:
+            return "incomparable"
+        spec = components.COMPONENTS.get("edu.answer-compare")
+        if spec is None:
+            return "incomparable"
+        payload = {
+            "task": "route_semantic_agreement",
+            "subject": stem.subject,
+            "stem": stem.raw_text[:2000],
+            "route_a_answers": ans_a,
+            "route_b_answers": ans_b,
+            "instruction": (
+                "独立判断两路求解的最终结论在当前学科下是否实质等价（忽略标点、排版、单位写法差异）。"
+                "重点比对核心客观结论（数值、表达式、选项、正误判断、核心观点）是否一致且无矛盾："
+                "若一方仅给出核心结论、另一方在 final_answers 中附带了估算/推导/解释过程，只要核心结论一致且无矛盾，应判为等价（verdict=correct）；"
+                "仅当存在实质数值/方向/事实/判断矛盾时填 incorrect；仅当独立小问结论缺失或信息不足无法判断核心结论是否一致时填 uncertain。"
+            ),
+        }
+        import json
+
+        raw = components.invoke_json_component(
+            spec=spec,
+            user=json.dumps(payload, ensure_ascii=False),
+        )
+        verdict = str((raw or {}).get("verdict") or "").strip().lower()
+        if verdict == "correct":
+            return "consistent"
+        if verdict == "incorrect":
+            return "contradicted"
         return "incomparable"
+    except Exception:  # noqa: BLE001
+        return "incomparable"
+
+
+def _compare_answers(
+    engine: MathEnginePort | None,
+    ans_a: dict[str, str],
+    ans_b: dict[str, str],
+    *,
+    stem: StructuredStem | None = None,
+    semantic_comparator: Callable[
+        [StructuredStem, dict[str, str], dict[str, str]], RouteComparisonStatus
+    ]
+    | None = None,
+) -> RouteComparisonStatus:
+    """Three-state route comparison: consistent | contradicted | incomparable.
+
+    Deterministic string/math-engine comparison runs first (0ms). Only when that yields
+    `incomparable` and the problem's unified routing policy allows semantic fallback
+    (e.g. units, multi-value wording, non-math K12 subjects) does it invoke the lightweight
+    semantic equivalence comparator.
+    """
+    if not ans_a or not ans_b:
+        return "incomparable"
+
+    def _try_semantic() -> RouteComparisonStatus:
+        if stem is None:
+            return "incomparable"
+        mode = VerificationRoutingPolicy.decide_comparison_mode(stem.resolved_profile())
+        if mode != "deterministic_then_semantic":
+            return "incomparable"
+        fn = semantic_comparator or _semantic_compare_answers
+        return fn(stem, ans_a, ans_b)
+
+    if set(ans_a) != set(ans_b):
+        return _try_semantic()
     saw_incomparable = False
     for key, va in ans_a.items():
         vb = ans_b[key]
@@ -413,7 +490,9 @@ def _compare_answers(
             saw_incomparable = True
         except Exception:  # noqa: BLE001
             saw_incomparable = True
-    return "incomparable" if saw_incomparable else "consistent"
+    if not saw_incomparable:
+        return "consistent"
+    return _try_semantic()
 
 
 def _answers_agree(
@@ -598,6 +677,7 @@ def _finalize_t2_routes(
     parsed_2: _ParsedRoute,
     math_engine: MathEnginePort | None,
     stem_disputed: bool = False,
+    precomputed_comparison: RouteComparisonStatus | None = None,
 ) -> VerifiedSolution:
     eliminated_route: str | None = None
     # Contradiction elimination: if one route is deterministically falsified and the other is not,
@@ -675,7 +755,11 @@ def _finalize_t2_routes(
             },
         )
 
-    comparison = _compare_answers(math_engine, parsed_1.final_answers, parsed_2.final_answers)
+    comparison = (
+        precomputed_comparison
+        if precomputed_comparison is not None
+        else _compare_answers(math_engine, parsed_1.final_answers, parsed_2.final_answers, stem=stem)
+    )
     merged_apps = list(parsed_1.approaches)
     if comparison == "consistent" and parsed_2.approaches:
         existing_ids = {a.id for a in merged_apps}
@@ -875,6 +959,7 @@ def execute_blueprint(
     parsed_t1: _ParsedRoute | None = None
     parsed_backup: _ParsedRoute | None = None
     parsed_t2: tuple[_ParsedRoute, _ParsedRoute] | None = None
+    t2_comparison: RouteComparisonStatus | None = None
 
     spec = workflow_spec or load_catalog().spec(steps.WORKFLOW_ID)
     has_v2_start_edges = any(
@@ -1051,7 +1136,7 @@ def execute_blueprint(
         return GateDecision("allow", parsed_backup.anchor_state)
 
     def verify_t2(state):
-        nonlocal parsed_t2
+        nonlocal parsed_t2, t2_comparison
         def read_branch(key):
             result = state["results"].get(steps.node_id(key))
             return _parse_and_verify_route(
@@ -1060,8 +1145,10 @@ def execute_blueprint(
 
         p1, p2 = read_branch("primary"), read_branch("alternative")
         parsed_t2 = (p1, p2)
-        comp = _compare_answers(math_engine, p1.final_answers, p2.final_answers)
-        return GateDecision("allow", comp)
+        t2_comparison = _compare_answers(
+            math_engine, p1.final_answers, p2.final_answers, stem=stem
+        )
+        return GateDecision("allow", t2_comparison)
 
     def finish(state):
         nonlocal solution
@@ -1073,6 +1160,7 @@ def execute_blueprint(
                     parsed_2=parsed_t2[1],
                     math_engine=math_engine,
                     stem_disputed=disputed,
+                    precomputed_comparison=t2_comparison,
                 )
                 timeouts = [hint for key, hint in (("primary", "T2_algebraic"), ("alternative", "T2_alternative"))
                             if steps.node_id(key) not in state["results"]]

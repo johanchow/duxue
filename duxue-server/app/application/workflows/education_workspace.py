@@ -13,12 +13,17 @@ from app.agent_specs.contexts import build_context
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.education_workspace import SkillChoice, UNITS
 from app.agent_specs.release_runtime import configured_call
-from app.agent_specs.runtime import execute_workflow
+from app.agent_specs.runtime import GateDecision, execute_workflow
 from app.application.ports.problem_solving import QwenProblemSolverGateway
 from app.application.workflows.guardian_experience import _image
 from app.application.workflows.guardian_mentor import _resolve_math_engine
 from app.application.commands.problem_solving import solve_and_verify_problem
-from app.contexts.problem_solving.domain.dossier import StructuredStem
+from app.contexts.problem_solving.domain.dossier import (
+    ProblemProfile,
+    StructuredStem,
+    VerificationRoutingPolicy,
+)
+from app.contexts.problem_solving.domain.taxonomy import normalize_arithmetic_expression
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.ai import components
 
@@ -93,10 +98,16 @@ def _has_reliable_baseline(result) -> bool:
     )
 
 
-def verify(stem):
+def verify(stem, *, profile: ProblemProfile | None = None):
     engine = _resolve_math_engine()
+    resolved_profile = profile or ProblemProfile.infer_from_text(stem, tier="T2")
+    structured_stem = StructuredStem(
+        subject=resolved_profile.subject,
+        raw_text=stem,
+        profile=resolved_profile,
+    )
     result = solve_and_verify_problem(
-        stem=StructuredStem(subject="general", raw_text=stem),
+        stem=structured_stem,
         solver=QwenProblemSolverGateway(),
         math_engine=engine,
         initial_tier="T2",
@@ -112,9 +123,9 @@ def verify(stem):
         and len(result.final_answers) == 1
         and not (result.evidence or {}).get("stem_disputed")
     ):
-        expression = stem.strip().removesuffix("=").strip()
+        expression = normalize_arithmetic_expression(stem)
         answer = next(iter(result.final_answers.values()))
-        if engine.check_arithmetic([(expression, answer)], 3) == ["equal"]:
+        if expression and engine.check_arithmetic([(expression, answer)], 3) == ["equal"]:
             return dict(result.final_answers)
     evidence = (result.evidence or {}) if result else {}
     logger.warning(
@@ -137,13 +148,33 @@ def assess(item, *, request=None):
     reviewed = {**item, "status": "needs_manual_review", "needs_manual_review": True}
     if not item["legible"] or not item["stem"].strip():
         return {**reviewed, "explanation": "题面、图形或作答信息不足"}
+    profile = ProblemProfile.from_dict(item.get("profile")) or ProblemProfile.infer_from_text(
+        item["stem"], tier="T2"
+    )
+    route = VerificationRoutingPolicy.decide_route(profile)
+    if item["kind"] == "variant_question" and route == "skip_open":
+        return {
+            **item,
+            "profile": profile.to_dict(),
+            "status": "not_applicable",
+            "needs_manual_review": False,
+            "explanation": "开放活动/说理类题，无需数值自验",
+        }
     try:
-        answers = verify(item["stem"])
+        try:
+            answers = verify(item["stem"], profile=profile)
+        except TypeError:
+            answers = verify(item["stem"])
         if not answers:
-            return {**reviewed, "explanation": "独立求解未形成可靠基准"}
+            return {
+                **reviewed,
+                "profile": profile.to_dict(),
+                "explanation": "独立求解未形成可靠基准",
+            }
         if item["kind"] == "variant_question":
             return {
                 **item,
+                "profile": profile.to_dict(),
                 "reference_answers": answers,
                 "status": "verified",
                 "needs_manual_review": False,
@@ -159,6 +190,7 @@ def assess(item, *, request=None):
             score_fields["score_possible"] = comparison.score_possible
         return {
             **reviewed,
+            "profile": profile.to_dict(),
             "reference_answers": answers,
             "explanation": comparison.explanation,
             "status": comparison.verdict
@@ -168,11 +200,11 @@ def assess(item, *, request=None):
             **score_fields,
         }
     except Exception:
-        return {**reviewed, "explanation": "独立核验暂不可用"}
+        return {**reviewed, "profile": profile.to_dict(), "explanation": "独立核验暂不可用"}
 
 
 def verified_blocks(items, *, request=None):
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [
             pool.submit(copy_context().run, assess, item, request=request)
             for item in items
@@ -252,6 +284,8 @@ def summarize_document(doc: Document) -> dict:
                 {
                     "label": b.get("label", ""),
                     "page": b.get("page"),
+                    "stem": str(b.get("stem") or "")[:300],
+                    "student_answer": str(b.get("student_answer") or "")[:120],
                     "explanation": str(b.get("explanation") or "")[:200],
                 }
                 for b in review[:5]
@@ -267,12 +301,14 @@ def summarize_document(doc: Document) -> dict:
         }
     variants = [b for b in doc.blocks if b.get("kind") == "variant_question"]
     verified = [b for b in variants if b.get("status") == "verified"]
+    open_items = [b for b in variants if b.get("status") == "not_applicable"]
     review = [b for b in variants if b.get("needs_manual_review")]
     return {
         "kind": doc.kind,
         "title": doc.title,
         "variant_count": len(variants),
         "verified_count": len(verified),
+        "open_activity_count": len(open_items),
         "needs_manual_review_count": len(review),
     }
 
@@ -421,6 +457,164 @@ def prepare(
     )
 
 
+_LESSON_AUTHORING_RULES = (
+    "不要在 variants 题面中写入参考答案或解析；不要在 teaching_notes 中自行编造「核验答案」或未经独立求解的答案。"
+    "每道变式题为独立完整题面。"
+)
+_LESSON_REVISION_RULES = (
+    "当前为局部修订：仅修改或替换用户明确要求改动的环节或题目。"
+    "未要求修改的原有 variants 题目必须按原顺序逐字保留，禁止删减题数或改写未点名的题目。"
+)
+
+
+def _extract_previous_variants(previous: dict) -> list[dict]:
+    blocks = previous.get("blocks") if isinstance(previous, dict) else None
+    if not isinstance(blocks, list):
+        return []
+    return [
+        dict(block)
+        for block in blocks
+        if isinstance(block, dict) and block.get("kind") == "variant_question"
+    ]
+
+
+def _reconcile_lesson_variants(
+    stems: list[str],
+    previous_variants: list[dict],
+) -> tuple[list[dict], tuple[str, ...]]:
+    """Verify new/changed variants while preserving unchanged blocks verbatim on revision."""
+    prev_by_stem: dict[str, dict] = {}
+    for prev in previous_variants:
+        key = str(prev.get("stem") or "").strip()
+        if key and key not in prev_by_stem:
+            prev_by_stem[key] = prev
+
+    reused: dict[int, dict] = {}
+    to_verify_indices: list[int] = []
+    to_verify_items: list[dict] = []
+    for idx, stem in enumerate(stems):
+        key = stem.strip()
+        prior = prev_by_stem.get(key)
+        if prior is not None and not prior.get("needs_manual_review"):
+            reused[idx] = dict(prior)
+        else:
+            to_verify_indices.append(idx)
+            to_verify_items.append(
+                {
+                    "kind": "variant_question",
+                    "label": str(idx + 1),
+                    "stem": stem,
+                    "legible": True,
+                }
+            )
+
+    verified_new: list[dict] = []
+    if to_verify_items:
+        verified_new, _ = verified_blocks(to_verify_items)
+
+    final_blocks: list[dict] = []
+    new_iter = iter(verified_new)
+    for idx in range(len(stems)):
+        if idx in reused:
+            final_blocks.append(reused[idx])
+        else:
+            final_blocks.append(next(new_iter))
+    evidence = tuple(
+        evidence_digest(block)
+        for block in final_blocks
+        if not block.get("needs_manual_review")
+    )
+    return final_blocks, evidence
+
+
+def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple) -> Document:
+    from app.agent_specs.runtime import notify_node_started
+    from app.application.commands.workspace_documents import honest
+
+    prev_variants = _extract_previous_variants(previous)
+    author_payload = {
+        **request,
+        "previous": previous,
+        "authoring_rules": _LESSON_AUTHORING_RULES,
+    }
+    if prev_variants:
+        author_payload["previous_variants"] = [
+            {"index": i, "label": str(v.get("label") or i), "stem": str(v.get("stem") or "")}
+            for i, v in enumerate(prev_variants, 1)
+        ]
+        author_payload["revision_rules"] = _LESSON_REVISION_RULES
+
+    image_list = [image for image in images if image]
+    holder: dict[str, object] = {}
+
+    def _run_prepare(state):
+        state["is_revision"] = bool(prev_variants)
+        return {"is_revision": bool(prev_variants), "previous_variant_count": len(prev_variants)}
+
+    def _run_author(_state):
+        notify_node_started("edu.lesson-author")
+        lesson = proposal("edu.lesson-author", author_payload, image_list)
+        holder["lesson"] = lesson
+        return {"title": lesson.title, "variant_count": len(lesson.variants)}
+
+    def _run_solve_verify(state):
+        notify_node_started("edu.verify-variants")
+        lesson = holder["lesson"]
+        blocks, evidence = _reconcile_lesson_variants(lesson.variants, prev_variants)
+        doc = Document(
+            "lesson_pack",
+            lesson.title,
+            [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *blocks],
+            images,
+            evidence,
+        )
+        holder["doc"] = doc
+        passed = bool(blocks)
+        state["solve_passed"] = passed
+        return GateDecision("allow" if passed else "deny", "solve_passed" if passed else "solve_failed")
+
+    def _run_honesty(state):
+        doc = holder["doc"]
+        passed = honest("write", doc)
+        state["honesty_passed"] = passed
+        return GateDecision("allow" if passed else "deny", "honesty_passed" if passed else "honesty_failed")
+
+    def _run_publish(_state):
+        doc = holder["doc"]
+        return {"title": doc.title, "block_count": len(doc.blocks)}
+
+    def _run_fail(_state):
+        return {"failed": True}
+
+    catalog = load_catalog()
+    if "edu-lesson-pack" in catalog.specs:
+        execute_workflow(
+            catalog.spec("edu-lesson-pack"),
+            handlers={
+                "lesson.prepare": _run_prepare,
+                "edu.lesson-author": _run_author,
+                "edu.solve_verify": _run_solve_verify,
+                "artifact.verification_honesty": _run_honesty,
+                "lesson.publish": _run_publish,
+                "lesson.fail": _run_fail,
+            },
+            conditions={
+                "solve_passed": lambda s: bool(s.get("solve_passed")),
+                "solve_failed": lambda s: not bool(s.get("solve_passed")),
+                "honesty_passed": lambda s: bool(s.get("honesty_passed")),
+                "honesty_failed": lambda s: not bool(s.get("honesty_passed")),
+                "publishing": lambda _s: True,
+            },
+        )
+    else:
+        state: dict[str, object] = {}
+        _run_prepare(state)
+        _run_author(state)
+        _run_solve_verify(state)
+        _run_honesty(state)
+    return holder["doc"]  # type: ignore[return-value]
+
+
 def build_document(*, owner, content, keys, skill, previous, source_images=None, tool_context=None):
     from app.agent_specs.runtime import notify_node_started
     from app.application.tools.core_tools import build_default_registries
@@ -443,24 +637,10 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
             owner=owner, tool_context=tool_context,
         )
     if skill == "edu.lesson_pack":
-        notify_node_started("edu.lesson-author")
-        lesson = proposal(
-            "edu.lesson-author",
-            {**request, "previous": previous or {}},
-            [image for image in images if image],
-        )
-        variants = [
-            {"kind": "variant_question", "label": str(i), "stem": stem, "legible": True}
-            for i, stem in enumerate(lesson.variants, 1)
-        ]
-        notify_node_started("edu.verify-variants")
-        blocks, evidence = verified_blocks(variants)
-        return Document(
-            "lesson_pack",
-            lesson.title,
-            [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *blocks],
-            images,
-            evidence,
+        return _build_lesson_pack_document(
+            request=request,
+            previous=previous or {},
+            images=images,
         )
     if not keys:
         raise HTTPException(422, "请按顺序上传需要批改的作业页")

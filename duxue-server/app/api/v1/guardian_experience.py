@@ -187,6 +187,29 @@ def execute_turn(
                 }
                 if previous.reply.get("artifact_type"):
                     previous_context["artifact_type"] = previous.reply["artifact_type"]
+                prev_artifact_id = previous.reply.get("artifact_id")
+                if not prev_artifact_id and isinstance(previous.reply.get("artifacts"), list):
+                    for art in reversed(previous.reply["artifacts"]):
+                        if isinstance(art, dict) and art.get("artifact_id"):
+                            prev_artifact_id = art["artifact_id"]
+                            break
+                if prev_artifact_id:
+                    previous_context["artifact_id"] = str(prev_artifact_id)
+                    try:
+                        prev_row = workspace_documents.owned(
+                            db, principal.user_id, prev_artifact_id
+                        )
+                        prev_view = workspace_documents.view(db, prev_row)
+                        prev_doc = education_workspace.Document(
+                            kind=prev_row.artifact_type,
+                            title=str(prev_view.get("title") or prev_row.title or ""),
+                            blocks=list(prev_view.get("blocks") or []),
+                        )
+                        previous_context["artifact_summary"] = (
+                            education_workspace.summarize_document(prev_doc)
+                        )
+                    except HTTPException:
+                        pass
                 if not state.get("handoff"):
                     state = {**previous.continuation, "window": window}
             elif not state.get("handoff"):

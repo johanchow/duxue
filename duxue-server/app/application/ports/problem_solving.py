@@ -205,7 +205,8 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
                 raise
             except (TimeoutError, ModelGatewayError) as exc:
                 is_retryable = isinstance(exc, TimeoutError) or (
-                    isinstance(exc, ModelGatewayError) and str(exc) == "model_transport_error"
+                    isinstance(exc, ModelGatewayError)
+                    and str(exc) in {"model_transport_error", "invalid_model_candidate"}
                 )
                 if is_retryable and attempt + 1 < max_attempts:
                     continue

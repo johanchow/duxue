@@ -66,6 +66,12 @@ def honest(phase, doc):
         and all(
             (b["status"] == "needs_manual_review" and b["needs_manual_review"])
             or (
+                kind == "variant_question"
+                and b["status"] == "not_applicable"
+                and not b["needs_manual_review"]
+                and (b.get("profile") or {}).get("verifiability") == "open_rubric"
+            )
+            or (
                 not b["needs_manual_review"]
                 and b.get("reference_answers")
                 and b["status"]
