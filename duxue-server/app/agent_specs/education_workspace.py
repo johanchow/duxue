@@ -154,9 +154,9 @@ class GeneralTurnReply(Proposal):
 
 
 GENERAL_AGENT_ALLOWED_TOOLS: tuple[str, ...] = (
-    "web.search",
-    "image.inspect_crop",
-    "math.compute",
+    "tutoring.web_search",
+    "tutoring.inspect_image",
+    "tutoring.math",
 )
 
 CREATIVE_UNITS = {

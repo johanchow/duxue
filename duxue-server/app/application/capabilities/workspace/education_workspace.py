@@ -355,6 +355,13 @@ def has_general_agent() -> bool:
         return False
 
 
+_ADMIN_TO_RUNTIME_READ_TOOL: dict[str, str] = {
+    "tutoring.web_search": "web.search",
+    "tutoring.inspect_image": "image.inspect_crop",
+    "tutoring.math": "math.compute",
+}
+
+
 def general_tool_specs_for(
     role: str,
     *,
@@ -375,7 +382,8 @@ def general_tool_specs_for(
         else ["web.search", "image.inspect_crop"]
     )
     general_tools: list[str] = []
-    for tid in candidates:
+    for raw_tid in candidates:
+        tid = _ADMIN_TO_RUNTIME_READ_TOOL.get(raw_tid, raw_tid)
         if tid not in policy.base_tools or tid == "agent.load_skill":
             continue
         if tid == "image.inspect_crop" and not keys:

@@ -20,7 +20,11 @@ def test_edu_skill_runner_workflow_and_general_agent_contracts_present():
     assert "agents/edu.general-agent.json" in all_contracts
     gen_doc = all_contracts["agents/edu.general-agent.json"]
     assert gen_doc["accepts_images"] is True
-    assert set(GENERAL_AGENT_ALLOWED_TOOLS) == {"web.search", "image.inspect_crop", "math.compute"}
+    assert set(GENERAL_AGENT_ALLOWED_TOOLS) == {
+        "tutoring.web_search",
+        "tutoring.inspect_image",
+        "tutoring.math",
+    }
 
     flows = multi_node_workflows()
     assert "workflows/edu-skill-runner.json" in flows

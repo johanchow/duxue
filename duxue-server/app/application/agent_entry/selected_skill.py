@@ -99,11 +99,19 @@ def execute_selected_skill(
     return result
 
 
+def _strip_internal_photo_refs(text: str) -> str:
+    """Remove internal `![alt](photo_ref:...)` markdown links when inline media[] is attached."""
+    import re
+
+    cleaned = re.sub(r"!\[[^\]]*\]\(\s*photo_ref:[^)]+\)", "", text)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def _collect_inline_media(
     tool_results: list[dict[str, Any]],
     searcher: Any,
     *,
-    limit: int = 3,
+    limit: int = 5,
 ) -> list[dict[str, Any]]:
     """Materialize validated inline ChatMediaItem[] (image/audio/video) from tool results."""
     import base64
@@ -503,11 +511,12 @@ def run_adult_composite_turn(
                 state["tool_results"], composite_extras.get("web_search")
             )
             if gen_step.answer or media_items:
-                answer_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
-                domain_reply = {"content": answer_text, "act": "answer"}
+                raw_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
+                answer_text = _strip_internal_photo_refs(raw_text) if media_items else raw_text
+                domain_reply = {"content": answer_text or "已为你找到以下相关图片，供参考：", "act": "answer"}
                 if media_items:
                     domain_reply["media"] = media_items
-                summary_content = answer_text
+                summary_content = domain_reply["content"]
                 return _respond()
             domain_reply = invoke_domain()
             summary_content = domain_reply["content"]
@@ -638,11 +647,12 @@ def run_adult_composite_turn(
                             state["tool_results"], composite_extras.get("web_search")
                         )
                         if gen_step.answer or media_items:
-                            answer_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
-                            domain_reply = {"content": answer_text, "act": "answer"}
+                            raw_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
+                            answer_text = _strip_internal_photo_refs(raw_text) if media_items else raw_text
+                            domain_reply = {"content": answer_text or "已为你找到以下相关图片，供参考：", "act": "answer"}
                             if media_items:
                                 domain_reply["media"] = media_items
-                            summary_content = answer_text
+                            summary_content = domain_reply["content"]
                             return _respond()
                     domain_reply = invoke_domain()
                     media_items = _collect_inline_media(

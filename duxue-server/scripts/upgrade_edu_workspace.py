@@ -151,9 +151,19 @@ def upgrade(record):
                 existing_agent["models"] = _dual_slot_models(name, template_model)
             if name == "edu.skill-planner":
                 existing_agent["output_schema"] = contract["output_schema"]
-                guidance = "依可见目录选择 edu.creative_studio 交付长尾创作。仅为下游准备依据的步骤设置 intermediate_only=true；交付给用户的步骤设为 false。"
-                if guidance not in existing_agent["prompt"]["template"]:
-                    existing_agent["prompt"]["template"] += "\n" + guidance
+                label, template = PROMPTS[name]
+                existing_agent["display_name"] = label
+                existing_agent["prompt"]["template"] = (
+                    template
+                    + "\n只输出 JSON，按此形状填入实际内容，不添加字段或说明："
+                    + json.dumps(EXAMPLES[name], ensure_ascii=False)
+                )
+            if name == "edu.general-agent" and not existing_agent.get("tools"):
+                existing_agent["tools"] = [
+                    t
+                    for t in ("tutoring.web_search", "tutoring.inspect_image", "tutoring.math")
+                    if f"tools/{t}.json" in bundle["files"]
+                ]
             continue
         label, template = PROMPTS[name]
         flow = workflow(name)
@@ -161,7 +171,7 @@ def upgrade(record):
         allowed_general_tools = (
             [
                 t
-                for t in ("web.search", "image.inspect_crop", "math.compute")
+                for t in ("tutoring.web_search", "tutoring.inspect_image", "tutoring.math")
                 if f"tools/{t}.json" in bundle["files"]
             ]
             if name == "edu.general-agent"
