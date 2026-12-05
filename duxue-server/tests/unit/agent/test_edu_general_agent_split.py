@@ -1,0 +1,160 @@
+"""Unit tests for splitting edu.skill-planner (router) and edu.general-agent (general loop)."""
+
+from __future__ import annotations
+
+from app.agent_specs.education_workspace import (
+    GeneralTurnReply,
+    SearchStep,
+    SkillChoice,
+    contracts,
+    multi_node_workflows,
+)
+from app.application.agent_entry.selected_skill import run_adult_composite_turn
+from app.application.capabilities.workspace import education_workspace as ws
+
+
+def test_edu_skill_runner_workflow_and_general_agent_contracts_present():
+    from app.agent_specs.education_workspace import GENERAL_AGENT_ALLOWED_TOOLS
+
+    all_contracts = contracts()
+    assert "agents/edu.general-agent.json" in all_contracts
+    gen_doc = all_contracts["agents/edu.general-agent.json"]
+    assert gen_doc["accepts_images"] is True
+    assert set(GENERAL_AGENT_ALLOWED_TOOLS) == {"web.search", "image.inspect_crop", "math.compute"}
+
+    flows = multi_node_workflows()
+    assert "workflows/edu-skill-runner.json" in flows
+    runner = flows["workflows/edu-skill-runner.json"]
+    node_refs = {n.get("ref") for n in runner["nodes"] if n.get("kind") == "agent"}
+    assert node_refs == {"edu.skill-planner", "edu.general-agent"}
+
+    # Historical snapshots lacking agents/edu.general-agent.json keep original contracts.
+    legacy_files = {
+        k: v for k, v in all_contracts.items() if k != "agents/edu.general-agent.json"
+    }
+    legacy_contracts = contracts(legacy_files)
+    assert "agents/edu.general-agent.json" not in legacy_contracts
+
+
+def test_general_tool_specs_enforces_role_policy_base_tools_ceiling():
+    ids_no_img, specs_no_img = ws.general_tool_specs_for(
+        "guardian",
+        keys=(),
+        configured_tools=[
+            "web.search",
+            "image.inspect_crop",
+            "artifact.create_or_revise",
+            "media.generate_image",
+        ],
+    )
+    assert ids_no_img == ["web.search"]
+    assert len(specs_no_img) == 1
+    assert specs_no_img[0]["id"] == "web.search"
+    assert "image" in specs_no_img[0]["modes"]
+
+    ids_with_img, _ = ws.general_tool_specs_for(
+        "guardian",
+        keys=("k1",),
+        configured_tools=["web.search", "image.inspect_crop", "math.compute"],
+    )
+    assert ids_with_img == ["web.search", "image.inspect_crop", "math.compute"]
+
+
+def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch):
+    monkeypatch.setattr(ws, "has_general_agent", lambda: True)
+    monkeypatch.setattr(
+        ws,
+        "choose_skill",
+        lambda **_kw: SkillChoice(skill="general", action="run_skill"),
+    )
+
+    class FakeSearcher:
+        def search(self, args):
+            return {
+                "status": "found",
+                "results": [{"photo_ref": "school_1", "title": "荔林小学正门"}],
+            }
+
+        def photo(self, ref):
+            assert ref == "school_1"
+            return ("https://example.org/lilin", "荔林小学官网", b"fake-jpeg")
+
+    from app.application.capabilities.shared_tools import core_tools
+
+    def fake_web_search(args, ctx):
+        searcher = FakeSearcher()
+        ctx.extras["web_search"] = searcher
+        return searcher.search(args)
+
+    monkeypatch.setattr(core_tools, "handle_web_search", fake_web_search)
+
+    calls: list[int] = []
+
+    def fake_general_step(**kwargs):
+        results = kwargs.get("tool_results") or []
+        calls.append(len(results))
+        if not results:
+            return GeneralTurnReply(
+                action="call_read_tool",
+                search=SearchStep(
+                    mode="image",
+                    query="深圳荔林小学 校园实拍",
+                    learning_purpose="查看学校照片",
+                ),
+            )
+        return GeneralTurnReply(
+            action="respond",
+            answer="已为你找到深圳南山实验教育集团荔林小学的实拍照片：",
+        )
+
+    monkeypatch.setattr(ws, "run_general_step", fake_general_step)
+
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner="adult-1",
+        thread_id="thread-1",
+        message="帮我找一下深圳荔林小学的图片",
+        attachments=[],
+        previous={},
+        invoke_domain=lambda: {"content": "should_not_be_called", "act": "answer"},
+    )
+    assert calls == [0, 1]
+    assert outcome.documents == ()
+    assert outcome.reply is not None
+    assert "荔林小学" in outcome.reply["content"]
+    assert len(outcome.reply["media"]) == 1
+    assert outcome.reply["media"][0]["kind"] == "image"
+    assert outcome.reply["media"][0]["source_url"] == "https://example.org/lilin"
+
+
+def test_legacy_snapshot_without_general_agent_falls_back_to_invoke_domain(monkeypatch):
+    monkeypatch.setattr(ws, "has_general_agent", lambda: False)
+    monkeypatch.setattr(
+        ws,
+        "choose_skill",
+        lambda **_kw: SkillChoice(skill="general", action="run_skill"),
+    )
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner="adult-1",
+        thread_id="thread-1",
+        message="你好",
+        attachments=[],
+        previous={},
+        invoke_domain=lambda: {"content": "旧快照兜底回复", "act": "answer"},
+    )
+    assert outcome.documents == ()
+    assert outcome.reply == {"content": "旧快照兜底回复", "act": "answer"}
+
+
+def test_superseded_workflows_only_hide_skill_planner_when_skill_runner_present():
+    from app.agent_specs.education_workspace import superseded_single_node_workflows
+
+    old_multi = superseded_single_node_workflows(
+        {"edu-creative-studio", "edu-lesson-pack", "edu-worksheet-grading"}
+    )
+    assert "edu-skill-planner" not in old_multi
+    assert "edu-lesson-author" in old_multi
+
+    with_runner = superseded_single_node_workflows({"edu-skill-runner"})
+    assert with_runner == frozenset({"edu-skill-planner", "edu-general-agent"})

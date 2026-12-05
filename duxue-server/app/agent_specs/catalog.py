@@ -465,22 +465,23 @@ class AgentCatalog:
         expected = set(workflow_bindings(legacy=LEGACY_LOOP in specs, legacy_review=LEGACY_REVIEW in specs))
         from app.agent_specs.education_workspace import (
             MULTI_NODE_BINDINGS,
-            SUPERSEDED_SINGLE_NODE_WORKFLOWS,
             UNITS,
+            superseded_single_node_workflows,
         )
         if "edu.skill-planner" in load_definitions().units and "planning.intake" not in load_definitions().units:
             from app.agent_specs.education_workspace import RETIRED_WORKFLOWS
             expected -= RETIRED_WORKFLOWS
         if mathstage.AUTHOR in load_definitions().units:
             expected.add(mathstage.FLOW)
-        has_multi_node = any(flow_id in specs for flow_id in MULTI_NODE_BINDINGS)
+        present_multi = {flow_id for flow_id in MULTI_NODE_BINDINGS if flow_id in specs}
+        superseded = superseded_single_node_workflows(present_multi)
         expected.update(
             unit.replace(".", "-")
             for unit in UNITS
             if unit in load_definitions().units
-            and not (has_multi_node and unit.replace(".", "-") in SUPERSEDED_SINGLE_NODE_WORKFLOWS)
+            and unit.replace(".", "-") not in superseded
         )
-        expected.update(flow_id for flow_id in MULTI_NODE_BINDINGS if flow_id in specs)
+        expected.update(present_multi)
         if "ward.story-pages" in load_definitions().units:
             expected.add("ward-creative")
         if "behavior.visible-activity" in load_definitions().units:

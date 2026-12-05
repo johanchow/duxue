@@ -50,9 +50,7 @@ def _bindings_for_files(files):
 
     if education_workspace.FILES <= set(files):
         mn_bindings = education_workspace.multi_node_bindings(files)
-        superseded = (
-            education_workspace.SUPERSEDED_SINGLE_NODE_WORKFLOWS if mn_bindings else frozenset()
-        )
+        superseded = education_workspace.superseded_single_node_workflows(mn_bindings)
         result = {
             **result,
             **{
@@ -254,7 +252,16 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     contracts["files"].update(stage)
     contracts["tool_authority"].update({name: [] for name in mathstage.MODELS} if stage else {})
     contracts["files"].update(workspace)
-    contracts["tool_authority"].update({doc["id"]: [] for doc in workspace.values()})
+    contracts["tool_authority"].update(
+        {
+            doc["id"]: (
+                list(education_workspace.GENERAL_AGENT_ALLOWED_TOOLS)
+                if doc["id"] == "edu.general-agent"
+                else []
+            )
+            for doc in workspace.values()
+        }
+    )
     contracts["files"].update(creative)
     if creative:
         contracts["tool_authority"].update({creative_work.GATE: [], creative_work.AUTHOR: []})

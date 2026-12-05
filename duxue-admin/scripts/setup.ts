@@ -110,8 +110,12 @@ async function main() {
     }
   } else if (command === 'import-upgrade') {
     const source = process.argv[3];
-    if (!source) throw new Error('需要升级后的完整快照路径');
-    const snapshot = JSON.parse(fs.readFileSync(source, 'utf8'));
+    if (!source) throw new Error('需要升级后的完整快照路径（或传 - 从 stdin 读取）');
+    const raw =
+      source === '-'
+        ? fs.readFileSync(0, 'utf8')
+        : fs.readFileSync(source, 'utf8');
+    const snapshot = JSON.parse(raw);
     if (
       !snapshot.migration_source ||
       !snapshot.bundle ||

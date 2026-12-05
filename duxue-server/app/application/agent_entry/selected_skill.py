@@ -330,6 +330,7 @@ def run_adult_composite_turn(
     partial_failure_note: str | None = None
     first_failure: Exception | None = None
     pending_choice = initial_choice
+    in_general_mode = False
     search_count = 0
 
     def _effective_action(choice):
@@ -464,7 +465,7 @@ def run_adult_composite_turn(
         return {"completed": True}
 
     def planner(state):
-        nonlocal pending_choice, search_count, recommend_courseware, courseware_prompt
+        nonlocal pending_choice, in_general_mode, search_count, recommend_courseware, courseware_prompt
         nonlocal domain_reply, summary_content, partial_failure_note, first_failure
 
         if partial_failure_note is not None:
@@ -472,6 +473,43 @@ def run_adult_composite_turn(
             return _respond()
 
         if "edu.homework_tutoring" in executed_skills and domain_reply is not None:
+            summary_content = domain_reply["content"]
+            return _respond()
+
+        if in_general_mode:
+            gen_step = ws.run_general_step(
+                content=message,
+                keys=attachments,
+                previous=previous,
+                role=role,
+                tool_results=state["tool_results"],
+            )
+            if gen_step.action == "call_read_tool" and search_count < 2:
+                if gen_step.inspect_crop:
+                    search_count += 1
+                    return OrchestratorStep(
+                        action="call_tool",
+                        tool_id="image.inspect_crop",
+                        tool_args=gen_step.inspect_crop.model_dump(),
+                    )
+                if gen_step.search:
+                    search_count += 1
+                    return OrchestratorStep(
+                        action="call_tool",
+                        tool_id="web.search",
+                        tool_args=gen_step.search.model_dump(),
+                    )
+            media_items = _collect_inline_media(
+                state["tool_results"], composite_extras.get("web_search")
+            )
+            if gen_step.answer or media_items:
+                answer_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
+                domain_reply = {"content": answer_text, "act": "answer"}
+                if media_items:
+                    domain_reply["media"] = media_items
+                summary_content = answer_text
+                return _respond()
+            domain_reply = invoke_domain()
             summary_content = domain_reply["content"]
             return _respond()
 
@@ -572,6 +610,40 @@ def run_adult_composite_turn(
 
             if action == "general_reply" or target == "general":
                 if not completed_steps:
+                    if ws.has_general_agent():
+                        in_general_mode = True
+                        gen_step = ws.run_general_step(
+                            content=message,
+                            keys=attachments,
+                            previous=previous,
+                            role=role,
+                            tool_results=state["tool_results"],
+                        )
+                        if gen_step.action == "call_read_tool" and search_count < 2:
+                            if gen_step.inspect_crop:
+                                search_count += 1
+                                return OrchestratorStep(
+                                    action="call_tool",
+                                    tool_id="image.inspect_crop",
+                                    tool_args=gen_step.inspect_crop.model_dump(),
+                                )
+                            if gen_step.search:
+                                search_count += 1
+                                return OrchestratorStep(
+                                    action="call_tool",
+                                    tool_id="web.search",
+                                    tool_args=gen_step.search.model_dump(),
+                                )
+                        media_items = _collect_inline_media(
+                            state["tool_results"], composite_extras.get("web_search")
+                        )
+                        if gen_step.answer or media_items:
+                            answer_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
+                            domain_reply = {"content": answer_text, "act": "answer"}
+                            if media_items:
+                                domain_reply["media"] = media_items
+                            summary_content = answer_text
+                            return _respond()
                     domain_reply = invoke_domain()
                     media_items = _collect_inline_media(
                         state["tool_results"], composite_extras.get("web_search")

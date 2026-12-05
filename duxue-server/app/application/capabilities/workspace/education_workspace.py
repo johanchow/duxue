@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import Any
 from fastapi import HTTPException
 
 from app.agent_specs.catalog import load_catalog
@@ -347,6 +348,85 @@ def planner_allowed_skills(units: dict | None = None) -> frozenset[str]:
     return frozenset(allowed)
 
 
+def has_general_agent() -> bool:
+    try:
+        return "edu.general-agent" in load_definitions().units
+    except Exception:  # noqa: BLE001 - safe fallback when definitions not loaded
+        return False
+
+
+def general_tool_specs_for(
+    role: str,
+    *,
+    keys: tuple[str, ...] | list[str] = (),
+    configured_tools: list[str] | tuple[str, ...] | None = None,
+    allow_tools: bool = True,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    if not allow_tools:
+        return [], []
+    from app.application.agent_entry.role_policy import evaluate_role_policy
+    from app.application.capabilities.shared_tools.core_tools import build_default_registries
+
+    tools, _ = build_default_registries()
+    policy = evaluate_role_policy(role=role)
+    candidates = (
+        list(configured_tools)
+        if configured_tools is not None
+        else ["web.search", "image.inspect_crop"]
+    )
+    general_tools: list[str] = []
+    for tid in candidates:
+        if tid not in policy.base_tools or tid == "agent.load_skill":
+            continue
+        if tid == "image.inspect_crop" and not keys:
+            continue
+        if tid not in general_tools:
+            general_tools.append(tid)
+    general_tool_specs = [
+        {
+            "id": tid,
+            "description": spec.description,
+            **(
+                {"modes": list(spec.input_schema["properties"]["mode"]["enum"])}
+                if isinstance(spec.input_schema.get("properties", {}).get("mode"), dict)
+                and "enum" in spec.input_schema["properties"]["mode"]
+                else {}
+            ),
+        }
+        for tid in general_tools
+        if (spec := tools.get_spec(tid)) is not None
+    ]
+    return general_tools, general_tool_specs
+
+
+@configured_call
+def run_general_step(
+    *,
+    content: str,
+    keys: tuple[str, ...] | list[str] = (),
+    previous: dict | None = None,
+    role: str = "guardian",
+    tool_results: list[dict] | None = None,
+):
+    units = load_definitions().units
+    unit = units["edu.general-agent"]
+    general_tools, general_tool_specs = general_tool_specs_for(
+        role,
+        keys=keys,
+        configured_tools=unit.tools,
+        allow_tools=len(tool_results or []) < 2,
+    )
+    payload = {
+        "message": content,
+        "page_count": len(keys),
+        "previous": previous or {},
+        "tool_results": tool_results or [],
+        "general_tools": general_tools,
+        "general_tool_specs": general_tool_specs,
+    }
+    return proposal("edu.general-agent", payload)
+
+
 @configured_call
 def choose_skill(
     *,
@@ -364,32 +444,19 @@ def choose_skill(
     units = load_definitions().units
     if "edu.skill-planner" not in units:
         return SkillChoice(skill="edu.homework_tutoring")
-    tools, skills = build_default_registries()
+    _, skills = build_default_registries()
     executable = planner_allowed_skills(units)
     catalog = [
         item
         for item in skills.visible_catalog(evaluate_role_policy(role=role))
         if item["id"] in executable
     ]
-    general_tools: list[str] = []
-    if len(tool_results or []) < 2:
-        general_tools.append("web.search")
-        if keys:
-            general_tools.append("image.inspect_crop")
-    general_tool_specs = [
-        {
-            "id": tid,
-            "description": spec.description,
-            **(
-                {"modes": list(spec.input_schema["properties"]["mode"]["enum"])}
-                if isinstance(spec.input_schema.get("properties", {}).get("mode"), dict)
-                and "enum" in spec.input_schema["properties"]["mode"]
-                else {}
-            ),
-        }
-        for tid in general_tools
-        if (spec := tools.get_spec(tid)) is not None
-    ]
+    general_tools, general_tool_specs = general_tool_specs_for(
+        role,
+        keys=keys,
+        configured_tools=units["edu.general-agent"].tools if "edu.general-agent" in units else None,
+        allow_tools=len(tool_results or []) < 2,
+    )
     payload = {
         "message": content,
         "page_count": len(keys),
