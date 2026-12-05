@@ -198,3 +198,50 @@ def test_orchestrator_final_synthesis_on_step_budget_exhausted():
     assert outcome.status == "completed"
     assert outcome.degraded is True
     assert "已执行 2 次检索" in outcome.content
+
+
+def test_collect_inline_media_supports_photo_ref_and_extensible_audio_video():
+    from app.application.agent_entry.selected_skill import _collect_inline_media
+
+    class FakeSearcher:
+        def photo(self, ref: str):
+            if ref == "ref_ok":
+                return ("https://example.org/school", "荔林小学官网", b"fake-jpeg-bytes")
+            raise ValueError("download failed")
+
+    tool_results = [
+        {
+            "tool_id": "web.search",
+            "status": "ok",
+            "data": {
+                "status": "found",
+                "results": [
+                    {"photo_ref": "ref_ok", "title": "校园大门"},
+                    {"photo_ref": "ref_bad", "title": "失效图"},
+                    {
+                        "kind": "audio",
+                        "url": "https://cdn.example.org/clip.mp3",
+                        "title": "课文朗读",
+                        "duration_ms": 12000,
+                    },
+                    {
+                        "kind": "video",
+                        "url": "https://cdn.example.org/demo.mp4",
+                        "poster_url": "https://cdn.example.org/poster.jpg",
+                        "title": "实验演示",
+                    },
+                    {
+                        "kind": "video",
+                        "url": "javascript:alert(1)",
+                        "title": "unsafe",
+                    },
+                ],
+            },
+        }
+    ]
+    media = _collect_inline_media(tool_results, FakeSearcher(), limit=4)
+    assert [m["kind"] for m in media] == ["image", "audio", "video"]
+    assert media[0]["url"].startswith("data:image/jpeg;base64,")
+    assert media[0]["source_url"] == "https://example.org/school"
+    assert media[1]["duration_ms"] == 12000
+    assert media[2]["poster_url"] == "https://cdn.example.org/poster.jpg"

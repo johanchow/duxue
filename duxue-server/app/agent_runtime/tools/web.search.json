@@ -2,7 +2,7 @@
   "id": "web.search",
   "kind": "tool",
   "owner_domain": "infrastructure",
-  "description": "只读联网检索学习资料与真实照片。",
+  "description": "只读联网检索网页资料（mode=web）或实拍图片（mode=image）；检索到的图片会直接内联展示在对话中，无需创建创作资源。",
   "access": "read",
   "allowed_roles": [
     "teacher",

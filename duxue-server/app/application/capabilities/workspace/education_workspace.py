@@ -364,7 +364,7 @@ def choose_skill(
     units = load_definitions().units
     if "edu.skill-planner" not in units:
         return SkillChoice(skill="edu.homework_tutoring")
-    _, skills = build_default_registries()
+    tools, skills = build_default_registries()
     executable = planner_allowed_skills(units)
     catalog = [
         item
@@ -376,6 +376,20 @@ def choose_skill(
         general_tools.append("web.search")
         if keys:
             general_tools.append("image.inspect_crop")
+    general_tool_specs = [
+        {
+            "id": tid,
+            "description": spec.description,
+            **(
+                {"modes": list(spec.input_schema["properties"]["mode"]["enum"])}
+                if isinstance(spec.input_schema.get("properties", {}).get("mode"), dict)
+                and "enum" in spec.input_schema["properties"]["mode"]
+                else {}
+            ),
+        }
+        for tid in general_tools
+        if (spec := tools.get_spec(tid)) is not None
+    ]
     payload = {
         "message": content,
         "page_count": len(keys),
@@ -383,6 +397,7 @@ def choose_skill(
         "skills": catalog,
         "tool_results": tool_results or [],
         "general_tools": general_tools,
+        "general_tool_specs": general_tool_specs,
     }
     if completed_steps is not None:
         payload["completed_steps"] = completed_steps

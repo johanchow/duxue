@@ -99,6 +99,75 @@ def execute_selected_skill(
     return result
 
 
+def _collect_inline_media(
+    tool_results: list[dict[str, Any]],
+    searcher: Any,
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Materialize validated inline ChatMediaItem[] (image/audio/video) from tool results."""
+    import base64
+    from hashlib import sha256
+
+    items: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for entry in tool_results:
+        if entry.get("status") != "ok":
+            continue
+        data = entry.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        for row in data.get("results") or ():
+            if len(items) >= limit:
+                return items
+            if not isinstance(row, dict):
+                continue
+            ref = row.get("photo_ref")
+            if isinstance(ref, str) and ref and searcher is not None:
+                try:
+                    source_url, source_title, jpeg = searcher.photo(ref)
+                except Exception:  # noqa: BLE001 - drop unreachable/invalid candidate
+                    continue
+                digest = sha256(jpeg).hexdigest()[:16]
+                if digest in seen_keys:
+                    continue
+                seen_keys.add(digest)
+                items.append(
+                    {
+                        "kind": "image",
+                        "url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
+                        "title": str(row.get("title") or source_title or "参考图片"),
+                        "source_title": str(source_title or ""),
+                        "source_url": str(source_url or ""),
+                        "mime_type": "image/jpeg",
+                    }
+                )
+                continue
+            kind = row.get("kind")
+            url = row.get("url")
+            if (
+                isinstance(kind, str)
+                and kind in {"image", "audio", "video"}
+                and isinstance(url, str)
+                and url.startswith(("https://", "data:", "/api/"))
+            ):
+                if url in seen_keys:
+                    continue
+                seen_keys.add(url)
+                item: dict[str, Any] = {
+                    "kind": kind,
+                    "url": url,
+                    "title": str(row.get("title") or ""),
+                    "source_title": str(row.get("source_title") or ""),
+                    "source_url": str(row.get("source_url") or ""),
+                }
+                for opt in ("poster_url", "duration_ms", "mime_type"):
+                    if row.get(opt) is not None:
+                        item[opt] = row[opt]
+                items.append(item)
+    return items
+
+
 def adult_reply(
     *,
     role,
@@ -139,6 +208,7 @@ def adult_reply(
     if not is_courseware and skill != "general":
         raise ValueError("unsupported adult reply skill")
     reply = None
+    ctx_extras: dict[str, Any] = {}
 
     def planner(state):
         nonlocal reply
@@ -165,19 +235,29 @@ def adult_reply(
                     tool_id="web.search",
                     tool_args=step.search.model_dump(),
                 )
+            media_items = _collect_inline_media(results, ctx_extras.get("web_search"))
             if (
                 step.skill == "general"
-                and step.answer
+                and (step.answer or media_items)
                 and not step.search
                 and not attachments
             ):
-                reply = {"content": step.answer, "act": "answer"}
-                return OrchestratorStep(action="respond", content=step.answer)
+                answer_text = step.answer or "已为你找到以下相关媒体资料，供参考："
+                reply = {"content": answer_text, "act": "answer"}
+                if media_items:
+                    reply["media"] = media_items
+                return OrchestratorStep(action="respond", content=answer_text)
         reply = (
             {"content": action_text, "recommend_courseware": True}
             if is_courseware
             else invoke()
         )
+        if skill == "general" and isinstance(reply, dict):
+            media_items = _collect_inline_media(
+                state["tool_results"], ctx_extras.get("web_search")
+            )
+            if media_items and not reply.get("media"):
+                reply = {**reply, "media": media_items}
         return OrchestratorStep(action="respond", content=reply["content"])
 
     def editor_link_only(phase, candidate):
@@ -199,7 +279,12 @@ def adult_reply(
         ),
     )
     run = agent.run(
-        ctx=ToolContext(actor_role=role, actor_id=owner, thread_id=thread_id),
+        ctx=ToolContext(
+            actor_role=role,
+            actor_id=owner,
+            thread_id=thread_id,
+            extras=ctx_extras,
+        ),
         message=message,
         attachments=attachments,
         planner=planner,
@@ -447,10 +532,16 @@ def run_adult_composite_turn(
             sub_goal = pending_choice.sub_goal or message
 
             if action == "finish":
-                if pending_choice.answer:
-                    summary_content = pending_choice.answer
+                media_items = _collect_inline_media(
+                    state["tool_results"], composite_extras.get("web_search")
+                )
+                if pending_choice.answer or media_items:
+                    answer_text = pending_choice.answer or "已为你找到以下相关媒体资料，供参考："
+                    summary_content = answer_text
                     if not documents and not recommend_courseware and not courseware_id and domain_reply is None:
-                        domain_reply = {"content": pending_choice.answer, "act": "answer"}
+                        domain_reply = {"content": answer_text, "act": "answer"}
+                        if media_items:
+                            domain_reply["media"] = media_items
                 else:
                     summary_content = (
                         ws.delivery_summary(documents[0])
@@ -482,6 +573,11 @@ def run_adult_composite_turn(
             if action == "general_reply" or target == "general":
                 if not completed_steps:
                     domain_reply = invoke_domain()
+                    media_items = _collect_inline_media(
+                        state["tool_results"], composite_extras.get("web_search")
+                    )
+                    if media_items and isinstance(domain_reply, dict) and not domain_reply.get("media"):
+                        domain_reply = {**domain_reply, "media": media_items}
                     summary_content = domain_reply["content"]
                 else:
                     summary_content = _default_summary()
@@ -621,16 +717,17 @@ def run_adult_composite_turn(
             }
         ),
     )
+    composite_extras: dict[str, Any] = {
+        "artifact.create_or_revise": _artifact_command,
+        "tutoring.run_homework_turn": _tutoring_command,
+        "attachment_keys": list(attachments),
+    }
     run = orchestrator.run(
         ctx=ToolContext(
             actor_role=role,
             actor_id=owner,
             thread_id=thread_id,
-            extras={
-                "artifact.create_or_revise": _artifact_command,
-                "tutoring.run_homework_turn": _tutoring_command,
-                "attachment_keys": list(attachments),
-            },
+            extras=composite_extras,
         ),
         message=message,
         attachments=attachments,
