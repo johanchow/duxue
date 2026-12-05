@@ -38,7 +38,7 @@ jobs:
               echo "required=false" >> "$GITHUB_OUTPUT"
               ;;
             failure)
-              gh run view 47507859962 --job 145638082526 --log-failed > "$RUNNER_TEMP/server-deploy-failure.log"
+              gh run view 47507859962 --repo "$GITHUB_REPOSITORY" --job 145638082526 --log-failed > "$RUNNER_TEMP/server-deploy-failure.log"
               grep -Fq 'failed to set up container networking: Address already in use' "$RUNNER_TEMP/server-deploy-failure.log"
               echo "required=true" >> "$GITHUB_OUTPUT"
               ;;
