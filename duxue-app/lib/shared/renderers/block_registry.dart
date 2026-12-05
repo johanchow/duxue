@@ -58,7 +58,7 @@ class BlockRenderer extends StatelessWidget {
             ExpansionTile(
                 title: const Text('参考答案'),
                 children: [ChatMarkdownBody(text: b.answers)]),
-          if (b.stem.isNotEmpty)
+          if (b.canDerive)
             Wrap(children: [
               for (final lesson in [false, true])
                 TextButton(

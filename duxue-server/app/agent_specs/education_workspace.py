@@ -3,7 +3,7 @@
 from copy import deepcopy
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent_specs.configuration import code_contract
 
@@ -92,10 +92,27 @@ class Page(Proposal):
     questions: list[Question] = Field(max_length=60)
 
 
+class LessonVisual(Proposal):
+    kind: Literal["diagram", "illustration"]
+    caption: str = Field(default="", max_length=160)
+    source: str = Field(default="", max_length=24000)
+    prompt: str = Field(default="", max_length=800)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_kind(cls, data):
+        if isinstance(data, dict) and "kind" not in data and "type" in data:
+            copied = dict(data)
+            copied["kind"] = copied.pop("type")
+            return copied
+        return data
+
+
 class Lesson(Proposal):
     title: str = Field(min_length=1, max_length=80)
     teaching_notes: str = Field(min_length=1, max_length=6000)
-    variants: list[str] = Field(min_length=1, max_length=16)
+    variants: list[str] = Field(default_factory=list, max_length=16)
+    visuals: list[LessonVisual] = Field(default_factory=list, max_length=4)
 
 
 class Comparison(Proposal):
@@ -457,6 +474,26 @@ def contracts(files=None):
     if files and files[lesson].get("accepts_images") is False:
         # Preserve compilation of the first immutable, text-only snapshot.
         result[lesson]["accepts_images"] = False
+    if files:
+        old_lesson_schema = files[lesson].get("output_schema", {})
+        old_lesson_props = old_lesson_schema.get("properties", {})
+        new_lesson_schema = result[lesson]["output_schema"]
+        if "visuals" not in old_lesson_props:
+            new_lesson_schema["properties"].pop("visuals", None)
+            defs = new_lesson_schema.get("$defs")
+            if isinstance(defs, dict):
+                defs.pop("LessonVisual", None)
+                if not defs:
+                    new_lesson_schema.pop("$defs", None)
+        old_variants = old_lesson_props.get("variants", {})
+        if old_variants.get("minItems") == 1:
+            new_variants = new_lesson_schema["properties"].get("variants")
+            if isinstance(new_variants, dict):
+                new_variants.pop("default", None)
+                new_variants["minItems"] = 1
+            req = new_lesson_schema.get("required")
+            if isinstance(req, list) and "variants" not in req:
+                req.append("variants")
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]

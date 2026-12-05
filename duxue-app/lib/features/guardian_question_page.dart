@@ -118,7 +118,9 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         final page = await ref.read(apiProvider).conversationMessages(thread);
         return List<Map<String,dynamic>>.from(page['items'] as List);
       },
-      apply: (rows) => setState(() => DeliveryPoll.merge(session.messages, rows)),
+      apply: (rows) {
+        if (DeliveryPoll.merge(session.messages, rows)) setState(() {});
+      },
     );
   }
   @override

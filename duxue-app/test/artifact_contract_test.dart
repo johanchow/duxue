@@ -55,6 +55,6 @@ void main() {
     final guardian = artifactDestination(ArtifactRole.guardian, work)
         as EducationDocumentPage;
     expect(guardian.id, 'work');
-    expect(guardian.version, 2);
+    expect(guardian.version, isNull);
   });
 }

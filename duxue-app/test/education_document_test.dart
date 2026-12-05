@@ -77,4 +77,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已保存'), findsOneWidget);
   });
+
+  testWidgets('仅批改错题与部分正确题展示制作讲解课件/生成巩固题，变式题与答对题不展示',
+      (tester) async {
+    final api = _Documents();
+    api.doc['blocks'] = [
+      {
+        'kind': 'variant_question',
+        'label': '1',
+        'stem': '讲义变式题',
+        'status': 'verified',
+      },
+      {
+        'kind': 'grading_item',
+        'label': '2',
+        'stem': '答对的题',
+        'status': 'correct',
+      },
+      {
+        'kind': 'grading_item',
+        'label': '3',
+        'stem': '做错的题',
+        'status': 'incorrect',
+      },
+      {
+        'kind': 'grading_item',
+        'label': '4',
+        'stem': '半对的题',
+        'status': 'partial',
+      },
+    ];
+    await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(api)],
+        child: const MaterialApp(home: EducationDocumentPage(id: 'filter'))));
+    await tester.pumpAndSettle();
+
+    expect(find.text('制作讲解课件'), findsNWidgets(2));
+    expect(find.text('生成巩固题'), findsNWidgets(2));
+  });
 }

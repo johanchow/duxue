@@ -78,6 +78,8 @@ void main() {
     final api = _Docs();
     await tester.pumpWidget(app(api, detail(2)));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('轻点打字 · 按住说话提出修订要求'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '补插图');
     await tester.tap(find.byIcon(Icons.send));
     await tester.pumpAndSettle();

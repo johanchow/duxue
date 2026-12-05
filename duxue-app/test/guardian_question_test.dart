@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'recording_conversation_latency.dart';
 
+import 'package:duxue_app/core/api/models/chat_media.dart';
 import 'package:duxue_app/core/api_client.dart';
 import 'package:duxue_app/core/models.dart';
 import 'package:duxue_app/core/token_storage.dart';
+import 'package:duxue_app/features/artifact/controllers/delivery_poll.dart';
 import 'package:duxue_app/features/guardian_question_page.dart';
 import 'package:duxue_app/features/guardian_report_view.dart';
 import 'package:duxue_app/features/ward_pages.dart';
@@ -563,5 +565,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.turns.single.mode, 'guardian_explain');
     expect(find.text('备一节勾股定理讲义'), findsNothing);
+  });
+
+  test('DeliveryPoll.merge returns false when unchanged and true on update', () {
+    final messages = <Map<String, dynamic>>[
+      {
+        'message_id': 'm1',
+        'artifact_id': 'a1',
+        'delivery_status': 'drafting',
+        'version': 1,
+      },
+    ];
+    expect(
+      DeliveryPoll.merge(messages, [
+        {
+          'message_id': 'm1',
+          'artifact_id': 'a1',
+          'delivery_status': 'drafting',
+          'version': 1,
+        },
+      ]),
+      isFalse,
+    );
+    expect(
+      DeliveryPoll.merge(messages, [
+        {
+          'message_id': 'm1',
+          'artifact_id': 'a1',
+          'delivery_status': 'ready',
+          'version': 2,
+        },
+      ]),
+      isTrue,
+    );
+    expect(messages.single['delivery_status'], 'ready');
+    expect(messages.single['version'], 2);
+  });
+
+  test('ChatMediaItem caches decoded data URL image bytes across rebuilds', () {
+    const raw = {
+      'kind': 'image',
+      'url':
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    };
+    final first = ChatMediaItem.parse(raw);
+    final second = ChatMediaItem.parse(raw);
+    expect(first?.imageBytes, isNotNull);
+    expect(identical(first!.imageBytes, second!.imageBytes), isTrue);
   });
 }

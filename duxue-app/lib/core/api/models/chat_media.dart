@@ -38,12 +38,22 @@ class ChatMediaItem {
   static bool _isSafeHttpLink(String value) =>
       value.startsWith('https://') || value.startsWith('http://');
 
+  static final Map<String, Uint8List> _decodedImageCache = <String, Uint8List>{};
+  static const int _maxCachedImages = 48;
+
   static Uint8List? _decodeDataImage(String url) {
     if (!url.startsWith('data:image/')) return null;
+    final cached = _decodedImageCache[url];
+    if (cached != null) return cached;
     final comma = url.indexOf(',');
     if (comma < 0) return null;
     try {
-      return base64Decode(url.substring(comma + 1));
+      final bytes = base64Decode(url.substring(comma + 1));
+      if (_decodedImageCache.length >= _maxCachedImages) {
+        _decodedImageCache.remove(_decodedImageCache.keys.first);
+      }
+      _decodedImageCache[url] = bytes;
+      return bytes;
     } catch (_) {
       return null;
     }

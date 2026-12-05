@@ -171,3 +171,66 @@ def test_parse_attachment_tool_registered_and_validates_errors():
 
     with pytest.raises(ValueError, match="不支持的附件格式"):
         parse_attachment_bytes(b"plain binary junk", filename="unknown.bin")
+
+
+def test_compile_artifact_docx_rich_markdown_formatting():
+    md_text = "\n".join(
+        [
+            "## 写作三步法",
+            "学会 **观察细节**、*描写动作* 与 `列提纲` 就能告别流水账。",
+            "",
+            "> 好句示例：阳光洒在课桌上，像铺了一层金粉。",
+            "",
+            "1. 先确定中心事件",
+            "2. 再补充五感细节",
+            "",
+            "| 环节 | 关键动作 | 常见误区 |",
+            "| --- | --- | --- |",
+            "| 审题 | 圈出 **关键词** | 跑题偏题 |",
+            "| 修改 | 删去空话 | 只改错别字 |",
+            "",
+            "---",
+            "参考阅读：[写作指南](https://example.org/guide)",
+        ]
+    )
+    blocks = [
+        {"kind": "teaching_notes", "text": md_text},
+        {
+            "kind": "illustration",
+            "caption": "观察与描写示意图",
+            "data_url": _sample_png_data_url(),
+        },
+    ]
+    raw, _ = compile_artifact_bytes(title="小学作文方法讲义", blocks=blocks, fmt="docx")
+    doc = Document(io.BytesIO(raw))
+
+    joined = "\n".join(p.text for p in doc.paragraphs)
+    assert "写作三步法" in joined
+    assert "观察细节" in joined
+    assert "**" not in joined
+    assert "好句示例：阳光洒在课桌上" in joined
+    assert "写作指南" in joined
+    assert "https://example.org/guide" not in joined
+
+    # Bold run preserved on inline markdown
+    bold_texts = [r.text for p in doc.paragraphs for r in p.runs if r.bold]
+    assert "观察细节" in bold_texts
+
+    # Markdown table compiled into a real Word table
+    assert len(doc.tables) == 1
+    table = doc.tables[0]
+    assert len(table.rows) == 3
+    assert table.rows[0].cells[0].text == "环节"
+    assert table.rows[1].cells[1].text == "圈出 关键词"
+
+    # PPTX also strips raw markdown markers cleanly
+    pptx_raw, _ = compile_artifact_bytes(title="小学作文方法课件", blocks=blocks, fmt="pptx")
+    prs = Presentation(io.BytesIO(pptx_raw))
+    pptx_text = "\n".join(
+        shape.text_frame.text
+        for slide in prs.slides
+        for shape in slide.shapes
+        if shape.has_text_frame
+    )
+    assert "观察细节" in pptx_text
+    assert "**" not in pptx_text

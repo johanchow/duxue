@@ -18,6 +18,207 @@ DOCX_MEDIA_TYPE = (
 
 _MD_HEADING_RE = re.compile(r"^(#{1,4})\s+(.*)$")
 _MD_BULLET_RE = re.compile(r"^[-*•]\s+(.*)$")
+_MD_ORDERED_RE = re.compile(r"^\d+[.)]\s+(.*)$")
+_MD_QUOTE_RE = re.compile(r"^>\s?(.*)$")
+_MD_HR_RE = re.compile(r"^(?:[-*_]\s*){3,}$")
+_MD_TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$")
+_MD_INLINE_RE = re.compile(
+    r"(\*\*[^*\n]+?\*\*|__[^_\n]+?__|`[^`\n]+?`|\[([^\]\n]+)\]\([^)\n]+\)|\*[^*\n]+?\*)"
+)
+
+
+def _parse_inline_markdown(text: str) -> list[tuple[str, str]]:
+    """Split a line of Markdown into (style, text) tokens: plain|bold|italic|code."""
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    for m in _MD_INLINE_RE.finditer(text):
+        if m.start() > pos:
+            tokens.append(("plain", text[pos : m.start()]))
+        raw = m.group(0)
+        if (raw.startswith("**") and raw.endswith("**")) or (
+            raw.startswith("__") and raw.endswith("__")
+        ):
+            tokens.append(("bold", raw[2:-2]))
+        elif raw.startswith("`") and raw.endswith("`"):
+            tokens.append(("code", raw[1:-1]))
+        elif raw.startswith("[") and m.group(2) is not None:
+            tokens.append(("plain", m.group(2)))
+        elif raw.startswith("*") and raw.endswith("*"):
+            tokens.append(("italic", raw[1:-1]))
+        else:
+            tokens.append(("plain", raw))
+        pos = m.end()
+    if pos < len(text):
+        tokens.append(("plain", text[pos:]))
+    return tokens or [("plain", text)]
+
+
+def _strip_inline_markdown(text: str) -> str:
+    return "".join(chunk for _, chunk in _parse_inline_markdown(text))
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    trimmed = line.strip()
+    if trimmed.startswith("|"):
+        trimmed = trimmed[1:]
+    if trimmed.endswith("|"):
+        trimmed = trimmed[:-1]
+    return [cell.strip() for cell in trimmed.split("|")]
+
+
+def _append_docx_inline_runs(
+    paragraph: Any,
+    text: str,
+    *,
+    base_italic: bool = False,
+    base_color: Any = None,
+) -> None:
+    from docx.shared import RGBColor
+
+    for style, chunk in _parse_inline_markdown(text):
+        if not chunk:
+            continue
+        run = paragraph.add_run(chunk)
+        if base_italic:
+            run.italic = True
+        if base_color is not None:
+            run.font.color.rgb = base_color
+        if style == "bold":
+            run.bold = True
+        elif style == "italic":
+            run.italic = True
+        elif style == "code":
+            run.font.name = "Courier New"
+            run.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
+
+
+def _append_markdown_to_docx(doc: Any, text: str) -> None:
+    from docx.shared import Inches, Pt, RGBColor
+
+    lines = (text or "").splitlines()
+    i = 0
+    in_code_block = False
+    code_lines: list[str] = []
+
+    def _flush_code() -> None:
+        nonlocal code_lines
+        if not code_lines:
+            return
+        p = doc.add_paragraph()
+        p.paragraph_format.left_indent = Inches(0.3)
+        run = p.add_run("\n".join(code_lines))
+        run.font.name = "Courier New"
+        run.font.size = Pt(9.5)
+        run.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+        code_lines = []
+
+    while i < len(lines):
+        raw_line = lines[i]
+        stripped = raw_line.strip()
+
+        if stripped.startswith("```"):
+            if in_code_block:
+                _flush_code()
+                in_code_block = False
+            else:
+                in_code_block = True
+            i += 1
+            continue
+
+        if in_code_block:
+            code_lines.append(raw_line)
+            i += 1
+            continue
+
+        if not stripped:
+            i += 1
+            continue
+
+        # Markdown table: header row + separator row + 0..N body rows
+        if (
+            "|" in stripped
+            and i + 1 < len(lines)
+            and _MD_TABLE_SEP_RE.match(lines[i + 1].strip())
+        ):
+            headers = _split_md_table_row(stripped)
+            rows_data: list[list[str]] = []
+            j = i + 2
+            while j < len(lines):
+                row_s = lines[j].strip()
+                if not row_s or "|" not in row_s:
+                    break
+                rows_data.append(_split_md_table_row(row_s))
+                j += 1
+            col_count = max(
+                len(headers),
+                max((len(r) for r in rows_data), default=0),
+            )
+            if col_count > 0:
+                table = doc.add_table(rows=1 + len(rows_data), cols=col_count)
+                try:
+                    table.style = "Table Grid"
+                except KeyError:
+                    pass
+                for c_idx in range(col_count):
+                    cell_p = table.rows[0].cells[c_idx].paragraphs[0]
+                    cell_text = headers[c_idx] if c_idx < len(headers) else ""
+                    run = cell_p.add_run(_strip_inline_markdown(cell_text))
+                    run.bold = True
+                for r_idx, row_cells in enumerate(rows_data, start=1):
+                    for c_idx in range(col_count):
+                        cell_p = table.rows[r_idx].cells[c_idx].paragraphs[0]
+                        cell_text = row_cells[c_idx] if c_idx < len(row_cells) else ""
+                        _append_docx_inline_runs(cell_p, cell_text)
+            i = j
+            continue
+
+        if _MD_HR_RE.match(stripped):
+            p_hr = doc.add_paragraph("────────────────────────")
+            if p_hr.runs:
+                p_hr.runs[0].font.color.rgb = RGBColor(0xCB, 0xD5, 0xE1)
+            i += 1
+            continue
+
+        m_head = _MD_HEADING_RE.match(stripped)
+        if m_head:
+            level = min(len(m_head.group(1)) + 1, 4)
+            doc.add_heading(_strip_inline_markdown(m_head.group(2).strip()), level=level)
+            i += 1
+            continue
+
+        m_quote = _MD_QUOTE_RE.match(stripped)
+        if m_quote:
+            p_q = doc.add_paragraph()
+            p_q.paragraph_format.left_indent = Inches(0.35)
+            _append_docx_inline_runs(
+                p_q,
+                m_quote.group(1).strip(),
+                base_italic=True,
+                base_color=RGBColor(0x47, 0x55, 0x69),
+            )
+            i += 1
+            continue
+
+        m_bul = _MD_BULLET_RE.match(stripped)
+        if m_bul:
+            p_b = doc.add_paragraph(style="List Bullet")
+            _append_docx_inline_runs(p_b, m_bul.group(1).strip())
+            i += 1
+            continue
+
+        m_ord = _MD_ORDERED_RE.match(stripped)
+        if m_ord:
+            p_o = doc.add_paragraph(style="List Number")
+            _append_docx_inline_runs(p_o, m_ord.group(1).strip())
+            i += 1
+            continue
+
+        p = doc.add_paragraph()
+        _append_docx_inline_runs(p, stripped)
+        i += 1
+
+    if in_code_block:
+        _flush_code()
 
 
 def _decode_data_url_image(data_url: str) -> bytes | None:
@@ -182,23 +383,42 @@ def compile_artifact_pptx(
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         if not lines:
             lines = ["（无正文内容）"]
-        for idx, line in enumerate(lines):
-            para = btf.paragraphs[0] if idx == 0 else btf.add_paragraph()
+        first_para = True
+        for line in lines:
+            if _MD_HR_RE.match(line) or _MD_TABLE_SEP_RE.match(line) or line.startswith("```"):
+                continue
+            para = btf.paragraphs[0] if first_para else btf.add_paragraph()
+            first_para = False
             m_head = _MD_HEADING_RE.match(line)
             m_bul = _MD_BULLET_RE.match(line)
+            m_quote = _MD_QUOTE_RE.match(line)
             if m_head:
-                para.text = m_head.group(2).strip()
+                para.text = _strip_inline_markdown(m_head.group(2).strip())
                 para.font.bold = True
                 para.font.size = Pt(font_pt + 2)
                 para.font.color.rgb = navy
             elif m_bul:
-                para.text = f"• {m_bul.group(1).strip()}"
+                para.text = f"• {_strip_inline_markdown(m_bul.group(1).strip())}"
                 para.font.size = Pt(font_pt)
                 para.font.color.rgb = ink
+            elif m_quote:
+                para.text = f"「{_strip_inline_markdown(m_quote.group(1).strip())}」"
+                para.font.italic = True
+                para.font.size = Pt(font_pt - 1)
+                para.font.color.rgb = muted
             else:
-                para.text = line
-                para.font.size = Pt(font_pt)
-                para.font.color.rgb = ink
+                tokens = _parse_inline_markdown(line)
+                for style, chunk in tokens:
+                    if not chunk:
+                        continue
+                    run = para.add_run()
+                    run.text = chunk
+                    run.font.size = Pt(font_pt)
+                    run.font.color.rgb = ink
+                    if style == "bold":
+                        run.font.bold = True
+                    elif style == "italic":
+                        run.font.italic = True
             para.space_after = Pt(8)
 
     for index, block in enumerate(blocks, start=1):
@@ -343,7 +563,8 @@ def compile_artifact_docx(
 
             stem = str(block.get("stem") or "").strip()
             if stem:
-                doc.add_paragraph(stem)
+                p_stem = doc.add_paragraph()
+                _append_docx_inline_runs(p_stem, stem)
             if kind == "grading_item":
                 student = str(block.get("student_answer") or "").strip()
                 status = str(block.get("status") or "").strip()
@@ -362,7 +583,7 @@ def compile_artifact_docx(
                 p_exp = doc.add_paragraph()
                 r_exp = p_exp.add_run("解析：")
                 r_exp.bold = True
-                p_exp.add_run(explanation)
+                _append_docx_inline_runs(p_exp, explanation)
             if block.get("needs_manual_review"):
                 p_warn = doc.add_paragraph()
                 rw = p_warn.add_run("注：本题识别/核验置信度不足，请人工复核。")
@@ -412,21 +633,9 @@ def compile_artifact_docx(
         else:
             heading = str(block.get("heading") or block.get("title") or "").strip()
             if heading:
-                doc.add_heading(heading, level=2)
+                doc.add_heading(_strip_inline_markdown(heading), level=2)
             text = str(block.get("text") or block.get("content") or "")
-            for line in text.splitlines():
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                m_head = _MD_HEADING_RE.match(stripped)
-                m_bul = _MD_BULLET_RE.match(stripped)
-                if m_head:
-                    level = min(len(m_head.group(1)) + 1, 4)
-                    doc.add_heading(m_head.group(2).strip(), level=level)
-                elif m_bul:
-                    doc.add_paragraph(m_bul.group(1).strip(), style="List Bullet")
-                else:
-                    doc.add_paragraph(stripped)
+            _append_markdown_to_docx(doc, text)
 
     buf = io.BytesIO()
     doc.save(buf)
