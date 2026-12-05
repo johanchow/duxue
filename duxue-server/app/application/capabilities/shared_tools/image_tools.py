@@ -559,7 +559,12 @@ def call_image_model(
         if image_data_url:
             body_payload["image"] = image_data_url
 
-    with httpx.Client(trust_env=False, timeout=85.0) as client:
+    from app.infrastructure.ai.client import remaining_model_time
+
+    budget = remaining_model_time()
+    request_timeout = min(200.0, budget) if budget is not None else 200.0
+
+    with httpx.Client(trust_env=False, timeout=request_timeout) as client:
         resp = client.post(api_url, headers=headers, json=body_payload)
         resp.raise_for_status()
         body = resp.json()
@@ -573,7 +578,9 @@ def call_image_model(
                 if img_url.startswith("data:image/"):
                     raw = _decode_data_url(img_url)
                 else:
-                    dl = client.get(img_url, timeout=25.0)
+                    dl_budget = remaining_model_time()
+                    dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
+                    dl = client.get(img_url, timeout=dl_timeout)
                     dl.raise_for_status()
                     raw = dl.content
         else:
@@ -581,7 +588,9 @@ def call_image_model(
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"])
             elif item.get("url"):
-                dl = client.get(item["url"], timeout=25.0)
+                dl_budget = remaining_model_time()
+                dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
+                dl = client.get(item["url"], timeout=dl_timeout)
                 dl.raise_for_status()
                 raw = dl.content
 

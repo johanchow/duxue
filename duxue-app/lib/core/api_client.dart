@@ -453,7 +453,7 @@ class ApiClient {
           if (structuredCommand != null) 'structured_command': structuredCommand,
           'attachment_keys': attachmentKeys,
         },
-        receiveTimeout: const Duration(seconds: 150),
+        receiveTimeout: const Duration(seconds: 210),
         onStage: onStage,
       );
 
@@ -481,7 +481,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> changeCreativeWork(String id, Map<String, dynamic> command) async =>
       Map<String, dynamic>.from((await dio.post('/v1/creative-works/$id/commands', data: command,
-        options: Options(receiveTimeout: const Duration(seconds: 150)))).data);
+        options: Options(receiveTimeout: const Duration(seconds: 210)))).data);
 
   Future<ConversationPage> conversationPage({String? cursor}) async {
     final data = (await dio.get('/v1/conversations', queryParameters: {
@@ -546,7 +546,7 @@ class ApiClient {
           'attachment_keys': attachmentKeys,
           'mode': mode,
         },
-        receiveTimeout: const Duration(seconds: 120),
+        receiveTimeout: const Duration(seconds: 210),
         onStage: onStage,
       );
 

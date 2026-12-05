@@ -68,7 +68,7 @@ class ToolSpec(BaseModel):
     allowed_roles: list[AgentRole]
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
-    timeout_ms: int = Field(default=10_000, ge=100, le=120_000)
+    timeout_ms: int = Field(default=10_000, ge=100, le=300_000)
     handler_id: str
     static_result: dict[str, Any] | None = None
 

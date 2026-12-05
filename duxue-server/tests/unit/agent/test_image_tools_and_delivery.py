@@ -191,8 +191,9 @@ def test_bailian_image_provider_defaults_to_qwen_image_3_using_vlm_credentials(m
 
 def test_image_generation_and_edit_timeouts_cover_qwen_image_latency():
     tools, _ = build_default_registries()
-    assert tools.get_spec("media.generate_image").timeout_ms == 90000
-    assert tools.get_spec("media.edit_image").timeout_ms == 90000
+    assert tools.get_spec("media.generate_image").timeout_ms == 205000
+    assert tools.get_spec("media.edit_image").timeout_ms == 205000
+    assert tools.get_spec("artifact.create_or_revise").timeout_ms == 200000
 
 
 def test_review_delivery_skips_arithmetic_check_for_annotated_worksheet_and_handles_contract_error(
