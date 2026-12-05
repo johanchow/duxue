@@ -50,6 +50,24 @@ class ToolResult:
     error_code: ToolErrorCode | str | None = None
 
 
+class ToolExecutionError(RuntimeError):
+    """Structured tool failure translated by ToolExecutor into a closed ToolErrorCode."""
+
+    def __init__(
+        self,
+        error_code: ToolErrorCode,
+        *,
+        reason: str = "",
+        message: str = "",
+    ) -> None:
+        if error_code not in TOOL_ERROR_CODES:
+            raise ValueError(f"unknown tool error code: {error_code}")
+        super().__init__(message or reason or error_code)
+        self.error_code: ToolErrorCode = error_code
+        self.reason = reason
+        self.message = message
+
+
 GateSafetyClass = Literal["protected", "standard"]
 GateOnError = Literal["deny", "abort", "drop_optional_output", "deliver_with_warning"]
 GateOnDeny = Literal["deny", "abort", "drop_optional_output", "deliver_with_warning"]

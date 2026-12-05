@@ -14,6 +14,7 @@ sealed class ArtifactBlock {
       case 'grading_item':
         final answers = raw['reference_answers'];
         return QuestionBlock(heading,
+            kind: field('kind'),
             stem: field('stem'),
             label: raw['label']?.toString() ?? '',
             page: raw['page'] is int ? raw['page'] : null,
@@ -45,7 +46,8 @@ class DocumentText extends ArtifactBlock {
 
 class QuestionBlock extends ArtifactBlock {
   const QuestionBlock(super.heading,
-      {required this.stem,
+      {this.kind = 'grading_item',
+      required this.stem,
       required this.label,
       required this.page,
       required this.status,
@@ -54,9 +56,14 @@ class QuestionBlock extends ArtifactBlock {
       required this.answers,
       required this.earned,
       required this.possible});
-  final String stem, label, status, response, explanation, answers;
+  final String kind, stem, label, status, response, explanation, answers;
   final int? page;
   final num? earned, possible;
+
+  bool get canDerive =>
+      kind == 'grading_item' &&
+      (status == 'incorrect' || status == 'partial') &&
+      stem.isNotEmpty;
 }
 
 class DiagramBlock extends ArtifactBlock {

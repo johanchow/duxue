@@ -69,7 +69,7 @@
     "timeout_ms": {
       "type": "integer",
       "minimum": 100,
-      "maximum": 120000
+      "maximum": 300000
     },
     "handler_id": {
       "type": "string",

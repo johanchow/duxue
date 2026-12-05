@@ -1,5 +1,12 @@
 # 平台
 
+- 2026-12-06，PR 前用全新 Python 3.12 跑全量时，导师距离证据契约偶发拿不到应触发备用求解的证伪。该契约测试通过真实符号计算核验公式与回退路由，隔离进程、超时和网络限制由数学执行器专项测试覆盖。
+
+- 2026-12-06 异常/超时治理规范与 `edu.creative_studio` 路线 B（`EduAgentOrchestrator` Tool-Calling Loop）落地：
+  - **统一错误翻译与超时预算**：[design-agent.md §六](../../docs/technical/design-agent.md) 新增异常、重试与超时治理章；`app/agent_runtime/primitives.py` 新增零业务依赖 `ToolExecutionError`，`registry.py`（`ToolExecutor`）拦截并翻译为闭集 `ToolErrorCode`（写入 OTel `agent.error_code`）；`image_tools.py` 捕获 `httpx.TimeoutException`/`HTTPStatusError`/`RequestError` 翻译为 `tool_timeout`/`tool_unavailable`（不再吞为 `execution_failed`）并消费 `remaining_model_time()`；`media.generate_image`/`media.edit_image` 上限升至 `205000ms`、`artifact.create_or_revise` 升至 `200000ms`（`tool.schema.json`/`ToolSpec` 上限 `300000ms`），App `api_client.dart` 对应接收超时提至 `210s`。
+  - **`creative_studio` 切入 LLM Tool-Calling Loop**：`CreativeDraft` 新增 `action="call_tool"|"respond"` 与 `tool_call`（`contracts()` 保持历史 Admin 快照向后兼容）；`media.generate_image` / `media.edit_image` 在 `persist_asset=True` 时返回轻量 `asset_key` 句柄而非 base64；`build_creative_document` 由 `EduAgentOrchestrator`（`loop.py`）驱动，LLM 可直接同步生图、在 `tool_timeout`/`tool_unavailable` 回流后自主改调 `web.search(mode="image")` 诚实交付 `photo` 参考图，且强校验 `image_asset.asset_key` 只能引用本轮工具生成或既有版本资产（防编造）；`delivery_summary` 对未生成 `illustration` 占位块明确提示“插画正在后台生成”；`artifact_media_async.py` 映射 `ToolErrorCode` 为可读中文。
+  - **Admin 测试草稿同步**：通过 `scripts/upgrade_edu_workspace.py` 更新并回读验证本地 Admin `working-draft`（`id=87a5475a-1798-4d53-934a-9599e9018372`, `revision=2`, `digest=c0604fda03596353865b4372550f3b2b3eea6ec011aff990c3e124bacb27a834`），`python -m app.agent_specs preflight` 通过。
+
 - 2026-12-05 Agent 可迭代交付（Draft-First, Honest-Labeling）与 3 层 4 核心目录收编（服务端 `1298 passed`、`duxue-web` 构建 + `7 passed`，零 DB 迁移）：
   - **运行原语统一与分级 Gate**：新建 `app/agent_runtime/primitives.py` 唯一定义 `ToolErrorCode`、`ToolResult`、`GatePolicy`、`GateVerdict`、`GateOutcome`；`agent_specs/verdicts.py`、`agent_runtime/registry.py`、`agent_runtime/gates.py` 共用同一协议；`definitions.py` 允许 `standard` Gate 配置 `deliver_with_warning`（`protected` 代码硬锁禁止放宽），`runtime.py` 支持 `allow_unknown_gates`。
   - **动态 Loop 错误回流与保底收敛**：`app/agent_runtime/loop.py`（`EduAgentOrchestrator`）将 `tool_error` 回流下一轮 planner 而不再提前 `return failed`；`protected` Gate 拒绝（`deny`）回流 `gate_feedback` 改写至多 2 次（`unknown` 仍直拦）；`standard` Gate 附带 `warnings` 放行；步数耗尽执行 1 次 `force_respond=True` 保底收敛步。
@@ -342,3 +349,5 @@
 - 2026-12-05，本地 App 两次 `POST /v1/agent/turns` 已进入业务 API，但配置目录返回 503「Admin配置尚未加载」，SSE 以 500 错误事件结束，App 显示发送失败。`working-draft` 指向本机 3021，直连拒绝而经系统代理返回 502。排查时先用直连检查 Admin 监听，再读运行实例配置目录。启动与配置回读见 [本地 App 联调](../../duxue-server/agent_specs/README.md)。
 
 - 2026-12-05，PR #135 回归：单技能命令失败后禁止编排器重放，同一次导师超时应仅发一组进度与一个终止事件。创作软审核的 API 测试回读已保存的草稿和审核说明。历史课件失败码按[跨端渲染契约](../../docs/technical/ARCHITECTURE-frontend.md#32-各层详细边界)保留显示覆盖。原生 MathStage Bridge 测试先观察尺寸、再通过 WebView 控制器向子帧发出测试消息触发错误，避免基于固定计时器的竞态。由于 CI 单独编译 Debug 模拟器包时发生超时，按用户要求保留本地集成用例，iOS CI 执行无签名构建检查。
+
+- 2026-12-05，测试 Admin 草稿 rev5 发布为序号 22（运行版本 29），完整 85 文件同步为正式序号 12（运行版本 13），摘要 `6208fd4411a37043cf0deb19ea75a8fec78756702a6a8b5578cebade7fe935eb`。两库备份已校验，正式草稿使用配置升级入口导入，通过正式执行器和带审计的短时运维会话发布。两库发布包逐项回读一致，两边工作草稿均已清空，正式 API 与两类 Worker 共 5 个进程回报 `loaded`，公开 API、Admin、Guardian Web 均返回 200。普通 Server 部署先因预检抢占 API 固定 IP 失败，预检改用基础网络后又发现新构建的 OpenTelemetry SDK 移除了 `LoggingHandler`，曾导致 API 502。恢复上次健康镜像后，运维分支将 `a056dc8` 源码打包到此前健康依赖镜像上，经生产同环境的临时容器冷启动验证后上线（run 47510997883，新镜像 `sha256:4a70deccf4ac…`），随后切换配置。备份与证据留在本地忽略目录 `duxue-server/var/qa/admin-promotion-20261205.N2zigQ/`。

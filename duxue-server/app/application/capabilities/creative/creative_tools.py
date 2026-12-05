@@ -398,14 +398,36 @@ def handle_media_generate_image(
 
     delegate = ctx.extras.get("image_generator")
     if callable(delegate):
-        return delegate(args, ctx)
+        result = delegate(args, ctx)
+    else:
+        from app.application.capabilities.shared_tools.image_tools import call_image_model
 
-    from app.application.capabilities.shared_tools.image_tools import call_image_model
+        result = call_image_model(
+            prompt=prompt,
+            size=str(args.get("size") or "1024*1024"),
+            idempotency_key=ctx.extras.get("idempotency_key"),
+            unavailable_reason="image_provider_not_configured",
+            unavailable_message="当前环境未配置百炼/外部生图密钥，无法生成位图图片；可改用矢量结构图或文字卡片。",
+        )
 
-    return call_image_model(
-        prompt=prompt,
-        size=str(args.get("size") or "1024*1024"),
-        idempotency_key=ctx.extras.get("idempotency_key"),
-        unavailable_reason="image_provider_not_configured",
-        unavailable_message="当前环境未配置百炼/外部生图密钥，无法生成位图图片；可改用矢量结构图或文字卡片。",
-    )
+    if (
+        isinstance(result, dict)
+        and result.get("status") == "ok"
+        and ctx.extras.get("persist_asset") is True
+        and isinstance(result.get("data_url"), str)
+        and result["data_url"].startswith("data:image/")
+    ):
+        raw = base64.b64decode(result["data_url"].split(",", 1)[1], validate=True)
+        digest = str(result.get("content_hash") or sha256(raw).hexdigest())
+        owner = ctx.actor_id or "guardian"
+        asset_key = f"guardian/{owner}/creative/{digest}.png"
+        ctx.extras.setdefault("generated_assets", {})[asset_key] = raw
+        ctx.extras.setdefault("generated_data_urls", {})[asset_key] = result["data_url"]
+        return {
+            "status": "ok",
+            "asset_key": asset_key,
+            "content_hash": digest,
+            "byte_size": len(raw),
+            "model": result.get("model"),
+        }
+    return result

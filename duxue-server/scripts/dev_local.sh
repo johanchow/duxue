@@ -22,7 +22,7 @@ fi
 
 PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
-RELOAD_FLAG="--reload"
+RELOAD_FLAG="--reload --reload-dir app"
 WORKERS_ONLY=0
 SKIP_SOLVING=0
 

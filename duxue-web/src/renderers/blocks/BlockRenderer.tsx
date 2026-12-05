@@ -167,7 +167,9 @@ export function BlockRenderer(props: Props) {
                   </details>
                 </>
               )}
-            {b.stem && (
+            {b.kind === 'grading_item' &&
+              (b.status === 'incorrect' || b.status === 'partial') &&
+              b.stem && (
               <div className="tools">
                 <button disabled={busy} onClick={() => continueFrom(b, true)}>
                   制作讲解课件

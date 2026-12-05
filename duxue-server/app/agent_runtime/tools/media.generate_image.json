@@ -24,6 +24,6 @@
   "output_schema": {
     "type": "object"
   },
-  "timeout_ms": 90000,
+  "timeout_ms": 205000,
   "handler_id": "media.generate_image"
 }

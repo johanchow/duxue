@@ -74,6 +74,14 @@ class MentorCoursewareOrchestrator:
         revision_id: str | None = None,
         error_code: str | None = None,
     ) -> None:
+        logger.info(
+            "courseware.stage courseware_id=%s stage=%s revision_id=%s error_code=%s message=%s",
+            courseware_id,
+            stage,
+            revision_id,
+            error_code,
+            message,
+        )
         self._status.set_status(
             ProductionStatusSnapshot(
                 courseware_id=str(courseware_id),

@@ -11,6 +11,7 @@ import 'chat_image_viewer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
+import '../shared/voice_composer.dart';
 import 'artifact/controllers/artifact_controller.dart';
 
 class EducationDocumentPage extends ConsumerStatefulWidget {
@@ -135,6 +136,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
   }
 
   final edit = TextEditingController();
+  final editFocus = FocusNode();
+  bool keyboard = false;
 
   @override
   void didUpdateWidget(EducationDocumentPage oldWidget) {
@@ -144,20 +147,27 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
       currentPage = 0;
       statusFilter = null;
       edit.clear();
+      keyboard = false;
     }
   }
 
   @override
   void dispose() {
     edit.dispose();
+    editFocus.dispose();
     super.dispose();
   }
 
-  Future<void> change(String action) async {
+  Future<void> change(String action, [String? instruction]) async {
+    final text = (instruction ?? edit.text).trim();
+    if (action == 'revise' && text.isEmpty) return;
+    if (action == 'revise') editFocus.unfocus();
     final ok = await ref
         .read(artifactProvider(resource))
-        .change(action, edit.text.trim());
-    if (mounted && ok && action == 'revise') edit.clear();
+        .change(action, text);
+    if (mounted && ok && action == 'revise') {
+      edit.clear();
+    }
   }
 
   @override
@@ -185,11 +195,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                   loadImage: (i) => api.artifactImage(widget.id, i))));
     }
 
-    final details = ListView(padding: const EdgeInsets.all(16), children: [
-      if (busy || data == null && error == null)
-        const LinearProgressIndicator(),
-      if (error != null)
-        TextButton(onPressed: controller.load, child: Text(error)),
+    final scheme = Theme.of(context).colorScheme;
+    final list = ListView(padding: const EdgeInsets.all(16), children: [
       if (data != null) ...[
         if (data.versions.isNotEmpty)
           DropdownButton<int>(
@@ -279,16 +286,113 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                 onPressed: !busy && data.canRedo ? () => change('redo') : null,
                 child: const Text('重做'))
           ]),
-          TextField(
-              controller: edit,
-              enabled: !busy,
-              decoration: InputDecoration(
-                  labelText: '修订要求',
-                  suffixIcon: IconButton(
-                      onPressed: busy ? null : () => change('revise'),
-                      icon: const Icon(Icons.send)))),
         ],
       ],
+    ]);
+
+    final details = Column(children: [
+      if (busy || (data == null && error == null)) ...[
+        const LinearProgressIndicator(minHeight: 3),
+        Container(
+          width: double.infinity,
+          color: scheme.primaryContainer.withValues(alpha: 0.45),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: scheme.primary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                busy ? '正在处理修订，请稍候…' : '正在加载资源…',
+                style: TextStyle(fontSize: 13, color: scheme.onPrimaryContainer),
+              ),
+            ),
+          ]),
+        ),
+      ],
+      if (error != null)
+        Material(
+          color: scheme.errorContainer,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Row(children: [
+              Expanded(
+                child: Text(error,
+                    style: TextStyle(color: scheme.onErrorContainer)),
+              ),
+              TextButton(
+                  onPressed: busy ? null : controller.load,
+                  child: const Text('重试')),
+            ]),
+          ),
+        ),
+      Expanded(child: list),
+      if (data != null && !controller.historical)
+        SafeArea(
+          top: false,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              border: Border(
+                top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: keyboard
+                ? Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    IconButton(
+                      tooltip: '切换语音',
+                      onPressed: busy
+                          ? null
+                          : () {
+                              editFocus.unfocus();
+                              setState(() => keyboard = false);
+                            },
+                      icon: const Icon(Icons.mic_none),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: edit,
+                        focusNode: editFocus,
+                        enabled: !busy,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => busy ? null : change('revise'),
+                        decoration: const InputDecoration(
+                          labelText: '修订要求',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '发送修订',
+                      onPressed: busy ? null : () => change('revise'),
+                      icon: const Icon(Icons.send),
+                    ),
+                  ])
+                : VoiceComposer(
+                    baseUrl: apiBaseUrl,
+                    tokens: ref.read(tokenStorageProvider),
+                    telemetry: ref.read(telemetryProvider),
+                    enabled: !busy,
+                    showImageAction: false,
+                    onPickImage: () async {},
+                    onVoiceFinal: (text) => change('revise', text),
+                    helperText: '轻点打字 · 按住说话提出修订要求',
+                    onTap: () {
+                      setState(() => keyboard = true);
+                      editFocus.requestFocus();
+                    },
+                  ),
+          ),
+        ),
     ]);
     return Scaffold(
         appBar: AppBar(title: Text(data?.title ?? '教学资源')),

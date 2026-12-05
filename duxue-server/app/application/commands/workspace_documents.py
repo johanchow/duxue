@@ -60,9 +60,13 @@ def honest(phase, doc):
         for block in items
         if not block["needs_manual_review"]
     )
+    has_teaching_notes = kind == "variant_question" and any(
+        block.get("kind") == "teaching_notes" and str(block.get("text") or "").strip()
+        for block in doc.blocks
+    )
     return (
         evidence == doc.verified_items
-        and bool(items)
+        and (bool(items) or has_teaching_notes)
         and all(
             (b["status"] == "needs_manual_review" and b["needs_manual_review"])
             or (

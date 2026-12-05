@@ -1,9 +1,9 @@
 """Wire contracts for model proposals. Verification status is assigned by the application."""
 
 from copy import deepcopy
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent_specs.configuration import code_contract
 
@@ -92,10 +92,27 @@ class Page(Proposal):
     questions: list[Question] = Field(max_length=60)
 
 
+class LessonVisual(Proposal):
+    kind: Literal["diagram", "illustration"]
+    caption: str = Field(default="", max_length=160)
+    source: str = Field(default="", max_length=24000)
+    prompt: str = Field(default="", max_length=800)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_kind(cls, data):
+        if isinstance(data, dict) and "kind" not in data and "type" in data:
+            copied = dict(data)
+            copied["kind"] = copied.pop("type")
+            return copied
+        return data
+
+
 class Lesson(Proposal):
     title: str = Field(min_length=1, max_length=80)
     teaching_notes: str = Field(min_length=1, max_length=6000)
-    variants: list[str] = Field(min_length=1, max_length=16)
+    variants: list[str] = Field(default_factory=list, max_length=16)
+    visuals: list[LessonVisual] = Field(default_factory=list, max_length=4)
 
 
 class Comparison(Proposal):
@@ -119,12 +136,27 @@ class CreativeBlock(BaseModel):
     ]
 
 
+class CreativeToolCall(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tool_id: Literal[
+        "media.generate_image",
+        "media.edit_image",
+        "web.search",
+        "diagram.render_and_verify",
+        "image.crop_region",
+        "image.annotate_overlay",
+    ]
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 class CreativeDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    title: str = Field(min_length=1, max_length=80)
+    action: Literal["call_tool", "respond"] = "respond"
+    tool_call: CreativeToolCall | None = None
+    title: str = Field(default="", max_length=80)
     summary: str = Field(default="", max_length=600)
     remove_ids: list[str] = Field(default_factory=list, max_length=20)
-    blocks: list[CreativeBlock] = Field(max_length=20)
+    blocks: list[CreativeBlock] = Field(default_factory=list, max_length=20)
 
 
 class Calculation(Proposal):
@@ -432,6 +464,16 @@ def contracts(files=None):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.creative-author" and files and "action" not in files[path]["output_schema"]["properties"]:
+            # Preserve compilation of historical snapshots before the tool-calling loop upgrade.
+            doc["output_schema"]["properties"].pop("action", None)
+            doc["output_schema"]["properties"].pop("tool_call", None)
+            if "$defs" in doc["output_schema"]:
+                doc["output_schema"]["$defs"].pop("CreativeToolCall", None)
+            doc["output_schema"]["properties"]["title"]["minLength"] = 1
+            doc["output_schema"]["properties"]["title"].pop("default", None)
+            doc["output_schema"]["properties"]["blocks"].pop("default", None)
+            doc["output_schema"]["required"] = ["title", "blocks"]
         if name == "edu.creative-author" and files and "photo_scope" in files[path]["output_schema"]["properties"]:
             # Reproduce the retired field only when validating an existing snapshot.
             doc["output_schema"]["properties"]["photo_scope"] = {
@@ -457,6 +499,26 @@ def contracts(files=None):
     if files and files[lesson].get("accepts_images") is False:
         # Preserve compilation of the first immutable, text-only snapshot.
         result[lesson]["accepts_images"] = False
+    if files:
+        old_lesson_schema = files[lesson].get("output_schema", {})
+        old_lesson_props = old_lesson_schema.get("properties", {})
+        new_lesson_schema = result[lesson]["output_schema"]
+        if "visuals" not in old_lesson_props:
+            new_lesson_schema["properties"].pop("visuals", None)
+            defs = new_lesson_schema.get("$defs")
+            if isinstance(defs, dict):
+                defs.pop("LessonVisual", None)
+                if not defs:
+                    new_lesson_schema.pop("$defs", None)
+        old_variants = old_lesson_props.get("variants", {})
+        if old_variants.get("minItems") == 1:
+            new_variants = new_lesson_schema["properties"].get("variants")
+            if isinstance(new_variants, dict):
+                new_variants.pop("default", None)
+                new_variants["minItems"] = 1
+            req = new_lesson_schema.get("required")
+            if isinstance(req, list) and "variants" not in req:
+                req.append("variants")
     planner = "agents/edu.skill-planner.json"
     if files:
         planner_props = files[planner]["output_schema"]["properties"]

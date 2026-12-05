@@ -36,6 +36,11 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         ):
             raise ValueError(f"{unit.id}: invalid tool request")
         return
+    if unit.id == "edu.lesson-author":
+        # Lesson Pydantic contract is a backward-compatible superset of historical
+        # Admin snapshots (supports optional visuals and empty variants on pure notes).
+        WORKSPACE_UNITS[unit.id].model_validate(payload)
+        return
     schema = unit.provider_output_schema or (unit.verdict_schema if unit.kind == "gate" else unit.output_schema)
     assert schema is not None
     Draft202012Validator(schema).validate(payload)

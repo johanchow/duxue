@@ -97,27 +97,6 @@ export default function Landing({
             </div>
             <div className="auth-column">
               <div className="auth-card">
-                {!binding && <div className="auth-tabs" role="tablist" aria-label="账号入口">
-                  <button
-                    type="button"
-                    role="tab" disabled={busy}
-                    aria-selected={!register}
-                    className={!register ? 'active' : ''}
-                    onClick={() => onToggleRegister(false)}
-                  >
-                    验证码登录
-                  </button>
-                  <button
-                    type="button"
-                    role="tab" disabled={busy}
-                    aria-selected={register}
-                    className={register ? 'active' : ''}
-                    onClick={() => onToggleRegister(true)}
-                  >
-                    注册账号
-                  </button>
-                </div>}
-
                 <form onSubmit={handleFormSubmit} className="auth-form">
                   <div className="auth-head">
                     <h2>{binding ? '绑定另一种登录方式' : register ? '创建读学账号' : '登录读学工作台'}</h2>
@@ -130,6 +109,8 @@ export default function Landing({
                       type="text" disabled={busy}
                       required
                       autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       placeholder="输入邮箱或手机号"
                       value={email}
                       onChange={(e) => onEmailChange(e.target.value)}
@@ -165,7 +146,7 @@ export default function Landing({
                       <button
                         type="button"
                         className="code-btn"
-                        disabled={busy || wait > 0 || !email}
+                        disabled={busy || wait > 0 || !email.trim()}
                         onClick={onSendCode}
                       >
                         {wait ? wait + ' 秒后重发' : '获取验证码'}
@@ -182,7 +163,18 @@ export default function Landing({
                   <button className="primary wide auth-submit" disabled={busy}>
                     {binding ? '确认绑定' : register ? '注册并进入工作台' : '登录工作台'}
                   </button>
-                  {binding && <button type="button" disabled={busy} onClick={cancel}>返回工作台</button>}
+                  {binding ? (
+                    <button type="button" disabled={busy} onClick={cancel}>返回工作台</button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="auth-switch"
+                      disabled={busy}
+                      onClick={() => onToggleRegister(!register)}
+                    >
+                      {register ? '已有账号？去登录' : '没有账号？去注册'}
+                    </button>
+                  )}
                 </form>
               </div>
             </div>

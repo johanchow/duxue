@@ -328,6 +328,11 @@ def delivery_summary(doc):
         )
     if doc.kind == "lesson_pack":
         return f"讲义包含 {counts['variant_count']} 道变式练习，{counts['verified_count']} 道已通过自验{tail}。"
+    if doc.kind == "creative_work" and any(
+        b.get("kind") == "illustration" and b.get("prompt") and not b.get("asset_key")
+        for b in (doc.blocks or ())
+    ):
+        return "参考内容已整理，插画正在后台生成，完成后会自动展示。"
     return f"已整理 {counts['block_count']} 个内容段落，可在资源中审阅。"
 
 
@@ -550,11 +555,92 @@ def prepare(
 _LESSON_AUTHORING_RULES = (
     "不要在 variants 题面中写入参考答案或解析；不要在 teaching_notes 中自行编造「核验答案」或未经独立求解的答案。"
     "每道变式题为独立完整题面。"
+    "teaching_notes 必须使用结构化 Markdown 排版（## / ### 标题、无序/有序列表、**加粗**关键词、> 引用块展示范例或教学提示、必要时用 Markdown 表格做对比或流程），不要用【标题】堆砌纯文本，也不要在正文中手写虚构图片外链 ![](...)。"
+    "若主题适合配图或结构图（如写作框架、知识思维导图、概念对比、实验/历史流程等），可在 visuals 中附带 1–2 项："
+    "diagram（自包含简洁 SVG，含 viewBox 与清晰中文标注，填入 source 与 caption）或 illustration（场景配图，填入 prompt 与 caption）。"
 )
 _LESSON_REVISION_RULES = (
-    "当前为局部修订：仅修改或替换用户明确要求改动的环节或题目。"
+    "当前为局部修订：仅修改或替换用户明确要求改动的环节、配图或题目。"
     "未要求修改的原有 variants 题目必须按原顺序逐字保留，禁止删减题数或改写未点名的题目。"
 )
+
+
+def _extract_previous_visuals(previous: dict) -> list[dict]:
+    blocks = previous.get("blocks") if isinstance(previous, dict) else None
+    if not isinstance(blocks, list):
+        return []
+    return [
+        dict(block)
+        for block in blocks
+        if isinstance(block, dict) and block.get("kind") in {"diagram", "illustration"}
+    ]
+
+
+def _materialize_lesson_visuals(
+    visuals: list,
+    previous_visuals: list[dict],
+) -> list[dict]:
+    """Convert LessonVisual proposals into verified diagram / illustration blocks."""
+    if not visuals:
+        return [dict(v) for v in previous_visuals]
+
+    from app.application.capabilities.creative.creative_tools import verify_svg_diagram
+    from app.application.capabilities.shared_tools.image_tools import call_image_model
+
+    prev_illus_by_prompt: dict[str, dict] = {
+        str(v.get("prompt") or "").strip(): v
+        for v in previous_visuals
+        if v.get("kind") == "illustration" and str(v.get("prompt") or "").strip() and v.get("data_url")
+    }
+
+    blocks: list[dict] = []
+    for item in visuals:
+        kind = getattr(item, "kind", None)
+        caption = str(getattr(item, "caption", "") or "").strip()
+        if kind == "diagram":
+            svg_src = str(getattr(item, "source", "") or "").strip()
+            ok, _err = verify_svg_diagram(svg_src)
+            if not ok:
+                continue
+            blocks.append(
+                {
+                    "kind": "diagram",
+                    "format": "svg",
+                    "source": svg_src,
+                    "caption": caption or "教学结构图",
+                }
+            )
+        elif kind == "illustration":
+            prompt = str(getattr(item, "prompt", "") or "").strip()
+            if not prompt:
+                continue
+            cached = prev_illus_by_prompt.get(prompt)
+            if cached is not None:
+                reused = dict(cached)
+                if caption:
+                    reused["caption"] = caption
+                blocks.append(reused)
+                continue
+            try:
+                res = call_image_model(
+                    prompt=prompt,
+                    size="1024*1024",
+                    unavailable_reason="image_provider_not_configured",
+                    unavailable_message="当前环境未配置生图密钥",
+                )
+            except Exception:
+                continue
+            data_url = str(res.get("data_url") or "").strip() if isinstance(res, dict) else ""
+            if res.get("status") == "ok" and data_url:
+                blocks.append(
+                    {
+                        "kind": "illustration",
+                        "data_url": data_url,
+                        "caption": caption or "教学配图",
+                        "prompt": prompt,
+                    }
+                )
+    return blocks
 
 
 def _extract_previous_variants(previous: dict) -> list[dict]:
@@ -622,6 +708,7 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
     from app.application.commands.workspace_documents import honest
 
     prev_variants = _extract_previous_variants(previous)
+    prev_visuals = _extract_previous_visuals(previous)
     author_payload = {
         **request,
         "previous": previous,
@@ -651,15 +738,19 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
         notify_node_started("edu.verify-variants")
         lesson = holder["lesson"]
         blocks, evidence = _reconcile_lesson_variants(lesson.variants, prev_variants)
+        visual_blocks = _materialize_lesson_visuals(
+            list(getattr(lesson, "visuals", None) or []),
+            prev_visuals,
+        )
         doc = Document(
             "lesson_pack",
             lesson.title,
-            [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *blocks],
+            [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *visual_blocks, *blocks],
             images,
             evidence,
         )
         holder["doc"] = doc
-        passed = bool(blocks)
+        passed = bool(blocks) or bool(lesson.teaching_notes.strip())
         state["solve_passed"] = passed
         return GateDecision("allow" if passed else "deny", "solve_passed" if passed else "solve_failed")
 

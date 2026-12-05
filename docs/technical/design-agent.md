@@ -321,3 +321,113 @@ Trace: agent.turn (session_id=thread_id, user_id=owner_id, metadata={role, conte
  │    └── agent.tool: <domain.action>            (ToolExecutor 自动埋点：入参脱敏、耗时、status)
  └── agent.check: exit_gates                     (统一教育专属出口门禁：answer_protection / anti_ghostwriting / verification_honesty 等)
 ```
+
+## 六、异常、重试与超时治理
+
+Agent 运行链路横跨模型网关、外部多模态服务、确定性工具与异步后台任务。错误处理的核心原则是：**按“谁来接管处置”划分错误类别**，而不是把底层 HTTP/SDK 堆栈直接穿透给 Workflow、模型或用户。
+
+### 6.1 两类核心错误与终态交付投影
+
+系统内只维护**两类运行错误**（外加终态的领域交付标签），各自有唯一事实源：
+
+| 类别 | 语义与典型场景 | 唯一归属与定义 | 谁来接管处置 |
+| :--- | :--- | :--- | :--- |
+| **1. 系统运行级异常**（`AgentRuntime / Gateway` 级） | 影响整轮推理或网关通信的故障：模型 API `429/5xx/529`、流空闲断连、全局时间预算耗尽（`ModelTimeBudgetExceeded`）、用户主动取消、配置/契约校验失败 | `app/infrastructure/ai/errors.py`（`ModelTimeBudgetExceeded`、`ModelGatewayError`）<br>`app/agent_specs/results.py`（Agent 闭集 `error_codes`） | **网关 / 外层编排器**：瞬态传输故障做有界退避重试或切备用模型；取消/预算耗尽/不可恢复错则立刻收口，不把半成品当成功交付 |
+| **2. 工具执行级错误**（`ToolExecutionError` → 闭集 `ToolResult`） | 单个 Tool 执行失败：入参非法、角色/权限拒绝、上游服务超时（如 `httpx.ReadTimeout`）、上游限流/5xx/未配置密钥、并发槽满、输出不符合 Schema | `app/agent_runtime/primitives.py`（闭集 `ToolErrorCode` + 零业务依赖的 `ToolExecutionError`）<br>`app/agent_runtime/registry.py`（`ToolExecutor` 统一拦截翻译与 `agent.error_code` 埋点）<br>`app/application/capabilities/*`（适配层负责把 `httpx`/SDK 异常翻译为标准 `TimeoutError` 或 `ToolExecutionError`，禁裸抛原异常） | **不打崩 Agent 进程**：<br>• 同步 Loop 中包装为 `ToolResult(status="tool_error"\|"invalid_input"\|"denied", error_code=...)` 回流给模型改道<br>• 异步后台任务中按 `error_code` 触发预声明降级或落库失败态 |
+| **终态投影：领域交付标签**（非异常） | 经过重试/回流/降级后，最终落库并呈现给用户的诚实状态与可读说明 | `app/contexts/*/domain/`（如 `ArtifactWorkspace` 的 `DeliveryGrade`、`ReviewWarningCode`、`ProductionFailureReason`）<br>`app/application/commands/`（将 `ToolErrorCode` 映射为中文提示） | **产品/前端展示**：诚实标注草稿、降级来源或失败原因，绝不向用户拼接供应商报错原文或裸英文错误码（如 `execution_failed`） |
+
+### 6.2 真实调用链路中的捕捉、重试与降级
+
+按真实请求流向，分为**同步对话链路**与**异步重任务链路**两条标准路径：
+
+#### 1. 同步对话链路（网关退避 + 工具错误回流模型）
+
+```mermaid
+sequenceDiagram
+    participant User as 用户 / Coordinator
+    participant Loop as Agent Loop
+    participant LLM as LLM 网关
+    participant Exec as ToolExecutor
+    participant Ext as 工具实现 / 外部服务
+
+    User->>Loop: 发起一轮对话 (建立共享预算)
+    loop 有界轮次 (未触顶且未取消)
+        Loop->>LLM: 请求规划或生成
+        alt 系统运行级瞬态故障 (429 / 5xx / 流空闲断连)
+            LLM-->>LLM: 网关内有界指数退避 + 抖动 + Retry-After
+        else 不可重试 / 预算耗尽 / 用户取消
+            LLM-->>Loop: 返回 Agent 闭集 error_code
+            Loop-->>User: 保底收敛 / 诚实交付已有草稿
+        end
+        LLM-->>Loop: 返回 tool_call 请求
+        Loop->>Exec: 调用 Tool (下传 remaining_model_time)
+        Exec->>Ext: 执行 Handler / 外部 HTTP
+        alt 工具失败 (httpx 超时 / 5xx / 入参错 / 越权)
+            Ext-->>Exec: 翻译为 TimeoutError / ToolExecutionError
+            Exec-->>Loop: ToolResult(status=tool_error, error_code=tool_timeout/tool_unavailable) + 埋点
+            Note over Loop: 不由代码死循环重试，回流给下一轮模型自主修参/换工具/降级
+        else 工具成功
+            Ext-->>Exec: 返回校验后的结构化结果
+            Exec-->>Loop: ToolResult(status=ok, data=...)
+        end
+    end
+    Loop-->>User: 经出口 Gate 校验后交付最终结果
+```
+
+#### 2. 异步重任务链路（防重发 + 预声明语义降级）
+
+生图等重耗时工具拆入 Celery（如 `media_job`）后已脱离同步 Loop，必须把**防重复扣费**与**按需降级**收口在同一条确定性链路中：
+
+```mermaid
+sequenceDiagram
+    participant Sync as 同步对话链路
+    participant Worker as 异步 Worker (media_job)
+    participant Exec as ToolExecutor
+    participant Img as 生图服务 (qwen-image)
+    participant Search as 联网搜图 (web.search)
+    participant Review as 独立交付验收
+
+    Sync->>Worker: 入队任务 (附带模型按语义声明的可选 fallback_search_query)
+    Worker->>Worker: 1. 锁记录并落库 status=running (Claim before external I/O，严禁重发不确定调用)
+    Worker->>Exec: 2. 调用 media.generate_image (消费剩余预算)
+    Exec->>Img: 请求生图
+    alt 生图成功
+        Img-->>Exec: 返回 PNG
+        Exec-->>Worker: ToolResult(ok)
+        Worker->>Review: 3. 交付验收
+        Review-->>Worker: 通过 -> 原子发布新版本 (illustration)
+    else tool_timeout / tool_unavailable 且带 fallback_search_query
+        Img-->>Exec: 超时或上游不可用 -> 翻译为闭集 error_code
+        Exec-->>Worker: ToolResult(tool_error, tool_timeout/tool_unavailable)
+        Worker->>Exec: 3. 触发受控降级: 调用 web.search(mode=image)
+        Exec->>Search: 检索并校验候选参考图
+        Search-->>Exec: 返回带来源的参考图
+        Exec-->>Worker: ToolResult(ok)
+        Worker->>Review: 4. 独立验收图文一致性
+        Review-->>Worker: 通过 -> 转为带署名的 photo 块 + 诚实提示发布
+    else 不可降级或降级失败
+        Worker->>Worker: 落库 status=failed + 受控中文原因 + 保留重试入口
+    end
+```
+
+**重试与降级的三条硬红线：**
+1. **三类严禁自动重试**：① 用户主动取消或外层截止时间已到；② 确定性 `4xx` 契约/入参/权限错误；③ **已派发且不确定是否已执行/扣费的外部写或重型生成调用**（遵守“先落库 `running` 再调外部 I/O”）。
+2. **语义降级不靠关键词/正则**：是否允许降级到联网参考图，由上游创作模型按语义显式输出可选字段 `fallback_search_query`（适合参考图题材填写，纯原创定制画面留空），禁止用正则匹配用户原话决定降级。
+3. **诚实标签、禁止冒充**：降级产物必须如实变更块形态并保留来源署名（如转为带 `source_title` / `source_url` 的 `photo` 块，并明确提示“AI 生图超时，已提供联网参考图，可继续要求重绘”），禁止用检索图冒充原创 AI 插画。
+
+### 6.3 全链路超时治理
+
+超时治理不靠单一写死秒数，而由**四层机制**协同保证：
+
+1. **分层预算与代码硬上限（Ceiling）**
+   - 每个 Tool 在 `app/agent_runtime/tools/*.json` 中声明代码级 `timeout_ms` 上限；Admin 快照仅可收紧、不可突破该上限（`tool_catalog.py` 启动校验）。
+   - 按能力形态分级设定上限：轻量只读检索（如 `web.search` 约 8s）、同步重型多模态生成（如 `media.generate_image` / `media.edit_image` 需覆盖模型生成与结果下载转码，如 205s = 200s 生成 + 5s 下载转码；作品创建与修订 `artifact.create_or_revise` 为 200s）、常规 LLM 推理与流式调用各自独立预算。
+2. **共享截止时间向下传递（Budget Propagation）**
+   - `ToolExecutor` 按 `spec.timeout_ms` 建立本次调用的共享截止时间（`model_time_budget`），内层只能缩短、不能延长外层预算。
+   - **硬约束**：工具实现内的一切模型请求与非模型 HTTP I/O（如生图请求、下载结果图、外部解析）必须动态消费 `remaining_model_time()` 作为请求超时（可设安全下限保护），严禁在工具代码里硬编码一个与 `timeout_ms` 脱节的常量超时。
+3. **区分“流空闲超时”与“总墙钟超时”**
+   - 流式 LLM 调用应区分建链/首包超时与流空闲超时（持续产出 token 时不因总耗时误杀，仅在静默超阈值时判定卡死并触发重连或降级）。
+   - 天然耗时数十秒以上的非流式重任务（如文生图、多页批改求解）一律走异步后台队列 + 状态轮询/事件通知，不在同步 HTTP 对话请求中阻塞等待。
+4. **取消与事务安全边界**
+   - 无数据库会话的只读 Tool 在有界线程池中受 `timeout` 约束执行，超时即返回 `tool_timeout` 并丢弃迟到结果；并发槽位满时立即返回 `tool_capacity_exhausted`，避免雪崩排队。
+   - `access="command"` 写型 Tool 及持有 `ToolContext.db` 的只读 Tool 留在调用线程，采用协作式截止时间与 Domain 命令幂等键保护，严禁将共享 DB Session 脱离请求线程放入超时后仍继续运行的后台任务。

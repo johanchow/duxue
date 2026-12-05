@@ -47,8 +47,10 @@ def test_guardian_distance_evidence_is_bound_to_crop_and_checked_before_delivery
     from app.agent_specs.blueprint_steps import BACKUP, EXTRACT, PLANNER_ID, REREAD
     from app.agent_specs.image_refs import image_ref
     from app.application.ports.image_inspection import InspectImageResult
+    from app.application.ports.math_engine import MathResult
     from app.infrastructure.ai import components
     from app.infrastructure.media.pillow_crop import PillowImageInspector
+    from math_executor.engine import execute as execute_math
 
     source = releases[1]
     candidate = upgrade(source, distance_evidence=True)
@@ -162,9 +164,15 @@ def test_guardian_distance_evidence_is_bound_to_crop_and_checked_before_delivery
         return Mock(unwrap=lambda: raw)
 
     monkeypatch.setenv("APP_ENV", "test")
-    monkeypatch.setenv("MATH_ENGINE_MODE", "subprocess")
     monkeypatch.setattr(components, "invoke_agent_component", invoke)
     monkeypatch.setattr(PillowImageInspector, "inspect", inspect)
+
+    # Exercise real symbolic verdicts without timing the cold executor process.
+    def verify_math(request):
+        return MathResult.model_validate(execute_math(request.model_dump()))
+
+    engine = Mock(execute=verify_math)
+    monkeypatch.setattr(mentor, "_resolve_math_engine", lambda: engine)
     trace = Recorder()
     with use_definitions(compile_bundle(candidate["bundle"]).catalog), trace.capture():
         result = mentor.explain_for_guardian(

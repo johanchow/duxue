@@ -163,7 +163,16 @@ def _generate_asset(owner, role, prompt, job_key):
     )
     data = outcome.data or {}
     if outcome.status != "ok" or data.get("status") != "ok":
-        detail = data.get("message") or outcome.error_code or "插画生成未完成"
+        _ERROR_LABELS = {
+            "tool_timeout": "生图服务响应超时",
+            "tool_unavailable": "生图服务暂不可用",
+            "tool_capacity_exhausted": "生图服务当前繁忙，请稍后重试",
+        }
+        detail = (
+            data.get("message")
+            or _ERROR_LABELS.get(str(outcome.error_code or ""), "")
+            or "插画生成未完成"
+        )
         raise ValueError(f"插画生成未完成（{detail}）" if detail != "插画生成未完成" else detail)
     raw = base64.b64decode(data["data_url"].split(",", 1)[1], validate=True)
     if len(raw) > 10 * 1024 * 1024:

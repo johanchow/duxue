@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.agent_specs.education_workspace import Lesson
+from app.agent_specs.education_workspace import Lesson, LessonVisual
 from app.application.commands import problem_solving as ps_cmd
 from app.application.commands.workspace_documents import honest
 from app.application.capabilities.workspace import education_workspace as ws
@@ -257,3 +257,148 @@ def test_summarize_document_includes_review_item_stem_and_student_answer():
     summary = ws.summarize_document(doc)
     assert summary["review_items"][0]["stem"] == "6 x 7 ="
     assert summary["review_items"][0]["student_answer"] == "40"
+
+
+def test_lesson_pack_materializes_svg_diagram_and_illustration_and_reuses_on_revision(
+    monkeypatch,
+):
+    from app.application.capabilities.shared_tools import image_tools
+
+    valid_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120">'
+        '<rect x="10" y="20" width="90" height="40" fill="#e0f2fe"/>'
+        '<text x="55" y="45" text-anchor="middle">观察</text>'
+        "</svg>"
+    )
+    bad_svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+
+    image_calls: list[str] = []
+
+    def fake_call_image_model(*, prompt, **_kwargs):
+        image_calls.append(prompt)
+        return {
+            "status": "ok",
+            "data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        }
+
+    def fake_verified_blocks(items):
+        out = [
+            {
+                **it,
+                "status": "not_applicable",
+                "needs_manual_review": False,
+                "reference_answers": {},
+            }
+            for it in items
+        ]
+        return out, ()
+
+    monkeypatch.setattr(image_tools, "call_image_model", fake_call_image_model)
+    monkeypatch.setattr(ws, "verified_blocks", fake_verified_blocks)
+
+    calls = {"n": 0}
+
+    def fake_proposal(unit_id, payload, images):
+        calls["n"] += 1
+        assert "Markdown" in payload["authoring_rules"]
+        if calls["n"] == 1:
+            return Lesson(
+                title="小学作文方法讲义",
+                teaching_notes="## 一、观察细节\n- 用 **五感法** 描写场景",
+                variants=["请用五感法描写校园一角（100字左右）。"],
+                visuals=[
+                    LessonVisual(kind="diagram", caption="写作流程图", source=valid_svg),
+                    LessonVisual(kind="diagram", caption="非法图应过滤", source=bad_svg),
+                    LessonVisual(
+                        kind="illustration",
+                        caption="校园观察插画",
+                        prompt="小学生在阳光校园里拿着笔记本观察花坛，绘本插画风",
+                    ),
+                ],
+            )
+        # Revision omits visuals -> previous verified visuals should be preserved without re-generating
+        return Lesson(
+            title="小学作文方法讲义（修订）",
+            teaching_notes="## 一、观察细节（加强版）\n- 加入动作与心理描写",
+            variants=["请用五感法描写校园一角（100字左右）。"],
+            visuals=[],
+        )
+
+    monkeypatch.setattr(ws, "proposal", fake_proposal)
+
+    doc1 = ws.build_document(
+        owner="u1",
+        content="做一个讲如何写好小学作文的教案",
+        keys=[],
+        skill="edu.lesson_pack",
+        previous={},
+    )
+    kinds1 = [b["kind"] for b in doc1.blocks]
+    assert kinds1 == ["teaching_notes", "diagram", "illustration", "variant_question"]
+    assert doc1.blocks[1]["caption"] == "写作流程图"
+    assert doc1.blocks[2]["caption"] == "校园观察插画"
+    assert len(image_calls) == 1
+
+    # Revision preserves visuals without re-calling image model
+    doc2 = ws.build_document(
+        owner="u1",
+        content="把教案里加入动作描写",
+        keys=[],
+        skill="edu.lesson_pack",
+        previous={"title": doc1.title, "blocks": doc1.blocks},
+    )
+    kinds2 = [b["kind"] for b in doc2.blocks]
+    assert kinds2 == ["teaching_notes", "diagram", "illustration", "variant_question"]
+    assert len(image_calls) == 1
+
+
+def test_lesson_pack_accepts_visual_type_alias_and_empty_variants(monkeypatch):
+    from types import SimpleNamespace
+    from app.agent_specs.contracts import validate_output
+
+    valid_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80">'
+        '<rect x="10" y="10" width="80" height="40" fill="#dbeafe"/>'
+        "</svg>"
+    )
+    raw_candidate = {
+        "title": "小学记叙文写作方法",
+        "teaching_notes": "## 教学目标\n- 把事写清楚、把话写具体",
+        "variants": [],
+        "visuals": [
+            {"type": "diagram", "caption": "写作三步图", "source": valid_svg}
+        ],
+    }
+    # Must pass runtime contract validation even when loaded Admin snapshot has legacy schema
+    legacy_unit = SimpleNamespace(
+        id="edu.lesson-author",
+        kind="agent",
+        provider_output_schema=None,
+        verdict_schema=None,
+        output_schema={
+            "type": "object",
+            "required": ["title", "teaching_notes", "variants"],
+            "properties": {
+                "title": {"type": "string"},
+                "teaching_notes": {"type": "string"},
+                "variants": {"type": "array", "minItems": 1},
+            },
+            "additionalProperties": False,
+        },
+    )
+    validate_output(legacy_unit, raw_candidate)
+
+    def fake_proposal(unit_id, payload, images):
+        return Lesson.model_validate(raw_candidate)
+
+    monkeypatch.setattr(ws, "proposal", fake_proposal)
+    doc = ws.build_document(
+        owner="u1",
+        content="去掉练习题，只保留教案和流程图",
+        keys=[],
+        skill="edu.lesson_pack",
+        previous={},
+    )
+    assert [b["kind"] for b in doc.blocks] == ["teaching_notes", "diagram"]
+    assert doc.blocks[1]["caption"] == "写作三步图"
+    assert honest("write", doc) is True

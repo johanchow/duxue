@@ -50,7 +50,7 @@ class DeliveryPoll {
   static bool hasPending(List<Map<String, dynamic>> messages) =>
       messages.any((message) => _references(message).any(pending));
 
-  static void merge(List<Map<String, dynamic>> messages,
+  static bool merge(List<Map<String, dynamic>> messages,
       List<Map<String, dynamic>> snapshot) {
     final updates = <(Object?, String), Map>{};
     for (final row in snapshot) {
@@ -60,6 +60,7 @@ class DeliveryPoll {
         }
       }
     }
+    var changed = false;
     for (final row in messages) {
       for (final item in _references(row).where(pending)) {
         final update =
@@ -70,9 +71,13 @@ class DeliveryPoll {
           'verification_status',
           'version'
         ]) {
-          if (update.containsKey(key)) item[key] = update[key];
+          if (update.containsKey(key) && item[key] != update[key]) {
+            item[key] = update[key];
+            changed = true;
+          }
         }
       }
     }
+    return changed;
   }
 }

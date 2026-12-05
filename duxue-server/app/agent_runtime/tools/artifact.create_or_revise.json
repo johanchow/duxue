@@ -21,6 +21,6 @@
   "output_schema": {
     "type": "object"
   },
-  "timeout_ms": 90000,
+  "timeout_ms": 200000,
   "handler_id": "artifact.create_or_revise"
 }

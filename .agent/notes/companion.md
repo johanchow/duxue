@@ -78,3 +78,4 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-02，Guardian Web 对话用左右气泡区分发言者，产物右上角菜单承载版本、保存和导出。验收时确认「追问老师」来自 MathStage 课件的 `MathStageBridge.ask`，会将预设问题填入对话框并退出授课状态，已有草稿和材料保留。相关检查见[工作台验收清单](../specs/guardian-web-artifact-workbench.md)。
 
 - 2026-12-02，按体验反馈移除 MathStage 预填问题入口，旧版按钮在沙箱渲染时隐藏。主输入框明确标出「修订当前产物」与「普通对话」，切换保留草稿。验收见[工作台清单](../specs/guardian-web-artifact-workbench.md)。
+- 2026-12-05，本地 Guardian 请求查看荔林小学实拍图，Planner 转入创作并生成待渲染的示意插画占位。详情接口 200，产物 v1 只有一个未绑定图片的 `illustration` 块，媒体状态仍为 `queued`。对话用了通用交付摘要，误把占位块计作可审阅内容。诊断这类反馈时应同时核对 Planner 路由、实际素材和媒体状态。我的资源库只显示已保存产物。

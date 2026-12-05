@@ -20,8 +20,7 @@ Widget artifactDestination(ArtifactRole role, ArtifactRef resource,
         ArtifactRole.guardian,
         ArtifactType.lesson || ArtifactType.grading || ArtifactType.creative
       ) =>
-        EducationDocumentPage(
-            id: resource.id, version: resource.version, threadId: threadId),
+        EducationDocumentPage(id: resource.id, threadId: threadId),
       _ => Scaffold(
           appBar: AppBar(), body: const Center(child: Text('当前版本暂不支持此资源'))),
     };

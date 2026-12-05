@@ -69,6 +69,10 @@ try {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
     const reply = (json, status = 200) => route.fulfill({ status, json });
+    if (path === 'auth/email-code/send') {
+      assert.deepEqual(route.request().postDataJSON(), {email: 'teacher@example.test'});
+      return reply({}, 202);
+    }
     if (path === 'auth/sms-code/send') {
       assert.deepEqual(route.request().postDataJSON(), {phone: '13800138000'});
       return reply({}, 202);
@@ -212,10 +216,21 @@ try {
     ),
   );
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('tab', { name: '注册账号' }).click();
-  await page.getByLabel('邮箱或手机号', { exact: true }).fill('teacher@example.test');
+  assert.equal(await page.getByRole('tablist', { name: '账号入口' }).count(), 0);
+  const accountInput = page.getByLabel('邮箱或手机号', { exact: true });
+  const codeInput = page.getByPlaceholder('6 位数字验证码');
+  const getCode = page.getByRole('button', { name: '获取验证码' });
+  await accountInput.fill('teacher@example.test');
+  await getCode.click();
+  await page.getByText('验证码已发送至你的邮箱，10 分钟内有效。').waitFor();
+  await codeInput.fill('123456');
+  await page.getByRole('button', { name: '没有账号？去注册' }).click();
+  assert.equal(await codeInput.inputValue(), '123456');
+  assert.equal(await accountInput.inputValue(), 'teacher@example.test');
+  await page.getByRole('button', { name: '已有账号？去登录' }).click();
+  await page.getByRole('button', { name: '登录工作台' }).waitFor();
+  await page.getByRole('button', { name: '没有账号？去注册' }).click();
   await page.getByLabel('显示名称').fill('测试老师');
-  await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
   assert.equal(await page.getByText('综合创作').count(), 0);
@@ -295,7 +310,15 @@ try {
   );
   await page.getByLabel('邮箱或手机号', {exact: true}).fill('13800138000');
   await page.getByRole('button', {name:'获取验证码'}).click();
-  await page.getByText('验证码已发送，10 分钟内有效。').waitFor();
+  const smsStatus = page.getByText('短信验证码已发送至 138****8000，10 分钟内有效。');
+  await smsStatus.waitFor();
+  await codeInput.fill('654321');
+  await accountInput.fill('teacher@example.test');
+  assert.equal(await codeInput.inputValue(), '');
+  assert.equal(await smsStatus.count(), 0);
+  await accountInput.fill('13800138000');
+  await getCode.click();
+  await smsStatus.waitFor();
   await page.getByPlaceholder('6 位数字验证码').fill('123456');
   await page.getByRole('button', {name:'登录工作台'}).click();
   await page.getByText('今天准备教什么？').waitFor();
