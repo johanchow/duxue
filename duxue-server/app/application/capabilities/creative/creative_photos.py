@@ -234,6 +234,11 @@ def materialize_photos(
     base_markdown = {
         i: dict(b) for i, b in enumerate(blocks) if b.get("kind") == "markdown"
     }
+    dropped_notes: list[str] = []
+    dropped_ids: set[str] = set()
+    last_error: PhotoUnavailable | None = None
+    clarification_detail = PhotoUnavailable.clarification().detail
+
     for block in requests:
         index = blocks.index(block)
         target = block["block_id"]
@@ -329,8 +334,31 @@ def materialize_photos(
                 assets[key] = jpeg
             return rejection
 
-        _select_photo(block, ctx, assess)
-    if len(requests) > 1 and review(content, previous, title, preview_blocks, images):
-        raise photo_failure("包含照片的作品未通过交付核验")
+        try:
+            _select_photo(block, ctx, assess)
+        except PhotoUnavailable as err:
+            # Ambiguous replacement target requires user clarification immediately.
+            if err.detail == clarification_detail:
+                raise
+            # Partial media drop (ReviewWarningCode: partial_media_dropped):
+            # drop only this failed photo block and preserve surviving blocks/photos.
+            last_error = err
+            dropped_ids.add(target)
+            dropped_notes.append(f"「{block.get('query') or caption or '照片'}」：{err.detail}")
+
+    if dropped_ids:
+        blocks[:] = [b for b in blocks if b.get("block_id") not in dropped_ids]
+        preview_blocks[:] = [
+            b for b in preview_blocks if b.get("block_id") not in dropped_ids
+        ]
+
+    # When zero deliverable blocks remain (e.g. a single-photo request with no text),
+    # surface the actionable photo failure; otherwise deliver surviving content honestly.
+    if not blocks:
+        if last_error is not None:
+            raise last_error
+        raise photo_failure("未检索到可交付的实拍照片")
+
     for key, jpeg in assets.items():
         storage.write_reviewed_photo(key, jpeg)
+    return dropped_notes

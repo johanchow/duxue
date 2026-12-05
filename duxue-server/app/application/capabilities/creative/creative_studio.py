@@ -544,8 +544,9 @@ def build_creative_document(
         if image_op_errors:
             feedback = "；".join(image_op_errors)
             continue
+        photo_drop_notes: list[str] = []
         if photo_requests:
-            materialize_photos(
+            photo_drop_notes = materialize_photos(
                 blocks,
                 preview_blocks,
                 photo_requests,
@@ -560,7 +561,7 @@ def build_creative_document(
                 images=images,
                 review=review_delivery,
                 prior_images=prior_images,
-            )
+            ) or []
         else:
             pending_illustrations = [
                 b["block_id"]
@@ -592,7 +593,12 @@ def build_creative_document(
 
             for key, raw in generated_assets.items():
                 storage.write_generated_png(key, raw)
-        note = "部分图形未通过校验：" + feedback if errors else None
+        note_parts: list[str] = []
+        if errors:
+            note_parts.append("部分图形未通过校验：" + (feedback or ""))
+        if photo_drop_notes:
+            note_parts.append("部分照片已移除：" + "；".join(photo_drop_notes))
+        note = "；".join(note_parts) if note_parts else None
         if note:
             blocks.append(
                 {

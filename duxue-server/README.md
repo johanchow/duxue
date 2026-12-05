@@ -12,7 +12,11 @@
 # 首次安装或依赖更新后
 .venv/bin/python -m pip install -r requirements.txt
 
-# 推荐启动方式
+# 推荐一键本地调试启动（同时拉起 FastAPI API + Celery celery/solving 双队列 Worker，Ctrl+C 统一退出）
+bash scripts/dev_local.sh
+# 可选参数：--port 8021 / --workers-only / --skip-solving / --no-reload
+
+# 仅启动 API 服务
 .venv/bin/python main.py
 
 # 等价

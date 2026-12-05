@@ -799,3 +799,48 @@ def test_creative_studio_soft_review_rejection_delivers_draft_with_note_instead_
     assert "草稿待核对" in doc.delivery_note
     assert "配色对比度可进一步优化" in doc.delivery_note
     assert any(b.get("heading") == "能力与校验说明" for b in doc.blocks)
+
+
+def test_multi_photo_delivers_without_extra_whole_doc_review_and_drops_only_failed_photo(
+    monkeypatch,
+):
+    from app.application.capabilities.creative import creative_photos, creative_studio
+    from app.infrastructure.storage.object_storage import storage
+
+    saved_keys: list[str] = []
+    monkeypatch.setattr(storage, "write_reviewed_photo", lambda k, _b: saved_keys.append(k))
+    review_calls: list[str] = []
+
+    def fake_review(query, _ctx, _title, _blocks, _imgs):
+        review_calls.append(query)
+        return None
+
+    monkeypatch.setattr(creative_studio, "review_delivery", fake_review)
+
+    def fake_candidates(block, _ctx):
+        if block["query"] == "荔林小学大门":
+            return iter([("https://example.org/school", "荔林小学官网", b"good-jpeg")])
+        raise creative_photos.photo_failure("未检索到匹配的实拍照片")
+
+    monkeypatch.setattr(creative_photos, "photo_candidates", fake_candidates)
+
+    doc = build_creative_document(
+        content="帮我找荔林小学的图片和介绍",
+        owner="adult",
+        generator=lambda **_: {
+            "title": "荔林小学介绍",
+            "blocks": [
+                {"kind": "markdown", "heading": "学校简介", "text": "位于深圳市南山区大南山麓。"},
+                {"kind": "photo", "query": "荔林小学大门", "caption": "荔林小学大门"},
+                {"kind": "photo", "query": "荔林小学操场", "caption": "荔林小学操场"},
+            ],
+        },
+    )
+    # Only the passed photo is saved; no extra whole-document review was called.
+    assert len(saved_keys) == 1
+    assert review_calls == ["荔林小学大门"]
+    photo_blocks = [b for b in doc.blocks if b.get("kind") == "photo"]
+    assert len(photo_blocks) == 1
+    assert photo_blocks[0]["caption"] == "荔林小学大门"
+    assert doc.delivery_note is not None and "部分照片已移除" in doc.delivery_note
+    assert any(b.get("heading") == "能力与校验说明" for b in doc.blocks)
