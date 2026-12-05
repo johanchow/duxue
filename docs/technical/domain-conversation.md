@@ -133,41 +133,48 @@ stateDiagram-v2
 
 ### 3.1 Goal-Driven Agent Loop 时序图（Process Manager）
 
+> 引擎（`agent_runtime/loop.py`）、驾驶舱总控台（`application/agent_entry/`）与业务积木（`application/capabilities/`）的分层架构唯一归属 [design-agent.md §2.1](design-agent.md#21-运行架构引擎--图纸--业务积木)。本节定义动态 Loop 内的错误回流、Gate 反馈改写与保底收敛契约。
+
 ```mermaid
 sequenceDiagram
     actor U as Teacher / Coach / Guardian / Ward
     participant IF as Interface (FastAPI / SSE)
-    participant PM as EduAgentOrchestrator (Process Manager)
-    participant POL as RolePolicy & FocusGuard
-    participant REG as SkillRegistry & ToolExecutor (Application)
-    participant GATE as Mandatory Edu Gates (AnswerProtect / AntiGhostwrite / Verify)
-    participant AW as ArtifactWorkspace Commands
-    participant TU as Tutoring Commands
+    participant ENTRY as agent_entry/ (Coordinator + RolePolicy + FocusGuard)
+    participant LOOP as agent_runtime/loop.py (动态 Loop 引擎)
+    participant REG as agent_runtime/registry.py (SkillRegistry + ToolExecutor)
+    participant GATE as agent_runtime/gates.py (protected 硬拦截 / standard 软警示)
+    participant CAP as capabilities/<业务>/ (Tool & Workflow 积木)
     participant CV as ConversationThread Commands
 
     U->>IF: 自然语言 + 多图输入（可选 thread_id / context_ward_id）
-    IF->>PM: StartAgentRun(actor, role, thread_id?, message, attachments)
-    PM->>CV: 确保/加载 ConversationThread 并追加用户消息（短事务）
-    PM->>POL: 按本轮输入与相关历史完成意图判断，计算教学策略；专注状态用于偏题提醒
+    IF->>ENTRY: StartAgentRun(actor, role, thread_id?, message, attachments)
+    ENTRY->>CV: 确保/加载 ConversationThread 并追加用户消息（短事务）
+    ENTRY->>ENTRY: RolePolicy 裁剪角色上限 + FocusGuard 专注态判断
     alt Ward 处于专注态且意图为偏题娱乐创作（未显式确认切换）
-        PM->>CV: 追加 focus_guard_prompt 温和专注提醒
+        ENTRY->>CV: 追加 focus_guard_prompt 温和专注提醒
     else 正常执行（首轮仅暴露极简 Skill 目录 + 安全只读基础工具）
-        loop 有界规划与工具循环（max_steps / timeout / token 预算）
-            PM->>REG: 可选调用 agent.load_skill 注入 SOP 与专属工具，并经 ToolExecutor 调受权 Tool
-            opt 命中 Ward 作业强护栏 Tool（tutoring.run_homework_turn）
-                REG->>TU: 执行既有 TutoringTurnLoop（答案保护 + 独立泄露裁判）
-                TU-->>REG: 启发回复与解题凭证更新
+        ENTRY->>LOOP: 启动有界 Agent Loop（max_steps / timeout / token 预算）
+        loop 有界规划与工具循环（支持错误回流与改写）
+            LOOP->>REG: 可选调用 agent.load_skill 注入 SOP 与专属工具，或调受权 Tool
+            REG->>CAP: 执行业务积木（轻量 Tool 或内部调 graph.py 跑子 Workflow）
+            CAP-->>REG: 结构化结果或 ToolErrorCode（不因单次 tool_error 直接终止 Run）
+            REG-->>LOOP: ToolResult 回流至上下文，由模型决定重试、绕行或降级
+            opt 触发写操作或最终 respond 前检查
+                LOOP->>GATE: 执行本轮登记的 required_gates
+                alt protected Gate 返回 deny（硬红线）
+                    GATE-->>LOOP: 返回结构化 reason_code 回流上下文，触发有界改写（至多 2 次）
+                else standard Gate 返回 deny / unknown（软质量）
+                    GATE-->>LOOP: 放行并附带 warning / review_notes，不丢弃草稿
+                end
             end
-            opt 命中产物 Tool（artifact.create_or_revise）
-                REG->>AW: CreateEduArtifact / RequestArtifactRevision（短事务）
-                AW-->>REG: artifact_id + version_no
-            end
-            REG-->>PM: 结构化 ToolResult
         end
-        PM->>GATE: 必经门禁（本轮策略要求的 required_gates）
-        PM->>CV: 按 expected_generation 追加助手回复与关闭词汇表信封（短事务）
+        opt 步数或调用预算耗尽且尚未 respond
+            LOOP->>LOOP: 执行 1 次保底收敛步（Final Synthesis：总结已完成部分、已落盘草稿与卡点）
+        end
+        LOOP-->>ENTRY: AgentRunOutcome（正文 + artifacts[] + warnings[]）
+        ENTRY->>CV: 按 expected_generation 追加助手回复与关闭词汇表信封（短事务）
     end
-    PM-->>IF: SSE 流式进度 + 最终回复 + Artifact 引用卡片
+    ENTRY-->>IF: SSE 流式进度 + 最终回复 + Artifact 引用卡片（含交付成色与审校提示）
 ```
 
 #### Sequence Diagram Participant Inventory
@@ -176,12 +183,11 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | Teacher / Coach / Guardian / Ward | Actor | 发起对话、新建/切换线程、下达复合教育或创作目标 |
 | Interface (FastAPI / SSE) | Interface | 鉴权、参数与 `verify_ward_access` 校验、SSE 推送与错误映射 |
-| `EduAgentOrchestrator` | Process Manager | 事务外执行有界 Agent Loop、渐进式加载 Skill `instructions` 与受权 Tool 调度 |
-| `RolePolicy & FocusGuard` | Domain Service / ACL | 代码级裁剪工具白名单、强制 Gate 清单与 Ward 专注态检查 |
-| `SkillRegistry & ToolExecutor` | Application Infrastructure | 统一校验 Schema、角色鉴权、超时隔离与 Langfuse 树状埋点 |
-| `Mandatory Edu Gates` | Gate (Code + Heterogeneous Judge) | 强制执行答案保护、防代写、核验诚实与脚本预运行（通用色情/暴力过滤直接复用上游模型 API） |
-| `ArtifactWorkspace Commands` | Command | 短事务创建/发布/修订 `EduArtifact` |
-| `Tutoring Commands` | Command | 短事务执行 Ward 受保护作业答疑与解题凭证 |
+| `agent_entry/`（`Coordinator` + `RolePolicy` + `FocusGuard`） | Application Entry / ACL | 对话总控台：代码级裁剪角色工具/Skill/Gate 白名单、Ward 专注态检查、装配参数驱动 `loop.py` 及结果落库 |
+| `agent_runtime/loop.py` | Runtime Engine | 零业务逻辑的动态有界循环：管理规划、工具错误回流、Hard Gate 反馈改写与预算耗尽时的保底收敛步 |
+| `agent_runtime/registry.py` | Runtime Infrastructure | 统一 `SkillRegistry` / `ToolRegistry` / `ToolExecutor`：Schema 校验、鉴权、超时隔离、闭集 `ToolErrorCode` 翻译与 Langfuse 埋点 |
+| `agent_runtime/gates.py` | Runtime Gate Runner | 共用 `GateVerdict` / `GatePolicy` 执行 `protected`（硬拦截）与 `standard`（软警示）门禁 |
+| `capabilities/<业务>/` | Application Capabilities | 按业务能力垂直内聚的 Python 积木（Tool Handlers + Workflow 节点实现），经 `commands/` 写业务事实 |
 | `ConversationThread Commands` | Command | 短事务管理多对话线程、消息追加与 `history_generation` 守卫 |
 
 ### 3.2 State-change Trigger Matrix
@@ -279,9 +285,9 @@ class PresentHelpOfferInput(BaseModel):
 
 | 归属层次 | 代码与配置位置 | 负责内容 |
 | :--- | :--- | :--- |
-| **① 声明、SOP、Schema 与预算** | `duxue-server/app/agent_specs/` + `duxue-admin` | 统一遵循 `tool.schema.json` / `skill.schema.json`；**Skill 仅有一种声明式形态（元数据 + Markdown `instructions`）**，强状态机能力统一封装为 `Tool`（如 `tutoring.run_homework_turn`） |
-| **② 策略、注册表与统一执行中间件** | `contexts/conversation/domain/role_policy.py` + `app/application/agent/` | `RolePolicy` 纯规则锁定角色上限；`ToolRegistry` / `SkillRegistry` / `ToolExecutor`（非业务 Domain）负责启动期契约校验、渐进式加载 `instructions`、鉴权、超时与统一 Langfuse 树状埋点 |
-| **③ 业务能力所有权（Tool 仅作薄封装）** | `app/application/tools/<domain>.py` → 各自 Domain Command / Query / Port | 求解与核验归 `ProblemSolving`；作业强护栏归 `Tutoring`；产物创建/修订归 `ArtifactWorkspace`；学情与专注态只读查询分别归 `Memory`/`Evaluation`/`Study` ACL |
+| **① 声明、SOP、Schema 与预算** | `duxue-admin` + `app/agent_runtime/config_plane/` | 统一遵循 `tool.schema.json` / `skill.schema.json`；**Skill 仅有一种声明式形态（元数据 + Markdown `instructions`）**，强状态机能力统一封装为 `Tool`（如 `tutoring.run_homework_turn`） |
+| **② 运行时内核与总控策略** | `app/agent_runtime/` + `app/application/agent_entry/` | `agent_runtime/`（零业务逻辑）持有 `primitives.py`、`loop.py`、`graph.py`、`gates.py`、`registry.py`；`agent_entry/` 持有 `RolePolicy` 与对话总控台 |
+| **③ 业务能力积木（按能力垂直内聚）** | `app/application/capabilities/<业务>/` → `app/application/commands/` | 合并原 `tools/` + `workflows/` + `process_managers/` + 业务 wire contracts：答疑归 `capabilities/tutoring/`，课件归 `capabilities/courseware/`，创作归 `capabilities/creative/`，批改/备课归 `capabilities/workspace/`，通用原子工具归 `capabilities/shared_tools/`；写操作一律经对应 Domain Command |
 | **④ 纯无状态外部能力适配** | `duxue-server/app/infrastructure/` + `app/application/ports/` | 生图模型、搜索、Headless 预运行、OSS 读写等基础设施适配器 |
 
 - **渐进式加载与三维度正交解耦（2026-12-01 修订）**：

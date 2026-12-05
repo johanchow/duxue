@@ -46,17 +46,19 @@
 
 ## 代码放哪
 
-生产代码只在 `app/`：`api` 接入，`application` 编排，`contexts/*/domain` 放不变量，`infrastructure` 放数据库、模型和外部适配，`workers` 只调用 application。`app/agent_specs/` 是运行时契约和加载，不是第二份可编辑流程。
+生产代码只在 `app/`：`api` 接入，`agent_runtime` 提供纯 Agent 运行引擎，`application` 做业务编排与用例，`contexts/*/domain` 放纯领域不变量，`infrastructure` 放数据库、模型和外部适配，`workers` 只调用 application。完整分层与单向依赖铁律见 [design-agent.md §2.1](../docs/technical/design-agent.md#21-运行架构引擎--图纸--业务积木) 与 [design-server.md §1](../docs/technical/design-server.md#一系统分层架构与目录结构)。
 
-`app/application/` 各子目录硬边界（新增代码必须对号入座，不得混放）：
+各核心目录硬边界（新增与重构代码必须对号入座，不得混放）：
 
-- `commands/`：单次状态写入用例（含事务、幂等与乐观锁），不写多步模型编排
-- `queries/`：只读视图组装与列表查询，严禁产生写入副作用
-- `workflows/`：具体业务场景的多步模型/工具/门禁编排（如解题、答疑、批改、备课、创作、MathStage 生成），只产出经过校验的结果或草稿，不管跨事务持久状态机
-- `process_managers/`：跨 Context、跨事务的持久状态机与总调度（管理 `Run`/Checkpoint/CAS 写回/派单，如 `companion_coordinator`、`mentor_courseware_orchestrator`），不写具体业务的 Prompt 或推理细节
-- `tools/`：供模型调用的原子确定性工具或受控外部工具处理器（无业务流程编排）
-- `agent/`：统一 Agent 编排底座（`EduAgentOrchestrator`、代码级 `RolePolicy`、Skill/Tool 注册目录与安全门禁），不放具体业务场景的写作实现
-- `ports/`：应用层对基础设施/外部能力的抽象接口（Protocol/DTO），零实现逻辑
+- `app/agent_runtime/`：纯 Agent 运行时内核（零业务逻辑，严禁 import `contexts/*` 或 `capabilities/*`），统一持有 `primitives.py`（`AgentResult` / `ToolResult` + `ToolErrorCode` / `GateVerdict` + `GatePolicy`）、`loop.py`、`graph.py`、`gates.py`、`registry.py`、`trace.py` 与 `config_plane/`（Admin 快照加载、Schema 校验与调试沙箱；不是第二份可编辑流程）
+- `app/application/agent_entry/`：对话总控台（`Coordinator`）与代码锁定的 `RolePolicy`（鉴权、FocusGuard、角色白名单裁剪、装配并驱动 `agent_runtime/loop.py`）
+- `app/application/capabilities/<业务>/`：按业务能力垂直内聚的 Python 积木（`tutoring/`、`courseware/`、`creative/`、`workspace/`、`observation/`、`shared_tools/`），为 Admin 里的 `*.json` 提供 Tool Handlers、Workflow 节点 Handlers/Conditions 与业务线缆契约，写操作一律经 `commands/` 调用领域层
+- `app/application/commands/`：单次短事务状态写入用例（含事务、幂等与乐观锁），不写多步模型编排
+- `app/application/queries/`：只读视图组装与列表查询，严禁产生写入副作用
+- `app/application/ports/`：应用层对基础设施/外部能力的抽象接口（Protocol/DTO），零实现逻辑
+- `app/contexts/<domain>/domain/`：纯业务聚合根与领域值对象（如 `ArtifactWorkspace` 的 `DeliveryGrade` / `ReviewWarningCode` / `ProductionFailureReason`），零 AI/框架依赖
+
+> 迁移过渡说明：旧目录 `app/agent_specs/`、`app/application/agent/`、`workflows/`、`process_managers/`、`tools/` 正按上述目标架构收编至 `agent_runtime/`、`agent_entry/` 与 `capabilities/<业务>/`，禁止在旧目录继续新增平行抽象。
 
 一个 path 只注册一次。共享 HTTP 辅助放 `app/api/v1/common.py`，应用装配只在 `bootstrap`。标注了 `LEGACY / DO NOT EXTEND` 的路由模块仅维持存量客户端兼容，严禁在其中新增字段、端点或新业务能力。
 
