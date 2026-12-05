@@ -59,7 +59,8 @@ jobs:
           xcrun simctl bootstatus "$simulator" -b
           echo "udid=$simulator" >> "$GITHUB_OUTPUT"
       - name: Verify native courseware bridge on iOS
-        timeout-minutes: 10
+        # flutter test builds a separate Debug simulator app before running the test.
+        timeout-minutes: 20
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: flutter test --no-pub --verbose integration_test/math_stage_bridge_test.dart -d "$SIMULATOR_UDID"
