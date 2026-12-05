@@ -31,7 +31,7 @@ test('published SSE stages and grading statuses have user-facing labels', () => 
   );
   assert.deepEqual(
     Object.keys(COURSEWARE_FAILURE_MESSAGES).sort(),
-    [...contract.courseware_failure_reasons].sort(),
+    [...contract.courseware_failure_reasons, ...contract.legacy_courseware_failure_reasons].sort(),
   );
   for (const status of contract.grading_statuses)
     assert.ok(verificationLabels[status]);

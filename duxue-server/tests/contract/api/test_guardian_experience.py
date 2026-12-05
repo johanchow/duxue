@@ -823,7 +823,10 @@ def test_mentor_stream_only_exposes_stages_and_checked_terminal(client, adult, m
     from app.agent_specs.runtime import node_started
     from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 
+    invocations = []
+
     def invoke(**kwargs):
+        invocations.append(kwargs)
         for node in ["tutoring-blueprint.extract", "tutoring-blueprint.select",
                      "tutoring-blueprint.ordinary", "tutoring-blueprint.ordinary", "guardian-mentor.explain"]:
             node_started.get()(node)
@@ -835,6 +838,7 @@ def test_mentor_stream_only_exposes_stages_and_checked_terminal(client, adult, m
     res = client.post("/v1/agent/turns", headers={**adult[1], "Accept": "text/event-stream"},
                       json={"content": "解题", "mode": "guardian_explain"})
     assert res.status_code == 200
+    assert len(invocations) == 1
     events = [json.loads(line.removeprefix("data: ")) for line in res.text.splitlines() if line]
     assert events[:-1] == [{"type": "stage", "value": value} for value in ("read", "solve", "explain")]
     assert events[-1] == ({"type": "error", "value": {"status": 503, "detail": {"code": "mentor_timeout"}}}

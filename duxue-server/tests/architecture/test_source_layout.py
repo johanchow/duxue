@@ -67,7 +67,7 @@ def test_context_routers_are_aggregated_without_duplicate_operations():
     assert "@router." not in (SOURCE_ROOT / "api" / "router.py").read_text(encoding="utf-8")
 
 
-def test_companion_coordinator_is_an_application_process_manager():
+def test_companion_coordinator_lives_at_the_agent_entry():
     module = importlib.import_module("app.application.agent_entry.companion_coordinator")
     assert hasattr(module, "CompanionCoordinator")
-    assert "application/process_managers" in module.__file__.replace("\\", "/")
+    assert Path(module.__file__).resolve() == SOURCE_ROOT / "application" / "agent_entry" / "companion_coordinator.py"

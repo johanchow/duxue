@@ -89,7 +89,7 @@ flowchart TB
   2. `artifact_types`（`interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work`）
   3. `artifact_blocks`（`teaching_notes`、`variant_question`、`grading_item`、`diagram`、`markdown`、`photo`、`illustration`、`image_asset`）
   4. `grading_statuses`（`correct`、`partial`、`incorrect`、`needs_manual_review`、`verified`、`not_applicable`）
-  5. `courseware_failure_reasons`（8 种闭集失败码及对应恢复策略）
+  5. `courseware_failure_reasons`（当前终态失败码及对应恢复策略）与 `legacy_courseware_failure_reasons`（历史产物失败码，客户端保留展示）
   6. `visual_kinds`（`steps`、`compare`、`segment`、`number_line`、`svg`、`web_photo`）与 `mathstage_bridge_events`（`mathstage:ready`、`mathstage:size`、`mathstage:heartbeat`、`mathstage:error`）
 - **契约覆盖单测（Contract Parity Test）**：Web 与 App 各自维护轻量单测，读取 `contracts/render/` 并断言本端渲染注册表/文案映射表覆盖全部枚举项（暂未实现的项必须显式登记在 `unsupported_allowlist` 中并确认走安全降级）。
 

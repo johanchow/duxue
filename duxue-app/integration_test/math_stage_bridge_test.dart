@@ -6,34 +6,55 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets(
-      'native WebView forwards size and runtime error from the isolated child',
+
+  testWidgets('native WebView forwards size and error from the isolated child',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(
-            body: SingleChildScrollView(
-      child: MathStageHost(html: """
-        <script>
-          window.parent.postMessage({type:'mathstage:ready'},'*');
-          window.parent.postMessage({type:'mathstage:size',height:365},'*');
-          setTimeout(()=>window.parent.postMessage({type:'mathstage:error'},'*'),2000);
-        </script>""", summary: '静态讲义'),
-    ))));
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: MathStageHost(html: '''
+            <script>
+              window.addEventListener('message', event => {
+                if (event.source === window.parent && event.data === 'test:emit-error') {
+                  window.parent.postMessage({type:'mathstage:error'}, '*');
+                }
+              });
+              window.parent.postMessage({type:'mathstage:ready'}, '*');
+              window.parent.postMessage({type:'mathstage:size', height:365}, '*');
+              setInterval(() => window.parent.postMessage({type:'mathstage:heartbeat'}, '*'), 1000);
+            </script>''', summary: '静态讲义'),
+        ),
+      ),
+    ));
     final surface = find.byType(WebViewWidget);
-    for (var attempt = 0; attempt < 80; attempt++) {
-      await tester.pump(const Duration(milliseconds: 100));
-      if (surface.evaluate().isNotEmpty &&
-          tester.getSize(surface).height == 365) {
-        break;
-      }
-    }
+    await _waitForStage(
+        tester,
+        () =>
+            surface.evaluate().length == 1 &&
+            tester.getSize(surface).height == 365);
+    expect(surface, findsOneWidget, reason: _stageState(tester));
     expect(tester.getSize(surface).height, 365);
-    for (var attempt = 0;
-        attempt < 40 && find.text('静态讲义').evaluate().isEmpty;
-        attempt++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-    expect(find.text('互动舞台运行异常'), findsOneWidget);
+
+    final controller =
+        tester.widget<WebViewWidget>(surface).platform.params.controller;
+    await controller.runJavaScript(
+        "document.querySelector('iframe').contentWindow.postMessage('test:emit-error', '*')");
+    final error = find.text('互动舞台运行异常');
+    await _waitForStage(tester, () => error.evaluate().isNotEmpty);
+    expect(error, findsOneWidget, reason: _stageState(tester));
     expect(find.text('静态讲义'), findsOneWidget);
   });
 }
+
+Future<void> _waitForStage(WidgetTester tester, bool Function() ready) async {
+  final fallback = find.text('静态讲义');
+  final time = Stopwatch()..start();
+  while (time.elapsed < const Duration(seconds: 15) &&
+      !ready() &&
+      fallback.evaluate().isEmpty) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+String _stageState(WidgetTester tester) =>
+    'Visible text: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).toList()}';

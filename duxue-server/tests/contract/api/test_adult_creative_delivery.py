@@ -45,8 +45,10 @@ def adult_session(client, db):
     return headers, send
 
 
-def test_wrong_form_is_rejected_after_one_repair(adult_session, monkeypatch):
-    _, send = adult_session
+def test_wrong_form_is_delivered_as_a_reviewable_draft_after_one_repair(
+    client, adult_session, monkeypatch
+):
+    headers, send = adult_session
     attempts = []
 
     def draft(**args):
@@ -56,8 +58,16 @@ def test_wrong_form_is_rejected_after_one_repair(adult_session, monkeypatch):
     monkeypatch.setattr(studio, "generate_creative_payload", draft)
     monkeypatch.setattr(studio, "review_delivery", lambda *args: "缺少选定曲目的谱面")
     r = send("给我曲谱", skill_hint="edu.creative_studio")
-    assert r.status_code == 422 and "缺少选定曲目的谱面" in r.text
+    assert r.status_code == 200, r.text
     assert attempts == [None, "缺少选定曲目的谱面"]
+    reply = r.json()
+    assert reply["artifact_type"] == "creative_work"
+    artifact = client.get(f"/v1/artifacts/{reply['artifact_id']}", headers=headers)
+    assert artifact.status_code == 200, artifact.text
+    assert [(block["kind"], block["text"]) for block in artifact.json()["blocks"]] == [
+        ("markdown", "只有简介"),
+        ("markdown", "草稿待核对：缺少选定曲目的谱面"),
+    ]
 
 
 def test_export_contains_verified_answer_and_enforces_owner(

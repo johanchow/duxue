@@ -8,6 +8,7 @@ from app.api.reply_events import GUIDE_STAGES
 from app.api.v1.artifacts import library
 from app.api.v1.guardian_experience import _MENTOR_STAGES
 from app.application.capabilities.tutoring.tutor_visual import DeliveredVisual
+from app.contexts.artifact_workspace.domain.delivery import PRODUCTION_FAILURE_REASONS
 from app.infrastructure.media.html_sandbox import _MATHSTAGE_BRIDGE_SCRIPT
 
 from app.agent_specs.education_workspace import CreativeBlock
@@ -21,6 +22,8 @@ def test_display_contract_covers_courseware_failures_and_creative_outputs():
         (Path(__file__).resolve().parents[3] / "contracts/render/contract.json").read_text()
     )
     assert set(contract["courseware_failure_reasons"]) == set(_INITIAL_FAILURE_MESSAGES)
+    assert set(contract["courseware_failure_reasons"]) == PRODUCTION_FAILURE_REASONS
+    assert not PRODUCTION_FAILURE_REASONS.intersection(contract["legacy_courseware_failure_reasons"])
     operations = {"image_crop", "image_edit", "image_annotate"}
     creative_outputs = set(get_args(CreativeBlock.model_fields["kind"].annotation)) - operations
     assert creative_outputs | {"teaching_notes", "grading_item", "variant_question"} == set(
