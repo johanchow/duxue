@@ -13,10 +13,10 @@ from app.api.deps import Principal, current_guardian_or_ward, expose_turn_trace,
 from app.api.schemas import WardAgentTurnRequest
 from app.api.v1.companion import companion_turn
 from app.api.v1.guardian_experience import ExperienceTurnRequest, execute_turn
-from app.application.agent.role_policy import evaluate_role_policy, normalize_role
+from app.application.agent_entry.role_policy import evaluate_role_policy, normalize_role
 from app.application.commands.conversations import get_turn_result
-from app.application.tools.core_tools import build_default_registries
-from app.application.workflows.education_workspace import planner_allowed_skills
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.capabilities.workspace.education_workspace import planner_allowed_skills
 
 router = APIRouter(prefix="/v1/agent", tags=["edu-agent"])
 

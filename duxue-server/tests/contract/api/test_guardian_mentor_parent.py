@@ -9,7 +9,7 @@ from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
 from app.agent_specs.debug_contracts import debug_capabilities
 from app.agent_specs.definitions import use_definitions
 from app.agent_specs.execution_trace import Recorder
-from app.application.workflows import guardian_mentor as mentor
+from app.application.capabilities.workspace import guardian_mentor as mentor
 from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 from scripts.upgrade_blueprint_steps import upgrade as stage_blueprint
 from scripts.upgrade_guardian_mentor_review import upgrade
@@ -197,12 +197,12 @@ def test_guardian_distance_evidence_is_bound_to_crop_and_checked_before_delivery
     ("unsafe_input", 0, "safety"), ("ambiguous", 0, "clarify"), ("deadline", 1, "timeout"),
 ])
 def test_turn_matches_legacy_and_records_child(releases, case, calls, act, monkeypatch):
-    from app.application.workflows.guardian_experience import experience_turn
+    from app.application.capabilities.workspace.guardian_experience import experience_turn
     from app.infrastructure.security.experience_tokens import unseal
 
     monkeypatch.setattr(mentor.LocalSafetyScreening, "blocks_input", lambda self, **kw: case == "unsafe_input")
     monkeypatch.setattr(mentor.LocalSafetyScreening, "blocks_output", lambda self, **kw: case == "unsafe_output")
-    monkeypatch.setattr("app.application.workflows.guardian_experience._image", lambda *args: None)
+    monkeypatch.setattr("app.application.capabilities.workspace.guardian_experience._image", lambda *args: None)
     comparable = []
     for record in releases:
         solver = Mock()

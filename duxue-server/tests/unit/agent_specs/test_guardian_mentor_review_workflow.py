@@ -8,7 +8,7 @@ import pytest
 
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
 from app.agent_specs.definitions import use_definitions
-from app.application.workflows import guardian_mentor
+from app.application.capabilities.workspace import guardian_mentor
 from app.infrastructure.ai import components
 from app.infrastructure.ai.components import invoke_json_component
 from scripts.upgrade_guardian_mentor_review import upgrade

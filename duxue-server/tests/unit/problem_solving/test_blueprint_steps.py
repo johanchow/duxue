@@ -8,7 +8,7 @@ from app.agent_specs.blueprint_steps import BACKUP, PLANNER_ID
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.definitions import use_definitions
 from app.agent_specs.execution_trace import Recorder
-from app.application.workflows.guardian_mentor import _solve_for_mentor
+from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.infrastructure.ai.components import invoke_json_component
 from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
 from scripts.upgrade_blueprint_steps import upgrade

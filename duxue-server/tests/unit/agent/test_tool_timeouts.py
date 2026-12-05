@@ -3,10 +3,10 @@ from threading import BoundedSemaphore, Event, get_ident
 
 import pytest
 
-from app.application.agent import registry
-from app.application.agent.registry import ToolContext, ToolExecutor
-from app.application.agent.role_policy import evaluate_role_policy
-from app.application.tools.core_tools import build_default_registries
+from app.agent_runtime import registry
+from app.agent_runtime.registry import ToolContext, ToolExecutor
+from app.application.agent_entry.role_policy import evaluate_role_policy
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
 from app.infrastructure.ai import client as model_client
 
 
@@ -182,8 +182,8 @@ def test_timeout_and_existing_error_translation(error, code):
     assert execute(handler).error_code == code
 
 
-def test_orchestrator_stops_after_tool_timeout():
-    from app.application.agent.orchestrator import (
+def test_orchestrator_feeds_tool_timeout_back_to_planner():
+    from app.agent_runtime.loop import (
         EduAgentOrchestrator,
         OrchestratorStep,
     )
@@ -196,6 +196,8 @@ def test_orchestrator_stops_after_tool_timeout():
 
     def planner(state):
         steps.append(state["step_index"])
+        if state["tool_results"] and state["tool_results"][-1]["error_code"] == "tool_timeout":
+            return OrchestratorStep(action="respond", content="计算工具超时，以下先给出思路框架。")
         return OrchestratorStep(
             action="call_tool", tool_id="math.compute", tool_args={"op": "test"}
         )
@@ -205,6 +207,6 @@ def test_orchestrator_stops_after_tool_timeout():
         message="test",
         planner=planner,
     )
-    assert result.status == "failed"
+    assert result.status == "completed"
     assert result.tool_results[-1].error_code == "tool_timeout"
-    assert steps == [0]
+    assert steps == [0, 1]

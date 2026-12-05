@@ -2,13 +2,13 @@
 
 import pytest
 
-from app.application.agent.gates import GateRunner
-from app.application.agent.orchestrator import EduAgentOrchestrator, OrchestratorStep
-from app.application.agent.registry import ToolContext, ToolExecutor
-from app.application.agent.role_policy import evaluate_role_policy
+from app.agent_runtime.gates import GateRunner
+from app.agent_runtime.loop import EduAgentOrchestrator, OrchestratorStep
+from app.agent_runtime.registry import ToolContext, ToolExecutor
+from app.application.agent_entry.role_policy import evaluate_role_policy
 from app.application.commands.workspace_documents import honest
-from app.application.tools.core_tools import build_default_registries
-from app.application.workflows import education_workspace as workspace
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.capabilities.workspace import education_workspace as workspace
 
 
 @pytest.mark.parametrize(
@@ -106,6 +106,8 @@ def test_invalid_tool_output_cannot_be_used_for_delivery():
 
     def planner(state):
         steps.append(state["step_index"])
+        if state["tool_results"] and state["tool_results"][-1]["error_code"] == "invalid_tool_output":
+            return OrchestratorStep(action="respond", content="计算工具返回格式异常，暂时无法确认结果。")
         return OrchestratorStep(
             action="call_tool", tool_id="math.compute", tool_args={"op": "test"}
         )
@@ -115,11 +117,11 @@ def test_invalid_tool_output_cannot_be_used_for_delivery():
         message="计算",
         planner=planner,
     )
-    assert result.status == "failed"
+    assert result.status == "completed"
     assert result.tool_results[-1].error_code == "invalid_tool_output"
     assert result.tool_results[-1].data == {}
     assert "unverified" not in result.content
-    assert steps == [0]
+    assert steps == [0, 1]
 
 
 @pytest.mark.parametrize("failure", ["no_evidence", "solver_error"])

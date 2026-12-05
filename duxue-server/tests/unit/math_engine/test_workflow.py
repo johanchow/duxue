@@ -6,9 +6,9 @@ from app.agent_specs.admin_bundle import compile_bundle
 from app.agent_specs.configuration import read_snapshot
 from app.agent_specs.definitions import use_definitions
 from app.application.ports.math_engine import MathResult
-from app.application.workflows.math_verification import MathClaim, MathVerification
-from app.application.workflows.tutor_loop import run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.math_verification import MathClaim, MathVerification
+from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
 from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 from math_executor.engine import execute
 from scripts.upgrade_math_bundle import upgrade
@@ -191,7 +191,7 @@ def test_math_gate_catches_omitted_claims_even_for_non_work():
 
 
 def test_image_arithmetic_preserves_uncertainty_without_exploratory_claims():
-    from app.application.workflows.tutor_turn import TutorTurnCandidate
+    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 
     ledger = MathVerification(Engine(), {"turn_id": "t"}, {"img_current"})
     report = {
@@ -226,7 +226,7 @@ def test_image_arithmetic_preserves_uncertainty_without_exploratory_claims():
 
 
 def test_math_failure_does_not_commit_teaching_facts(db):
-    from app.application.workflows.tutoring_workflow import TutoringWorkflow
+    from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
     from app.infrastructure.persistence.models import OutboxEvent, TutoringProblem
     from tests.application.study.test_tutoring_workflow_usecase import _ask, _setup
 
@@ -279,7 +279,7 @@ def test_math_disagreement_repairs_once_without_backup():
 
 def test_image_fraction_answer_passes_actual_candidate_pipeline():
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
     from tests.support.fakes import StaticTutorModel
     pixels = 'data:image/jpeg;base64,YQ=='
     compiled = compile_bundle(upgrade(read_snapshot(), enable=True)['bundle'])
@@ -417,7 +417,7 @@ def test_transient_unavailable_is_not_cached_and_failure_codes_are_decoupled():
 
 
 def test_ward_grade_stage_reaches_tutoring_context_envelope(db):
-    from app.application.workflows.tutoring_workflow import TutoringWorkflow
+    from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
     from tests.application.study.test_tutoring_workflow_usecase import _ask
     from tests.support.factories import create_study_session, create_task, create_ward
     from tests.support.fakes import StaticTutorModel

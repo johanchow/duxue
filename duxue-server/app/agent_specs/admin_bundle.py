@@ -294,7 +294,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
             raise ValueError("reminder policy requires observation workflow")
         policy = ReminderPolicy.model_validate(bundle["files"][reminder_policy.FILE]).model_dump()
         contracts["files"].update(reminder_policy.upgraded_contracts(contracts["files"]))
-    from app.application.agent.skill_catalog import configured_skills
+    from app.agent_runtime.skill_catalog import configured_skills
     education_skills = configured_skills(bundle.get("files", {}))
     expected_files = (
         set(code_contract()["files"]) | workflow_files | set(split_files) | set(creative) | set(workspace) | set(stage)

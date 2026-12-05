@@ -14,7 +14,7 @@ from app.application.ports.mentor_courseware import (
     DirectorDraftResult,
     PedagogicalJudgeResult,
 )
-from app.application.process_managers.mentor_courseware_orchestrator import (
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
@@ -247,7 +247,7 @@ def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
         InMemorySpanExporter,
     )
 
-    from app.application.agent.selected_skill import run_adult_composite_turn
+    from app.application.agent_entry.selected_skill import run_adult_composite_turn
     from app.infrastructure.observability import telemetry
 
     monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
@@ -288,7 +288,7 @@ def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
 
 
 def test_run_initial_records_failure_if_span_wrapper_raises(monkeypatch):
-    from app.application.process_managers import mentor_courseware_orchestrator as mod
+    from app.application.capabilities.courseware import mentor_courseware_orchestrator as mod
 
     repo = InMemoryCoursewareRepository()
     status = InMemoryProductionStatusStore()
@@ -459,7 +459,7 @@ def test_initial_length_truncated_twice_fails_honestly_without_fake_degraded_sum
 
 def test_run_initial_records_failure_if_admin_config_unavailable(monkeypatch):
     from app.agent_specs.release_runtime import AgentConfigurationUnavailable
-    from app.application.process_managers import mentor_courseware_orchestrator as mod
+    from app.application.capabilities.courseware import mentor_courseware_orchestrator as mod
 
     repo = InMemoryCoursewareRepository()
     status = InMemoryProductionStatusStore()

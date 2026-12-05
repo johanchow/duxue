@@ -63,6 +63,7 @@ def execute_workflow(
     entry_node: str | None = None,
     pause_before: set[str] | None = None,
     parallel_runner: Callable | None = None,
+    allow_unknown_gates: set[str] | None = None,
 ) -> dict:
     """Run reviewed nodes and conditions; no expression or import comes from JSON.
 
@@ -125,7 +126,7 @@ def execute_workflow(
             if node.kind == "gate":
                 if not isinstance(result, GateDecision) or result.verdict not in {"allow", "deny", "unknown"}:
                     raise ValueError(f"{spec.id}: invalid Gate verdict {node_id}")
-                if result.verdict == "unknown":
+                if result.verdict == "unknown" and node_id not in (allow_unknown_gates or set()) and (node.ref or "") not in (allow_unknown_gates or set()):
                     raise ValueError(f"{spec.id}: Gate {node_id} returned unknown")
             if event is not None:
                 event["output"] = payload(result)

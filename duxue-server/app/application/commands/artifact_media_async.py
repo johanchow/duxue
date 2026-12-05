@@ -143,9 +143,9 @@ def _generate_asset(owner, role, prompt, job_key):
 
     from PIL import Image
 
-    from app.application.agent.registry import ToolContext, ToolExecutor
-    from app.application.agent.role_policy import evaluate_role_policy
-    from app.application.tools.core_tools import build_default_registries
+    from app.agent_runtime.registry import ToolContext, ToolExecutor
+    from app.application.agent_entry.role_policy import evaluate_role_policy
+    from app.application.capabilities.shared_tools.core_tools import build_default_registries
     from app.infrastructure.storage.object_storage import storage
 
     tools, skills = build_default_registries()
@@ -203,7 +203,7 @@ def media_view(blocks, owner):
 def render_illustrations(db, artifact_id, job_id):
     from time import time
 
-    from app.application.workflows.creative_studio import review_delivery
+    from app.application.capabilities.creative.creative_studio import review_delivery
 
     row = lock_artifact(db, artifact_id)
     job = row and row.payload.get("media_job")

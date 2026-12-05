@@ -25,7 +25,7 @@ def identity():
 
 def execute(question: str, images: list[str]) -> Observation:
     if _has_mentor_workflow():
-        from app.application.workflows.guardian_mentor import explain_for_guardian
+        from app.application.capabilities.workspace.guardian_mentor import explain_for_guardian
 
         answer = explain_for_guardian(
             guardian_id=f"eval-solve-{uuid4().hex}",

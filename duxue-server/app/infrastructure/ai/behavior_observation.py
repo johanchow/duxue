@@ -142,7 +142,7 @@ class ObservationVision:
         return parts
 
     def invoke(self, component_id, payload, *, limit):
-        from app.application.workflows.observation_workflow import (
+        from app.application.capabilities.observation.observation_workflow import (
             execute_observation,
             validate_activity,
             validate_support,

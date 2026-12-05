@@ -68,6 +68,6 @@ def test_context_routers_are_aggregated_without_duplicate_operations():
 
 
 def test_companion_coordinator_is_an_application_process_manager():
-    module = importlib.import_module("app.application.process_managers.companion_coordinator")
+    module = importlib.import_module("app.application.agent_entry.companion_coordinator")
     assert hasattr(module, "CompanionCoordinator")
     assert "application/process_managers" in module.__file__.replace("\\", "/")

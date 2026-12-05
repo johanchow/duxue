@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.application.workflows.tutor_turn import TutorTurnCandidate, check_authority
+from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate, check_authority
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit, TutorPermitPolicy
 from tests.support.fakes import tutor_raw
 

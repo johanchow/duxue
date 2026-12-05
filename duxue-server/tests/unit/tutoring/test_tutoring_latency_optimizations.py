@@ -14,7 +14,7 @@ import pytest
 from app.agent_specs.contracts import validate_output
 from app.agent_specs.definitions import load_definitions
 from app.application.ports.companion import IntentProposal, RunInvocation
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.ai.components import (
     ComponentSpec,
 )
@@ -219,7 +219,7 @@ def test_tutoring_workflow_skips_history_image_read_and_selector_when_none(monke
         ),
     )
 
-    from app.application.workflows.tutoring_workflow import _TutoringTurn
+    from app.application.capabilities.tutoring.tutoring_workflow import _TutoringTurn
 
     # Case 1: history_image_ref == "none" -> image_budget=0, selector NOT called
     inv_none = RunInvocation(
@@ -274,8 +274,8 @@ def test_tutoring_workflow_skips_history_image_read_and_selector_when_none(monke
 
 def test_tutoring_workflow_disables_thinking_only_on_text_turns_without_images():
     from app.application.ports.companion import ContextEnvelope
-    from app.application.workflows.image_target import ImageTarget, PreparedImages
-    from app.application.workflows.tutoring_workflow import _TutoringTurn
+    from app.application.capabilities.tutoring.image_target import ImageTarget, PreparedImages
+    from app.application.capabilities.tutoring.tutoring_workflow import _TutoringTurn
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     captured_envelopes: list[dict] = []
@@ -376,7 +376,7 @@ def test_compose_system_prompt_preserves_prefix_and_handles_missing_fragments():
     from app.agent_specs.admin_bundle import compile_bundle
     from app.agent_specs.configuration import snapshot_path
     from app.agent_specs.definitions import use_definitions
-    from app.application.workflows.image_review import require_configuration
+    from app.application.capabilities.tutoring.image_review import require_configuration
     from app.infrastructure.ai.prompts import compose_system_prompt
 
     record = json.loads(snapshot_path().read_text(encoding="utf-8"))
@@ -571,9 +571,9 @@ def test_tutor_turn_gateway_strips_gaokao_for_primary_and_forwards_abstract_effo
 def test_leak_repair_never_echoes_placeholder_draft():
     import json
 
-    from app.application.workflows.image_review import ImageReview
-    from app.application.workflows.tutor_loop import Vetting, _leak_repair
-    from app.application.workflows.tutor_turn import TutorTurnCandidate
+    from app.application.capabilities.tutoring.image_review import ImageReview
+    from app.application.capabilities.tutoring.tutor_loop import Vetting, _leak_repair
+    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 
     candidate = TutorTurnCandidate.model_validate({
         "act": "guide",
@@ -668,8 +668,8 @@ def test_unified_thinking_policy_maps_deepseek_and_qwen():
 
 def test_thinking_effort_high_caps_sync_turn_and_gates_blueprint():
     from app.application.ports.companion import ContextEnvelope
-    from app.application.workflows.image_target import ImageTarget, PreparedImages
-    from app.application.workflows.tutoring_workflow import _TutoringTurn
+    from app.application.capabilities.tutoring.image_target import ImageTarget, PreparedImages
+    from app.application.capabilities.tutoring.tutoring_workflow import _TutoringTurn
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     captured_envelopes: list[dict] = []
@@ -718,8 +718,8 @@ def test_thinking_effort_high_caps_sync_turn_and_gates_blueprint():
 
 
 def test_response_image_review_observation_sanitizes_when_verdict_assertion_disallowed():
-    from app.application.workflows.image_review import ImageReview, QuestionReview
-    from app.application.workflows.tutor_loop import _response_image_review_observation
+    from app.application.capabilities.tutoring.image_review import ImageReview, QuestionReview
+    from app.application.capabilities.tutoring.tutor_loop import _response_image_review_observation
 
     evidence = ImageReview(
         conclusion="uncertain",
@@ -762,8 +762,8 @@ def test_response_image_review_observation_sanitizes_when_verdict_assertion_disa
 
 def test_tutoring_workflow_does_not_duplicate_image_review_fragment_in_user_instruction():
     from app.application.ports.companion import ContextEnvelope
-    from app.application.workflows.image_target import ImageTarget, PreparedImages
-    from app.application.workflows.tutoring_workflow import _TutoringTurn
+    from app.application.capabilities.tutoring.image_target import ImageTarget, PreparedImages
+    from app.application.capabilities.tutoring.tutoring_workflow import _TutoringTurn
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     captured_instructions: list[str] = []

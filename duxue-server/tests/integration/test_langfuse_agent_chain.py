@@ -6,12 +6,12 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.application.process_managers.companion_coordinator import CompanionCoordinator
-from app.application.workflows.tutor_loop import (
+from app.application.agent_entry.companion_coordinator import CompanionCoordinator
+from app.application.capabilities.tutoring.tutor_loop import (
     _ensure_widget_guidelines,
     run_tutor_turn,
 )
-from app.application.workflows.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from app.infrastructure.observability import telemetry
 from tests.support.factories import create_ward
@@ -94,7 +94,7 @@ def test_thread_session_contains_three_tutoring_turns_then_clarification(db, mon
 
 
 def test_companion_turn_root_contains_uploaded_image_for_session_replay(db, monkeypatch):
-    from app.application.process_managers import companion_coordinator
+    from app.application.agent_entry import companion_coordinator
 
     exporter = _capture(monkeypatch)
     ward = create_ward(db)

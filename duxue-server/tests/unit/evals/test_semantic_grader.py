@@ -144,7 +144,7 @@ def test_runner_sends_all_semantic_criteria_only_to_grader():
 
 def test_fallback_grading_never_reads_rejected_candidate_or_hidden_reference_in_generator():
     from evals.runner import run_sample
-    from app.application.workflows.tutor_turn import fallback_text
+    from app.application.capabilities.tutoring.tutor_turn import fallback_text
 
     case = make_case(
         {

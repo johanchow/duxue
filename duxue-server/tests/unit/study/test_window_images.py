@@ -9,7 +9,7 @@ from app.application.queries.run_transcript import (
     select_recent_utterances,
     visible_utterances,
 )
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.ai.utterance_window import user_content
 from app.infrastructure.persistence.models import (
     CompanionCommand,

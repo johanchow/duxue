@@ -287,7 +287,7 @@ def get_thread_messages(
             ]
         # Older turns used a fixed start line. The card now carries the live production state.
         if courseware_id and str(courseware_id) in courseware_states:
-            from app.application.agent.selected_skill import _COURSEWARE_STARTED_TEXT
+            from app.application.agent_entry.selected_skill import _COURSEWARE_STARTED_TEXT
 
             state = courseware_states[str(courseware_id)]
             if state["failure_reason"]:
@@ -332,7 +332,7 @@ def read_thread_source_image(
     message_id: UUID | str,
     index: int,
 ) -> tuple[bytes, str]:
-    from app.application.workflows.guardian_experience import owns_image
+    from app.application.capabilities.workspace.guardian_experience import owns_image
     from app.infrastructure.storage.object_storage import storage
 
     row = thread_for(db, actor_id=actor_id, actor_role=actor_role, thread_id=thread_id)

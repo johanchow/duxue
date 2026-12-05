@@ -1,5 +1,5 @@
 from app.agent_specs.education_workspace import SkillChoice
-from app.application.workflows import education_workspace as ws
+from app.application.capabilities.workspace import education_workspace as ws
 from app.infrastructure.security.experience_tokens import seal
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian

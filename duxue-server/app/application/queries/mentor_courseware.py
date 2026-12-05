@@ -83,6 +83,9 @@ class MentorCoursewareQueryService:
                 "runtime_libs": list(cur.runtime_libs),
                 "fallback_screenshot": cur.fallback_screenshot,
                 "fallback_summary": cur.fallback_summary,
+                "delivery_grade": cur.delivery_grade,
+                "review_warnings": list(cur.review_warnings),
+                "review_notes": list(cur.review_notes),
                 "outline": [
                     {
                         "step_id": s.step_id,

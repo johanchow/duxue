@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.application.workflows.pronunciation_guidance import (
+from app.application.capabilities.tutoring.pronunciation_guidance import (
     SUPPORTED_RATES,
     lesson_view,
     unpack_lesson_items,

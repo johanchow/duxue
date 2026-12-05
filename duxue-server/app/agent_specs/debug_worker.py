@@ -141,7 +141,7 @@ def execute(request):
                 elif workflow_id == "guardian-mentor":
                     from uuid import uuid4
 
-                    from app.application.workflows.guardian_mentor import explain_for_guardian
+                    from app.application.capabilities.workspace.guardian_mentor import explain_for_guardian
                     from app.infrastructure.ai.client import model_time_budget
 
                     with model_time_budget(105):
@@ -155,7 +155,7 @@ def execute(request):
                         result.update(status="failed", failure="mentor_review_unavailable")
                 elif workflow_id == "tutoring-blueprint":
                     from app.application.ports.problem_solving import QwenProblemSolverGateway
-                    from app.application.workflows.guardian_mentor import _solve_for_mentor
+                    from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
                     from app.infrastructure.ai.client import model_time_budget
                     with model_time_budget(105):
                         solution = _solve_for_mentor(content=data.content, images=[], bank_lookup=None,

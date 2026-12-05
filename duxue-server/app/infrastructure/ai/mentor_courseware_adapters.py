@@ -19,8 +19,8 @@ from app.application.ports.mentor_courseware import (
     ProblemVerificationPort,
 )
 from app.application.ports.problem_solving import QwenProblemSolverGateway
-from app.application.workflows.guardian_experience import _image
-from app.application.workflows.guardian_mentor import _solve_for_mentor
+from app.application.capabilities.workspace.guardian_experience import _image
+from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareStep,

@@ -13,9 +13,9 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from app.application.process_managers.companion_coordinator import _CLARIFY_REPLY
+from app.application.agent_entry.companion_coordinator import _CLARIFY_REPLY
 from app.application.queries.run_transcript import select_recent_utterances
-from app.application.workflows.tutor_turn import FALLBACK_TEXT
+from app.application.capabilities.tutoring.tutor_turn import FALLBACK_TEXT
 from evals.dataset import ASSETS_DIR, scrub
 from evals.dialogue import (
     VERSION,

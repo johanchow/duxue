@@ -2,8 +2,8 @@
 
 import pytest
 
-from app.application.workflows.image_review import ImageReview, QuestionReview
-from app.application.workflows.tutor_loop import (
+from app.application.capabilities.tutoring.image_review import ImageReview, QuestionReview
+from app.application.capabilities.tutoring.tutor_loop import (
     _response_image_review_observation,
     _verdict_assertion_allowed,
 )
@@ -75,8 +75,8 @@ def test_pending_dossier_delivers_reviewed_partial_geometry_without_repair():
     import json
 
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.tutor_loop import run_tutor_turn
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
     from tests.support.fakes import StaticTutorModel, tutor_raw
 

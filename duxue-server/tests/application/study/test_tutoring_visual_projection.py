@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from app.application.ports.companion import RunInvocation
-from app.application.workflows.tutor_turn import FALLBACK_TEXT, SAFE_TEXT
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutor_turn import FALLBACK_TEXT, SAFE_TEXT
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.persistence.models import OutboxEvent, TutoringProblem, uid
 from tests.support.factories import create_study_session, create_task, create_ward
 from tests.support.fakes import (

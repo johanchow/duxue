@@ -22,7 +22,7 @@ def test_guard_seed_uses_a_real_message_envelope_without_fabricated_history():
 
 
 def test_export_keeps_picture_only_turn_and_does_not_infer_state_from_future():
-    from app.application.workflows.tutor_turn import REMINDER
+    from app.application.capabilities.tutoring.tutor_turn import REMINDER
 
     rows = [
         {

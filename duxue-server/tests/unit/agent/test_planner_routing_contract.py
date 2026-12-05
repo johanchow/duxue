@@ -11,9 +11,9 @@ from app.agent_specs.education_workspace import (
     SkillChoice,
     contracts,
 )
-from app.application.agent.role_policy import ADULT_ROLES, evaluate_role_policy
-from app.application.tools.core_tools import build_default_registries
-from app.application.workflows.education_workspace import planner_allowed_skills
+from app.application.agent_entry.role_policy import ADULT_ROLES, evaluate_role_policy
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.capabilities.workspace.education_workspace import planner_allowed_skills
 from app.infrastructure.ai.components import (
     _CompletionClassifiedError,
     validate_json_completion,

@@ -1,4 +1,4 @@
-from app.application.workflows.tutor_shape import MAX_CHARS, lint_shape
+from app.application.capabilities.tutoring.tutor_shape import MAX_CHARS, lint_shape
 
 
 def test_a_well_shaped_guide_has_no_flags():

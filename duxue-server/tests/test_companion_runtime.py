@@ -16,9 +16,9 @@ from app.application.commands.memory import (
 )
 from app.application.commands.memory_worker import consume_pending_learning_facts
 from app.application.ports.companion import RunInvocation, WorkflowOutcome
-from app.application.process_managers.companion_coordinator import CompanionCoordinator
+from app.application.agent_entry.companion_coordinator import CompanionCoordinator
 from app.contexts.study.domain.calendar import local_day
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.messaging.outbox import publish_learning_fact
 from app.infrastructure.persistence.database import Base

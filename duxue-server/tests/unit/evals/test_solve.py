@@ -12,7 +12,7 @@ def test_solve_execute_maps_guardian_mentor_explain_to_answer(monkeypatch):
 
     monkeypatch.setattr(solve, "_has_mentor_workflow", lambda: True)
     monkeypatch.setattr(
-        "app.application.workflows.guardian_mentor.explain_for_guardian",
+        "app.application.capabilities.workspace.guardian_mentor.explain_for_guardian",
         fake_explain,
     )
     obs = solve.execute("Mud is left behind along the sides of a river.", ["data:image/png;base64,AA=="])
@@ -31,7 +31,7 @@ def test_solve_execute_maps_clarify_safety_and_unavailable(monkeypatch):
 
     def run_with(reply):
         monkeypatch.setattr(
-            "app.application.workflows.guardian_mentor.explain_for_guardian",
+            "app.application.capabilities.workspace.guardian_mentor.explain_for_guardian",
             lambda **kwargs: reply,
         )
         return solve.execute("q", [])

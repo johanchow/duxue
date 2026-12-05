@@ -17,7 +17,7 @@ response阶段student_answer_correct以回复实际确认的题项为范围；�
 
 def _upgrade_partial(record):
     from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
-    from app.application.workflows.image_review import require_configuration
+    from app.application.capabilities.tutoring.image_review import require_configuration
 
     if compile_bundle(record["bundle"]).digest != record["digest"]:
         raise ValueError("source digest mismatch")

@@ -1,5 +1,5 @@
 from app.application.ports.companion import RunInvocation
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
 from app.infrastructure.persistence.models import (
     Guardian,

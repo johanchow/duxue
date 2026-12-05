@@ -15,7 +15,7 @@ from app.application.ports.mentor_courseware import (
     HtmlSandboxCheckResult,
     PedagogicalJudgeResult,
 )
-from app.application.process_managers.mentor_courseware_orchestrator import (
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
@@ -87,16 +87,23 @@ def _setup(repo=None):
 
 
 @pytest.mark.parametrize("critique", ["", "结论错误"])
-def test_rejected_initial_never_publishes_without_a_passing_final_review(critique):
+def test_rejected_initial_publishes_draft_needs_review_never_verified(critique):
     cid, repo, status, _, director, judge, _, _, orch = _setup()
     judge.review.return_value = PedagogicalJudgeResult(passed=False, critique=critique)
     orch.run_initial(cid)
-    assert repo.get(cid).current_version is None
-    assert status.get_status(cid).stage == "failed"
+    current = repo.get(cid).current_version
+    assert current is not None
+    assert current.delivery_grade == "draft_needs_review"
+    assert "pedagogical_review_failed" in current.review_warnings
+    if critique:
+        assert critique in current.review_notes
+    assert status.get_status(cid).stage == "ready"
     view = MentorCoursewareQueryService(repo, status).get_view(
         courseware_id=cid, guardian_id=repo.get(cid).guardian_id
     )
-    assert view["production_status"]["stage"] == "failed"
+    assert view["production_status"]["stage"] == "ready"
+    assert view["current_version"]["delivery_grade"] == "draft_needs_review"
+    assert "pedagogical_review_failed" in view["current_version"]["review_warnings"]
     assert director.draft_revision.call_count <= 1
     assert judge.review.call_count <= 2
 
@@ -148,13 +155,18 @@ def test_revision_is_reviewed_even_when_director_claims_visual_only():
     assert judge.review.called
     assert judge.review.call_args.kwargs["previous_html"] == original.html_document
     assert judge.review.call_args.kwargs["revision_instruction"] == "改成红色"
-    assert repo.get(cid).current_version == original
+    revised = repo.get(cid).current_version
+    assert revised.version_no == 2
+    assert revised.delivery_grade == "draft_needs_review"
+    assert "pedagogical_review_failed" in revised.review_warnings
+    assert "新结论与核验基线矛盾" in revised.review_notes
     assert not repo.get(cid).active_revision
-    assert status.get_status(cid).stage == "failed"
+    assert status.get_status(cid).stage == "ready"
     view = MentorCoursewareQueryService(repo, status).get_view(
         courseware_id=cid, guardian_id=initial.guardian_id
     )
-    assert view["production_status"]["stage"] == "failed"
+    assert view["current_version"]["delivery_grade"] == "draft_needs_review"
+    assert view["history_controls"]["can_undo"] is True
 
 
 def test_sandbox_repairs_are_bounded_and_no_candidate_is_published_on_exhaustion():
@@ -199,9 +211,14 @@ def test_sandbox_and_review_repairs_share_a_bounded_budget(
         assert judge.review.call_count == 2
         assert renderer.verify_html_stage.call_count == sandbox_failures + 2
         assert repo.get(cid).current_version.html_document == final.html_document
+        assert repo.get(cid).current_version.delivery_grade == "verified"
     else:
-        assert repo.get(cid).current_version is None
-        assert status.get_status(cid).stage == "failed"
+        current = repo.get(cid).current_version
+        assert current is not None
+        assert current.delivery_grade == "draft_needs_review"
+        assert "pedagogical_review_failed" in current.review_warnings
+        assert "budget_reached_with_draft" in current.review_warnings
+        assert status.get_status(cid).stage == "ready"
         assert director.draft_revision.call_count == sandbox_failures
 
 
@@ -489,3 +506,51 @@ def test_revision_repair_keeps_teacher_request_and_target_step(failed_gate):
     assert repair["instruction"] == instruction
     assert repair["target_step_id"] == target
     assert feedback in repair["critique"]
+
+
+def test_sandbox_exhaustion_with_static_summary_publishes_fallback_only():
+    cid, repo, status, _, director, judge, renderer, _, orch = _setup()
+    draft = _draft("<h1>broken</h1>")
+    director.draft_initial.return_value = DirectorDraftResult(
+        change_summary=draft.change_summary,
+        methodology_key=draft.methodology_key,
+        steps=draft.steps,
+        html_document=draft.html_document,
+        fallback_summary="分步文字板书：先算 23 × 10 = 230，再算 23 × 4 = 92，合计 322。",
+    )
+    director.draft_revision.return_value = director.draft_initial.return_value
+    renderer.verify_html_stage.return_value = HtmlSandboxCheckResult(
+        False, errors=("ReferenceError: foo is not defined",)
+    )
+    orch.run_initial(cid)
+    judge.review.assert_not_called()
+    current = repo.get(cid).current_version
+    assert current is not None
+    assert current.delivery_grade == "fallback_only"
+    assert current.html_document == ""
+    assert "html_sandbox_failed" in current.review_warnings
+    assert "ReferenceError: foo is not defined" in current.review_notes
+    assert status.get_status(cid).stage == "ready"
+
+
+def test_judge_unavailable_publishes_draft_with_review_unavailable_warning():
+    cid, repo, status, _, _, judge, _, _, orch = _setup()
+    judge.review.return_value = PedagogicalJudgeResult(
+        passed=False, critique="", issues=("judge_unavailable",)
+    )
+    orch.run_initial(cid)
+    current = repo.get(cid).current_version
+    assert current is not None
+    assert current.delivery_grade == "draft_needs_review"
+    assert "review_unavailable" in current.review_warnings
+    assert status.get_status(cid).stage == "ready"
+
+
+def test_output_safety_block_still_hard_fails_without_publishing_draft():
+    cid, repo, status, _, _, judge, _, _, orch = _setup()
+    judge.review.return_value = PedagogicalJudgeResult(passed=False, critique="小瑕疵")
+    orch._check_output_safety = lambda *_a, **_kw: False
+    orch.run_initial(cid)
+    assert repo.get(cid).current_version is None
+    assert repo.get(cid).status == "failed"
+    assert status.get_status(cid).error_code == "output_safety_blocked"

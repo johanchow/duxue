@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.application.workflows.tutor_loop import ModelCall, Vetting
-from app.application.workflows.tutor_turn import fallback_text
-from app.application.workflows.tutor_visual import describe
+from app.application.capabilities.tutoring.tutor_loop import ModelCall, Vetting
+from app.application.capabilities.tutoring.tutor_turn import fallback_text
+from app.application.capabilities.tutoring.tutor_visual import describe
 
 _ACT_OUTCOME = {
     "answer": "answer",
@@ -91,7 +91,7 @@ def classify(
             **base,
         )
     if candidate.act == "safety":
-        from app.application.workflows.tutor_turn import SAFE_TEXT
+        from app.application.capabilities.tutoring.tutor_turn import SAFE_TEXT
 
         return Observation("blocked", delivered_content=SAFE_TEXT, **base)
     visual = vetting.visual if vetting is not None else candidate.visual

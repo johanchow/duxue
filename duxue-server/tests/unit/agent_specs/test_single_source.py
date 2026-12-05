@@ -231,7 +231,7 @@ def test_tutor_call_limits_follow_selected_workflow_instead_of_import_time_defau
     from types import SimpleNamespace
 
     from app.agent_specs.definitions import use_definitions
-    from app.application.workflows.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
 
     bundle = snapshot_bundle()
     bundle['files']['workflows/tutoring.json']['limits'] = {'model_calls': 2, 'tool_calls': 1}

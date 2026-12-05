@@ -54,7 +54,7 @@ def tutor_turn(*, envelope, instruction, recent_utterances=None, current_images=
     payload = {"contract": "tutor-turn.v4", "instruction": instruction, "context": clean_envelope}
     has_images = current_images or any(row.get("image_urls") for row in recent_utterances or [])
     if has_images and clean_envelope.get("image_review_phase") != "response":
-        from app.application.workflows.image_review import ImageReview
+        from app.application.capabilities.tutoring.image_review import ImageReview
         payload["image_review_rule"] = (
             "仅识题、讲解或给提示且未判断学生作答时，"
             "必须返回 image_review.conclusion=not_checking、questions=[]，"

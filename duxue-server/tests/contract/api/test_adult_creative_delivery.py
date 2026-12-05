@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.agent_specs.education_workspace import SkillChoice
 from app.application.commands import artifact_media_async as media
-from app.application.workflows import creative_studio as studio
-from app.application.workflows import education_workspace as ws
+from app.application.capabilities.creative import creative_studio as studio
+from app.application.capabilities.workspace import education_workspace as ws
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian
 
@@ -95,7 +95,7 @@ def test_export_contains_verified_answer_and_enforces_owner(
 def test_intermediate_evidence_is_available_but_delivery_is_explicit(
     adult_session, monkeypatch, show_report
 ):
-    from app.application.workflows.education_workspace import Document
+    from app.application.capabilities.workspace.education_workspace import Document
 
     _, send = adult_session
     choices = iter(
@@ -190,7 +190,7 @@ def test_illustration_request_to_worker_and_refresh(
         }
 
     monkeypatch.setattr(
-        "app.application.tools.creative_tools.handle_media_generate_image", provider
+        "app.application.capabilities.creative.creative_tools.handle_media_generate_image", provider
     )
     res = send("画海洋插图", skill_hint="edu.creative_studio")
     assert res.status_code == 200, res.text

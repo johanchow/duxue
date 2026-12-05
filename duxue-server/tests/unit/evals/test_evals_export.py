@@ -2,8 +2,8 @@ from uuid import uuid4
 
 import pytest
 
-from app.application.process_managers.companion_coordinator import _CLARIFY_REPLY
-from app.application.workflows.tutor_turn import FALLBACK_TEXT, REMINDER
+from app.application.agent_entry.companion_coordinator import _CLARIFY_REPLY
+from app.application.capabilities.tutoring.tutor_turn import FALLBACK_TEXT, REMINDER
 from app.infrastructure.persistence.models import CompanionMessage
 from evals import dataset, export
 

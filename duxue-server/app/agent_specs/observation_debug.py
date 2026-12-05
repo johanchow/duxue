@@ -86,7 +86,7 @@ def debug_vision(value, *, support=False, runtime=None):
 
 
 def run_observation_debug(identifier, data, runtime=None):
-    from app.application.workflows.observation_workflow import (
+    from app.application.capabilities.observation.observation_workflow import (
         validate_activity,
         validate_support,
     )
@@ -97,7 +97,7 @@ def run_observation_debug(identifier, data, runtime=None):
     if identifier == "behavior-observation":
         return run_business_debug(value, runtime)
     if identifier == "behavior.eligibility":
-        from app.application.workflows.observation_workflow import check_eligibility
+        from app.application.capabilities.observation.observation_workflow import check_eligibility
         from app.contexts.behavior_analysis.domain.support import eligible_runs
 
         current = (
@@ -350,7 +350,7 @@ def run_persistent_sandbox(identifier, value):
 
 def run_business_debug(value, runtime):
     """Run the same business nodes in an isolated DB, preserving conditional assessment."""
-    from app.application.workflows.observation_workflow import check_eligibility
+    from app.application.capabilities.observation.observation_workflow import check_eligibility
     from app.contexts.behavior_analysis.domain.support import eligible_runs
 
     vision, manifest = debug_vision(value, runtime=runtime)
