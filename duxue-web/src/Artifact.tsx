@@ -140,7 +140,10 @@ ${block.stem}`.slice(0, 2400);
   }
   const curVer = data?.current_version,
     htmlStage = curVer?.rendered_html || curVer?.html_document || '',
-    hasCourseware = Boolean(htmlStage),
+    deliveryGrade: string = curVer?.delivery_grade || 'verified',
+    reviewNotes: string[] = Array.isArray(curVer?.review_notes) ? curVer.review_notes : [],
+    hasStaticFallback = Boolean(curVer?.fallback_summary || (curVer?.steps && curVer.steps.length > 0)),
+    hasCourseware = Boolean(htmlStage) || (deliveryGrade === 'fallback_only' && hasStaticFallback),
     controls = cw ? data?.history_controls : data;
   const version = curVer?.version_no ?? data?.version;
   const historical = !!resource.version && data?.active_version !== undefined && version !== data.active_version;
@@ -173,6 +176,11 @@ ${block.stem}`.slice(0, 2400);
               {version && <span>v{version}</span>}
               {verificationLabels[verification] && (
                 <span className="status-badge" data-status={verification}>{verificationLabels[verification]}</span>
+              )}
+              {deliveryGrade !== 'verified' && (
+                <span className="status-badge" data-status={deliveryGrade}>
+                  {deliveryGrade === 'fallback_only' ? '静态降级草稿' : '草稿 · 待核对'}
+                </span>
               )}
             </div>
           </div>
@@ -316,15 +324,42 @@ ${block.stem}`.slice(0, 2400);
                       </button>
                     </div>
                   )}
+                {!presentation && deliveryGrade !== 'verified' && (
+                  <div className="courseware-revision-failed" role="status">
+                    <span>
+                      {deliveryGrade === 'fallback_only' ? '已降级为静态步骤草稿：' : '草稿待核对：'}
+                      {reviewNotes.length > 0
+                        ? reviewNotes.join('；')
+                        : '存在未通过的自动审校提示，可直接预览或继续对话修订。'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editRetryPrompt(
+                          '请按以下审校提示继续修复当前课件：' +
+                            (reviewNotes.join('；') || '修复互动演示并重新校验'),
+                        )
+                      }
+                    >
+                      按提示继续修复
+                    </button>
+                  </div>
+                )}
                 {curVer?.methodology_key && !presentation && (
                   <p className="mathstage-meta">
                     核心思路：{curVer.methodology_key}
                   </p>
                 )}
-                <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
-                  htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
-                  screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
-                  presentation={presentation} />
+                {htmlStage ? (
+                  <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
+                    htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
+                    screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
+                    presentation={presentation} />
+                ) : (
+                  <div className="courseware-static-fallback">
+                    {curVer?.fallback_summary && <Rich text={curVer.fallback_summary} />}
+                  </div>
+                )}
               </div>
             ) : data.status === 'failed' ? (
               <div className="courseware-failed" role="alert">

@@ -1,8 +1,8 @@
 """Semantic visual requirements survive retries; output must still pass both judges."""
 import pytest
 
-from app.application.workflows.tutor_loop import run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
 from tests.support.fakes import StaticTutorModel, StaticVisualLeakJudge, tutor_raw
 from tests.unit.tutoring.test_visual_vetting import PROTECTED, SEGMENT
 
@@ -102,7 +102,7 @@ def test_unrepairable_svg_drops_bad_visual_and_delivers_approved_text_when_unreq
 
 
 def test_missing_visual_backup_does_not_start_after_turn_deadline(monkeypatch):
-    import app.application.workflows.tutor_loop as loop
+    import app.application.capabilities.tutoring.tutor_loop as loop
 
     monkeypatch.setenv('TUTOR_TURN_DEADLINE_SECONDS', '1')
     elapsed = [0.0]

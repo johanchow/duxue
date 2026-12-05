@@ -18,7 +18,7 @@ from app.application.ports.problem_solving import (
     QwenProblemSolverGateway,
     SqlProblemDossierRepository,
 )
-from app.application.workflows.blueprint_planner import verify_milestone_anchor_detail
+from app.application.capabilities.tutoring.blueprint_planner import verify_milestone_anchor_detail
 from app.contexts.problem_solving.domain.dossier import (
     AnchorVerifyState,
     DifficultyTier,

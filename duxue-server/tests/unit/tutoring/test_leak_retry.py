@@ -6,10 +6,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.application.workflows import tutor_loop
-from app.application.workflows.tutor_loop import LEAK_REPAIR, run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring import tutor_loop
+from app.application.capabilities.tutoring.tutor_loop import LEAK_REPAIR, run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from tests.support.fakes import StaticLeakJudge, StaticTutorModel, tutor_raw
 

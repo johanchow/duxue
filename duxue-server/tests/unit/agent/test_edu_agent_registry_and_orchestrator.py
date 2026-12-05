@@ -8,19 +8,19 @@ from datetime import datetime
 
 import pytest
 
-from app.application.agent.orchestrator import (
+from app.agent_runtime.loop import (
     AgentRunStore,
     EduAgentOrchestrator,
     OrchestratorStep,
 )
-from app.application.agent.registry import ToolContext
-from app.application.agent.role_policy import evaluate_role_policy
+from app.agent_runtime.registry import ToolContext
+from app.application.agent_entry.role_policy import evaluate_role_policy
 from app.application.commands import creative_works
 from app.application.commands.creation_footprints import (
     consume_pending_creation_footprints,
     list_evening_creation_footprints,
 )
-from app.application.tools.core_tools import build_default_registries
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
 from app.infrastructure.persistence.models import (
     ConversationThread,
     DerivedSignal,
@@ -179,7 +179,7 @@ def test_adult_context_ward_id_authorization_and_readonly_summary(client, db):
     assert client.get(url, headers=g_headers).status_code == 200
     client.patch(f"/v1/conversations/{ctx.thread_id}", headers=g_headers, json={"clear_context_ward": True})
     assert client.get(url, headers=g_headers).status_code == 403
-    from app.application.tools.core_tools import handle_ward_context_read_summary
+    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
     with pytest.raises(PermissionError):
         handle_ward_context_read_summary({}, ctx)
 
@@ -270,7 +270,7 @@ def test_page_cursor_survives_deletion_of_anchor(client, db):
 
 
 def test_summary_requires_exact_thread_scope(db):
-    from app.application.tools.core_tools import handle_ward_context_read_summary
+    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
     adult = create_guardian(db)
     wards = [create_ward(db, guardian=adult) for _ in range(2)]
     db.commit()
@@ -282,7 +282,7 @@ def test_summary_requires_exact_thread_scope(db):
 
 def test_admin_declarative_skills_keep_code_gate_and_tool_ceilings():
     from copy import deepcopy
-    from app.application.agent.skill_catalog import bootstrap_skills, configured_skills
+    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
 
     catalog = deepcopy(bootstrap_skills())
     grading = catalog["skills/edu.worksheet_grading.json"]
@@ -298,7 +298,7 @@ def test_admin_declarative_skills_keep_code_gate_and_tool_ceilings():
 
 
 def test_orchestrator_accumulates_required_gates_across_multiple_skills():
-    from app.application.agent.gates import GateRunner
+    from app.agent_runtime.gates import GateRunner
 
     tool_reg, skill_reg = build_default_registries()
     orch = EduAgentOrchestrator(
@@ -332,7 +332,7 @@ def test_orchestrator_accumulates_required_gates_across_multiple_skills():
 def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     from copy import deepcopy
     from app.agent_specs.web_search import CONTRACT as SEARCH_CONTRACT
-    from app.application.agent.tool_catalog import bootstrap_tools, configured_tools
+    from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
 
     catalog = deepcopy(bootstrap_tools())
     assert len(catalog) == 17

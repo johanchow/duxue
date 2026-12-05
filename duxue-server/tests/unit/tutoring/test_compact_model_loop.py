@@ -11,8 +11,8 @@ from app.agent_specs.execution_trace import Recorder
 from app.agent_specs.registrations import LEGACY_LOOP, MODEL_LOOP
 from app.agent_specs.subworkflows import compact_model_loop_workflow
 from app.agent_specs.subworkflows import upgrade_files as upgrade_subworkflows
-from app.application.workflows.tutor_loop import run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from tests.support.fakes import tutor_raw
 from tests.unit.tutoring.test_tutor_visual import SEGMENT

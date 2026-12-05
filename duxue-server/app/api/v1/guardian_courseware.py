@@ -26,11 +26,11 @@ from app.application.commands.mentor_courseware import (
     MoveCoursewareCursorInput,
     RequestCoursewareRevisionInput,
 )
-from app.application.process_managers.mentor_courseware_orchestrator import (
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
-from app.application.workflows.guardian_experience import owns_image
+from app.application.capabilities.workspace.guardian_experience import owns_image
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareConflictError,
     CoursewareDomainError,

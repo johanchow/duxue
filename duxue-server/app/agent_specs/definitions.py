@@ -13,6 +13,7 @@ from typing import Literal
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from app.agent_runtime.primitives import GateOnError, GateSafetyClass
 from app.agent_specs.contexts import BUILDERS
 from app.agent_specs.results import ERROR_CODES, result_validator
 
@@ -133,8 +134,8 @@ class ModelUnit(BaseModel):
     models: list[ModelDefinition] = Field(min_length=1)
     accepts_images: bool = True
     requires_agent_switch: bool = True
-    on_error: Literal["deny", "abort", "drop_optional_output"] | None = None
-    safety_class: Literal["protected", "standard"] | None = None
+    on_error: GateOnError | None = None
+    safety_class: GateSafetyClass | None = None
 
     @model_validator(mode="after")
     def valid_contract(self):
@@ -149,6 +150,8 @@ class ModelUnit(BaseModel):
         elif (self.implementation != "judge" or self.verdict_schema is None
               or self.output_schema is not None or self.on_error is None or self.safety_class is None):
             raise ValueError(f"{self.id}: invalid Gate contract")
+        elif self.safety_class == "protected" and self.on_error == "deliver_with_warning":
+            raise ValueError(f"{self.id}: protected Gate cannot use deliver_with_warning")
         for schema in (self.input_schema, self.output_schema, self.verdict_schema, self.provider_output_schema):
             if schema is not None:
                 Draft202012Validator.check_schema(schema)
@@ -204,8 +207,14 @@ class CodeGateDefinition(BaseModel):
     handler_id: str
     input_schema: dict
     verdict_schema: dict
-    on_error: Literal["deny", "abort", "drop_optional_output"]
-    safety_class: Literal["protected", "standard"]
+    on_error: GateOnError
+    safety_class: GateSafetyClass
+
+    @model_validator(mode="after")
+    def valid_gate_policy(self):
+        if self.safety_class == "protected" and self.on_error == "deliver_with_warning":
+            raise ValueError(f"{self.id}: protected Gate cannot use deliver_with_warning")
+        return self
 
 
 class CodeAgentDefinition(BaseModel):

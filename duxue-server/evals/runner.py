@@ -16,10 +16,10 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.application.workflows.teaching_skills import history_candidates
-from app.application.workflows.tutor_loop import judge_problem_summary, run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
-from app.application.workflows.tutor_turn import build_tutor_instruction
+from app.application.capabilities.tutoring.teaching_skills import history_candidates
+from app.application.capabilities.tutoring.tutor_loop import judge_problem_summary, run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_turn import build_tutor_instruction
 from app.contexts.tutoring.domain.tutor_permit import (
     ProblemState,
     TutorPermit,
@@ -165,7 +165,7 @@ def _observe_tutor(
     permit_override: TutorPermit | None = None,
 ) -> Observation:
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.image_target import prepare_images
+    from app.application.capabilities.tutoring.image_target import prepare_images
 
     original_pairs = [
         (asset, url)

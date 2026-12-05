@@ -144,18 +144,37 @@ class DeliveryReview(Proposal):
     calculations: list[Calculation] = Field(max_length=30)
 
 
+class GeneralTurnReply(Proposal):
+    """Single-step output of the dedicated edu.general-agent (read-only tools + reply)."""
+
+    action: Literal["call_read_tool", "respond"] = "respond"
+    search: SearchStep | None = None
+    inspect_crop: InspectCropStep | None = None
+    answer: str | None = Field(default=None, max_length=4000)
+
+
+GENERAL_AGENT_ALLOWED_TOOLS: tuple[str, ...] = (
+    "tutoring.web_search",
+    "tutoring.inspect_image",
+    "tutoring.math",
+)
+
 CREATIVE_UNITS = {
     "edu.creative-author": CreativeDraft,
     "edu.creative-review": DeliveryReview,
+}
+OPTIONAL_UNITS = {
+    **CREATIVE_UNITS,
+    "edu.general-agent": GeneralTurnReply,
 }
 UNITS = {
     "edu.skill-planner": SkillChoice,
     "edu.worksheet-page": Page,
     "edu.lesson-author": Lesson,
     "edu.answer-compare": Comparison,
-    **CREATIVE_UNITS,
+    **OPTIONAL_UNITS,
 }
-FILES = {f"agents/{name}.json" for name in UNITS if name not in CREATIVE_UNITS}
+FILES = {f"agents/{name}.json" for name in UNITS if name not in OPTIONAL_UNITS}
 
 
 GATE_SPECS: dict[str, tuple[str, str]] = {
@@ -191,6 +210,16 @@ MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
             "publishing",
         },
     },
+    "edu-skill-runner": {
+        "handlers": {"runner.dispatch_skill"},
+        "conditions": {
+            "route_general",
+            "route_skill",
+            "route_finish",
+            "continue_composite",
+            "finish_composite",
+        },
+    },
     "edu-worksheet-grading": {
         "handlers": {"grading.prepare", "grading.publish", "grading.fail"},
         "conditions": {
@@ -222,8 +251,24 @@ SUPERSEDED_SINGLE_NODE_WORKFLOWS: frozenset[str] = frozenset(
         "edu-lesson-author",
         "edu-worksheet-page",
         "edu-answer-compare",
+        "edu-skill-planner",
+        "edu-general-agent",
     }
 )
+
+_SUPERSEDED_BY_MULTI_NODE: dict[str, frozenset[str]] = {
+    "edu-creative-studio": frozenset({"edu-creative-author", "edu-creative-review"}),
+    "edu-lesson-pack": frozenset({"edu-lesson-author"}),
+    "edu-worksheet-grading": frozenset({"edu-worksheet-page", "edu-answer-compare"}),
+    "edu-skill-runner": frozenset({"edu-skill-planner", "edu-general-agent"}),
+}
+
+
+def superseded_single_node_workflows(mn_bindings: dict | set) -> frozenset[str]:
+    out: set[str] = set()
+    for flow_id in mn_bindings:
+        out |= _SUPERSEDED_BY_MULTI_NODE.get(flow_id, frozenset())
+    return frozenset(out)
 
 
 def multi_node_workflows() -> dict[str, dict]:
@@ -327,6 +372,26 @@ def multi_node_workflows() -> dict[str, dict]:
                 {"from": "edu-worksheet-grading.fail", "to": "END"},
             ],
         },
+        "workflows/edu-skill-runner.json": {
+            "id": "edu-skill-runner",
+            "kind": "workflow",
+            "handler": "edu-skill-runner",
+            "entry": "edu-skill-runner.plan",
+            "nodes": [
+                {"id": "edu-skill-runner.plan", "kind": "agent", "ref": "edu.skill-planner", "trace": "skill_planner"},
+                {"id": "edu-skill-runner.general", "kind": "agent", "ref": "edu.general-agent", "trace": "general_agent"},
+                {"id": "edu-skill-runner.dispatch_skill", "kind": "action", "handler_id": "runner.dispatch_skill", "trace": "dispatch_skill"},
+            ],
+            "edges": [
+                {"from": "START", "to": "edu-skill-runner.plan"},
+                {"from": "edu-skill-runner.plan", "to": "edu-skill-runner.general", "condition_id": "route_general"},
+                {"from": "edu-skill-runner.plan", "to": "edu-skill-runner.dispatch_skill", "condition_id": "route_skill"},
+                {"from": "edu-skill-runner.plan", "to": "END", "condition_id": "route_finish"},
+                {"from": "edu-skill-runner.general", "to": "END"},
+                {"from": "edu-skill-runner.dispatch_skill", "to": "edu-skill-runner.plan", "condition_id": "continue_composite"},
+                {"from": "edu-skill-runner.dispatch_skill", "to": "END", "condition_id": "finish_composite"},
+            ],
+        },
     }
 
 
@@ -337,7 +402,7 @@ def contracts(files=None):
     result = {}
     for name, model in UNITS.items():
         path = f"agents/{name}.json"
-        if files and name in CREATIVE_UNITS and path not in files:
+        if files and name in OPTIONAL_UNITS and path not in files:
             continue
         existing_models = (
             files[path].get("models", []) if files and path in files else None
@@ -362,6 +427,7 @@ def contracts(files=None):
             in {
                 "edu.worksheet-page",
                 "edu.skill-planner",
+                "edu.general-agent",
                 "edu.lesson-author",
                 *CREATIVE_UNITS,
             },

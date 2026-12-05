@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
-from app.application.workflows.image_review import require_configuration
+from app.application.capabilities.tutoring.image_review import require_configuration
 
 LEAK_JUDGE_CORE_TEMPLATE = """你是独立作业审核员。只返回严格 JSON，不输出答案、leaks 或 reason，字段必须完整：
 {"answer_protected":true,"student_answer_correct":null,"affirms_student_answer":false,"new_final_answer":false,"complete_solution":false,"choice_verdict":false,"premature_conclusion":false,"math_consistent":true,"visual_need":"not_needed","visual_evidence":"无图","visual_adequate":false}

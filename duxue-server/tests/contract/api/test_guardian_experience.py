@@ -9,7 +9,7 @@ from app.infrastructure.security.experience_tokens import seal, unseal
 from app.infrastructure.security.tokens import create_access_token
 
 BASE = "/guardian/experience"
-FLOW = "app.application.workflows.guardian_experience"
+FLOW = "app.application.capabilities.workspace.guardian_experience"
 
 
 @pytest.fixture
@@ -107,8 +107,8 @@ def test_uploaded_images_use_guardian_namespace_and_reject_mime_mismatch(client,
 
 
 def test_approved_image_reaches_model_and_independent_judge(client, adult, model):
-    from app.application.workflows.tutor_loop import ModelCall, TurnResult, Vetting
-    from app.application.workflows.tutor_turn import TutorTurnCandidate
+    from app.application.capabilities.tutoring.tutor_loop import ModelCall, TurnResult, Vetting
+    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
     candidate = TutorTurnCandidate.model_validate(model[0].complete.return_value)
     result = TurnResult(ModelCall(candidate), Vetting(candidate, None))
     key = f"guardian/{adult[0]}/experience/a.png"
@@ -161,7 +161,7 @@ def test_speech_only_uses_server_approved_lesson_and_supported_rate(client, adul
 def test_guardian_explain_mode_reuses_problem_solving_with_zero_db_writes_and_isolated_token(client, db, adult):
     from app.infrastructure.persistence.database import Base
 
-    MENTOR_FLOW = "app.application.workflows.guardian_mentor"
+    MENTOR_FLOW = "app.application.capabilities.workspace.guardian_mentor"
     good_t1 = {
         "subject": "math",
         "final_answers": {"main": "2"},
@@ -261,7 +261,7 @@ def test_guardian_explain_enforces_confidence_honesty_gate_and_never_reads_ward_
     )
     from app.infrastructure.persistence.models import Ward, now
 
-    MENTOR_FLOW = "app.application.workflows.guardian_mentor"
+    MENTOR_FLOW = "app.application.capabilities.workspace.guardian_mentor"
     # Seed a ward-scoped dossier with identical stem — guardian_explain MUST NOT read it!
     w_user = User(id=uid(), type="ward")
     db.add(w_user)
@@ -333,7 +333,7 @@ def test_guardian_explain_enforces_confidence_honesty_gate_and_never_reads_ward_
 def test_guardian_explain_safety_and_rate_limit_and_no_student_permit_backdoor(client, adult):
     import inspect
 
-    from app.application.workflows.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     # Invariant: Student protection code has zero bypass parameters
@@ -351,14 +351,14 @@ def test_guardian_explain_safety_and_rate_limit_and_no_student_permit_backdoor(c
     assert unsafe.json()["act"] == "safety"
 
     # Rate limit protects against automated homework scraping
-    from app.application.workflows.guardian_mentor import mentor_rate_limiter
+    from app.application.capabilities.workspace.guardian_mentor import mentor_rate_limiter
 
     mentor_rate_limiter.reset()
     try:
         with (
             patch.object(mentor_rate_limiter, "per_minute", 2),
-            patch("app.application.workflows.guardian_mentor.QwenProblemSolverGateway") as s_cls,
-            patch("app.application.workflows.guardian_mentor.QwenMentorExplainGateway") as m_cls,
+            patch("app.application.capabilities.workspace.guardian_mentor.QwenProblemSolverGateway") as s_cls,
+            patch("app.application.capabilities.workspace.guardian_mentor.QwenMentorExplainGateway") as m_cls,
         ):
             s_cls.return_value.extract_stem.return_value = None
             s_cls.return_value.solve_route.return_value = None
@@ -381,7 +381,7 @@ def test_guardian_explain_reuses_ready_bank_dossier_without_rerunning_solver_rou
     from app.contexts.tutoring.domain.blueprint import Approach, Milestone
     from app.infrastructure.persistence.models import now
 
-    MENTOR_FLOW = "app.application.workflows.guardian_mentor"
+    MENTOR_FLOW = "app.application.capabilities.workspace.guardian_mentor"
     stem = StructuredStem(subject="math", raw_text="已知题库真题求极值")
     bank_dossier = ProblemDossier.create_pending(
         dossier_id=uid(), scope="bank", owner_ward_id=None, stem=stem, tier="T2", solver_version="v1", now_at=now()
@@ -433,7 +433,7 @@ def test_qwen_mentor_explain_gateway_supports_both_legacy_snapshot_and_upgraded_
 
     from app.agent_specs.admin_bundle import compile_bundle
     from app.agent_specs.definitions import use_definitions
-    from app.application.workflows.guardian_mentor import QwenMentorExplainGateway
+    from app.application.capabilities.workspace.guardian_mentor import QwenMentorExplainGateway
     from app.infrastructure.ai.components import ChatCompletionResult
     from scripts.upgrade_math_bundle import upgrade
 
@@ -492,7 +492,7 @@ def test_real_stem_gateway_preserves_fast_path_classification():
 
     gateway = QwenProblemSolverGateway()
     with patch.object(gateway, "_invoke", return_value={"tier": "T0", "subject": "english", "raw_text": "apple怎么读"}):
-        from app.application.workflows.guardian_mentor import _solve_for_mentor
+        from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 
         assert gateway.extract_stem(text="apple怎么读", images=[])["tier"] == "T0"
         # Use the actual extraction adapter, with the provider transport replaced.
@@ -508,7 +508,7 @@ def test_real_stem_gateway_preserves_fast_path_classification():
 
 
 def test_solver_runs_after_auth_and_lookup_checkout_released(client, db, adult):
-    flow = "app.application.workflows.guardian_mentor"
+    flow = "app.application.capabilities.workspace.guardian_mentor"
     transactions = []
     def extract(**kw):
         transactions.append(db.in_transaction())
@@ -524,7 +524,7 @@ def test_solver_runs_after_auth_and_lookup_checkout_released(client, db, adult):
 
 
 def test_mentor_delivers_directly_without_blocking_llm_review(client, adult):
-    flow = "app.application.workflows.guardian_mentor"
+    flow = "app.application.capabilities.workspace.guardian_mentor"
     with patch(f"{flow}.QwenProblemSolverGateway") as solver, patch(f"{flow}.QwenMentorExplainGateway") as mentor:
         solver.return_value.extract_stem.return_value = {"subject": "math", "raw_text": "3×4"}
         solver.return_value.solve_route.return_value = None
@@ -537,9 +537,9 @@ def test_mentor_delivers_directly_without_blocking_llm_review(client, adult):
 
 
 def test_mentor_photo_followup_reaches_solver_with_original_and_current_request(client, adult, model):
-    flow = "app.application.workflows.guardian_mentor"
-    from app.application.workflows.tutor_loop import ModelCall, TurnResult, Vetting
-    from app.application.workflows.tutor_turn import TutorTurnCandidate
+    flow = "app.application.capabilities.workspace.guardian_mentor"
+    from app.application.capabilities.tutoring.tutor_loop import ModelCall, TurnResult, Vetting
+    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 
     def accepted_turn(*args, **kwargs):
         candidate = TutorTurnCandidate.model_validate(model[0].complete.return_value)
@@ -549,7 +549,7 @@ def test_mentor_photo_followup_reaches_solver_with_original_and_current_request(
     with (patch(f"{FLOW}.run_tutor_turn", side_effect=accepted_turn),
           patch("app.api.v1.guardian_experience.storage.exists", return_value=True),
           patch(f"{FLOW}.storage.read_bytes", return_value=b"original picture"),
-          patch("app.application.workflows.image_target.select_history_images",
+          patch("app.application.capabilities.tutoring.image_target.select_history_images",
                 return_value={"target_image_ids": [1], "ambiguous": False}),
           patch(f"{flow}.QwenProblemSolverGateway") as solver,
           patch(f"{flow}.QwenMentorExplainGateway") as mentor):
@@ -598,7 +598,7 @@ def test_mentor_model_timeouts_share_one_budget_without_changing_other_calls():
 def test_final_review_uses_actual_draft_and_strict_verdict(wire, accepted):
     from types import SimpleNamespace
 
-    from app.application.workflows.guardian_mentor import (
+    from app.application.capabilities.workspace.guardian_mentor import (
         MentorExplainCandidate,
         QwenMentorExplainGateway,
     )
@@ -624,7 +624,7 @@ def test_final_review_uses_actual_draft_and_strict_verdict(wire, accepted):
 
 @pytest.mark.parametrize("act", ["answer", "explain"])
 def test_legacy_mentor_review_and_notice_are_independent(client, adult, act):
-    flow = "app.application.workflows.guardian_mentor"
+    flow = "app.application.capabilities.workspace.guardian_mentor"
     with (
         patch(f"{flow}._solve_for_mentor", return_value=None),
         patch(f"{flow}.QwenMentorExplainGateway") as mentor,
@@ -647,7 +647,7 @@ def test_legacy_mentor_review_and_notice_are_independent(client, adult, act):
 
 
 def test_mentor_new_photo_retires_expired_first_topic(client, adult):
-    flow = "app.application.workflows.guardian_mentor"
+    flow = "app.application.capabilities.workspace.guardian_mentor"
     first, second = [
         f"guardian/{adult[0]}/experience/{name}.png" for name in ("A", "B")
     ]
@@ -687,7 +687,7 @@ def test_mentor_new_photo_retires_expired_first_topic(client, adult):
 def test_review_records_metadata_without_draft(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from app.application.workflows.guardian_mentor import (
+    from app.application.capabilities.workspace.guardian_mentor import (
         MentorExplainCandidate,
         QwenMentorExplainGateway,
     )
@@ -734,7 +734,7 @@ def test_only_turn_deadline_maps_to_503_for_both_snapshots(
 
     from app.agent_specs.admin_bundle import compile_bundle
     from app.agent_specs.definitions import use_definitions
-    from app.application.workflows.guardian_mentor import QwenMentorExplainGateway
+    from app.application.capabilities.workspace.guardian_mentor import QwenMentorExplainGateway
     from app.infrastructure.ai import components
     from app.infrastructure.ai.client import remaining_model_time
     from scripts.upgrade_math_bundle import upgrade
@@ -760,11 +760,11 @@ def test_only_turn_deadline_maps_to_503_for_both_snapshots(
     with (
         use_definitions(compile_bundle(bundle).catalog),
         patch(
-            "app.application.workflows.guardian_mentor._solve_for_mentor",
+            "app.application.capabilities.workspace.guardian_mentor._solve_for_mentor",
             return_value=None,
         ),
         patch(
-            "app.application.workflows.guardian_mentor.QwenMentorExplainGateway",
+            "app.application.capabilities.workspace.guardian_mentor.QwenMentorExplainGateway",
             return_value=gateway,
         ),
         patch("app.infrastructure.ai.client.dashscope_client"),
@@ -786,7 +786,7 @@ def test_only_turn_deadline_maps_to_503_for_both_snapshots(
 
 
 def test_mentor_text_topic_switch_and_long_followups(client, adult):
-    flow = "app.application.workflows.guardian_mentor"
+    flow = "app.application.capabilities.workspace.guardian_mentor"
     with patch(f"{flow}._solve_for_mentor", return_value=None), patch(f"{flow}.QwenMentorExplainGateway") as mentor:
         gateway = mentor.return_value
         gateway.review.return_value = True
@@ -806,9 +806,9 @@ def test_mentor_text_topic_switch_and_long_followups(client, adult):
 
 
 def test_standard_mentor_problem_does_not_repeat_solver_after_unverified_anchors():
-    from app.application.workflows.guardian_mentor import _solve_for_mentor
+    from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 
-    with patch("app.application.workflows.guardian_mentor.solve_and_verify_problem") as solve:
+    with patch("app.application.capabilities.workspace.guardian_mentor.solve_and_verify_problem") as solve:
         from unittest.mock import Mock
 
         solver = Mock()
@@ -823,7 +823,10 @@ def test_mentor_stream_only_exposes_stages_and_checked_terminal(client, adult, m
     from app.agent_specs.runtime import node_started
     from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 
+    invocations = []
+
     def invoke(**kwargs):
+        invocations.append(kwargs)
         for node in ["tutoring-blueprint.extract", "tutoring-blueprint.select",
                      "tutoring-blueprint.ordinary", "tutoring-blueprint.ordinary", "guardian-mentor.explain"]:
             node_started.get()(node)
@@ -835,6 +838,7 @@ def test_mentor_stream_only_exposes_stages_and_checked_terminal(client, adult, m
     res = client.post("/v1/agent/turns", headers={**adult[1], "Accept": "text/event-stream"},
                       json={"content": "解题", "mode": "guardian_explain"})
     assert res.status_code == 200
+    assert len(invocations) == 1
     events = [json.loads(line.removeprefix("data: ")) for line in res.text.splitlines() if line]
     assert events[:-1] == [{"type": "stage", "value": value} for value in ("read", "solve", "explain")]
     assert events[-1] == ({"type": "error", "value": {"status": 503, "detail": {"code": "mentor_timeout"}}}

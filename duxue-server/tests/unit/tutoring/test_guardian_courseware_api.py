@@ -17,7 +17,7 @@ from app.application.ports.mentor_courseware import (
     PedagogicalJudgeResult,
     ProblemVerificationPort,
 )
-from app.application.process_managers.mentor_courseware_orchestrator import (
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService

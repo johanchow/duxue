@@ -8,19 +8,19 @@ from copy import deepcopy
 
 from PIL import Image, ImageDraw
 
-from app.application.agent.registry import ToolContext
-from app.application.agent.role_policy import SAFE_BASE_TOOLS, evaluate_role_policy
-from app.application.agent.tool_catalog import bootstrap_tools, configured_tools
-from app.application.tools.core_tools import build_default_registries
-from app.application.tools.creative_tools import compile_artifact_bytes
-from app.application.tools.image_tools import (
+from app.agent_runtime.registry import ToolContext
+from app.application.agent_entry.role_policy import SAFE_BASE_TOOLS, evaluate_role_policy
+from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
+from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.capabilities.creative.creative_tools import compile_artifact_bytes
+from app.application.capabilities.shared_tools.image_tools import (
     build_grading_overlay_annotations,
     handle_image_annotate_overlay,
     handle_image_crop_region,
     handle_image_inspect_crop,
     handle_media_edit_image,
 )
-from app.application.workflows.creative_studio import build_creative_document
+from app.application.capabilities.creative.creative_studio import build_creative_document
 
 
 def _make_png_data_url(width: int = 800, height: int = 196) -> tuple[str, Image.Image]:
@@ -171,7 +171,7 @@ def test_media_edit_image_honest_unavailable_and_delegate(monkeypatch):
 
 
 def test_bailian_image_provider_defaults_to_qwen_image_3_using_vlm_credentials(monkeypatch):
-    from app.application.tools.image_tools import _resolve_image_provider_config
+    from app.application.capabilities.shared_tools.image_tools import _resolve_image_provider_config
 
     for key in (
         "IMAGE_GENERATION_API_URL",
@@ -198,7 +198,7 @@ def test_image_generation_and_edit_timeouts_cover_qwen_image_latency():
 def test_review_delivery_skips_arithmetic_check_for_annotated_worksheet_and_handles_contract_error(
     monkeypatch,
 ):
-    from app.application.workflows.creative_studio import review_delivery
+    from app.application.capabilities.creative.creative_studio import review_delivery
     from app.infrastructure.ai.errors import ModelGatewayError
 
     data_url, _ = _make_png_data_url(800, 196)
@@ -216,7 +216,7 @@ def test_review_delivery_skips_arithmetic_check_for_annotated_worksheet_and_hand
         return {"passed": True, "reason": "红笔标记位置准确", "calculations": []}
 
     monkeypatch.setattr(
-        "app.application.workflows.creative_studio._model_json", review_annotation
+        "app.application.capabilities.creative.creative_studio._model_json", review_annotation
     )
     assert review_delivery("原图红笔批改", {}, "红笔批改", blocks, (data_url,)) is None
 
@@ -224,14 +224,14 @@ def test_review_delivery_skips_arithmetic_check_for_annotated_worksheet_and_hand
     def _raise_contract(*args, **kwargs):
         raise ModelGatewayError("invalid_model_candidate")
 
-    monkeypatch.setattr("app.application.workflows.creative_studio._model_json", _raise_contract)
+    monkeypatch.setattr("app.application.capabilities.creative.creative_studio._model_json", _raise_contract)
     assert review_delivery("原图红笔批改", {}, "红笔批改", blocks, (data_url,)) == "未收到有效的独立交付核验结果"
 
 
 def test_materialize_photos_rebinds_caption_and_markdown_when_falling_back_to_alternate_ref(
     monkeypatch,
 ):
-    from app.application.workflows.creative_photos import materialize_photos
+    from app.application.capabilities.creative.creative_photos import materialize_photos
 
     jpeg_buf = io.BytesIO()
     Image.new("RGB", (64, 64), (120, 140, 160)).save(jpeg_buf, format="JPEG")
@@ -315,7 +315,7 @@ def test_creative_studio_materializes_crop_and_annotate_and_exports_direct_png(m
         seen_previews.append(preview_blocks)
         return None
 
-    monkeypatch.setattr("app.application.workflows.creative_studio.review_delivery", _review)
+    monkeypatch.setattr("app.application.capabilities.creative.creative_studio.review_delivery", _review)
 
     doc = build_creative_document(
         content="请直接在这张作业原图每题旁用红色打勾或打叉。",
@@ -357,7 +357,7 @@ def test_pending_only_illustration_skips_sync_placeholder_review_deadlock(monkey
         review_called.append(args)
         return "交付预览中插画区域显示为“插画待生成”占位符"
 
-    monkeypatch.setattr("app.application.workflows.creative_studio.review_delivery", _fail_if_called)
+    monkeypatch.setattr("app.application.capabilities.creative.creative_studio.review_delivery", _fail_if_called)
 
     doc = build_creative_document(
         content="画一只穿黄色雨衣的猫，直接给我画好的图片。",

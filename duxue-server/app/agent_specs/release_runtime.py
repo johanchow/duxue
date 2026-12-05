@@ -34,7 +34,7 @@ class ReleaseRuntime:
             raise ValueError("缓存配置环境不匹配")
         snapshot = compile_bundle(release["bundle"])
         if self.expected_environment == "prod":
-            from app.application.workflows.image_review import require_configuration
+            from app.application.capabilities.tutoring.image_review import require_configuration
             require_configuration(release["bundle"])
         if release["digest"] != snapshot.digest:
             raise ValueError("release digest mismatch")

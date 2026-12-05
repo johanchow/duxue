@@ -19,6 +19,12 @@ BaselineConfidence = Literal["high", "medium", "low"]
 VisualKind = Literal["component_scene", "layered_svg", "math_stage_script"]
 PatchOp = Literal["insert", "update", "delete", "split", "replace_method"]
 
+from app.contexts.artifact_workspace.domain.delivery import (
+    DELIVERY_GRADES,
+    REVIEW_WARNING_CODES,
+    DeliveryGrade,
+    ReviewWarningCode,
+)
 from app.contexts.artifact_workspace.domain.versions import MAX_VERSIONS, active_prefix, move_cursor
 
 MAX_COURSEWARE_VERSIONS = MAX_VERSIONS
@@ -256,6 +262,9 @@ class CoursewareVersion:
     runtime_libs: tuple[str, ...] = ()
     fallback_screenshot: str | None = None
     fallback_summary: str = ""
+    delivery_grade: DeliveryGrade = "verified"
+    review_warnings: tuple[ReviewWarningCode, ...] = ()
+    review_notes: tuple[str, ...] = ()
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> dict[str, Any]:
@@ -271,11 +280,20 @@ class CoursewareVersion:
             "runtime_libs": list(self.runtime_libs),
             "fallback_screenshot": self.fallback_screenshot,
             "fallback_summary": self.fallback_summary,
+            "delivery_grade": self.delivery_grade,
+            "review_warnings": list(self.review_warnings),
+            "review_notes": list(self.review_notes),
             "created_at": self.created_at,
         }
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> CoursewareVersion:
+        raw_grade = str(raw.get("delivery_grade") or "verified")
+        grade: DeliveryGrade = raw_grade if raw_grade in DELIVERY_GRADES else "verified"  # type: ignore[assignment]
+        warnings = tuple(
+            w for w in (raw.get("review_warnings") or ()) if isinstance(w, str) and w in REVIEW_WARNING_CODES
+        )
+        notes = tuple(str(n) for n in (raw.get("review_notes") or ()) if str(n).strip())
         return cls(
             version_no=int(raw["version_no"]),
             parent_version_no=int(raw["parent_version_no"]) if raw.get("parent_version_no") is not None else None,
@@ -288,6 +306,9 @@ class CoursewareVersion:
             runtime_libs=tuple(str(x) for x in (raw.get("runtime_libs") or ())),
             fallback_screenshot=raw.get("fallback_screenshot"),
             fallback_summary=str(raw.get("fallback_summary") or ""),
+            delivery_grade=grade,
+            review_warnings=warnings,  # type: ignore[arg-type]
+            review_notes=notes,
             created_at=str(raw.get("created_at") or datetime.now(timezone.utc).isoformat()),
         )
 
@@ -359,8 +380,14 @@ class CoursewareInvariantPolicy:
             raise CoursewareInvariantViolationError("missing_baseline", "发布课件版本前必须绑定不可变核验基线")
         if candidate.baseline_hash != baseline.baseline_hash:
             raise CoursewareInvariantViolationError("baseline_hash_mismatch", "候选版本的 baseline_hash 与目标核验基线不一致")
-        if not candidate.steps and not candidate.html_document.strip():
+        if not candidate.steps and not candidate.html_document.strip() and not (
+            candidate.delivery_grade == "fallback_only" and candidate.fallback_summary.strip()
+        ):
             raise CoursewareInvariantViolationError("empty_steps", "课件至少包含互动 HTML 舞台或一个教学步骤")
+        if candidate.delivery_grade not in DELIVERY_GRADES:
+            raise CoursewareInvariantViolationError("invalid_delivery_grade", "非法的 delivery_grade")
+        if any(w not in REVIEW_WARNING_CODES for w in candidate.review_warnings):
+            raise CoursewareInvariantViolationError("invalid_review_warning", "非法的 review_warnings")
 
         seen_ids: set[str] = set()
         for step in candidate.steps:
@@ -439,6 +466,9 @@ class CoursewareVersionPolicy:
             runtime_libs=new_version.runtime_libs,
             fallback_screenshot=new_version.fallback_screenshot,
             fallback_summary=new_version.fallback_summary,
+            delivery_grade=new_version.delivery_grade,
+            review_warnings=new_version.review_warnings,
+            review_notes=new_version.review_notes,
             created_at=new_version.created_at,
         )
         trimmed.append(stamped)
@@ -676,6 +706,9 @@ class MentorCourseware:
             runtime_libs=candidate.runtime_libs,
             fallback_screenshot=candidate.fallback_screenshot,
             fallback_summary=candidate.fallback_summary,
+            delivery_grade=candidate.delivery_grade,
+            review_warnings=candidate.review_warnings,
+            review_notes=candidate.review_notes,
             created_at=candidate.created_at,
         )
         new_versions, new_cursor, next_vno = CoursewareVersionPolicy.append_version(

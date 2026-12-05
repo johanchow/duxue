@@ -11,10 +11,10 @@ from app.agent_specs.admin_bundle import compile_bundle
 from app.agent_specs.configuration import read_snapshot
 from app.agent_specs.definitions import use_definitions
 from app.agent_specs.subworkflows import VET_MATH_NODE
-from app.application.workflows import tutor_loop
-from app.application.workflows.tutor_loop import call_tutor_model, run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring import tutor_loop
+from app.application.capabilities.tutoring.tutor_loop import call_tutor_model, run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from scripts.upgrade_math_bundle import upgrade as enable_math
 from scripts.upgrade_workflow_nodes import upgrade as upgrade_workflows
@@ -136,7 +136,7 @@ def test_parallel_double_failure_preserves_math_precedence():
 
 def test_authority_denial_short_circuits_before_any_judge(monkeypatch):
     """If local authority denies, no LLM judge (math, text, or visual) runs."""
-    from app.application.workflows.tutor_turn import Verdict
+    from app.application.capabilities.tutoring.tutor_turn import Verdict
 
     class CountingJudge(StaticVisualLeakJudge):
         def __init__(self):

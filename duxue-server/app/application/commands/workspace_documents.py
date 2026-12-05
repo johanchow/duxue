@@ -4,14 +4,14 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
-from app.application.agent.gates import GateRunner
+from app.agent_runtime.gates import GateRunner
 from app.application.commands import artifact_media_async, artifact_workspace
-from app.application.tools.creative_tools import (
+from app.application.capabilities.creative.creative_tools import (
     render_mermaid,
     verify_mermaid_diagram,
     verify_svg_diagram,
 )
-from app.application.workflows import education_workspace as workspace
+from app.application.capabilities.workspace import education_workspace as workspace
 from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from app.infrastructure.persistence.models import (
     ArtifactCommand,
@@ -280,7 +280,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
         thread_id = row.source_thread_id
         role = row.payload.get("owner_role", "guardian")
         db.commit()
-        from app.application.workflows.creative_photos import PhotoUnavailable
+        from app.application.capabilities.creative.creative_photos import PhotoUnavailable
 
         try:
             doc = workspace.prepare(

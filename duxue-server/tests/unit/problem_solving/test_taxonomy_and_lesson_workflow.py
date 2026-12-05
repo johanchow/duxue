@@ -10,7 +10,7 @@ import pytest
 from app.agent_specs.education_workspace import Lesson
 from app.application.commands import problem_solving as ps_cmd
 from app.application.commands.workspace_documents import honest
-from app.application.workflows import education_workspace as ws
+from app.application.capabilities.workspace import education_workspace as ws
 from app.contexts.problem_solving.domain.dossier import (
     ProblemProfile,
     StructuredStem,

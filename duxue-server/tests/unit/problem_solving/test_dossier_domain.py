@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.application.workflows.blueprint_planner import verify_milestone_anchor
+from app.application.capabilities.tutoring.blueprint_planner import verify_milestone_anchor
 from app.contexts.problem_solving.domain.dossier import (
     DossierConfidencePolicy,
     ProblemDossier,

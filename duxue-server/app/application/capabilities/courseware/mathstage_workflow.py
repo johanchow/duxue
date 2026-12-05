@@ -1,0 +1,589 @@
+"""Reviewed handlers for the Admin-owned MathStage production and revision graph."""
+
+import json
+import logging
+from dataclasses import replace
+from hashlib import sha256
+
+from app.agent_specs.catalog import load_catalog
+from app.agent_specs.definitions import load_definitions
+from app.agent_specs.mathstage import FLOW, MAX_MODEL_CALLS, REVIEW, SANDBOX
+from app.agent_specs.runtime import GateDecision, execute_workflow
+from app.application.ports.mentor_courseware import HtmlSandboxCheckResult
+from app.contexts.tutoring.domain.mentor_courseware import (
+    CoursewareInvariantViolationError,
+    CoursewareVersion,
+)
+from app.infrastructure.ai.errors import ModelGatewayError
+from app.infrastructure.observability.telemetry import (
+    _workflow_unit_attrs,
+    mark_check_denied,
+    set_observation_payload,
+    workflow_node_span,
+)
+
+logger = logging.getLogger(__name__)
+_COMPACT_RETRY_OUTCOMES = frozenset({"length_truncated", "json_parse_error", "contract_error"})
+
+
+def fingerprint(draft):
+    return sha256(
+        json.dumps(
+            {
+                "html": draft.html_document,
+                "libs": draft.runtime_libs,
+                "steps": [s.to_dict() for s in draft.steps],
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+
+
+def produce(
+    owner,
+    courseware,
+    *,
+    revision_id=None,
+    base_version_no=None,
+    started_state_revision=None,
+    instruction="",
+    target_step_id=None,
+    allow_unverified_override=False,
+    as_child=False,
+):
+    spec = load_catalog().spec(FLOW)
+    model_call_limit = min(MAX_MODEL_CALLS, spec.limits.get("model_calls", MAX_MODEL_CALLS))
+    from opentelemetry import trace
+
+    root_span = trace.get_current_span()
+    attrs = {
+        **_workflow_unit_attrs(spec),
+        "artifact.id": str(courseware.courseware_id),
+    }
+    if not as_child:
+        attrs["langfuse.trace.name"] = (
+            f"{FLOW}.revision" if revision_id is not None else FLOW
+        )
+    root_span.set_attributes(attrs)
+    state = {
+        "revision": revision_id is not None,
+        "calls": 0,
+        "compact_repairs": 0,
+        "sandbox_repairs": 0,
+        "review_repairs": 0,
+        "published": False,
+        "new_baseline": None,
+        "reverify_passed": None,
+        "author_error": None,
+        "recommended_primitives": (),
+        "complexity": "complex",
+    }
+    has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
+    base_version = next(
+        (v for v in courseware.versions if v.version_no == base_version_no), None
+    )
+
+    def stage(name, message):
+        owner._set_stage(
+            courseware.courseware_id, name, message, revision_id=revision_id
+        )
+
+    def count_call():
+        if state["calls"] >= model_call_limit:
+            raise CoursewareInvariantViolationError(
+                "mathstage_budget_exhausted", "课件制作已达到执行次数上限"
+            )
+        state["calls"] += 1
+
+    def prepare(flow_state):
+        nonlocal state
+        state = flow_state
+        if state["revision"]:
+            if base_version is None:
+                raise CoursewareInvariantViolationError(
+                    "revision_base_missing", "修订基线不存在"
+                )
+            baseline = courseware.baseline_for_version(base_version_no)
+            if baseline is None:
+                raise CoursewareInvariantViolationError(
+                    "revision_base_missing", "修订核验基线不存在"
+                )
+            state["expected_revision"] = started_state_revision
+        else:
+            stage("solving", "正在独立求解并核验题面…")
+            baseline = owner._verifier.solve_and_verify(
+                prompt_text=courseware.prompt_text,
+                attachment_keys=courseware.attachment_keys,
+                guardian_id=courseware.guardian_id,
+            )
+            attached = owner._commands.attach_baseline(
+                courseware_id=courseware.courseware_id, baseline=baseline
+            )
+            state["expected_revision"] = attached.state_revision
+        state["baseline"] = baseline
+        state["original_baseline"] = baseline
+        return {}
+
+    def plan_step(_):
+        if not state["revision"] and hasattr(owner._director, "plan_primitives"):
+            planned = owner._director.plan_primitives(
+                prompt_text=courseware.prompt_text,
+                baseline=state["baseline"],
+            )
+            if (
+                isinstance(planned, tuple)
+                and len(planned) == 2
+                and isinstance(planned[0], (tuple, list))
+                and planned[1] in {"standard", "complex"}
+            ):
+                state["recommended_primitives"] = tuple(planned[0])
+                state["complexity"] = planned[1]
+        return {
+            "recommended_primitives": list(state["recommended_primitives"]),
+            "complexity": state["complexity"],
+        }
+
+    def _can_compact_retry(exc: Exception) -> bool:
+        return (
+            isinstance(exc, ModelGatewayError)
+            and getattr(exc, "outcome", None) in _COMPACT_RETRY_OUTCOMES
+            and state["compact_repairs"] < 1
+            and room_to_repair()
+        )
+
+    def _draft_initial_call(*, compact_mode: bool = False, fast_path: bool = False):
+        kwargs = {
+            "prompt_text": courseware.prompt_text,
+            "baseline": state["baseline"],
+            "target_grade_hint": courseware.target_grade_hint,
+        }
+        if compact_mode:
+            kwargs["compact_mode"] = True
+        if state["recommended_primitives"]:
+            kwargs["recommended_primitives"] = state["recommended_primitives"]
+        if fast_path:
+            kwargs["fast_path"] = True
+        return owner._director.draft_initial(**kwargs)
+
+    def direct(kind):
+        def handler(_):
+            count_call()
+            if kind in {"initial", "initial_fast"}:
+                use_fast = kind == "initial_fast"
+                stage(
+                    "directing",
+                    "正在快速生成互动课件…" if use_fast else "正在生成互动课件…",
+                )
+                state["author_error"] = None
+                try:
+                    draft = _draft_initial_call(compact_mode=False, fast_path=use_fast)
+                except ModelGatewayError as exc:
+                    if has_compact_node:
+                        state["author_error"] = exc
+                        return {"author_error": getattr(exc, "outcome", None) or str(exc)}
+                    if _can_compact_retry(exc):
+                        state["compact_repairs"] += 1
+                        count_call()
+                        stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
+                        draft = _draft_initial_call(compact_mode=True, fast_path=use_fast)
+                    else:
+                        raise
+            elif kind == "initial_compact":
+                state["compact_repairs"] += 1
+                state["author_error"] = None
+                stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
+                try:
+                    draft = _draft_initial_call(compact_mode=True, fast_path=False)
+                except ModelGatewayError as exc:
+                    state["author_error"] = exc
+                    return {"author_error": getattr(exc, "outcome", None) or str(exc)}
+            elif kind == "revision":
+                stage("directing", "正在精准修订互动课件…")
+                draft = owner._director.draft_revision(
+                    current_version=base_version,
+                    baseline=state["baseline"],
+                    instruction=instruction,
+                    target_step_id=target_step_id,
+                )
+            else:
+                stage("directing", "正在自动修复互动课件…")
+                previous = state["draft"]
+                current = CoursewareVersion(
+                    version_no=base_version_no or 1,
+                    parent_version_no=None,
+                    baseline_hash=state["baseline"].baseline_hash,
+                    change_summary=previous.change_summary,
+                    verification_status="low_confidence",
+                    steps=previous.steps,
+                    html_document=previous.html_document,
+                    runtime_libs=previous.runtime_libs,
+                    fallback_summary=previous.fallback_summary,
+                    methodology_key=previous.methodology_key,
+                )
+                if kind == "sandbox":
+                    state["sandbox_repairs"] += 1
+                    critique = "沙箱预运行未通过：\n" + "\n".join(
+                        state["sandbox"].errors
+                    )
+                else:
+                    state["review_repairs"] += 1
+                    critique = state["review"].critique
+                draft = owner._director.draft_revision(
+                    current_version=current,
+                    baseline=state["baseline"],
+                    instruction=instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
+                    target_step_id=target_step_id,
+                    critique=critique,
+                )
+                draft = replace(
+                    draft,
+                    requires_reverify=previous.requires_reverify
+                    or draft.requires_reverify,
+                )
+            state["draft"] = draft
+            state.pop("sandbox_hash", None)
+            state.pop("review_hash", None)
+            state.pop("review", None)
+            return {"content_hash": fingerprint(draft)}
+
+        return handler
+
+    def sandbox(_):
+        stage("rendering", "正在离线沙箱预运行课件…")
+        draft = state["draft"]
+        if draft.html_document.strip():
+            check = owner._renderer.verify_html_stage(
+                draft.html_document, runtime_libs=draft.runtime_libs
+            )
+        else:
+            # Existing structured test Ports still use the deterministic component validator.
+            steps = owner._prepare_steps(
+                draft.steps,
+                preserved_by_id={s.step_id: s for s in base_version.steps}
+                if base_version
+                else None,
+                target_step_ids=draft.target_step_ids,
+            )
+            state["draft"] = replace(draft, steps=steps)
+            check = HtmlSandboxCheckResult(passed=bool(steps))
+        state["sandbox"] = check
+        if check.passed:
+            state["sandbox_hash"] = fingerprint(state["draft"])
+        return GateDecision(
+            "allow" if check.passed else "deny",
+            "prerun_passed" if check.passed else "html_sandbox_failed",
+        )
+
+    def reverify(_):
+        draft = state["draft"]
+        if state["revision"] and draft.requires_reverify:
+            stage("solving", "正在核验实际修订内容…")
+            passed, baseline, _ = owner._verifier.reverify_revision(
+                baseline=state["original_baseline"],
+                instruction=instruction,
+                draft_steps=draft.steps,
+                html_document=draft.html_document,
+            )
+            state["reverify_passed"] = passed
+            if baseline is not None:
+                state["baseline"] = baseline
+                state["new_baseline"] = baseline
+        return {}
+
+    def review(_):
+        count_call()
+        stage("judging", "正在独立审核完整课件…")
+        verdict = owner._judge.review(
+            prompt_text=courseware.prompt_text,
+            baseline=state["baseline"],
+            draft=state["draft"],
+            screenshot_data_url=state["sandbox"].screenshot_data_url,
+            revision_instruction=instruction if state["revision"] else None,
+            previous_html=base_version.html_document if base_version else None,
+        )
+        state["review"] = verdict
+        if verdict.passed:
+            state["review_hash"] = fingerprint(state["draft"])
+        return GateDecision(
+            "allow" if verdict.passed else "deny",
+            "passed" if verdict.passed else "pedagogical_review_failed",
+        )
+
+    def _publish_version(
+        *,
+        draft,
+        digest: str,
+        check,
+        delivery_grade: str,
+        review_warnings: tuple[str, ...] = (),
+        review_notes: tuple[str, ...] = (),
+        html_document: str | None = None,
+        stage_message: str = "互动课件已就绪",
+    ):
+        if not owner._check_output_safety(draft, text_preview=check.text_preview):
+            raise CoursewareInvariantViolationError(
+                "output_safety_blocked", "内容未通过安全审核"
+            )
+        baseline = state["baseline"]
+        effective_html = draft.html_document if html_document is None else html_document
+        candidate = CoursewareVersion(
+            version_no=0,
+            parent_version_no=base_version_no,
+            baseline_hash=baseline.baseline_hash,
+            change_summary=draft.change_summary,
+            methodology_key=draft.methodology_key,
+            steps=draft.steps,
+            verification_status="verified"
+            if baseline.confidence != "low"
+            else "low_confidence",
+            html_document=effective_html,
+            runtime_libs=draft.runtime_libs if effective_html else (),
+            fallback_screenshot=check.screenshot_data_url,
+            fallback_summary=draft.fallback_summary or check.text_preview,
+            delivery_grade=delivery_grade,  # type: ignore[arg-type]
+            review_warnings=review_warnings,  # type: ignore[arg-type]
+            review_notes=review_notes,
+        )
+        version = owner._commands.publish_version(
+            courseware_id=courseware.courseware_id,
+            revision_id=revision_id,
+            base_version_no=base_version_no,
+            expected_state_revision=state["expected_revision"],
+            candidate_version=candidate,
+            requires_reverify=bool(state["revision"] and draft.requires_reverify),
+            reverify_passed=state["reverify_passed"],
+            allow_unverified_override=allow_unverified_override,
+            new_baseline=state["new_baseline"],
+        )
+        state["published"] = True
+        if delivery_grade == "verified":
+            state["published_verified"] = True
+        stage("ready", stage_message)
+        definitions = load_definitions()
+        receipt = {
+            "version_no": version.version_no,
+            "content_hash": digest,
+            "config_digest": definitions.artifact_digest,
+            "model_calls": state["calls"],
+            "delivery_grade": delivery_grade,
+            "review_warnings": list(review_warnings),
+        }
+        set_observation_payload(root_span, output=receipt)
+        logger.info(
+            "MathStage published artifact=%s version=%s grade=%s warnings=%s content=%s config=%s trace=%032x",
+            courseware.courseware_id,
+            version.version_no,
+            delivery_grade,
+            list(review_warnings),
+            digest,
+            definitions.artifact_digest,
+            root_span.get_span_context().trace_id,
+        )
+        return receipt
+
+    def publish(_):
+        draft = state["draft"]
+        digest = fingerprint(draft)
+        # Recheck before any write: even a malformed Admin edge cannot publish a failed or superseded candidate as verified.
+        if state.get("sandbox_hash") != digest or state.get("review_hash") != digest:
+            raise CoursewareInvariantViolationError(
+                "mathstage_gate_missing", "最终课件缺少匹配的预运行或审核凭证"
+            )
+        return _publish_version(
+            draft=draft,
+            digest=digest,
+            check=state["sandbox"],
+            delivery_grade="verified",
+        )
+
+    def fail(_):
+        if state.get("author_error") is not None:
+            raise state["author_error"]
+        draft = state.get("draft")
+        check = state.get("sandbox")
+        if draft is None or check is None:
+            raise CoursewareInvariantViolationError(
+                "model_output_invalid", "未能生成可用的课件草稿"
+            )
+        digest = fingerprint(draft)
+        if not check.passed:
+            has_static = bool(draft.steps) or bool((draft.fallback_summary or check.text_preview or "").strip())
+            if has_static:
+                notes = tuple(str(e) for e in check.errors[:3] if str(e).strip()) or (
+                    "互动演示沙箱自检未通过，已降级为静态步骤草稿，可直接预览并继续修复。",
+                )
+                return _publish_version(
+                    draft=draft,
+                    digest=digest,
+                    check=check,
+                    delivery_grade="fallback_only",
+                    review_warnings=("html_sandbox_failed",),
+                    review_notes=notes,
+                    html_document="",
+                    stage_message="互动演示已降级为静态步骤草稿，可按提示继续修复",
+                )
+            raise CoursewareInvariantViolationError(
+                "model_output_invalid", "互动课件沙箱预运行失败且无静态降级内容"
+            )
+
+        verdict = state.get("review")
+        warnings: list[str] = []
+        notes: list[str] = []
+        if verdict is not None and {"judge_unavailable", "judge_invalid_output"}.intersection(
+            verdict.issues
+        ):
+            warnings.append("review_unavailable")
+            notes.append("独立教学审核暂不可用，已先交付可预览草稿，请核对后继续修订。")
+        else:
+            warnings.append("pedagogical_review_failed")
+            if verdict is not None and verdict.critique:
+                notes.append(verdict.critique)
+            elif verdict is not None and verdict.issues:
+                notes.extend(str(i) for i in verdict.issues[:3] if str(i).strip())
+            else:
+                notes.append("独立教学审核提出修改建议，已作为草稿交付，可按提示继续修复。")
+        if not room_to_repair():
+            warnings.append("budget_reached_with_draft")
+        return _publish_version(
+            draft=draft,
+            digest=digest,
+            check=check,
+            delivery_grade="draft_needs_review",
+            review_warnings=tuple(warnings),
+            review_notes=tuple(notes),
+            stage_message="互动课件草稿已就绪（含审校提示，可继续迭代）",
+        )
+
+    def room_to_repair():
+        return state["calls"] + 2 <= model_call_limit
+
+    def author_compact_retry():
+        err = state.get("author_error")
+        return err is not None and _can_compact_retry(err)
+
+    def sandbox_retry():
+        return (
+            not state["sandbox"].passed
+            and state["sandbox_repairs"] < 2
+            and room_to_repair()
+        )
+
+    def review_retry():
+        verdict = state["review"]
+        return (
+            not verdict.passed
+            and bool(verdict.critique)
+            and not {"judge_unavailable", "judge_invalid_output"}.intersection(
+                verdict.issues
+            )
+            and state["review_repairs"] < 1
+            and room_to_repair()
+        )
+
+    raw_handlers = {
+        "courseware.prepare": prepare,
+        FLOW + ".plan": plan_step,
+        FLOW + ".author": direct("initial"),
+        FLOW + ".author_fast": direct("initial_fast"),
+        FLOW + ".author_compact": direct("initial_compact"),
+        FLOW + ".revise": direct("revision"),
+        FLOW + ".sandbox_repair": direct("sandbox"),
+        FLOW + ".review_repair": direct("review"),
+        SANDBOX: sandbox,
+        "courseware.reverify": reverify,
+        REVIEW: review,
+        "courseware.publish": publish,
+        "courseware.fail": fail,
+    }
+
+    def _wrap_node(node):
+        key = node.id if node.id in raw_handlers else (
+            node.ref if node.kind in {"agent", "gate"} else node.handler
+        )
+        fn = raw_handlers.get(key)
+        if fn is None:
+            return None
+        unit_id = node.ref or node.handler or node.id
+
+        def wrapped(flow_state):
+            with workflow_node_span(
+                workflow_id=spec.id,
+                workflow_version=spec.version,
+                node_id=node.id,
+                node_kind=node.kind,
+                unit_id=unit_id,
+            ) as span:
+                try:
+                    result = fn(flow_state)
+                except Exception as exc:
+                    if node.id == FLOW + ".fail":
+                        mark_check_denied(
+                            span,
+                            reason_code=getattr(exc, "code", type(exc).__name__),
+                            output={"error": str(exc)},
+                        )
+                    raise
+                if isinstance(result, GateDecision):
+                    extra: dict = {
+                        "verdict": result.verdict,
+                        "reason_code": result.reason_code,
+                    }
+                    if node.ref == SANDBOX and state.get("sandbox") is not None:
+                        extra["errors"] = list(state["sandbox"].errors[:5])
+                    elif node.ref == REVIEW and state.get("review") is not None:
+                        extra["issues"] = list(state["review"].issues[:5])
+                        if state["review"].critique:
+                            extra["critique"] = state["review"].critique[:400]
+                    if result.verdict == "deny":
+                        mark_check_denied(
+                            span,
+                            reason_code=result.reason_code,
+                            output=extra,
+                        )
+                    else:
+                        span.set_attribute("agent.check.result", "allowed")
+                        set_observation_payload(span, output=extra)
+                elif result is not None:
+                    set_observation_payload(span, output=result)
+                return result
+
+        return wrapped
+
+    traced_handlers = dict(raw_handlers)
+    for node in spec.nodes:
+        wrapped = _wrap_node(node)
+        if wrapped is not None:
+            traced_handlers[node.id] = wrapped
+
+    return execute_workflow(
+        spec,
+        initial_state=state,
+        handlers=traced_handlers,
+        conditions={
+            "initial": lambda _: not state["revision"],
+            "initial_fast": lambda _: (
+                not state["revision"] and state.get("complexity") == "standard"
+            ),
+            "initial_complex": lambda _: (
+                not state["revision"] and state.get("complexity") != "standard"
+            ),
+            "revision": lambda _: state["revision"],
+            "author_succeeded": lambda _: state.get("author_error") is None,
+            "author_compact_retry": lambda _: author_compact_retry(),
+            "author_failed": lambda _: (
+                state.get("author_error") is not None and not author_compact_retry()
+            ),
+            "sandbox_passed": lambda _: state["sandbox"].passed,
+            "sandbox_retry": lambda _: sandbox_retry(),
+            "sandbox_failed": lambda _: (
+                not state["sandbox"].passed and not sandbox_retry()
+            ),
+            "review_passed": lambda _: state["review"].passed,
+            "review_retry": lambda _: review_retry(),
+            "review_failed": lambda _: (
+                not state["review"].passed and not review_retry()
+            ),
+            "publishing": lambda _: bool(state.get("published_verified")),
+        },
+    )

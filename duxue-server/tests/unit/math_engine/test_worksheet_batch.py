@@ -1,5 +1,5 @@
-from app.application.workflows.math_verification import MathVerification
-from app.application.workflows.tutor_turn import TutorTurnCandidate
+from app.application.capabilities.tutoring.math_verification import MathVerification
+from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
 from tests.support.fakes import tutor_raw
 
@@ -87,7 +87,7 @@ def test_socket_and_subprocess_worksheet_protocol_match():
 def test_missing_positions_force_partial_and_judge_sees_only_item_evidence():
     import json
 
-    from app.application.workflows.image_review import review_problem
+    from app.application.capabilities.tutoring.image_review import review_problem
 
     candidate = page(30)
     candidate.image_review.expected_count = 31
@@ -103,7 +103,7 @@ def test_missing_positions_force_partial_and_judge_sees_only_item_evidence():
 
 
 def test_crop_budget_counts_failed_attempts_across_retries():
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
 
     tools = TutorToolbox(None, tutoring_session_id=None, problem=None, task_title=None, task_active=False, window=[])
     req = {"image_ref": REF, "bbox": {"x0": 0, "y0": 0, "x1": 1, "y1": 1}}
@@ -122,8 +122,8 @@ def test_handwritten_equality_chains_check_every_line_and_isolate_malformed_item
 
 def test_reviewed_worksheet_can_confirm_without_ready_dossier():
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.tutor_loop import run_tutor_turn
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
     from tests.support.fakes import StaticLeakJudge, StaticTutorModel
 
@@ -155,8 +155,8 @@ def test_worksheet_batch_populates_unified_math_records_for_parallel_vet():
     from app.agent_specs.admin_bundle import compile_bundle
     from app.agent_specs.definitions import use_definitions
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.tutor_loop import run_tutor_turn
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
     from scripts.upgrade_math_bundle import upgrade as upgrade_math
     from scripts.upgrade_workflow_nodes import upgrade as upgrade_parallel

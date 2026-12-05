@@ -1,15 +1,7 @@
 """Normalize provider protocols into the common Gate contract."""
 from __future__ import annotations
 
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict
-
-
-class GateVerdict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    verdict: Literal["allow", "deny", "unknown"]
-    reason_code: str
+from app.agent_runtime.primitives import GateVerdict
 
 
 def normalize_judge(unit_id: str, payload: dict | None, *, phase: str = "response") -> GateVerdict:

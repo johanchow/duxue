@@ -214,7 +214,7 @@ def test_late_ward_reply_cannot_reappear_after_an_independent_clear(migrated_eng
     from fastapi import HTTPException
     from sqlalchemy.orm import Session
     from app.application.commands.companion_history import clear_history
-    from app.application.process_managers.companion_coordinator import CompanionCoordinator
+    from app.application.agent_entry.companion_coordinator import CompanionCoordinator
     from app.infrastructure.persistence.models import CompanionMessage
     from tests.support.factories import create_ward
     from tests.support.fakes import FakeWorkflowDispatcher, StaticIntentClassifier
@@ -306,7 +306,7 @@ def test_paid_illustration_claim_survives_redelivery_and_concurrent_revision(
     monkeypatch.setattr(media, "_generate_asset", generate)
     monkeypatch.setattr(media, "media_view", lambda blocks, owner: blocks)
     monkeypatch.setattr(
-        "app.application.workflows.creative_studio.review_delivery", lambda *args: None
+        "app.application.capabilities.creative.creative_studio.review_delivery", lambda *args: None
     )
 
     def consume():

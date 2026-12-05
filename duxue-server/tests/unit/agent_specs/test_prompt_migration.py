@@ -4,7 +4,7 @@ import hashlib
 from types import SimpleNamespace
 
 from app.agent_specs.static_tools import static_tool_result
-from app.application.workflows import tutor_loop
+from app.application.capabilities.tutoring import tutor_loop
 
 EXPECTED = {
   "_visual_repair:schema": "f9d8c1872578ce49bc14e717cb5c490e18b7b9435e6878c650d382248638d799",

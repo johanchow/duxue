@@ -20,7 +20,7 @@ from app.contexts.behavior_analysis.domain.observation import (
     validate_outcome,
 )
 from app.infrastructure.persistence.evidence_repository import AcceptedEvidenceQuery
-from app.application.workflows.observation_workflow import observation_step
+from app.application.capabilities.observation.observation_workflow import observation_step
 
 from app.infrastructure.persistence.models import (
     AcceptedEvidence,
@@ -684,7 +684,7 @@ class ObservationCommands:
             "seconds": (end - start).total_seconds(),
             "observed_at": observed_at,
         }
-        from app.application.workflows.observation_workflow import check_eligibility
+        from app.application.capabilities.observation.observation_workflow import check_eligibility
 
         eligible = (
             run["seconds"] >= last["min_seconds"]

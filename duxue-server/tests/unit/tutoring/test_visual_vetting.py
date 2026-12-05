@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from app.application.workflows.tutor_loop import run_tutor_turn, vet_candidate
-from app.application.workflows.tutor_tools import TutorToolbox
-from app.application.workflows.tutor_turn import TutorTurnCandidate
+from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn, vet_candidate
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from tests.support.fakes import (
     StaticLeakJudge,
@@ -195,7 +195,7 @@ def test_a_protected_choice_disguised_as_a_short_fact_still_needs_independent_re
 
 def test_the_fact_classifier_does_not_use_keywords_or_digits_to_bypass_review():
     """Even a short self-declared fact reaches the independent judge."""
-    from app.application.workflows.tutor_loop import fact_gate
+    from app.application.capabilities.tutoring.tutor_loop import fact_gate
 
     for content in ("得数是 391。", "x＝y＋z", "选 B。", "这句话是错的。", "√", "所以是质数。"):
         raw = tutor_raw("answer", content, relation="same", depth="recall")
@@ -209,7 +209,7 @@ def test_the_fact_classifier_does_not_use_keywords_or_digits_to_bypass_review():
 
 
 def test_the_gate_needs_a_fact_label_on_an_answer():
-    from app.application.workflows.tutor_loop import FACT_REPLY_MAX_CHARS, fact_gate
+    from app.application.capabilities.tutoring.tutor_loop import FACT_REPLY_MAX_CHARS, fact_gate
 
     def gate(raw):
         return fact_gate(TutorTurnCandidate.model_validate(raw))
@@ -247,7 +247,7 @@ def test_the_judge_reads_clarify_candidates_on_a_protected_problem():
 
 
 def test_judge_problem_summary_lists_recent_problems_and_this_turn():
-    from app.application.workflows.tutor_loop import (
+    from app.application.capabilities.tutoring.tutor_loop import (
         JUDGE_RECENT_PROBLEMS,
         judge_problem_summary,
     )
@@ -262,7 +262,7 @@ def test_judge_problem_summary_lists_recent_problems_and_this_turn():
 
 
 def test_judge_context_includes_bounded_prior_student_evidence_not_tutor_text():
-    from app.application.workflows.tutor_loop import judge_problem_summary
+    from app.application.capabilities.tutoring.tutor_loop import judge_problem_summary
 
     window = [{"author": "ward", "text": f"学生原话{i}"} for i in range(5)]
     window.append({"author": "companion", "text": "你的答案是 4。"})

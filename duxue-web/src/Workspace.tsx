@@ -1,4 +1,5 @@
 import { chatVisualCaption } from './api/visual';
+import { ChatMediaGallery } from './renderers/ChatMediaGallery';
 import { useChatTurn } from './features/chat/hooks/useChatTurn';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
@@ -471,6 +472,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                       <div className="message-bubble">
                         <Rich text={m.content} />
                         {chatVisualCaption(m.visual) && <p>{chatVisualCaption(m.visual)}</p>}
+                        {m.media && <ChatMediaGallery media={m.media} />}
                         {COURSEWARE_FAILURE_MESSAGES[m.failure_reason] &&
                           <p className="version-note">{COURSEWARE_FAILURE_MESSAGES[m.failure_reason]}</p>}
                         {m.role === 'user' &&

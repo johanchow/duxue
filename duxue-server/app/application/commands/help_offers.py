@@ -8,7 +8,7 @@ from app.application.commands.behavior_observation import lock, utc
 from app.application.commands.observation_quiet import quiet_boundary
 from app.application.queries.observation_day import observation_owner, published_day
 from app.contexts.study.domain.help_offer import invitation_allowed
-from app.application.workflows.observation_workflow import observation_step
+from app.application.capabilities.observation.observation_workflow import observation_step
 
 from app.infrastructure.persistence.models import (
     AgentRun,

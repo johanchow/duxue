@@ -87,7 +87,7 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             if not isinstance(payload["tool"], str):
                 raise ValueError("invalid tool request")
         else:
-            from app.application.workflows.tutor_turn import TutorTurnCandidate
+            from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
             TutorTurnCandidate.model_validate(payload)
     elif unit_id == "evaluation.review-aspects":
         if not all(isinstance(row, dict) for row in payload["aspects"]):

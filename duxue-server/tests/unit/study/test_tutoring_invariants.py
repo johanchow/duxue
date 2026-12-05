@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.application.ports.companion import RunInvocation
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.persistence.models import TutoringMessage, uid
 from tests.support.factories import create_study_session, create_task, create_ward
 from tests.support.fakes import (

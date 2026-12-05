@@ -163,7 +163,7 @@ def test_images_reach_the_model_as_numbered_data_urls(tmp_path):
 
 
 def test_instruction_is_the_production_one():
-    from app.application.workflows.tutor_turn import build_tutor_instruction
+    from app.application.capabilities.tutoring.tutor_turn import build_tutor_instruction
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     model = StaticTutorModel(GOOD)

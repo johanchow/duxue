@@ -9,7 +9,7 @@ from app.application.ports.companion import (
     RouteDecision,
     WorkflowOutcome,
 )
-from app.application.process_managers.companion_coordinator import CompanionCoordinator
+from app.application.agent_entry.companion_coordinator import CompanionCoordinator
 from app.infrastructure.persistence.models import (
     AgentCheckpoint,
     AgentRun,

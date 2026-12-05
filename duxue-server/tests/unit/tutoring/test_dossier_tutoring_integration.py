@@ -4,7 +4,7 @@ from app.application.commands.problem_solving import (
     ExecuteDossierSolveCommand,
 )
 from app.application.ports.companion import RunInvocation
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
 from app.infrastructure.persistence.models import (
     Guardian,
@@ -279,8 +279,8 @@ def test_pending_dossier_does_not_override_independent_judge_allow(db):
 def test_step_evaluate_math_tool_does_not_unlock_optimality_affirmation_on_unbacked_first_turn(db):
     """Bridge-crossing regression: computing route cost `2+1+10+2+4=19` proves only the
     step arithmetic, NOT that 19 minutes is optimal; unbacked final affirmation must be denied."""
-    from app.application.workflows.tutor_loop import run_tutor_turn
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 
     ward = _seed_ward(db)
@@ -588,7 +588,7 @@ def test_data_url_caches_immutable_storage_reads_and_skips_mocks(monkeypatch):
 def test_build_tutor_instruction_omits_duplicate_history_candidates():
     import json
 
-    from app.application.workflows.tutor_turn import build_tutor_instruction
+    from app.application.capabilities.tutoring.tutor_turn import build_tutor_instruction
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     raw = build_tutor_instruction(

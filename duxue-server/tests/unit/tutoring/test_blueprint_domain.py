@@ -1,4 +1,4 @@
-from app.application.workflows.math_verification import MathVerification
+from app.application.capabilities.tutoring.math_verification import MathVerification
 from app.contexts.tutoring.domain.blueprint import (
     Approach,
     BlueprintProgressPolicy,

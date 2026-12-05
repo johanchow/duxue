@@ -4,7 +4,7 @@ import json
 
 import pytest
 from app.application.ports.companion import RunInvocation
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.persistence.models import (
     CompanionCommand,
@@ -79,9 +79,9 @@ def _workflow(db, *raws, judge=None):
     (None, "这次暂时没能完成回答，请稍后再试。"),
 ])
 def test_final_failure_explains_reason_without_committing_rejected_work(db, monkeypatch, reason, expected):
-    from app.application.workflows import tutoring_workflow as module
-    from app.application.workflows.tutor_loop import ModelCall, TurnResult, Vetting
-    from app.application.workflows.tutor_turn import TutorTurnCandidate
+    from app.application.capabilities.tutoring import tutoring_workflow as module
+    from app.application.capabilities.tutoring.tutor_loop import ModelCall, TurnResult, Vetting
+    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
     from app.infrastructure.persistence.models import TutoringMessage
 
     _, session = _setup(db)
@@ -110,14 +110,14 @@ def test_final_failure_explains_reason_without_committing_rejected_work(db, monk
     (None, None),
 ])
 def test_unknown_or_technical_failure_never_uses_a_teaching_boundary(failure, reason):
-    from app.application.workflows.tutor_turn import FALLBACK_TEXT, fallback_text
+    from app.application.capabilities.tutoring.tutor_turn import FALLBACK_TEXT, fallback_text
 
     assert fallback_text(failure, reason) == FALLBACK_TEXT
 
 
 @pytest.mark.parametrize("failure", ["pronounce_without_lesson", "lesson_markup", "segment_not_in_source"])
 def test_invalid_pronunciation_offers_a_retry_without_exposing_internal_error(failure):
-    from app.application.workflows.tutor_turn import fallback_text
+    from app.application.capabilities.tutoring.tutor_turn import fallback_text
 
     assert fallback_text(failure) == "这次没能生成可用的发音内容。你可以指定要读的单词或句子，再试一次。"
 
@@ -748,7 +748,7 @@ def test_shown_work_turns_bind_evidence_to_the_actual_problem_and_keep_other_top
 
 @pytest.mark.parametrize("progress", ["none", "submitted"])
 def test_knowledge_scope_is_turn_local_and_return_to_old_problem_stays_protected(db, progress):
-    from app.application.workflows.tutoring_workflow import _state
+    from app.application.capabilities.tutoring.tutoring_workflow import _state
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     class ScopedJudge:

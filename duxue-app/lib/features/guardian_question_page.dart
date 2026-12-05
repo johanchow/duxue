@@ -19,6 +19,7 @@ import '../providers.dart';
 import '../core/conversation_latency.dart';
 import '../shared/app_ui.dart';
 import '../shared/chat_markdown.dart';
+import '../shared/renderers/chat_media_gallery.dart';
 import '../shared/reply_progress.dart';
 import '../shared/voice_composer.dart';
 import 'conversation_picker.dart';
@@ -989,6 +990,13 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                       : Text(snapshot.hasError ? '题图加载失败' : '正在加载题图'),
                   ),
               if (text.isNotEmpty) ChatMarkdownBody(text: text),
+              if (!mine &&
+                  message['media'] is List &&
+                  (message['media'] as List).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: ChatMediaGallery(media: message['media']),
+                ),
               if (!mine &&
                   message['artifacts'] is List &&
                   (message['artifacts'] as List).isNotEmpty)

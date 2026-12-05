@@ -2,8 +2,8 @@ import copy
 
 import pytest
 
-from app.application.workflows.tutor_turn import TutorTurnCandidate
-from app.application.workflows.tutor_visual import describe
+from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
+from app.application.capabilities.tutoring.tutor_visual import describe
 from tests.support.fakes import tutor_raw
 
 STEPS = {
@@ -272,8 +272,8 @@ def test_the_prompt_offers_exactly_the_kinds_the_contract_accepts():
 def test_widget_guidelines_tool_and_visual_repair_in_call_tutor_model():
     """模型可先调 widget_guidelines 拿完整 SVG 规范；若首次 SVG 仍非法，
     call_tutor_model 会把错误和上一版正文通过 repair_error 喂回模型重修一次，修不好也保底保留文字。"""
-    from app.application.workflows.tutor_loop import call_tutor_model
-    from app.application.workflows.tutor_tools import (
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_tools import (
         SVG_WIDGET_GUIDELINES,
         TutorToolbox,
     )
@@ -300,8 +300,8 @@ def test_widget_guidelines_tool_and_visual_repair_in_call_tutor_model():
 
 def test_visual_invalid_retry_injects_guidelines_and_keeps_the_rejected_draft():
     """未调 widget_guidelines 就写 svg 且校验失败时，重试必须带规范和上一版正文。"""
-    from app.application.workflows.tutor_loop import call_tutor_model
-    from app.application.workflows.tutor_tools import (
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_tools import (
         SVG_WIDGET_GUIDELINES,
         TutorToolbox,
     )
@@ -337,8 +337,8 @@ def test_visual_invalid_retry_injects_guidelines_and_keeps_the_rejected_draft():
 
 
 def test_valid_svg_without_widget_guidelines_is_retried_with_the_design_system():
-    from app.application.workflows.tutor_loop import call_tutor_model
-    from app.application.workflows.tutor_tools import (
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_tools import (
         SVG_WIDGET_GUIDELINES,
         TutorToolbox,
     )
@@ -367,8 +367,8 @@ def test_valid_svg_without_widget_guidelines_is_retried_with_the_design_system()
 
 
 def test_unguided_svg_is_dropped_if_design_system_retry_fails():
-    from app.application.workflows.tutor_loop import call_tutor_model
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from tests.support.fakes import StaticTutorModel
 
     model = StaticTutorModel(
@@ -383,8 +383,8 @@ def test_unguided_svg_is_dropped_if_design_system_retry_fails():
 
 
 def test_svg_design_retry_cannot_change_the_original_problem_text():
-    from app.application.workflows.tutor_loop import call_tutor_model
-    from app.application.workflows.tutor_tools import TutorToolbox
+    from app.application.capabilities.tutoring.tutor_loop import call_tutor_model
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
     from tests.support.fakes import StaticTutorModel
 
     model = StaticTutorModel(

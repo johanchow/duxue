@@ -31,7 +31,7 @@ test('published SSE stages and grading statuses have user-facing labels', () => 
   );
   assert.deepEqual(
     Object.keys(COURSEWARE_FAILURE_MESSAGES).sort(),
-    [...contract.courseware_failure_reasons].sort(),
+    [...contract.courseware_failure_reasons, ...contract.legacy_courseware_failure_reasons].sort(),
   );
   for (const status of contract.grading_statuses)
     assert.ok(verificationLabels[status]);
@@ -61,4 +61,44 @@ test('bridge and chat visual fallback cover the complete vocabulary', () => {
   for (const kind of contract.visual_kinds)
     assert.equal(chatVisualCaption({ kind, alt: '等腰三角形' }), '等腰三角形');
   assert.equal(chatVisualCaption({ kind: 'unknown', alt: '图' }), undefined);
+});
+
+
+import { parseChatMediaList } from '../src/api/chat-media.ts';
+
+test('chat media contract parses image/audio/video and degrades unknown kinds safely', () => {
+  const items = parseChatMediaList([
+    {
+      kind: 'image',
+      url: 'data:image/jpeg;base64,abc',
+      title: '荔林小学',
+      source_title: '官网',
+      source_url: 'https://example.org/school',
+    },
+    {
+      kind: 'audio',
+      url: 'https://cdn.example.org/read.mp3',
+      title: '朗读',
+      duration_ms: 8500,
+    },
+    {
+      kind: 'video',
+      url: 'https://cdn.example.org/exp.mp4',
+      poster_url: 'https://cdn.example.org/p.jpg',
+    },
+    {
+      kind: '3d_model',
+      source_url: 'https://example.org/model',
+      title: '未来扩展类型',
+    },
+    {
+      kind: 'image',
+      url: 'javascript:alert(1)',
+    },
+  ]);
+  assert.deepEqual(
+    items.map((x) => x.kind),
+    ['image', 'audio', 'video', 'unknown'],
+  );
+  assert.equal(items[3].rawKind, '3d_model');
 });

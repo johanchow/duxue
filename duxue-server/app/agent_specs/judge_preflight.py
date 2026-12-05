@@ -10,7 +10,7 @@ import json
 
 from app.agent_specs.admin_bundle import CompiledBundle
 from app.agent_specs.definitions import use_definitions
-from app.application.workflows.tutor_turn import LeakJudgePort
+from app.application.capabilities.tutoring.tutor_turn import LeakJudgePort
 
 _TEXT_SAMPLE_PROBLEM = json.dumps(
     {

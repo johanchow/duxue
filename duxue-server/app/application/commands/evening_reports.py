@@ -7,7 +7,7 @@ from app.application.commands.behavior_observation import digest, lock, utc
 from app.application.commands.creation_footprints import list_evening_creation_footprints
 from app.application.queries.observation_day import published_day
 from app.application.queries.tutoring_evidence import evening_evidence
-from app.application.workflows.observation_workflow import observation_step
+from app.application.capabilities.observation.observation_workflow import observation_step
 
 from app.infrastructure.persistence.models import (
     GuardianReportInbox,

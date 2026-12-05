@@ -9,9 +9,9 @@ import pytest
 from app.agent_specs.admin_bundle import compile_bundle
 from app.agent_specs.configuration import read_snapshot
 from app.agent_specs.definitions import use_definitions
-from app.application.workflows.tutor_loop import run_tutor_turn
-from app.application.workflows.tutor_tools import TutorToolbox
-from app.application.workflows.tutor_turn import TutorTurnCandidate
+from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
 from app.infrastructure.ai import learning_search
 from scripts.upgrade_tutoring_search import upgrade
 from tests.support.fakes import StaticTutorModel, StaticVisualLeakJudge, tutor_raw
@@ -103,10 +103,10 @@ def test_reviewed_attachment_is_readable_only_on_owners_message(db, bundle, prov
 
     from app.api.v1.common import Principal
     from app.api.v1.companion import companion_message_image
-    from app.application.process_managers.companion_coordinator import (
+    from app.application.agent_entry.companion_coordinator import (
         CompanionCoordinator,
     )
-    from app.application.workflows.tutoring_workflow import TutoringWorkflow
+    from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
     from app.infrastructure.persistence.models import CompanionMessage
     from app.infrastructure.storage import object_storage
     from tests.support.factories import create_ward

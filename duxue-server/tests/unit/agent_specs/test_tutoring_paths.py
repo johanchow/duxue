@@ -109,7 +109,7 @@ def test_failed_persistence_rolls_back_and_can_retry(db, migrated, monkeypatch):
 
 
 def test_changing_rollout_only_affects_new_runs(db, migrated):
-    from app.application.process_managers.companion_coordinator import (
+    from app.application.agent_entry.companion_coordinator import (
         CompanionCoordinator,
     )
     from tests.support.factories import create_ward

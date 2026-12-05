@@ -21,8 +21,9 @@
 设计与验收遵循以下优先级：
 
 1. **准确性。** 答疑既要数学结论正确，也要符合本轮教学授权。用同一组代表性题目对比正确率、错误确认和答案泄露，覆盖简单题、综合题与修复重试。确定性计算使用工具和结构化证据，开放语义由模型或独立 Judge 判断。
-2. **可靠性。** 必经审核、失败策略与重试预算随快照校验。遇到超时、无效候选或未知裁决，按对应 Gate 的策略拒绝、降级或结束。Trace 记录快照版本、节点、尝试和裁决，使失败可定位、可重放。
-3. **响应速度。** 在相同质量与可靠性要求下，优先消除无效等待和重复模型调用。候选生成先于依赖它的审核；互不依赖的审核可按 JSON 声明的分支并行，汇合后按明确优先级裁决。对照同题集与相近负载下的端到端 P50、P95、模型调用次数和重试率。父节点耗时包含子步骤，并行分支耗时有重叠，端到端时延应按实际经过时间统计。
+2. **可迭代交付原则（Draft-First, Honest-Labeling）。** 除代码锁定的 `protected` 内容安全与 Ward 答案保护红线外，系统禁止因质量审核挑刺、单次工具报错、步数触顶或裁判超时（`unknown`）而丢弃已生成的有效中间产物。一切非红线瑕疵均应以诚实的状态标签与结构化审校说明交付给用户，作为下一轮对话修订的起点；步数或调用预算耗尽时执行一次保底收敛步，汇报已完成部分与卡点。
+3. **可靠性。** 必经审核、失败策略与重试预算随快照校验。遇到超时、无效候选或未知裁决，按对应 Gate 的 `safety_class` 与 `on_error` / `on_deny` 策略执行反馈改写、带警示交付、降级或拦截。Trace 记录快照版本、节点、尝试和裁决，使失败可定位、可重放。
+4. **响应速度。** 在相同质量与可靠性要求下，优先消除无效等待和重复模型调用。候选生成先于依赖它的审核；互不依赖的审核可按 JSON 声明的分支并行，汇合后按明确优先级裁决。对照同题集与相近负载下的端到端 P50、P95、模型调用次数和重试率。父节点耗时包含子步骤，并行分支耗时有重叠，端到端时延应按实际经过时间统计。
 
 Agent可编辑配置只在Admin维护；全部Agent/Gate/Tool通过[配置管理台](design-admin.md)发布受限完整快照，独立管理草稿、校验、隔离调试、不可变版本与回滚。生产接入与离线快照模式见[配置管理台设计](design-admin.md#四加载固定快照与恢复)，本期不做A/B实验、在线分流或流程编排。配置不得包含任意可执行代码，也不得关闭必经门禁；答案保护和失败安全仍由代码强制。模型输出只是候选，不能直接写入业务事实。
 
@@ -37,6 +38,55 @@ Agent可编辑配置只在Admin维护；全部Agent/Gate/Tool通过[配置管理
 | 代码步骤 | Workflow 内的确定性处理，如准备草稿、写入已确认结果 | 若不独立承担任务，不称为 Agent；只在有复用或管理需求时再抽成独立定义 |
 
 “Agent”按职责划分，不按是否调用模型划分。纯固定代码单元若对外承担完整任务并遵守 Agent 契约，放在 `agents/` 且声明 `implementation: "code"`；单纯的通过/拒绝检查放在 `gates/`。模型 Judge 若负责裁决，也放在 `gates/`，模型与 Prompt 随 Gate 定义。这样不会把答疑泄露 Judge 重复登记为一个 Agent 和一个 Gate。
+
+### 2.1 运行架构：引擎 · 图纸 · 业务积木
+
+为避免两代运行时（静态 DAG 与动态 Agent Loop）割裂，以及“按技术形态拆目录”导致的跨目录跳转，服务端 Agent 与 Workflow 编排严格按**引擎、图纸、总控台、业务积木、领域模型**五种角色分层（物理目录映射见 [design-server.md](design-server.md#一系统分层架构与目录结构)）：
+
+- **`agent_runtime/`（纯引擎 · 零业务逻辑）**：持有跨所有 Domain 共享的唯一原语与执行器——`primitives.py`（`AgentResult`、`ToolResult` + `ToolErrorCode`、`GateVerdict` + `GatePolicy`）、`loop.py`（动态 Agent Loop，含错误回流与保底收敛）、`graph.py`（静态 DAG Workflow 引擎）、`gates.py`（统一 Gate 执行器）、`registry.py`（Tool/Skill 注册与执行管道）及 `config_plane/`（Admin 快照加载、Schema 校验与隔离调试沙箱）。**禁止 import 任何业务 Domain 或能力包**。
+- **Admin Config Plane（声明式图纸 · 纯 JSON 配置）**：维护 `skills/*.json`、`tools/*.json`、`gates/*.json`、`workflows/*.json` 的拓扑、Prompt、模型参数与预算；不包含可执行代码。
+- **`application/agent_entry/`（驾驶舱 · 总控台）**：负责对话接入、FocusGuard、代码锁定的 `RolePolicy` 裁剪、装配本轮允许的 Skills/Tools/Gates 交给 `agent_runtime/loop.py`，以及结果落库与 SSE 推送。
+- **`application/capabilities/<业务>/`（业务积木 · 懂业务）**：按业务能力垂直内聚（如 `tutoring/`、`courseware/`、`creative/`、`workspace/`、`observation/`、`shared_tools/`），为 Admin 里的 `*.json` 提供具体可执行的 Python 积木——包括 Tool Handlers、Workflow 节点 Handlers/Conditions、业务线缆校验 Schema，并经 `application/commands/` 调用领域写命令。
+- **`contexts/*/domain/`（纯业务领域 · 零 AI 依赖）**：持有业务聚合根、不变量与领域值对象（如 `ArtifactWorkspace` 的 `DeliveryGrade` / `ReviewWarningCode` / `ProductionFailureReason`、`Tutoring` 的 `TutorPermit`），不感知模型、Prompt 或运行原语。
+
+```mermaid
+flowchart TD
+    User["用户对话 (Teacher / Guardian / Ward)"] --> Entry
+
+    subgraph L2_Entry["application/agent_entry/ (驾驶舱 · 总控台)"]
+        Entry["Coordinator: 鉴权 / FocusGuard / RolePolicy 裁剪 / 落库与 SSE"]
+    end
+
+    subgraph L1_Runtime["agent_runtime/ (纯引擎 · 零业务逻辑)"]
+        Loop["loop.py: 动态 Agent Loop (错误回流 + 保底收敛)"]
+        Gates["gates.py: 统一 Gate 执行器 (protected 硬拦截 / standard 软警示)"]
+        Graph["graph.py: 静态 DAG Workflow 引擎"]
+        Prim["primitives.py: AgentResult / ToolResult / GateVerdict"]
+    end
+
+    subgraph Admin["Admin Config Plane (声明式图纸 · 纯 JSON 配置)"]
+        Spec["skills/*.json · tools/*.json · gates/*.json · workflows/*.json"]
+    end
+
+    subgraph L2_Cap["application/capabilities/<业务>/ (业务积木 · 懂业务)"]
+        Tools["Tool Handlers (如 creative / workspace / shared_tools)"]
+        WfNodes["Workflow 节点 Handlers & Conditions (如 courseware / tutoring)"]
+    end
+
+    subgraph L3_Domain["contexts/*/domain/ (纯业务领域 · 零 AI 依赖)"]
+        Domain["Domain 聚合根 & 值对象 (DeliveryGrade / ReviewWarningCode / TutorPermit)"]
+    end
+
+    Entry -->|"注入角色裁剪后的 Skills/Tools/Gates"| Loop
+    Spec -.->|"加载不可变配置快照"| L1_Runtime
+    Loop -->|"直接调用轻量 Tool"| Tools
+    Loop -->|"调用复杂 Skill 入口 Tool"| WfNodes
+    WfNodes -->|"绑定业务 handlers + 读取 workflow.json"| Graph
+    Loop --> Gates
+    Graph --> Gates
+    Tools -->|"经 commands/ 写业务事实"| Domain
+    WfNodes -->|"经 commands/ 写业务事实"| Domain
+```
 
 ## 三、目录和命名规范
 
@@ -179,14 +229,20 @@ Context Builder 负责**取哪些数据以及能否读取**；`prompt.variables.
 
 ### 4.3 Gate 契约
 
-Gate 文件的 `kind` 固定为 `gate`。每个 Gate 均声明 `id`、`implementation`、`input_schema`、`verdict_schema`、`on_error` 和 `safety_class`。`judge` Gate 还必须声明 `tools`（Tool ID 数组，可为 `[]`）；`code` Gate 不声明 `tools`。统一裁决值 `verdict` 只允许 `allow`、`deny`、`unknown`；`reason_code` 使用该 Gate 声明的闭集枚举。`unknown` 和执行异常**不能当作 `allow`**。重试或结束由 Workflow 根据裁决和已声明条件边决定，不由 Gate 自行写业务状态。
+Gate 文件的 `kind` 固定为 `gate`。每个 Gate 均声明 `id`、`implementation`、`input_schema`、`verdict_schema`、`safety_class`、`on_deny`（可选，默认 `deny`）和 `on_error`。`judge` Gate 还必须声明 `tools`（Tool ID 数组，可为 `[]`）；`code` Gate 不声明 `tools`。动态 Loop 的 `GateRunner` 与静态图引擎 `graph.py` 必须共用 `agent_runtime/primitives.py` 定义的同一套 `GateVerdict(verdict, reason_code, message)` 与 `GatePolicy(safety_class, on_deny, on_error)`，禁止维护第二套裸 `bool` 门禁协议。
+
+统一裁决值 `verdict` 只允许 `allow`、`deny`、`unknown`；`reason_code` 使用该 Gate 声明的闭集枚举。`unknown` 和执行异常**不能当作 `allow`**，但具体处置必须按 `safety_class` 分级：
 
 | `implementation` | 何时使用 | 必填字段 | 禁止字段 |
 | --- | --- | --- | --- |
 | `code` | 确定性协议、权限或领域前置检查 | `handler_id` | `models`、`prompt`、`context_builder_id`、`tools` |
 | `judge` | 独立模型审查语义化候选 | `models`、`prompt`、`context_builder_id`、`tools`（可为 `[]`） | `handler_id` |
 
-`safety_class` 只允许 `protected`、`standard`。`on_error` 只允许 `deny`、`abort`、`drop_optional_output`；每个 Gate 的可用值还须经代码白名单约束，例如只检查可选配图的 Gate 才能选择 `drop_optional_output`。`protected` Gate 的失败策略不得由配置放宽。Gate 只完成自己的裁决，不声明子 Gate 或执行顺序。Gate 的必经性属于 Workflow 使用处，由 `required_gates[].when` 与代码安全基线共同约束；条件不成立时允许跳过，条件成立却未经过该 Gate 时执行器必须拒绝结束。
+- **`safety_class`（两级硬约束）**：
+  - `protected`（硬红线，如内容安全、`tutoring.answer_protection`、`ward.anti_ghostwriting`）：`on_deny` 与 `on_error` 仅允许 `deny` 或 `abort`（不得由配置放宽，代码白名单强制锁定）。在动态 Loop 或 Workflow 内，命中 `deny` 后优先将结构化 `reason_code` 回流给模型做有界改写；改写预算耗尽或发生 `unknown` 时禁止放行原候选。
+  - `standard`（软质量门禁，如教学审核 `courseware.review`、创作交付验收、配图校验）：允许配置 `on_deny` / `on_error` 为 `deliver_with_warning` 或 `drop_optional_output`。修复预算耗尽或裁判超时/格式异常（`unknown`）时，**不熔断整条工作流、不丢弃已生成的安全草稿**，而是将 `reason_code` 与审校意见透传给下游，以诚实状态标签交付草稿供用户继续迭代。
+- **`on_error` / `on_deny` 闭集**：`deny`、`abort`、`drop_optional_output`、`deliver_with_warning`；每个 Gate 的可用值受代码白名单约束。
+- Gate 只完成自己的裁决，不声明子 Gate 或执行顺序。Gate 的必经性属于 Workflow 使用处，由 `required_gates[].when` 与代码安全基线共同约束；条件不成立时允许跳过，条件成立却未经过该 Gate 时执行器必须拒绝结束。
 
 `judge` 的 `models`、`prompt`、`context_builder_id` 与模型 Agent 使用同一字段契约。Judge 的构造器只取本次候选、裁决依据和必要的受权证据；需要原图或限定历史时使用相应的专用构造器，不因 Agent 已看到 profile/memory 就自动继承。即使只需要候选本身，也明确引用一个最小构造器 ID。统一 `verdict_schema` 至少包含 `verdict` 和 `reason_code`，各 Gate 在此基础上收紧原因码。模型返回无法解析时也视为 `unknown`，再按 `on_error` 处理。
 
@@ -213,7 +269,8 @@ Tool 文件的 `kind` 固定为 `tool`，统一按 `duxue-server/agent_specs/sch
 
 - **静态工具**：可额外声明 `static_result` 对象，且必须使用 `handler_id: "tool.static_result"` 和 `access: "read"`（如 `tutoring.widget_guidelines`）。
 - **统一注册与执行管道（`ToolRegistry` & `ToolExecutor`）**：
-  - 位于 Application 层共享装配基础设施（`duxue-server/app/application/agent/`，不属于任何业务 Domain）；各业务 Tool Handler 仍分散实现于各自领域的 `app/application/tools/<domain>.py`，于 Composition Root 启动期集中注册并校验与 Admin 快照 100% 对齐（缺实现或突破 `contracts.json` 角色上限时启动 fail-fast）；
+  - 位于共享运行时内核（`duxue-server/app/agent_runtime/registry.py`，不属于任何业务 Domain）；各业务 Tool Handler 按能力垂直实现于 `app/application/capabilities/<业务>/`（通用原子工具在 `capabilities/shared_tools/`），于 Composition Root 启动期集中注册并校验与 Admin 快照 100% 对齐（缺实现或突破 `contracts.json` 角色上限时启动 fail-fast）；
+  - **强类型 `ToolResult` 与错误回流契约**：`ToolResult(tool_id, status, data, error_code)` 定义于 `agent_runtime/primitives.py`，其中 `status` 为 `ok | denied | invalid_input | tool_error`，`error_code` 为闭集 `ToolErrorCode`（`tool_not_permitted | role_not_permitted | skill_not_permitted | invalid_tool_input | handler_missing | tool_timeout | tool_capacity_exhausted | tool_unavailable | access_denied | execution_failed | invalid_tool_output`）。**`tool_error` / `invalid_input` / `denied` 一律作为标准观察结果回流给 Loop 下一轮规划，禁止因单次工具错误直接终止整轮对话**；
   - **工具分级暴露（上下文节流）**：区分常驻只读基础工具（`agent.load_skill`、`web.search`、`math.compute` 等）与经 Skill 按需挂载的正交原子能力工具（如图表渲染、生图/改图、TTS 配音、编译导出等），避免长尾工具 Schema 撑爆首轮上下文；新增原子创作或编译能力只需注册 Tool 并挂载到对应 Skill（如长尾创作统一收口于 `edu.creative_studio`），无需按文件后缀穷举新建 Skill；
   - **Tool 拦截器与三层护栏绑定**：所有 Tool 调用统一经 `ToolExecutor` 中间件执行：`RolePolicy 角色与绑定校验 → JSON Schema 入参校验 → Pre/Post 拦截器（通用底线 Gate） → 预算与超时隔离 → 统一 OTel/Langfuse agent.tool 埋点（含敏感脱敏） → 结构化错误码翻译`。其中跨场景通用底线 Gate 绑定在 **RolePolicy（角色上限）+ ToolExecutor 拦截器（按工具副作用类型强制触发，如 Ward 创作/写内容工具必过 `ward.anti_ghostwriting`、输出 HTML/JS 工具必过 `media.script_sandbox_prerun`）+ Domain 聚合不变量（如未过 `ProblemSolving` 核验禁标 `verified`）** 上，不再仅依赖是否命中某个 Skill 才生效；
   - **两类 Gate 分工**：与“不通过即重试/修复”强耦合的业务 Gate（如 `tutoring.authority` / `tutoring.text-leak` / `tutoring.visual-leak`、课件异构名师审稿 Judge）继续留在各自 Admin Workflow 内部闭环，外层不重复审核；跨场景通用底线 Gate 由 `ToolExecutor` 与 Domain 聚合根兜底，确保任何路径（含 General Mode）都不可绕过。
@@ -238,7 +295,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 - **Skill 定位与多阶段 Harness 归属**：Skill 聚焦高频、高风险、需要专家 SOP 或多阶段 Harness 的核心教育闭环（整页批改、自验变式卷、深度动态课件、高考题启发答疑等），**不是穷举所有生产/编辑动作的准入门锁**。凡包含多阶段状态流转、内部审稿与重试回边的 Harness（如 `tutoring` 答疑主循环、`interactive_courseware` 的求解→编排→沙箱预运行→异构审稿 4 阶段流程），一律收编为 Admin 中的 `Workflow`（及其 `Agent` / `Gate` 节点），严禁把 Prompt 与多阶段控制流长期硬编码在 Python 适配器中；Skill 的 `instructions` 与 `tools[]` 负责顶层触发与交接，真正执行时由受控 Tool 调起对应 Admin Workflow。
 - **渐进式加载与契约同源约束**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/application/agent/`）管理——首轮规划仅注入 `RolePolicy` 与当前端实际可执行集合共同过滤后的极简 Skill 目录（`id + description`），**严禁向 Planner 暴露输出 Schema 不接受或当前端未接入执行分支的 Skill ID**（同源集合与契约守卫详见 [domain-conversation.md](domain-conversation.md)）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Workflow。
 - **不命中已有 Skill 时的默认对话模式（Default General Mode / L1）**：
-  - 纳入 Admin 顶层通用 Agent Workflow 的默认路径（受 `Workflow.limits.model_calls / tool_calls` 有界约束），采用**有界轻量 Loop**（纯问答 1 步直出，需检索/计算时 2–3 步收口），既支持查完/算完/读完学情后再答或升级加载 Skill，又避免开放式长循环拖慢普通对话；
+  - 纳入 Admin 顶层通用编排 Workflow **`edu-skill-runner`**，将“纯路由规划”与“通用只读工具问答”拆分为两个单一职责 Agent：**`edu.skill-planner`**（快模型，仅根据 `skills` 目录做路由/复合规划，不挂业务工具）与 **`edu.general-agent`**（独立 Prompt、独立模型与 Admin 可配只读 `tools[]`，受 `RolePolicy.base_tools` 代码上限约束），采用**有界轻量 Loop**（纯问答 1 步直出，需检索/看图时 2–3 步收口，检索到的图片等媒体通过 `reply.media[]` 直接内联展示在聊天气泡中）；
   - 默认路径**仅暴露安全只读基础工具 + 元工具**（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`），**严禁在默认路径直接挂接或调用创作类/产物写工具**；非强学科核验的长尾创作与多模态编辑统一经 `agent.load_skill("edu.creative_studio")`（L2）按需解锁正交原子工具，角色权限、教学核验责任与输出形态的正交解耦规则唯一归属 [domain-conversation.md](domain-conversation.md)；
   - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；作业求解强制进入 `tutoring.run_homework_turn`（保留 Admin `tutoring` Workflow 及其内部防泄题 Gate 闭环），作业创作进入防代写。新线程首轮同样适用。Sprint 用于偏题时的专注提醒。
 

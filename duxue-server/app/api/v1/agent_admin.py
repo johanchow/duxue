@@ -102,7 +102,7 @@ def catalog():
 def validate(body: ValidateInput):
     try:
         snapshot = compile_bundle(body.bundle)
-        from app.application.workflows.image_review import require_configuration
+        from app.application.capabilities.tutoring.image_review import require_configuration
         try:
             require_configuration(body.bundle)
             runtime_errors = []

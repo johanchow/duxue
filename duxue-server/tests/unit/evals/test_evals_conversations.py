@@ -333,7 +333,7 @@ def test_image_context_scope_detects_prior_assistant_pollution_even_with_correct
 ):
     from evals.conversation_runner import run_image_context
     from evals.conversations import load_conversations
-    from app.application.workflows import image_target
+    from app.application.capabilities.tutoring import image_target
 
     row = next(
         r for r in load_conversations(FIXTURES) if r.id == "new-image-review-conversation"

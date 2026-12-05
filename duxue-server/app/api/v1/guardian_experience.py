@@ -18,21 +18,21 @@ from app.api.deps import Principal, current_guardian
 from app.api.reply_events import GUIDE_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
-from app.application.agent.role_policy import normalize_role
-from app.application.agent.selected_skill import adult_reply, run_adult_composite_turn
+from app.application.agent_entry.role_policy import normalize_role
+from app.application.agent_entry.selected_skill import adult_reply, run_adult_composite_turn
 from app.application.queries.problem_dossier import GetProblemDossierQuery
 from app.application.queries.pronunciation_speech import canonical_rate
 from app.application.queries.run_transcript import (
     MAX_UTTERANCES,
     select_recent_utterances,
 )
-from app.application.workflows.guardian_experience import (
+from app.application.capabilities.workspace.guardian_experience import (
     ExperienceMode,
     experience_turn,
     media_prefix,
     owns_image,
 )
-from app.application.workflows.guardian_mentor import (
+from app.application.capabilities.workspace.guardian_mentor import (
     MENTOR_PURPOSE,
     MentorRateLimitExceeded,
 )
@@ -129,7 +129,7 @@ def execute_turn(
     body, request, response, principal, db, *, plan=False, skill_hint=None, requested_skills=()
 ):
     from app.application.commands import workspace_documents
-    from app.application.workflows import education_workspace
+    from app.application.capabilities.workspace import education_workspace
 
     purpose = MENTOR_PURPOSE if body.mode == "guardian_explain" else "conversation"
     state = _state(body.state_token, principal, purpose) if body.state_token else {}
@@ -297,7 +297,7 @@ def execute_turn(
             else:
                 skill = skill_hint or "edu.homework_tutoring"
                 if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
-                    from app.application.workflows.creative_photos import (
+                    from app.application.capabilities.creative.creative_photos import (
                         PhotoUnavailable,
                     )
 

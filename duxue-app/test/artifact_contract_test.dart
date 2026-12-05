@@ -27,8 +27,12 @@ void main() {
   test('artifact references and all published content blocks parse', () {
     expect(ArtifactType.values.map((type) => type.wire),
         unorderedEquals(contract['artifact_types']));
-    expect(coursewareFailures.keys,
-        unorderedEquals(contract['courseware_failure_reasons']));
+    expect(
+        coursewareFailures.keys,
+        unorderedEquals([
+          ...contract['courseware_failure_reasons'],
+          ...contract['legacy_courseware_failure_reasons'],
+        ]));
     expect(gradingLabels.keys, unorderedEquals(contract['grading_statuses']));
     for (final kind in contract['artifact_blocks']) {
       expect(ArtifactBlock.parse({'kind': kind}), isNot(isA<UnknownBlock>()),

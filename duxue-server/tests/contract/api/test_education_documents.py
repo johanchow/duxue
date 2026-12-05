@@ -1,8 +1,8 @@
 import pytest
 
 from app.agent_specs.education_workspace import Comparison, Lesson, Page
-from app.application.workflows import education_workspace as ws
-from app.application.workflows.guardian_experience import media_prefix
+from app.application.capabilities.workspace import education_workspace as ws
+from app.application.capabilities.workspace.guardian_experience import media_prefix
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian
 
@@ -190,7 +190,7 @@ def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
     from app.application.ports.companion import IntentProposal
-    from app.application.process_managers import companion_coordinator as coordinator
+    from app.application.agent_entry import companion_coordinator as coordinator
     from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
     from tests.support.factories import create_ward
 
@@ -263,7 +263,7 @@ def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
 
 def test_verification_gate_rejects_a_claim_without_evidence():
     from app.application.commands.workspace_documents import require_review
-    from app.application.agent.gates import GateRunner
+    from app.agent_runtime.gates import GateRunner
     from fastapi import HTTPException
 
     fabricated = ws.Document(
@@ -369,7 +369,7 @@ def test_model_plans_general_search_and_uses_its_result(client, db, monkeypatch)
 
 def test_late_gate_approval_cannot_authorize_a_write():
     from threading import Event
-    from app.application.agent.gates import GateRunner
+    from app.agent_runtime.gates import GateRunner
     release = Event()
     gate = GateRunner({"late": lambda *_: release.wait(1)}, timeout_seconds=0.01)
     try:

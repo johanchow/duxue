@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from uuid import uuid4
 from app.application.ports.companion import StudyControl
-from app.application.workflows.study_conversation import StudyConversation
+from app.application.capabilities.tutoring.study_conversation import StudyConversation
 from app.infrastructure.persistence.models import Task, Sprint
 from tests.support.factories import create_ward
 

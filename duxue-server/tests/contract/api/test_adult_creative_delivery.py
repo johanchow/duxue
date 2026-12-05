@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.agent_specs.education_workspace import SkillChoice
 from app.application.commands import artifact_media_async as media
-from app.application.workflows import creative_studio as studio
-from app.application.workflows import education_workspace as ws
+from app.application.capabilities.creative import creative_studio as studio
+from app.application.capabilities.workspace import education_workspace as ws
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian
 
@@ -45,8 +45,10 @@ def adult_session(client, db):
     return headers, send
 
 
-def test_wrong_form_is_rejected_after_one_repair(adult_session, monkeypatch):
-    _, send = adult_session
+def test_wrong_form_is_delivered_as_a_reviewable_draft_after_one_repair(
+    client, adult_session, monkeypatch
+):
+    headers, send = adult_session
     attempts = []
 
     def draft(**args):
@@ -56,8 +58,16 @@ def test_wrong_form_is_rejected_after_one_repair(adult_session, monkeypatch):
     monkeypatch.setattr(studio, "generate_creative_payload", draft)
     monkeypatch.setattr(studio, "review_delivery", lambda *args: "缺少选定曲目的谱面")
     r = send("给我曲谱", skill_hint="edu.creative_studio")
-    assert r.status_code == 422 and "缺少选定曲目的谱面" in r.text
+    assert r.status_code == 200, r.text
     assert attempts == [None, "缺少选定曲目的谱面"]
+    reply = r.json()
+    assert reply["artifact_type"] == "creative_work"
+    artifact = client.get(f"/v1/artifacts/{reply['artifact_id']}", headers=headers)
+    assert artifact.status_code == 200, artifact.text
+    assert [(block["kind"], block["text"]) for block in artifact.json()["blocks"]] == [
+        ("markdown", "只有简介"),
+        ("markdown", "草稿待核对：缺少选定曲目的谱面"),
+    ]
 
 
 def test_export_contains_verified_answer_and_enforces_owner(
@@ -95,7 +105,7 @@ def test_export_contains_verified_answer_and_enforces_owner(
 def test_intermediate_evidence_is_available_but_delivery_is_explicit(
     adult_session, monkeypatch, show_report
 ):
-    from app.application.workflows.education_workspace import Document
+    from app.application.capabilities.workspace.education_workspace import Document
 
     _, send = adult_session
     choices = iter(
@@ -190,7 +200,7 @@ def test_illustration_request_to_worker_and_refresh(
         }
 
     monkeypatch.setattr(
-        "app.application.tools.creative_tools.handle_media_generate_image", provider
+        "app.application.capabilities.creative.creative_tools.handle_media_generate_image", provider
     )
     res = send("画海洋插图", skill_hint="edu.creative_studio")
     assert res.status_code == 200, res.text

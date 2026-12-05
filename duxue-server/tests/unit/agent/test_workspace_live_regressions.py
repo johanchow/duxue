@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 
 from app.agent_specs.education_workspace import SkillChoice
-from app.application.agent.selected_skill import run_adult_composite_turn
-from app.application.workflows import education_workspace as workspace
+from app.application.agent_entry.selected_skill import run_adult_composite_turn
+from app.application.capabilities.workspace import education_workspace as workspace
 
 
 @pytest.mark.parametrize("comparison", ["consistent", "incomparable"])

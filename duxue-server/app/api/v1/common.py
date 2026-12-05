@@ -35,7 +35,7 @@ from app.infrastructure.security.tokens import create_access_token, random_token
 from app.application.commands.legacy_services import analyze_and_generate, corrected_time, make_invite_code, owned_ward, utc_bounds
 from app.infrastructure.storage.object_storage import LocalStorage, camera_storage, storage
 from app.infrastructure.messaging.outbox import publish_learning_fact
-from app.application.process_managers.companion_coordinator import CompanionCoordinator
+from app.application.agent_entry.companion_coordinator import CompanionCoordinator
 from app.application.commands.memory import MemoryAccessDenied, SqlAlchemyMemoryCommandService
 from app.infrastructure.observability.telemetry import record_asr_session, record_frame
 from app.infrastructure.observability.client_telemetry import allow_batch, relay as relay_client_telemetry

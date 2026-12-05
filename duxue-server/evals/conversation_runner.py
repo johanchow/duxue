@@ -160,7 +160,7 @@ def summarize(results):
 
 def run_image_context(rows, *, samples=1, assets_dir: Path = ASSETS_DIR, select=None):
     from app.agent_specs.image_refs import image_ref
-    from app.application.workflows.image_target import prepare_images
+    from app.application.capabilities.tutoring.image_target import prepare_images
 
     if samples < 1:
         raise ValueError("samples must be positive")

@@ -5,7 +5,7 @@ import pytest
 
 from app.agent_specs.image_refs import image_ref
 from app.application.queries.problem_dossier import GetProblemDossierQuery
-from app.application.workflows.tutoring_workflow import TutoringWorkflow
+from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
 
 
 @pytest.mark.parametrize(("selected_images", "reuse"), [
@@ -28,7 +28,7 @@ def test_open_dossier_only_guides_its_own_image(monkeypatch, selected_images, re
 
 def test_selected_history_attachment_is_resolved_from_the_same_read(monkeypatch):
     from app.application.queries import run_transcript
-    from app.application.workflows.image_target import prepare_images
+    from app.application.capabilities.tutoring.image_target import prepare_images
 
     key = "ward/w/companion/prior.jpg"
     pixel = "data:image/png;base64,YQ=="

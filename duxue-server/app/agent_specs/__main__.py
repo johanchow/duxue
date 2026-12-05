@@ -21,7 +21,7 @@ def main():
         candidate.tick(acknowledge=False)
         if candidate.current is None:
             raise RuntimeError('Admin配置不可用，保留原运行服务')
-        from app.application.workflows.image_review import require_configuration
+        from app.application.capabilities.tutoring.image_review import require_configuration
         require_configuration(candidate.current[0]['bundle'])
         print('Admin配置已验证：' + candidate.current[1].digest)
         return

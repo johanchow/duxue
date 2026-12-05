@@ -8,7 +8,7 @@ from app.application.queries.run_transcript import load_visible_utterances
 
 from app.api.deps import Principal, current_ward
 from app.bootstrap.app import app
-from app.application.process_managers.companion_coordinator import CompanionCoordinator
+from app.application.agent_entry.companion_coordinator import CompanionCoordinator
 from app.infrastructure.persistence.models import (
     AgentRun, CompanionMessage, ConversationThread, uid,
 )
