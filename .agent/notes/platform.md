@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-06，PR 前用全新 Python 3.12 跑全量时，导师距离证据契约偶发拿不到应触发备用求解的证伪。该契约测试通过真实符号计算核验公式与回退路由，隔离进程、超时和网络限制由数学执行器专项测试覆盖。
+
 - 2026-12-06 异常/超时治理规范与 `edu.creative_studio` 路线 B（`EduAgentOrchestrator` Tool-Calling Loop）落地：
   - **统一错误翻译与超时预算**：[design-agent.md §六](../../docs/technical/design-agent.md) 新增异常、重试与超时治理章；`app/agent_runtime/primitives.py` 新增零业务依赖 `ToolExecutionError`，`registry.py`（`ToolExecutor`）拦截并翻译为闭集 `ToolErrorCode`（写入 OTel `agent.error_code`）；`image_tools.py` 捕获 `httpx.TimeoutException`/`HTTPStatusError`/`RequestError` 翻译为 `tool_timeout`/`tool_unavailable`（不再吞为 `execution_failed`）并消费 `remaining_model_time()`；`media.generate_image`/`media.edit_image` 上限升至 `205000ms`、`artifact.create_or_revise` 升至 `200000ms`（`tool.schema.json`/`ToolSpec` 上限 `300000ms`），App `api_client.dart` 对应接收超时提至 `210s`。
   - **`creative_studio` 切入 LLM Tool-Calling Loop**：`CreativeDraft` 新增 `action="call_tool"|"respond"` 与 `tool_call`（`contracts()` 保持历史 Admin 快照向后兼容）；`media.generate_image` / `media.edit_image` 在 `persist_asset=True` 时返回轻量 `asset_key` 句柄而非 base64；`build_creative_document` 由 `EduAgentOrchestrator`（`loop.py`）驱动，LLM 可直接同步生图、在 `tool_timeout`/`tool_unavailable` 回流后自主改调 `web.search(mode="image")` 诚实交付 `photo` 参考图，且强校验 `image_asset.asset_key` 只能引用本轮工具生成或既有版本资产（防编造）；`delivery_summary` 对未生成 `illustration` 占位块明确提示“插画正在后台生成”；`artifact_media_async.py` 映射 `ToolErrorCode` 为可读中文。
