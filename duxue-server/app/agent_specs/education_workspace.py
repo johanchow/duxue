@@ -1,7 +1,7 @@
 """Wire contracts for model proposals. Verification status is assigned by the application."""
 
 from copy import deepcopy
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -136,12 +136,27 @@ class CreativeBlock(BaseModel):
     ]
 
 
+class CreativeToolCall(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    tool_id: Literal[
+        "media.generate_image",
+        "media.edit_image",
+        "web.search",
+        "diagram.render_and_verify",
+        "image.crop_region",
+        "image.annotate_overlay",
+    ]
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 class CreativeDraft(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    title: str = Field(min_length=1, max_length=80)
+    action: Literal["call_tool", "respond"] = "respond"
+    tool_call: CreativeToolCall | None = None
+    title: str = Field(default="", max_length=80)
     summary: str = Field(default="", max_length=600)
     remove_ids: list[str] = Field(default_factory=list, max_length=20)
-    blocks: list[CreativeBlock] = Field(max_length=20)
+    blocks: list[CreativeBlock] = Field(default_factory=list, max_length=20)
 
 
 class Calculation(Proposal):
@@ -449,6 +464,16 @@ def contracts(files=None):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.creative-author" and files and "action" not in files[path]["output_schema"]["properties"]:
+            # Preserve compilation of historical snapshots before the tool-calling loop upgrade.
+            doc["output_schema"]["properties"].pop("action", None)
+            doc["output_schema"]["properties"].pop("tool_call", None)
+            if "$defs" in doc["output_schema"]:
+                doc["output_schema"]["$defs"].pop("CreativeToolCall", None)
+            doc["output_schema"]["properties"]["title"]["minLength"] = 1
+            doc["output_schema"]["properties"]["title"].pop("default", None)
+            doc["output_schema"]["properties"]["blocks"].pop("default", None)
+            doc["output_schema"]["required"] = ["title", "blocks"]
         if name == "edu.creative-author" and files and "photo_scope" in files[path]["output_schema"]["properties"]:
             # Reproduce the retired field only when validating an existing snapshot.
             doc["output_schema"]["properties"]["photo_scope"] = {

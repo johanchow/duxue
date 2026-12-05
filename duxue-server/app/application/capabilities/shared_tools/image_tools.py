@@ -559,40 +559,73 @@ def call_image_model(
         if image_data_url:
             body_payload["image"] = image_data_url
 
+    from app.agent_runtime.primitives import ToolExecutionError
     from app.infrastructure.ai.client import remaining_model_time
 
     budget = remaining_model_time()
     request_timeout = min(200.0, budget) if budget is not None else 200.0
 
-    with httpx.Client(trust_env=False, timeout=request_timeout) as client:
-        resp = client.post(api_url, headers=headers, json=body_payload)
-        resp.raise_for_status()
-        body = resp.json()
+    try:
+        with httpx.Client(trust_env=False, timeout=request_timeout) as client:
+            resp = client.post(api_url, headers=headers, json=body_payload)
+            resp.raise_for_status()
+            body = resp.json()
 
-        raw: bytes | None = None
-        if is_native:
-            choices = (body.get("output") or {}).get("choices") or []
-            parts = ((choices[0].get("message") or {}).get("content") or []) if choices else []
-            img_url = next((p.get("image") for p in parts if isinstance(p, dict) and p.get("image")), None)
-            if img_url:
-                if img_url.startswith("data:image/"):
-                    raw = _decode_data_url(img_url)
-                else:
+            raw: bytes | None = None
+            if is_native:
+                choices = (body.get("output") or {}).get("choices") or []
+                parts = ((choices[0].get("message") or {}).get("content") or []) if choices else []
+                img_url = next((p.get("image") for p in parts if isinstance(p, dict) and p.get("image")), None)
+                if img_url:
+                    if img_url.startswith("data:image/"):
+                        raw = _decode_data_url(img_url)
+                    else:
+                        dl_budget = remaining_model_time()
+                        dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
+                        dl = client.get(img_url, timeout=dl_timeout)
+                        dl.raise_for_status()
+                        raw = dl.content
+            else:
+                item = (body.get("data") or [{}])[0]
+                if item.get("b64_json"):
+                    raw = base64.b64decode(item["b64_json"])
+                elif item.get("url"):
                     dl_budget = remaining_model_time()
                     dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
-                    dl = client.get(img_url, timeout=dl_timeout)
+                    dl = client.get(item["url"], timeout=dl_timeout)
                     dl.raise_for_status()
                     raw = dl.content
-        else:
-            item = (body.get("data") or [{}])[0]
-            if item.get("b64_json"):
-                raw = base64.b64decode(item["b64_json"])
-            elif item.get("url"):
-                dl_budget = remaining_model_time()
-                dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
-                dl = client.get(item["url"], timeout=dl_timeout)
-                dl.raise_for_status()
-                raw = dl.content
+    except httpx.TimeoutException as exc:
+        raise ToolExecutionError(
+            "tool_timeout",
+            reason="image_provider_timeout",
+            message="生图服务响应超时",
+        ) from exc
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code if exc.response is not None else 0
+        if status_code == 429:
+            raise ToolExecutionError(
+                "tool_unavailable",
+                reason="image_provider_rate_limited",
+                message="生图服务当前繁忙，请稍后重试",
+            ) from exc
+        if status_code >= 500:
+            raise ToolExecutionError(
+                "tool_unavailable",
+                reason="image_provider_http_error",
+                message="生图服务暂时不可用",
+            ) from exc
+        raise ToolExecutionError(
+            "tool_unavailable",
+            reason="image_provider_rejected",
+            message="生图请求未被上游服务接受",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise ToolExecutionError(
+            "tool_unavailable",
+            reason="image_provider_network_error",
+            message="生图服务网络连接异常",
+        ) from exc
 
     if not raw:
         return {
@@ -637,17 +670,39 @@ def handle_media_edit_image(
 
     delegate = ctx.extras.get("image_editor")
     if callable(delegate):
-        return delegate(args, ctx)
+        result = delegate(args, ctx)
+    else:
+        src_bytes, _ = _encode_image(source, "png")
+        src_data_url = "data:image/png;base64," + base64.b64encode(src_bytes).decode("ascii")
+        result = call_image_model(
+            prompt=instruction,
+            image_data_url=src_data_url,
+            idempotency_key=ctx.extras.get("idempotency_key"),
+            url_env="IMAGE_EDIT_API_URL",
+            key_env="IMAGE_EDIT_API_KEY",
+            model_env="IMAGE_EDIT_MODEL",
+            unavailable_reason="image_edit_provider_not_configured",
+            unavailable_message="当前环境未配置百炼/外部改图密钥，无法进行语义级图片重绘；如需裁剪或红笔批注请使用确定性原图工具。",
+        )
 
-    src_bytes, _ = _encode_image(source, "png")
-    src_data_url = "data:image/png;base64," + base64.b64encode(src_bytes).decode("ascii")
-    return call_image_model(
-        prompt=instruction,
-        image_data_url=src_data_url,
-        idempotency_key=ctx.extras.get("idempotency_key"),
-        url_env="IMAGE_EDIT_API_URL",
-        key_env="IMAGE_EDIT_API_KEY",
-        model_env="IMAGE_EDIT_MODEL",
-        unavailable_reason="image_edit_provider_not_configured",
-        unavailable_message="当前环境未配置百炼/外部改图密钥，无法进行语义级图片重绘；如需裁剪或红笔批注请使用确定性原图工具。",
-    )
+    if (
+        isinstance(result, dict)
+        and result.get("status") == "ok"
+        and ctx.extras.get("persist_asset") is True
+        and isinstance(result.get("data_url"), str)
+        and result["data_url"].startswith("data:image/")
+    ):
+        raw = base64.b64decode(result["data_url"].split(",", 1)[1], validate=True)
+        digest = str(result.get("content_hash") or sha256(raw).hexdigest())
+        owner = ctx.actor_id or "guardian"
+        asset_key = f"guardian/{owner}/creative/{digest}.png"
+        ctx.extras.setdefault("generated_assets", {})[asset_key] = raw
+        ctx.extras.setdefault("generated_data_urls", {})[asset_key] = result["data_url"]
+        return {
+            "status": "ok",
+            "asset_key": asset_key,
+            "content_hash": digest,
+            "byte_size": len(raw),
+            "model": result.get("model"),
+        }
+    return result

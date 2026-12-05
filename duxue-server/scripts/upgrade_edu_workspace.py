@@ -131,10 +131,18 @@ def upgrade(record):
     if compile_bundle(bundle).digest != record["digest"]:
         raise ValueError("source digest mismatch")
     from app.agent_runtime.skill_catalog import bootstrap_skills
+    from app.agent_runtime.tool_catalog import bootstrap_tools
 
     existing_workspace = FILES <= bundle["files"].keys()
     for path, declaration in bootstrap_skills().items():
         bundle["files"].setdefault(path, deepcopy(declaration))
+    for path, declaration in bootstrap_tools().items():
+        if path in bundle["files"] and path in {
+            "tools/media.generate_image.json",
+            "tools/media.edit_image.json",
+            "tools/artifact.create_or_revise.json",
+        }:
+            bundle["files"][path]["timeout_ms"] = declaration["timeout_ms"]
     source = bundle["files"]["agents/companion.intent.json"]
     template_model = source["models"][0]
     for path, contract in contracts().items():
@@ -149,6 +157,15 @@ def upgrade(record):
             existing_agent = bundle["files"][path]
             if name in MODEL_SLOTS:
                 existing_agent["models"] = _dual_slot_models(name, template_model)
+            if name == "edu.creative-author":
+                existing_agent["output_schema"] = contract["output_schema"]
+                label, template = PROMPTS[name]
+                existing_agent["display_name"] = label
+                existing_agent["prompt"]["template"] = (
+                    template
+                    + "\n只输出 JSON，按此形状填入实际内容，不添加字段或说明："
+                    + json.dumps(EXAMPLES[name], ensure_ascii=False)
+                )
             if name == "edu.skill-planner":
                 existing_agent["output_schema"] = contract["output_schema"]
                 label, template = PROMPTS[name]

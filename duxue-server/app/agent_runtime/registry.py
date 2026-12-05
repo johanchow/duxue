@@ -17,7 +17,7 @@ from typing import Any, Literal
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent_runtime.primitives import ToolErrorCode, ToolResult
+from app.agent_runtime.primitives import ToolExecutionError, ToolResult
 from app.application.agent_entry.role_policy import (
     AgentRole,
     RolePolicyDecision,
@@ -265,6 +265,20 @@ class ToolExecutor:
                 return ToolResult(tool_id=tool_id, status="tool_error", error_code="handler_missing")
             try:
                 output = self._invoke(spec, handler, safe_args, ctx)
+            except ToolExecutionError as exc:
+                span.set_attribute("agent.status", "tool_error")
+                span.set_attribute("agent.error_code", exc.error_code)
+                err_data = {
+                    k: v
+                    for k, v in (("reason", exc.reason), ("message", exc.message))
+                    if v
+                }
+                return ToolResult(
+                    tool_id=tool_id,
+                    status="tool_error",
+                    data=err_data,
+                    error_code=exc.error_code,
+                )
             except TimeoutError:
                 span.set_attribute("agent.status", "tool_error")
                 span.set_attribute("agent.error_code", "tool_timeout")
@@ -275,12 +289,15 @@ class ToolExecutor:
                 return ToolResult(tool_id=tool_id, status="tool_error", error_code="tool_capacity_exhausted")
             except NotImplementedError:
                 span.set_attribute("agent.status", "tool_error")
+                span.set_attribute("agent.error_code", "tool_unavailable")
                 return ToolResult(tool_id=tool_id, status="tool_error", error_code="tool_unavailable")
             except PermissionError:
                 span.set_attribute("agent.status", "denied")
+                span.set_attribute("agent.error_code", "access_denied")
                 return ToolResult(tool_id=tool_id, status="denied", error_code="access_denied")
             except Exception:  # noqa: BLE001 - tool failures must use the public error vocabulary
                 span.set_attribute("agent.status", "tool_error")
+                span.set_attribute("agent.error_code", "execution_failed")
                 return ToolResult(tool_id=tool_id, status="tool_error", error_code="execution_failed")
 
             if not isinstance(output, dict) or not Draft202012Validator(spec.output_schema).is_valid(output):

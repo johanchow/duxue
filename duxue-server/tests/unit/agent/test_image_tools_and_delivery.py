@@ -395,3 +395,300 @@ def test_new_image_tools_registered_and_legacy_catalog_compatible():
     assert "tools/image.crop_region.json" in merged
     assert "tools/image.annotate_overlay.json" in merged
     assert "tools/media.edit_image.json" in merged
+
+
+def test_call_image_model_translates_httpx_timeout_and_http_errors_to_tool_error_codes(
+    monkeypatch,
+):
+    import httpx
+
+    from app.agent_runtime.registry import ToolContext, ToolExecutor
+    from app.application.agent_entry.role_policy import evaluate_role_policy
+
+    tools, skills = build_default_registries()
+    policy = evaluate_role_policy(role="guardian")
+    active = frozenset(skills.get("edu.creative_studio").tools)
+    monkeypatch.setenv("VLM_API_KEY", "sk-test")
+
+    class _TimeoutClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            raise httpx.ReadTimeout("timed out")
+
+    monkeypatch.setattr(httpx, "Client", _TimeoutClient)
+    outcome = ToolExecutor(tools).execute(
+        tool_id="media.generate_image",
+        args={"prompt": "百鸟朝凤"},
+        ctx=ToolContext(actor_id="g1", actor_role="guardian"),
+        policy=policy,
+        active_tools=active,
+    )
+    assert outcome.status == "tool_error"
+    assert outcome.error_code == "tool_timeout"
+    assert outcome.data["reason"] == "image_provider_timeout"
+
+    class _RateLimitClient(_TimeoutClient):
+        def post(self, url, *args, **kwargs):
+            req = httpx.Request("POST", url)
+            resp = httpx.Response(429, request=req)
+            raise httpx.HTTPStatusError("rate limited", request=req, response=resp)
+
+    monkeypatch.setattr(httpx, "Client", _RateLimitClient)
+    outcome_429 = ToolExecutor(tools).execute(
+        tool_id="media.generate_image",
+        args={"prompt": "百鸟朝凤"},
+        ctx=ToolContext(actor_id="g1", actor_role="guardian"),
+        policy=policy,
+        active_tools=active,
+    )
+    assert outcome_429.status == "tool_error"
+    assert outcome_429.error_code == "tool_unavailable"
+    assert outcome_429.data["reason"] == "image_provider_rate_limited"
+
+
+def test_creative_loop_generates_image_via_tool_call_and_delivers_asset_handle(
+    monkeypatch,
+):
+    from app.agent_runtime.registry import ToolContext
+    from app.application.capabilities.creative.creative_studio import (
+        build_creative_document,
+    )
+
+    data_url, _ = _make_png_data_url(128, 128)
+    written: dict[str, bytes] = {}
+    monkeypatch.setattr(
+        "app.infrastructure.storage.object_storage.storage.write_generated_png",
+        lambda key, raw: written.__setitem__(key, raw),
+    )
+    monkeypatch.setattr(
+        "app.application.capabilities.creative.creative_studio.review_delivery",
+        lambda *args, **kwargs: None,
+    )
+
+    calls: list[dict] = []
+
+    def _generator(*, content, previous, repair_feedback=None):
+        calls.append(previous)
+        loop_results = previous.get("loop_tool_results") or []
+        if not loop_results:
+            return {
+                "action": "call_tool",
+                "tool_call": {
+                    "tool_id": "media.generate_image",
+                    "args": {"prompt": "中国工笔重彩《百鸟朝凤》"},
+                },
+            }
+        # Confirm base64 payload was NOT injected into LLM tool_results.
+        assert "data_url" not in loop_results[0]["data"]
+        asset_key = loop_results[0]["data"]["asset_key"]
+        return {
+            "action": "respond",
+            "title": "百鸟朝凤绘画样例",
+            "blocks": [
+                {
+                    "kind": "image_asset",
+                    "asset_key": asset_key,
+                    "caption": "百鸟朝凤工笔样例",
+                },
+                {
+                    "kind": "markdown",
+                    "heading": "参考要点",
+                    "text": "凤凰居中，群鸟环拱。",
+                },
+            ],
+        }
+
+    doc = build_creative_document(
+        content="帮我画一个百鸟朝凤样例",
+        owner="guardian-1",
+        generator=_generator,
+        tool_context=ToolContext(
+            actor_id="guardian-1",
+            actor_role="guardian",
+            extras={
+                "image_generator": lambda args, ctx: {
+                    "status": "ok",
+                    "data_url": data_url,
+                    "content_hash": "abc123",
+                    "model": "qwen-image-3.0",
+                }
+            },
+        ),
+    )
+    assert len(calls) == 2
+    assert doc.blocks[0]["kind"] == "image_asset"
+    assert doc.blocks[0]["asset_key"] == "guardian/guardian-1/creative/abc123.png"
+    assert "guardian/guardian-1/creative/abc123.png" in written
+    assert doc.delivery_note is None
+
+
+def test_creative_loop_falls_back_to_web_image_search_when_generation_times_out(
+    monkeypatch,
+):
+    from app.agent_runtime.primitives import ToolExecutionError
+    from app.agent_runtime.registry import ToolContext
+    from app.application.capabilities.creative.creative_studio import (
+        build_creative_document,
+    )
+
+    jpeg_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 120, 60)).save(jpeg_buf, format="JPEG")
+    jpeg_bytes = jpeg_buf.getvalue()
+
+    class _FakeSearcher:
+        exclude_review_time = False
+        photos = {
+            "ref-phoenix": (
+                "https://img.example/phoenix.jpg",
+                "https://example.com/phoenix",
+                "百鸟朝凤工笔画参考",
+            )
+        }
+        photo_groups = {"ref-phoenix": ["ref-phoenix"]}
+
+        def search(self, args):
+            return {
+                "status": "found",
+                "results": [
+                    {
+                        "photo_ref": "ref-phoenix",
+                        "title": "百鸟朝凤工笔画参考",
+                        "source_url": "https://example.com/phoenix",
+                    }
+                ],
+            }
+
+        def photo(self, ref):
+            return ("https://example.com/phoenix", "百鸟朝凤工笔画参考", jpeg_bytes)
+
+    written: dict[str, bytes] = {}
+    monkeypatch.setattr(
+        "app.infrastructure.storage.object_storage.storage.write_reviewed_photo",
+        lambda key, raw: written.__setitem__(key, raw),
+    )
+    monkeypatch.setattr(
+        "app.application.capabilities.creative.creative_studio.review_delivery",
+        lambda *args, **kwargs: None,
+    )
+
+    def _timeout_gen(args, ctx):
+        raise ToolExecutionError(
+            "tool_timeout",
+            reason="image_provider_timeout",
+            message="生图服务响应超时",
+        )
+
+    def _generator(*, content, previous, repair_feedback=None):
+        loop_results = previous.get("loop_tool_results") or []
+        if len(loop_results) == 0:
+            return {
+                "action": "call_tool",
+                "tool_call": {
+                    "tool_id": "media.generate_image",
+                    "args": {"prompt": "百鸟朝凤工笔画"},
+                },
+            }
+        if len(loop_results) == 1:
+            assert loop_results[0]["status"] == "tool_error"
+            assert loop_results[0]["error_code"] == "tool_timeout"
+            return {
+                "action": "call_tool",
+                "tool_call": {
+                    "tool_id": "web.search",
+                    "args": {
+                        "query": "百鸟朝凤 工笔画 参考图",
+                        "mode": "image",
+                        "learning_purpose": "生图超时后查找绘画参考图",
+                    },
+                },
+            }
+        photo_ref = loop_results[1]["data"]["results"][0]["photo_ref"]
+        return {
+            "action": "respond",
+            "title": "百鸟朝凤参考样例",
+            "blocks": [
+                {
+                    "kind": "photo",
+                    "query": "百鸟朝凤 工笔画 参考图",
+                    "photo_ref": photo_ref,
+                    "caption": "百鸟朝凤工笔画参考（来源：百鸟朝凤工笔画参考）",
+                },
+                {
+                    "kind": "markdown",
+                    "heading": "说明",
+                    "text": "AI 生图响应超时，已为你提供联网参考图供临摹。",
+                },
+            ],
+        }
+
+    doc = build_creative_document(
+        content="帮我做一个百鸟朝凤样例图",
+        owner="guardian-1",
+        generator=_generator,
+        tool_context=ToolContext(
+            actor_id="guardian-1",
+            actor_role="guardian",
+            extras={
+                "image_generator": _timeout_gen,
+                "web_search": _FakeSearcher(),
+            },
+        ),
+    )
+    assert doc.blocks[0]["kind"] == "photo"
+    assert doc.blocks[0]["source_title"] == "百鸟朝凤工笔画参考"
+    assert written
+
+
+def test_creative_loop_rejects_forged_asset_key_and_delivery_summary_flags_pending_illustration():
+    import pytest
+    from fastapi import HTTPException
+
+    from app.application.capabilities.creative.creative_studio import (
+        build_creative_document,
+    )
+    from app.application.capabilities.workspace.education_workspace import (
+        Document,
+        delivery_summary,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        build_creative_document(
+            content="画图",
+            owner="guardian-1",
+            generator=lambda **_: {
+                "action": "respond",
+                "title": "伪造资产测试",
+                "blocks": [
+                    {
+                        "kind": "image_asset",
+                        "asset_key": "guardian/other-user/secret.png",
+                        "caption": "伪造图",
+                    }
+                ],
+            },
+        )
+    assert exc.value.status_code == 422
+    assert "asset_key" in str(exc.value.detail)
+
+    pending_doc = Document(
+        "creative_work",
+        "百鸟朝凤",
+        [
+            {"kind": "illustration", "prompt": "百鸟朝凤", "note": "插画待生成"},
+            {"kind": "markdown", "heading": "参考要点", "text": "构图"},
+        ],
+        (),
+        ("e1",),
+        "插画已排队，完成后可在资源中查看",
+        "画百鸟朝凤",
+        {},
+    )
+    assert "后台生成" in delivery_summary(pending_doc)

@@ -369,7 +369,17 @@ def build_creative_document(
     tool_context=None,
     images=(),
 ):
-    from app.application.capabilities.workspace.education_workspace import Document, evidence_digest
+    from app.agent_runtime.gates import GateRunner
+    from app.agent_runtime.loop import EduAgentOrchestrator, OrchestratorStep
+    from app.agent_runtime.registry import ToolContext
+    from app.agent_specs.runtime import notify_node_started
+    from app.application.capabilities.shared_tools.core_tools import (
+        build_default_registries,
+    )
+    from app.application.capabilities.workspace.education_workspace import (
+        Document,
+        evidence_digest,
+    )
 
     previous = dict(previous or {})
     previous = {**previous.pop("delivery_context", {}), **previous}
@@ -391,7 +401,7 @@ def build_creative_document(
             for b in prior
             if (b.get("kind") == "diagram" and b.get("source"))
             or (
-                b.get("kind") in {"photo", "illustration"}
+                b.get("kind") in {"photo", "illustration", "image_asset"}
                 and (b.get("asset_key") in prior_images or b.get("data_url"))
             )
         ]
@@ -402,26 +412,48 @@ def build_creative_document(
             and b["block_id"] not in previous["visible_visual_ids"]
         ]
     by_id = {b["block_id"]: b for b in prior}
-    feedback = None
+
+    base_extras = dict(getattr(tool_context, "extras", None) or {})
+    loop_generated_assets: dict[str, bytes] = dict(
+        base_extras.get("generated_assets") or {}
+    )
+    loop_generated_data_urls: dict[str, str] = dict(
+        base_extras.get("generated_data_urls") or {}
+    )
+    loop_extras: dict[str, Any] = {
+        **base_extras,
+        "persist_asset": True,
+        "generated_assets": loop_generated_assets,
+        "generated_data_urls": loop_generated_data_urls,
+        "source_images": list(images),
+    }
+    actor_role = getattr(tool_context, "actor_role", "guardian")
+    loop_ctx = ToolContext(
+        actor_id=owner or getattr(tool_context, "actor_id", "guardian"),
+        actor_role=actor_role,
+        thread_id=getattr(tool_context, "thread_id", None),
+        extras=loop_extras,
+    )
+
+    generate = generator or generate_creative_payload
+    feedback: str | None = None
     last_candidate: tuple[str, list[dict], dict[str, bytes], list[str]] | None = None
-    for attempt in range(2):
-        try:
-            generate = generator or generate_creative_payload
-            args = {
-                "content": content,
-                "previous": previous,
-                "repair_feedback": feedback,
-            }
-            if images:
-                args["images"] = images
-            draft = CreativeDraft.model_validate(generate(**args))
-        except (ValueError, TypeError) as exc:
-            feedback = f"候选结构无效：{exc}"
-            continue
+    respond_attempts = 0
+    holder: dict[str, Any] = {"doc": None, "error": None}
+
+    def _build_draft_document(
+        draft: CreativeDraft,
+        loop_tool_results: list[dict[str, Any]],
+        *,
+        is_last_attempt: bool,
+    ) -> tuple[Document | None, str | None]:
+        nonlocal last_candidate
+        if not draft.title.strip():
+            return None, "产物标题不能为空"
         removed = set(draft.remove_ids)
         touched = set()
         updated = dict(by_id)
-        errors = []
+        errors: list[str] = []
         photo_requests = set()
         explicit_placeholders = set()
         wrong_visual = False
@@ -442,6 +474,7 @@ def build_creative_document(
                     "photo",
                     "diagram",
                     "illustration",
+                    "image_asset",
                 }:
                     key = legacy_target
                     removed.clear()
@@ -464,6 +497,13 @@ def build_creative_document(
                 key = key or str(uuid4())
                 candidate = valid[0]
                 original = by_id.get(key, {})
+                if candidate["kind"] == "image_asset":
+                    akey = candidate.get("asset_key")
+                    if akey and (
+                        akey not in loop_generated_assets and akey not in prior_images
+                    ):
+                        errors.append("图片资产引用无效：只能引用本轮工具生成或已有版本的 asset_key")
+                        continue
                 if candidate["kind"] == "photo":
                     if raw.get("target_basis") == "explicit_placeholder":
                         explicit_placeholders.add(key)
@@ -497,8 +537,8 @@ def build_creative_document(
                         and not candidate["photo_ref"]
                     ):
                         candidate = {**original, "caption": candidate["caption"]}
-                    elif not candidate["query"]:
-                        errors.append("替换实拍照片需要检索 query")
+                    elif not candidate["query"] and not candidate["photo_ref"]:
+                        errors.append("替换实拍照片需要检索 query 或 photo_ref")
                         continue
                     else:
                         photo_requests.add(key)
@@ -517,20 +557,21 @@ def build_creative_document(
                 updated[key] = {**candidate, "block_id": key}
         blocks = [b for key, b in updated.items() if key not in removed]
         if wrong_visual:
-            if attempt:
+            if is_last_attempt:
                 raise PhotoUnavailable.clarification()
-            feedback = "所选目标是占位符。请根据用户指代选择目标块；无法确定时请用户说明位置。"
-            continue
+            return (
+                None,
+                "所选目标是占位符。请根据用户指代选择目标块；无法确定时请用户说明位置。",
+            )
         if not blocks or len(blocks) > 20:
-            feedback = "；".join([*errors, "产物必须包含 1 至 20 个有效块"])
-            continue
-        if errors:
-            feedback = "；".join(errors)
-            if attempt == 0 or prior or not blocks:
-                continue
+            return None, "；".join([*errors, "产物必须包含 1 至 20 个有效块"])
+        if errors and (not is_last_attempt or prior or not blocks):
+            return None, "；".join(errors)
+
+        available_data_urls = {**prior_images, **loop_generated_data_urls}
         preview_blocks = [
-            {**block, "data_url": prior_images[block["asset_key"]]}
-            if block.get("asset_key") in prior_images
+            {**block, "data_url": available_data_urls[block["asset_key"]]}
+            if block.get("asset_key") in available_data_urls
             else block
             for block in blocks
         ]
@@ -538,12 +579,18 @@ def build_creative_document(
             blocks,
             preview_blocks,
             owner=owner,
-            tool_context=tool_context,
+            tool_context=loop_ctx,
             images=images,
         )
         if image_op_errors:
-            feedback = "；".join(image_op_errors)
-            continue
+            return None, "；".join(image_op_errors)
+
+        # Include any PNGs generated via ToolExecutor in the agent loop that are referenced by blocks.
+        for block in blocks:
+            akey = block.get("asset_key")
+            if akey and akey in loop_generated_assets:
+                generated_assets[akey] = loop_generated_assets[akey]
+
         photo_drop_notes: list[str] = []
         if photo_requests:
             photo_drop_notes = materialize_photos(
@@ -551,7 +598,7 @@ def build_creative_document(
                 preview_blocks,
                 photo_requests,
                 owner,
-                tool_context,
+                loop_ctx,
                 content=content,
                 previous={
                     **previous,
@@ -585,9 +632,14 @@ def build_creative_document(
                     content, review_context, draft.title, preview_blocks, images
                 )
                 if rejection:
-                    last_candidate = (draft.title, blocks, generated_assets, list(errors))
-                    feedback = rejection
-                    continue
+                    last_candidate = (
+                        draft.title,
+                        blocks,
+                        generated_assets,
+                        list(errors),
+                    )
+                    return None, rejection
+
         if generated_assets:
             from app.infrastructure.storage.object_storage import storage
 
@@ -615,58 +667,169 @@ def build_creative_document(
             for k, v in previous.items()
             if k in {"window", "original_request", "completed_steps", "tool_results"}
         }
+        if loop_tool_results:
+            context["loop_tool_results"] = [
+                {
+                    "tool_id": r["tool_id"],
+                    "status": r["status"],
+                    "error_code": r.get("error_code"),
+                }
+                for r in loop_tool_results
+                if r.get("tool_id") != "agent.load_skill"
+            ]
         evidence = (
             evidence_digest(
                 {"title": draft.title, "blocks": blocks, "instruction": content}
             ),
         )
-        return Document(
-            "creative_work",
-            draft.title,
-            blocks,
-            tuple(images),
-            evidence,
-            note,
-            content,
-            context,
-        )
-    if last_candidate is not None:
-        draft_title, draft_blocks, draft_assets, _draft_errors = last_candidate
-        if draft_assets:
-            from app.infrastructure.storage.object_storage import storage
-
-            for key, raw in draft_assets.items():
-                storage.write_generated_png(key, raw)
-        review_note = (feedback or "交付验收提出修改建议，请查看后继续修订")[:300]
-        draft_blocks = [
-            *draft_blocks,
-            {
-                "kind": "markdown",
-                "heading": "能力与校验说明",
-                "text": f"草稿待核对：{review_note}",
-                "block_id": str(uuid4()),
-            },
-        ]
-        context = {
-            k: v
-            for k, v in previous.items()
-            if k in {"window", "original_request", "completed_steps", "tool_results"}
-        }
-        evidence = (
-            evidence_digest(
-                {"title": draft_title, "blocks": draft_blocks, "instruction": content}
+        return (
+            Document(
+                "creative_work",
+                draft.title,
+                blocks,
+                tuple(images),
+                evidence,
+                note,
+                content,
+                context,
             ),
+            None,
         )
-        return Document(
-            "creative_work",
-            draft_title,
-            draft_blocks,
-            tuple(images),
-            evidence,
-            f"草稿待核对：{review_note}",
-            content,
-            context,
+
+    def _planner(state: dict[str, Any]) -> OrchestratorStep:
+        nonlocal feedback, respond_attempts
+        if not state["active_skill"]:
+            return OrchestratorStep(action="load_skill", skill_id="edu.creative_studio")
+
+        force_respond = bool(state.get("force_respond"))
+        loop_tool_results = [
+            r
+            for r in state.get("tool_results", [])
+            if r.get("tool_id") != "agent.load_skill"
+        ]
+        # Allow up to 2 respond validation/review attempts within a respond turn
+        # (preserving existing 2-attempt repair semantics for both direct drafts
+        # and post-tool-call delivery).
+        for _ in range(2):
+            step_previous = dict(previous)
+            if loop_tool_results:
+                step_previous["loop_tool_results"] = loop_tool_results
+            if state.get("active_tools"):
+                step_previous["active_tools"] = state["active_tools"]
+            if force_respond:
+                step_previous["force_respond"] = True
+            args = {
+                "content": content,
+                "previous": step_previous,
+                "repair_feedback": feedback,
+            }
+            if images:
+                args["images"] = images
+            try:
+                draft = CreativeDraft.model_validate(generate(**args))
+            except (ValueError, TypeError) as exc:
+                feedback = f"候选结构无效：{exc}"
+                respond_attempts += 1
+                if respond_attempts >= 2 or force_respond:
+                    break
+                continue
+
+            if (
+                draft.action == "call_tool"
+                and draft.tool_call is not None
+                and not force_respond
+            ):
+                feedback = None
+                try:
+                    notify_node_started(draft.tool_call.tool_id)
+                except Exception:  # noqa: BLE001 - stage notification is best-effort
+                    pass
+                return OrchestratorStep(
+                    action="call_tool",
+                    tool_id=draft.tool_call.tool_id,
+                    tool_args=dict(draft.tool_call.args),
+                )
+
+            is_last = respond_attempts >= 1 or force_respond
+            try:
+                doc, reject_reason = _build_draft_document(
+                    draft, loop_tool_results, is_last_attempt=is_last
+                )
+            except HTTPException as exc:
+                holder["error"] = exc
+                return OrchestratorStep(action="respond", content=str(exc.detail))
+            if doc is not None:
+                holder["doc"] = doc
+                return OrchestratorStep(action="respond", content=doc.title)
+            feedback = reject_reason
+            respond_attempts += 1
+            if respond_attempts >= 2 or force_respond:
+                break
+
+        if last_candidate is not None:
+            draft_title, draft_blocks, draft_assets, _draft_errors = last_candidate
+            if draft_assets:
+                from app.infrastructure.storage.object_storage import storage
+
+                for key, raw in draft_assets.items():
+                    storage.write_generated_png(key, raw)
+            review_note = (feedback or "交付验收提出修改建议，请查看后继续修订")[:300]
+            draft_blocks = [
+                *draft_blocks,
+                {
+                    "kind": "markdown",
+                    "heading": "能力与校验说明",
+                    "text": f"草稿待核对：{review_note}",
+                    "block_id": str(uuid4()),
+                },
+            ]
+            context = {
+                k: v
+                for k, v in previous.items()
+                if k in {"window", "original_request", "completed_steps", "tool_results"}
+            }
+            evidence = (
+                evidence_digest(
+                    {"title": draft_title, "blocks": draft_blocks, "instruction": content}
+                ),
+            )
+            holder["doc"] = Document(
+                "creative_work",
+                draft_title,
+                draft_blocks,
+                tuple(images),
+                evidence,
+                f"草稿待核对：{review_note}",
+                content,
+                context,
+            )
+            return OrchestratorStep(action="respond", content=draft_title)
+
+        holder["error"] = HTTPException(
+            422, "未能按要求完成创作：" + (feedback or "交付验收未通过")[:300]
         )
+        return OrchestratorStep(action="respond", content="creative_failed")
+
+    tools, skills = build_default_registries()
+    orchestrator = EduAgentOrchestrator(
+        tool_registry=tools,
+        skill_registry=skills,
+        max_steps=8,
+        gates=GateRunner(
+            {
+                "ward.anti_ghostwriting": lambda _phase, _candidate: actor_role != "ward"
+            }
+        ),
+    )
+    orchestrator.run(
+        ctx=loop_ctx,
+        message=content,
+        planner=_planner,
+    )
+    if holder["error"] is not None:
+        raise holder["error"]
+    if holder["doc"] is not None:
+        return holder["doc"]
     raise HTTPException(
         422, "未能按要求完成创作：" + (feedback or "交付验收未通过")[:300]
     )

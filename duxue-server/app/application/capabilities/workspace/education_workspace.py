@@ -328,6 +328,11 @@ def delivery_summary(doc):
         )
     if doc.kind == "lesson_pack":
         return f"讲义包含 {counts['variant_count']} 道变式练习，{counts['verified_count']} 道已通过自验{tail}。"
+    if doc.kind == "creative_work" and any(
+        b.get("kind") == "illustration" and b.get("prompt") and not b.get("asset_key")
+        for b in (doc.blocks or ())
+    ):
+        return "参考内容已整理，插画正在后台生成，完成后会自动展示。"
     return f"已整理 {counts['block_count']} 个内容段落，可在资源中审阅。"
 
 
