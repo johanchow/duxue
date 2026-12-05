@@ -342,3 +342,5 @@
 - 2026-12-05，本地 App 两次 `POST /v1/agent/turns` 已进入业务 API，但配置目录返回 503「Admin配置尚未加载」，SSE 以 500 错误事件结束，App 显示发送失败。`working-draft` 指向本机 3021，直连拒绝而经系统代理返回 502。排查时先用直连检查 Admin 监听，再读运行实例配置目录。启动与配置回读见 [本地 App 联调](../../duxue-server/agent_specs/README.md)。
 
 - 2026-12-05，PR #135 回归：单技能命令失败后禁止编排器重放，同一次导师超时应仅发一组进度与一个终止事件。创作软审核的 API 测试回读已保存的草稿和审核说明。历史课件失败码按[跨端渲染契约](../../docs/technical/ARCHITECTURE-frontend.md#32-各层详细边界)保留显示覆盖。原生 MathStage Bridge 测试先观察尺寸、再通过 WebView 控制器向子帧发出测试消息触发错误，避免基于固定计时器的竞态。由于 CI 单独编译 Debug 模拟器包时发生超时，按用户要求保留本地集成用例，iOS CI 执行无签名构建检查。
+
+- 2026-12-05，测试 Admin 草稿 rev5 发布为序号 22（运行版本 29），完整 85 文件同步为正式序号 12（运行版本 13），摘要 `6208fd4411a37043cf0deb19ea75a8fec78756702a6a8b5578cebade7fe935eb`。两库备份已校验，正式草稿使用配置升级入口导入，通过正式执行器和带审计的短时运维会话发布。两库发布包逐项回读一致，两边工作草稿均已清空，正式 API 与两类 Worker 共 5 个进程回报 `loaded`，公开 API、Admin、Guardian Web 均返回 200。普通 Server 部署先因预检抢占 API 固定 IP 失败，预检改用基础网络后又发现新构建的 OpenTelemetry SDK 移除了 `LoggingHandler`，曾导致 API 502。恢复上次健康镜像后，运维分支将 `a056dc8` 源码打包到此前健康依赖镜像上，经生产同环境的临时容器冷启动验证后上线（run 47510997883，新镜像 `sha256:4a70deccf4ac…`），随后切换配置。备份与证据留在本地忽略目录 `duxue-server/var/qa/admin-promotion-20261205.N2zigQ/`。
