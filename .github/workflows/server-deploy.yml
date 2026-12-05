@@ -27,48 +27,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Gate retry on the original deployment result
-        id: retry
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          result=$(gh api repos/${{ github.repository }}/actions/runs/47507859962 --jq '.conclusion')
-          case "$result" in
-            success)
-              echo "required=false" >> "$GITHUB_OUTPUT"
-              ;;
-            failure)
-              gh run view 47507859962 --repo "$GITHUB_REPOSITORY" --job 145638082526 --log-failed > "$RUNNER_TEMP/server-deploy-failure.log"
-              grep -Fq 'failed to set up container networking: Address already in use' "$RUNNER_TEMP/server-deploy-failure.log"
-              echo "required=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "Unexpected original deployment result: $result"
-              exit 1
-              ;;
-          esac
-      - uses: actions/checkout@v4
-        if: steps.retry.outputs.required == 'true'
       - name: Configure deployment SSH key
-        if: steps.retry.outputs.required == 'true'
         env:
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-      - name: Upload Compose definition
-        if: steps.retry.outputs.required == 'true'
-        env:
-          DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
-        run: |
-          ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
-            "mkdir -p '$DEPLOY_PATH'"
-          scp $SSH_OPTS -P "$DEPLOY_SERVER_PORT" \
-            duxue-server/docker-compose.yml duxue-server/docker-compose.math.yml duxue-server/docker-compose.guardian-web.yml \
-            "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST:$DEPLOY_PATH/"
-      - name: Migrate and start services
-        if: steps.retry.outputs.required == 'true'
+      - name: Restore the previously healthy server images
         env:
           DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
           GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
@@ -76,16 +42,12 @@ jobs:
         run: |
           ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
             "cd '$DEPLOY_PATH' && \
-             printf '%s' '$GHCR_PULL_TOKEN' | docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin && \
-             export ENV_FILE=.env.prod DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${PROMOTION_SERVER_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${PROMOTION_SERVER_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.guardian-web.yml && \
-             docker compose --profile tools pull migrate && \
-             docker compose --profile tools run --rm migrate && \
-             docker compose pull api worker solving-worker beat math-engine && \
-             (attempt=0; until COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml docker compose run --rm --no-deps api python -m app.agent_specs preflight; do attempt=\$((attempt+1)); test \"\$attempt\" -lt 12 || exit 1; sleep 10; done) && \
-             docker compose up -d --no-build --wait math-engine api worker solving-worker beat && \
-             docker image prune -f"
+             export ENV_FILE=.env.prod COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.guardian-web.yml && \
+             (docker compose logs --no-color --tail 100 api worker solving-worker 2>&1 | grep -oE 'ModuleNotFoundError: No module named [^ ]+|ImportError: cannot import name [^ ]+|[A-Za-z]+Error:|exec format error|Application startup failed' | sort | uniq -c) && \
+             export DUXUE_SERVER_IMAGE='${IMAGE_NAME}@sha256:b34d5d380aab93f61d7f1d355688709e94564c9100d28106e32c985b0dbfda92' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}@sha256:fc07e200d35bed550e0fee05190ce51207662eea0f4bacbd7138afd98c0a7e3b' && \
+             (docker image inspect \"\$DUXUE_SERVER_IMAGE\" \"\$DUXUE_MATH_IMAGE\" >/dev/null 2>&1 || (printf '%s' '$GHCR_PULL_TOKEN' | docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin && docker compose pull api math-engine)) && \
+             docker compose up -d --no-build --pull never --wait --wait-timeout 150 math-engine api worker solving-worker beat"
       - name: Verify API health
-        if: steps.retry.outputs.required == 'true'
         env:
           DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
         run: |
