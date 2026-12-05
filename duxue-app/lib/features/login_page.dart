@@ -18,23 +18,23 @@ class LoginPage extends ConsumerStatefulWidget {
 
 class _LoginPageState extends ConsumerState<LoginPage> {
   final formKey = GlobalKey<FormState>();
-  final email = TextEditingController();
+  final contact = TextEditingController();
   final code = TextEditingController();
   final name = TextEditingController();
   final bindingCode = TextEditingController();
-  bool phoneMode = false;
   bool registering = false;
   bool wardMode = false;
   bool bindingLoading = false;
   bool codeSending = false;
   bool accountNotFound = false;
   String? formError;
+  String? deliveryMessage;
   int resendSeconds = 0;
   Timer? resendTimer;
 
   @override
   void dispose() {
-    email.dispose();
+    contact.dispose();
     code.dispose();
     resendTimer?.cancel();
     name.dispose();
@@ -113,24 +113,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       label: Text(bindingLoading ? '绑定中…' : '绑定并进入'),
                     ),
                   ] else ...[
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(value: false, label: Text('邮箱验证')),
-                        ButtonSegment(value: true, label: Text('手机验证')),
-                      ],
-                      selected: {phoneMode},
-                      onSelectionChanged: codeSending || auth.isLoading
-                          ? null
-                          : (values) => setState(() {
-                                phoneMode = values.first;
-                                email.clear();
-                                code.clear();
-                                accountNotFound = false;
-                                formError = null;
-                                resendTimer?.cancel();
-                                resendSeconds = 0;
-                              }),
-                    ),
                     if (registering)
                       TextFormField(
                         controller: name,
@@ -142,32 +124,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 : null,
                       ),
                     TextFormField(
-                      controller: email,
+                      controller: contact,
                       enabled: !codeSending && !auth.isLoading,
                       onChanged: (_) {
                         code.clear();
                         resendTimer?.cancel();
                         if (resendSeconds != 0 ||
                             accountNotFound ||
-                            formError != null) {
+                            formError != null ||
+                            deliveryMessage != null) {
                           setState(() {
                             resendSeconds = 0;
                             accountNotFound = false;
                             formError = null;
+                            deliveryMessage = null;
                           });
                         }
                       },
-                      keyboardType: phoneMode
-                          ? TextInputType.phone
-                          : TextInputType.emailAddress,
+                      keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.next,
-                      autofillHints: const [
-                        AutofillHints.username,
-                        AutofillHints.email
-                      ],
-                      decoration:
-                          InputDecoration(labelText: phoneMode ? '手机号' : '邮箱'),
-                      validator: _validateEmail,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(labelText: '邮箱或手机号'),
+                      validator: _validateContact,
                     ),
                     Row(children: [
                       Expanded(
@@ -177,8 +155,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           textInputAction: TextInputAction.done,
                           maxLength: 6,
                           autofillHints: const [AutofillHints.oneTimeCode],
-                          decoration: InputDecoration(
-                              labelText: phoneMode ? '短信验证码' : '邮箱验证码'),
+                          decoration: const InputDecoration(labelText: '验证码'),
                           onChanged: (_) {
                             if (formError != null) {
                               setState(() => formError = null);
@@ -194,7 +171,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       const SizedBox(width: 8),
                       OutlinedButton(
                         onPressed:
-                            codeSending || resendSeconds > 0 ? null : _sendCode,
+                            codeSending || auth.isLoading || resendSeconds > 0
+                                ? null
+                                : _sendCode,
                         child: Text(codeSending
                             ? '发送中…'
                             : resendSeconds > 0
@@ -202,9 +181,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                 : '获取验证码'),
                       ),
                     ]),
+                    if (deliveryMessage != null)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(deliveryMessage!),
+                      ),
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: auth.isLoading ? null : _submit,
+                      onPressed: auth.isLoading || codeSending ? null : _submit,
                       child: Text(
                         auth.isLoading
                             ? '请稍候…'
@@ -229,27 +213,27 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       Semantics(
                         liveRegion: true,
                         child: Text(
-                            phoneMode ? '该手机号尚未注册，请先注册' : '该邮箱尚未注册，请先注册',
+                            _isEmail(contact.text)
+                                ? '该邮箱尚未注册，请先注册'
+                                : '该手机号尚未注册，请先注册',
                             style: TextStyle(
                                 color: Theme.of(context).colorScheme.error)),
-                      ),
-                      TextButton(
-                        onPressed: () => setState(() {
-                          registering = true;
-                          accountNotFound = false;
-                          formError = null;
-                        }),
-                        child: const Text('去注册'),
                       ),
                     ],
                     if (!widget.bindContact)
                       TextButton(
-                        onPressed: () => setState(() {
-                          registering = !registering;
-                          accountNotFound = false;
-                          formError = null;
-                        }),
-                        child: Text(registering ? '已有账号？登录' : '没有账号？注册'),
+                        onPressed: auth.isLoading || codeSending
+                            ? null
+                            : () => setState(() {
+                                  registering = !registering;
+                                  accountNotFound = false;
+                                  formError = null;
+                                }),
+                        child: Text(registering
+                            ? '已有账号？去登录'
+                            : accountNotFound
+                                ? '去注册'
+                                : '没有账号？去注册'),
                       ),
                   ],
                   if (kDebugMode) ...[
@@ -271,23 +255,25 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     );
   }
 
-  String? _validateEmail(String? value) {
-    final email = value?.trim() ?? '';
-    if (phoneMode) {
-      return RegExp(r'^(?:\+86)?1[3-9][0-9]{9}$').hasMatch(email)
+  bool _isEmail(String value) => value.contains('@');
+
+  String? _validateContact(String? value) {
+    final account = value?.trim() ?? '';
+    if (account.isEmpty) return '请输入邮箱或手机号';
+    if (_isEmail(account)) {
+      return account.length <= 255 &&
+              RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(account)
           ? null
-          : '请输入有效的中国大陆手机号';
+          : '请输入有效的邮箱地址';
     }
-    if (email.isEmpty) return '请输入邮箱';
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      return '请输入有效的邮箱地址';
-    }
-    return null;
+    return RegExp(r'^(?:\+86)?1[3-9][0-9]{9}$').hasMatch(account)
+        ? null
+        : '请输入有效的邮箱或中国大陆手机号';
   }
 
   Future<void> _sendCode() async {
-    final emailText = email.text.trim();
-    final error = _validateEmail(emailText);
+    final account = contact.text.trim();
+    final error = _validateContact(account);
     if (error != null) {
       setState(() => formError = error);
       return;
@@ -295,16 +281,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     if (formError != null) setState(() => formError = null);
     setState(() => codeSending = true);
     try {
-      await ref.read(apiProvider).sendVerificationCode(emailText);
+      await ref.read(apiProvider).sendVerificationCode(account);
       if (!mounted) return;
       code.clear();
-      if (formError != null) setState(() => formError = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(phoneMode ? '短信验证码已发送' : '新验证码已发送，请输入邮件中的最新验证码')),
-      );
       resendTimer?.cancel();
-      setState(() => resendSeconds = 60);
+      final localNumber =
+          _isEmail(account) ? null : account.replaceFirst('+86', '');
+      setState(() {
+        resendSeconds = 60;
+        deliveryMessage = localNumber == null
+            ? '验证码已发送至你的邮箱'
+            : '短信验证码已发送至 ${localNumber.substring(0, 3)}****${localNumber.substring(7)}';
+      });
       resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
         if (!mounted) return timer.cancel();
         setState(() => resendSeconds--);
@@ -344,6 +332,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 
   Future<void> _submit() async {
+    if (codeSending || ref.read(authProvider).isLoading) return;
     if (!(formKey.currentState?.validate() ?? false)) return;
     if (accountNotFound || formError != null) {
       setState(() {
@@ -355,19 +344,19 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       if (widget.bindContact) {
         await ref
             .read(apiProvider)
-            .bindContact(email.text.trim(), code.text.trim());
+            .bindContact(contact.text.trim(), code.text.trim());
         if (mounted) Navigator.pop(context, true);
         return;
       }
       if (registering) {
         await ref.read(authProvider.notifier).register(
               name.text.trim(),
-              email.text.trim(),
+              contact.text.trim(),
               code.text.trim(),
             );
       } else {
         await ref.read(authProvider.notifier).login(
-              email.text.trim(),
+              contact.text.trim(),
               code.text.trim(),
             );
       }
@@ -411,9 +400,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         if (status == 409) {
           return widget.bindContact
               ? '该联系方式无法绑定'
-              : phoneMode
-                  ? '该手机号已注册，请直接登录'
-                  : '该邮箱已注册，请直接登录';
+              : _isEmail(contact.text)
+                  ? '该邮箱已注册，请直接登录'
+                  : '该手机号已注册，请直接登录';
         }
         if (status == 422) return '提交的信息不符合要求，请检查后重试';
         if (status != null && status >= 500) return '服务暂时不可用，请稍后重试';

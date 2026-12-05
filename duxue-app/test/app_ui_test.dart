@@ -1883,16 +1883,16 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.textContaining('密码'), findsNothing);
-    await tester.tap(find.text('没有账号？注册'));
+    await tester.tap(find.text('没有账号？去注册'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, '姓名'), '妈妈');
     await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱'), 'parent@example.com');
+        find.widgetWithText(TextFormField, '邮箱或手机号'), 'parent@example.com');
     await tester.tap(find.text('获取验证码'));
     await tester.pump();
     expect(api.sentTo, 'parent@example.com');
-    await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱验证码'), '123456');
+    expect(find.text('验证码已发送至你的邮箱'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '123456');
     await tester.tap(find.text('注册并登录'));
     await tester.pump();
     expect(api.registration, ('妈妈', 'parent@example.com', '123456'));
@@ -1909,24 +1909,25 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.textContaining('密码'), findsNothing);
-    await tester.tap(find.text('手机验证'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('没有账号？注册'));
+    expect(find.text('手机验证'), findsNothing);
+    expect(find.text('邮箱验证'), findsNothing);
+    await tester.tap(find.text('没有账号？去注册'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, '姓名'), '妈妈');
     await tester.enterText(
-        find.widgetWithText(TextFormField, '手机号'), '13800138000');
+        find.widgetWithText(TextFormField, '邮箱或手机号'), '13800138000');
     await tester.tap(find.text('获取验证码'));
     await tester.pump();
     expect(api.sentTo, '13800138000');
-    await tester.enterText(
-        find.widgetWithText(TextFormField, '短信验证码'), '123456');
+    expect(find.text('短信验证码已发送至 138****8000'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '123456');
     await tester.tap(find.text('注册并登录'));
     await tester.pump();
     expect(api.registration, ('妈妈', '13800138000', '123456'));
   });
 
-  testWidgets('sending a replacement code clears the old code input',
+  testWidgets(
+      'resending a code or editing the contact clears the old code input',
       (tester) async {
     FlutterSecureStoragePlatform.instance =
         TestFlutterSecureStoragePlatform({});
@@ -1937,17 +1938,27 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱'), 'parent@example.com');
+        find.widgetWithText(TextFormField, '邮箱或手机号'), 'parent@example.com');
     await tester.tap(find.text('获取验证码'));
     await tester.pump();
-    await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱验证码'), '123456');
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '123456');
     await tester.pump(const Duration(seconds: 60));
     await tester.tap(find.text('获取验证码'));
     await tester.pump();
 
     expect(api.sentTo, 'parent@example.com');
     expect(find.text('123456'), findsNothing);
+
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '654321');
+    await tester.enterText(
+        find.widgetWithText(TextFormField, '邮箱或手机号'), '+8613800138000');
+    await tester.pump();
+    expect(find.text('654321'), findsNothing);
+    expect(find.text('验证码已发送至你的邮箱'), findsNothing);
+    await tester.tap(find.text('获取验证码'));
+    await tester.pump();
+    expect(api.sentTo, '+8613800138000');
+    expect(find.text('短信验证码已发送至 138****8000'), findsOneWidget);
   });
 
   testWidgets(
@@ -1963,9 +1974,8 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱'), 'new@example.com');
-    await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱验证码'), '123456');
+        find.widgetWithText(TextFormField, '邮箱或手机号'), 'new@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '123456');
     await tester.tap(find.text('登录'));
     await tester.pumpAndSettle();
 
@@ -1973,7 +1983,7 @@ void main() {
     await tester.tap(find.text('去注册'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextFormField, '姓名'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, '邮箱验证码'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '验证码'), findsOneWidget);
     expect(find.text('123456'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextFormField, '姓名'), '家长');
     await tester.tap(find.text('注册并登录'));
@@ -2013,13 +2023,12 @@ void main() {
               MaterialApp.router(routerConfig: ref.watch(routerProvider))),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('没有账号？注册'));
+    await tester.tap(find.text('没有账号？去注册'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextFormField, '姓名'), '家长');
     await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱'), 'parent@example.com');
-    await tester.enterText(
-        find.widgetWithText(TextFormField, '邮箱验证码'), '123456');
+        find.widgetWithText(TextFormField, '邮箱或手机号'), 'parent@example.com');
+    await tester.enterText(find.widgetWithText(TextFormField, '验证码'), '123456');
     await tester.tap(find.text('注册并登录'));
     await tester.pumpAndSettle();
     final inlineError = find.descendant(

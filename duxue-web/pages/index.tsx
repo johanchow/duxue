@@ -60,7 +60,9 @@ export default function Home() {
         await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', contact);
         setCode('');
         setWait(60);
-        setMsg('验证码已发送，10 分钟内有效。');
+        setMsg('email' in contact
+          ? '验证码已发送至你的邮箱，10 分钟内有效。'
+          : `短信验证码已发送至 ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)}，10 分钟内有效。`);
       } else {
         await api(
           binding ? 'auth/contact/bind' : 'auth/' + (register ? 'register' : 'login'),
