@@ -362,3 +362,4 @@
 - 2026-12-06 创作音频定义由测试 Admin 草稿加载，旧发布快照继续使用原作者输出 schema。音频工具由教育 ToolRegistry 装载，旧 ToolDefinition 只负责自身的配置格式。测试工作草稿 `bf37a373-d73c-43a6-832c-f5ee33bbe68d` rev2，digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b`，已核对加载与预检。
 - 2026-12-06 临时产物取消 4 小时自动过期，改为跟随源对话生命周期（见[产物领域设计](../../docs/technical/domain-artifact-workspace.md)）：新建/修订的未保存产物 `expires_at=None`，源对话删除或清空时将对应未保存产物标 `expires_at=now()` 交由 `expire_temporary` 物理清理，已保存产物不受影响。
 - 2026-12-06 互动课件状态与基线缓存（`mentor_courseware_store.py`、`mentor_baseline_cache.py`）补齐 `duxue:test:` Redis key 前缀，修复测试环境 `duxue_test` Redis ACL 拒绝无前缀 key 导致 `GET /guardian/courseware/{id}` 返回 500（`NoPermissionError`）。
+- 2026-12-06 互动课件 `assemble_sandbox_html` 新增确定性 JS 字符串内 LaTeX 单反斜杠修复（`repair_script_latex_escapes`）：只扫描执行型 `<script>` 中非 `String.raw` 字符串的 `$...$`/`$$...$$` 数学段，幂等补全 `\vec`/`\times`/`\theta`/`\sqrt`/`\cdot`/`\dfrac`/`\,` 等被 JS 引擎吃掉的单反斜杠，避免页面出现 `ec{AC}`/`imes`/`heta`/`dfrac` 乱码，历史与新生成课件均生效。

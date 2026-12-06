@@ -243,3 +243,48 @@ def test_sandbox_bridge_intercepts_window_alert_as_inline_toast():
     assert "clampInt(opts.a, 0, 999999, 23)" in assembled
     assert "clampInt(opts.dividend, 0, 99999999, 85)" in assembled
 
+
+def test_repair_script_latex_escapes_fixes_js_string_and_is_idempotent():
+    from app.infrastructure.media.html_sandbox import repair_script_latex_escapes
+
+    raw = (
+        "<!DOCTYPE html><html><body><div id='out'></div>"
+        "<script>"
+        "const step = '方向向量：$\\vec{AC} = (\\sqrt{2},\\,2,\\,0)$，点积：$\\vec{AC}\\cdot\\vec{PO} = \\sqrt{2}\\times 0$，余弦：$\\cos\\theta = \\dfrac{2}{\\sqrt{18}}$';"
+        "const plain = 'line1\\nline2\\tindent';"
+        "const rawTpl = String.raw`$\\vec{AB}$`;"
+        "</script>"
+        "<script type='application/json'>{\"formula\": \"$\\\\vec{AB}$\"}</script>"
+        "</body></html>"
+    )
+    fixed = repair_script_latex_escapes(raw)
+    assert r"\\vec{AC}" in fixed
+    assert r"\\sqrt{2}" in fixed
+    assert r"\\," in fixed
+    assert r"\\cdot" in fixed
+    assert r"\\times" in fixed
+    assert r"\\cos\\theta" in fixed
+    assert r"\\dfrac{2}{\\sqrt{18}}" in fixed
+    # Ordinary JS escapes outside math spans and String.raw / JSON scripts are untouched
+    assert "const plain = 'line1\\nline2\\tindent';" in fixed
+    assert "const rawTpl = String.raw`$\\vec{AB}$`;" in fixed
+    assert '<script type=\'application/json\'>{"formula": "$\\\\vec{AB}$"}</script>' in fixed
+    # Idempotent
+    assert repair_script_latex_escapes(fixed) == fixed
+
+
+def test_prerun_renders_repaired_js_latex_without_corrupted_commands():
+    html = (
+        "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head><body>"
+        "<div id='out'></div>"
+        "<script>"
+        "document.getElementById('out').innerHTML = "
+        "'$\\vec{AC} \\cdot \\vec{PO} = \\sqrt{2} \\times 0 + 2$, $\\cos\\theta = \\dfrac{2}{3\\sqrt{2}}$';"
+        "</script></body></html>"
+    )
+    res = prerun_html_sandbox(html, runtime_libs=["katex"], capture_screenshot=False)
+    assert res.passed is True, f"unexpected errors: {res.errors}"
+    for broken in ("ec{AC}", "imes", "heta", "dfrac", "cdot"):
+        assert broken not in res.text_preview, f"found corrupted LaTeX token {broken!r} in {res.text_preview!r}"
+
+
