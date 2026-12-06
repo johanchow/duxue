@@ -5,7 +5,7 @@ from unittest.mock import patch
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import sessionmaker
 
-from app.api.schemas import RegisterRequest
+from app.api.schemas import CaptchaProof, RegisterRequest
 from app.api.v1.identity import _send, register
 from app.infrastructure.persistence.models import Guardian
 from tests.integration.test_gateway_postgres import migrated_engine, postgres_url  # noqa: F401
@@ -26,8 +26,12 @@ def test_concurrent_phone_registration_redeems_code_once(migrated_engine):
                 return error.status_code
             return 201
 
-    with sessions() as db, patch("app.api.v1.identity.pnvs.send"):
-        _send("+8613800138000", request, db)
+    with sessions() as db, patch("app.api.v1.identity.pnvs.send"), patch(
+        "app.api.v1.identity.captcha.verify", return_value=True
+    ) as captcha:
+        proof = CaptchaProof(captcha_scene="web", captcha_token="test-proof")
+        _send("+8613800138000", proof, request, db)
+        captcha.assert_called_once_with("web", "test-proof")
     with patch("app.api.v1.identity.pnvs.verify", return_value=True) as verify:
         with ThreadPoolExecutor(max_workers=2) as workers:
             assert sorted(workers.map(redeem, range(2))) == [201, 400]

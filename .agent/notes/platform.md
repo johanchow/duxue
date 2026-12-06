@@ -363,3 +363,5 @@
 - 2026-12-06 临时产物取消 4 小时自动过期，改为跟随源对话生命周期（见[产物领域设计](../../docs/technical/domain-artifact-workspace.md)）：新建/修订的未保存产物 `expires_at=None`，源对话删除或清空时将对应未保存产物标 `expires_at=now()` 交由 `expire_temporary` 物理清理，已保存产物不受影响。
 - 2026-12-06 互动课件状态与基线缓存（`mentor_courseware_store.py`、`mentor_baseline_cache.py`）补齐 `duxue:test:` Redis key 前缀，修复测试环境 `duxue_test` Redis ACL 拒绝无前缀 key 导致 `GET /guardian/courseware/{id}` 返回 500（`NoPermissionError`）。
 - 2026-12-06 互动课件 `assemble_sandbox_html` 新增确定性 JS 字符串内 LaTeX 单反斜杠修复（`repair_script_latex_escapes`）：只扫描执行型 `<script>` 中非 `String.raw` 字符串的 `$...$`/`$$...$$` 数学段，幂等补全 `\vec`/`\times`/`\theta`/`\sqrt`/`\cdot`/`\dfrac`/`\,` 等被 JS 引擎吃掉的单反斜杠，避免页面出现 `ec{AC}`/`imes`/`heta`/`dfrac` 乱码，历史与新生成课件均生效。
+
+- 2026-12-06，用户授权测试 Admin 发布与正式同步。两库备份后，测试创作音频草稿 rev2 发布为 R24（86 文件，digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b`）。正式 R13 的基线一致，新配置经 `config:import-upgrade` 写入正式草稿；旧正式执行器返回 `tool authority cannot expand`，须待 main 的 Admin/Server 代码升级后再校验发布。证据在 ignored `duxue-server/var/qa/admin-promotion-20261206/`。
