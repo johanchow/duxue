@@ -204,7 +204,7 @@ stateDiagram-v2
 | 用户主动保存产物 | User/API intent | `POST /v1/artifacts/{id}/save` | `SaveEduArtifact` | `EduArtifact.save()` | `EduArtifactSaved` | 原图副本同事务提交；Ward 创作 Outbox 发 `CreationFootprintRecorded.v1` | 本地短事务 + CAS；仅 `ready` 且无在途修订可保存 |
 | 用户修改标题 | User/API intent | `PATCH /v1/artifacts/{id}` | `RenameEduArtifact` | `EduArtifact.rename()` | `EduArtifactRenamed` | 列表立即更新 | 本地短事务 + CAS；仅 `saved`，标题去空白 1–80 字 |
 | 用户确认删除 | User/API intent | `DELETE /v1/artifacts/{id}` | `DeleteEduArtifact` | `EduArtifact.delete()` | `EduArtifactDeleted` | 事务内删聚合与素材副本，作废在途任务 | 本地短事务；幂等返回 `204` |
-| 定时清理器检查到期 | Scheduled job | Infrastructure Scheduler | `ExpireTemporaryArtifact` | `EduArtifact.expire()` | `TemporaryArtifactExpired` | 级联清理到期临时记录 | 本地短事务；仅到期 `temporary`（4h），重复扫描无副作用 |
+| 定时清理器检查到期 | Scheduled job | Infrastructure Scheduler | `ExpireTemporaryArtifact` | `EduArtifact.expire()` | `TemporaryArtifactExpired` | 级联清理到期临时记录 | 本地短事务；仅清理已标到期的 `temporary`（如源对话删除/清空后），重复扫描无副作用 |
 
 ### 3.2 异步创建与局部修订时序图（由 `EduAgentOrchestrator` 驱动，本域与 `ProblemSolving` 零直接依赖）
 
@@ -567,7 +567,7 @@ erDiagram
 | Concern | Boundary / mechanism | Redaction, retention, or deletion | Evidence / metric / alert |
 | :--- | :--- | :--- | :--- |
 | Authorization | 所有读写强制校验 `owner_id + owner_role`；`ArtifactInvariantPolicy` 锁定角色可用 `artifact_type` | 跨账号一律 `403`；私有原图分角色前缀隔离 | 越权拒绝计数告警 |
-| Content & Code Safety | 生成接口返回内容过滤或拒答时不发布被拒内容；JS 预运行无凭证禁网 | 临时产物 4h 自动到期物理清理；删除产物同步擦除原图副本与版本行 | 安全拦截率、预运行失败率、静态降级率 |
+| Content & Code Safety | 生成接口返回内容过滤或拒答时不发布被拒内容；JS 预运行无凭证禁网 | 临时产物跟随源对话生命周期（不设固定 4h 超时），源对话删除或清空后标到期由定时任务物理清理；已保存产物不受对话删除影响，主动删除产物同步擦除原图副本与版本行 | 安全拦截率、预运行失败率、静态降级率 |
 | Trace & Operations | OpenTelemetry + Grafana + Langfuse 传播 `artifact_id`、`run_id`、`version_no` | 原始图片字节与敏感 PII 不入观测 | 分阶段耗时、`reused_block_count`、`verification_status` 分布 |
 
 ---
@@ -631,6 +631,7 @@ erDiagram
 | 材料类型 | 结构化 IR（存入 `ArtifactBlock`） | 生成方案 | 局部编辑方案（`ArtifactPatch`） | 确定性导出 / 交付形态 |
 | :--- | :--- | :--- | :--- | :--- |
 | **架构图 / 结构图 / 思维导图 / 流程图** | `diagram` 块：声明式 DSL（Mermaid / Graphviz / 分层 SVG JSON） | 模型生成结构化图定义 → `diagram.render_and_verify` 渲染并校验语法（报错自动回环修复） | 修改 DSL 节点/连线/分组，重渲染受影响图形 | Web/App 内嵌矢量缩放画布 + 导出 SVG / 高清 PNG |
+| **创作朗读音频** | Guardian Web 的 `creative_work` 通过 `audio_asset` 保存音频标题、说明和 `asset_key`，MP3 存在私有对象存储 | `edu.creative_studio` 先定稿，再按用户的朗读、演讲或节奏要求调用 `media.generate_audio`。合成失败仍交付文字并提示 | 与朗读无关的改动沿用原块和资产，文稿或演绎要求变更时重配；同一块的历次配音随版本读取 | 对话与舞台共用按产物版本授权的播放地址，舞台可下载 MP3；打印及导出保留标题和说明 |
 | **检索实拍照片** | `photo` 块保存受控 JPEG 资产、图注、来源页与来源标题 | 在成人创作或修订中按需检索，同轮 `photo_ref` 仅用于取图。以实际像素、来源和合并后的交付预览核验，通过后保存 | 沿用目标 `block_id`；仅改图注可沿用照片。换图由模型指定旧视觉块，程序保持 ID 和位置；作者和审核均区分已显示图与待生成占位。局部替换保留未涉及的块；可复用本版已有且可显示的来源照片。目标不清则询问。画面不符尝试下一张，来源不足可改查一次，图注或位置使用同一照片修复并重新验收。候选耗尽返回 `delivery_status=not_completed`，保留原版本；在来源对话内发起的修订以同一命令回执记录说明 | Web 预览及 PDF / PNG |
 | **图片 / 教学插画 / 信息图** | `illustration` 块（prompt、风格约束、OSS `asset_id`） | 调用 `media.generate_image` 生成并落 OSS | 调用 `media.edit_image` 基于 `asset_id` 局部重绘，或单独替换目标图块 | PNG / WebP（独立交付或嵌入教案/PPT/绘本） |
 | **PDF（讲义 / 试卷 / 错题本 / 诊断单）** | 复用 `lesson_pack`、`grading_report`、`creative_work` 既有 Block | 复用文档内容 + 统一 HTML/CSS Paged Media 模板（含离线 KaTeX 公式与矢量 SVG） | 编辑对应 `ArtifactBlock`，复用未变上游素材并重新分页排版 | `artifact.compile_export(format="pdf")`（Playwright / WeasyPrint 确定性渲染） |

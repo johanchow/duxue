@@ -288,3 +288,75 @@ def test_focus_reminder_only_triggers_for_active_sprint(db):
     db.add(TutoringProblem(tutoring_session_id=sess.id, status="open", summary="1+1"))
     db.flush()
     assert creative_works.focus_reminder(db, SimpleNamespace(ward_id=ward.id, thread_id=thread.id, turn={})) is None
+
+
+def test_temporary_artifacts_follow_source_thread_lifecycle(db):
+    import pytest
+    from fastapi import HTTPException
+    from app.application.commands import conversations, workspace_documents
+    from app.application.commands.artifact_workspace import expire_temporary
+    from app.infrastructure.persistence.models import (
+        ArtifactVersion,
+        ConversationThread,
+        Guardian,
+        LessonPack,
+        User,
+    )
+
+    owner = str(uuid4())
+    db.add(User(id=owner, type="guardian"))
+    db.flush()
+    db.add(Guardian(id=owner, name="老师", email=f"{owner}@example.org", role="guardian"))
+    thread_del = ConversationThread(guardian_id=owner, history_generation=0)
+    thread_clr = ConversationThread(guardian_id=owner, history_generation=0)
+    db.add_all([thread_del, thread_clr])
+    db.flush()
+
+    temp_del = LessonPack(
+        owner_id=owner,
+        source_thread_id=thread_del.id,
+        title="临时教案-删除对话",
+        expires_at=None,
+        payload={"generation": 0},
+    )
+    saved_del = LessonPack(
+        owner_id=owner,
+        source_thread_id=thread_del.id,
+        title="已保存教案",
+        saved=True,
+        expires_at=None,
+        payload={"generation": 0},
+    )
+    temp_clr = LessonPack(
+        owner_id=owner,
+        source_thread_id=thread_clr.id,
+        title="临时教案-清空对话",
+        expires_at=None,
+        payload={"generation": 0},
+    )
+    db.add_all([temp_del, saved_del, temp_clr])
+    db.flush()
+    for art in (temp_del, saved_del, temp_clr):
+        db.add(ArtifactVersion(artifact_id=art.id, version_no=1, payload={"title": art.title, "blocks": []}))
+    db.commit()
+
+    # Temporary artifacts with no expiry stay readable and are not reaped while their thread lives.
+    assert workspace_documents.owned(db, owner, temp_del.id).id == temp_del.id
+    assert workspace_documents.owned(db, owner, temp_clr.id).id == temp_clr.id
+    assert expire_temporary(db) == 0
+
+    # Deleting the source thread expires only its unsaved artifacts; saved ones survive.
+    conversations.delete_thread(db, actor_id=owner, actor_role="guardian", thread_id=thread_del.id)
+    with pytest.raises(HTTPException) as exc:
+        workspace_documents.owned(db, owner, temp_del.id)
+    assert exc.value.status_code == 404
+    assert workspace_documents.owned(db, owner, saved_del.id).id == saved_del.id
+    assert expire_temporary(db) == 1
+
+    # Clearing the source thread also marks its unsaved artifacts expired for physical cleanup.
+    conversations.clear_thread(db, actor_id=owner, actor_role="guardian", thread_id=thread_clr.id)
+    with pytest.raises(HTTPException) as exc:
+        workspace_documents.owned(db, owner, temp_clr.id)
+    assert exc.value.status_code == 404
+    assert expire_temporary(db) == 1
+    assert workspace_documents.owned(db, owner, saved_del.id).id == saved_del.id

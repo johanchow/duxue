@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { readArtifact } from '../../../api/artifacts';
 import type { Data, Resource } from '../../../api/resources';
+import {
+  nextTransientRetryDelayMs,
+  shouldRetryCoursewarePoll,
+} from './pollingPolicy';
 
 export function useArtifactWorkbench(
   resource: Resource,
@@ -23,11 +27,16 @@ export function useArtifactWorkbench(
   useEffect(() => {
     let live = true,
       timer: ReturnType<typeof setTimeout>,
-      mediaEvents: EventSource | undefined;
+      mediaEvents: EventSource | undefined,
+      consecutiveFailures = 0,
+      hasLoaded = false,
+      wasInFlight = false;
     async function load() {
       try {
         const d = await readArtifact(path, resource.version);
         if (!live) return;
+        consecutiveFailures = 0;
+        hasLoaded = true;
         setLoadError('');
         setData(d);
         const number = cw ? d.current_version?.version_no : d.version;
@@ -83,6 +92,7 @@ export function useArtifactWorkbench(
           cw &&
           ((!d.current_version && !['failed', 'ready'].includes(d.status)) ||
             d.active_revision_pending);
+        wasInFlight = Boolean(inFlight);
         if (inFlight) {
           const ps = d.production_status;
           const msg =
@@ -101,7 +111,21 @@ export function useArtifactWorkbench(
           setStageLog([]);
         }
       } catch (e) {
-        if (live) setLoadError((e as Error).message);
+        if (!live) return;
+        if (
+          shouldRetryCoursewarePoll({
+            isCourseware: cw,
+            wasInFlight,
+            hasLoaded,
+            consecutiveFailures,
+            error: e,
+          })
+        ) {
+          consecutiveFailures += 1;
+          timer = setTimeout(load, nextTransientRetryDelayMs(consecutiveFailures));
+          return;
+        }
+        setLoadError((e as Error).message);
       }
     }
     load();

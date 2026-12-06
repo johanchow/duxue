@@ -10,6 +10,8 @@ npm run dev
 
 本地入口为 http://127.0.0.1:3031 。默认上游为 http://127.0.0.1:8000 ，可通过 `DUXUE_API_URL` 指定。邮箱和短信验证码、Agent 配置、推理和文件存储使用上游服务的配置。
 
+发码前的人机验证使用[双端 CAPTCHA 配置](../docs/deployment.md#guardian-双端发码人机验证)。
+
 ## 验证与运行
 
 ```sh
@@ -22,6 +24,8 @@ npm start
 
 浏览器回归使用本机 Chrome 与已启动的 Web 服务。可以通过 `WEB_TEST_URL` 和 `CHROME_CHANNEL` 选择目标。测试通过 Python 3 调用同仓库服务端的实际 HTML 装配函数，验证 CSP、Bridge、步骤交互、消息来源隔离、异常/启动超时/心跳中断降级、授课恢复与打印；可用 `MATHSTAGE_PYTHON` 指定解释器。API 响应固定，因此本测试是 UI 回归，不代表真实生成与持久化 E2E。服务端契约测试见 [教学产物测试](../duxue-server/tests/contract/api/test_education_documents.py)。
 
+认证回归覆盖安全验证脚本加载失败与重试、失效实例回调、通过验证后才请求发码、服务端拒绝后重新验证、发码冷却，以及登录注册切换时保留账号和验证码。测试使用 SDK 与 API 替身，不发送真实短信或邮件。
+
 正式入口与发布流程见 [Guardian Web 正式部署](../docs/deployment.md#guardian-web-正式部署)。生产部署运行一个 Next.js Node 实例，经 HTTPS 反向代理，保留 Host，配置 `GUARDIAN_WEB_ORIGIN` 为浏览器访问的完整源。反向代理需支持长请求、流式响应和最多 10 MiB 的图片请求体。浏览器只持有 HttpOnly 会话标识。单个 Node 实例持有服务端令牌并串行续期，会话有效期一天。通过回环地址直接访问时，会话文件保存在 Web 项目的 `.local/guardian-web-sessions/`，同一入口重启后可恢复。其他部署可配置 `DUXUE_WEB_SESSION_DIR` 指向单实例专用的持久目录，默认使用内存。账号、工作对话和已保存资源持久化在 FastAPI 的业务库。扩至多个 Web 实例前需要共享会话存储。
 
 若入口有反向代理，由它覆盖 `X-Real-IP`，将 `GUARDIAN_TRUSTED_EDGE_IP` 配置为该代理的实际连接地址。FastAPI/Uvicorn 的受信代理列表仅包含 Web 服务所在地址，以按真实客户端执行验证码来源限流。
@@ -33,3 +37,7 @@ npm start
 互动课件由服务端核验基线、HTML 沙箱预运行及独立教学审核后交付，Web 使用隔离 iframe 展示。启动超时、心跳中断或脚本异常时显示容器外的静态降级内容，可以重新加载。运行与审核边界见 [MathStage 设计](../docs/technical/domain-artifact-workspace.md#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime)。
 
 核心真实服务验证通过 `npm run test:courseware:live` 手动执行，覆盖生成交互、局部修订/撤销重做、保存重开，不接入 PR 或发布前 E2E。账号准备、环境要求、feature map 与证据格式见[手动验收](tests/README.md)。
+
+## 首页演示视频
+
+首页视频使用运行时环境变量 `HOME_DEMO_VIDEO_URL`，填同源视频路径或 HTTPS MP4 地址。未设置时显示视频预告封面。配置后提供原生播放控件，支持移动端内联播放。Docker 部署时在 Compose 环境文件中设置该变量。

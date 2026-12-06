@@ -131,6 +131,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         Authorization: 'Bearer ' + accessToken,
         'Content-Type': 'application/json',
         Accept: req.headers.accept || 'application/json',
+        ...(path.includes('/audio/') && typeof req.headers.range === 'string'
+          ? { Range: req.headers.range }
+          : {}),
         ...(typeof req.headers.traceparent === 'string'
           ? { traceparent: req.headers.traceparent }
           : {}),
@@ -181,6 +184,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     'Content-Type',
     response.headers.get('content-type') || 'application/json',
   );
+  if (path.includes('/audio/')) {
+    for (const header of ['accept-ranges', 'content-range', 'content-length']) {
+      const value = response.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+  }
   const disposition = response.headers.get('content-disposition');
   if (disposition) res.setHeader('Content-Disposition', disposition);
   const traceparent = response.headers.get('x-duxue-traceparent');

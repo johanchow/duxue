@@ -1,9 +1,6 @@
 """Policy shared by every educational artifact's active version branch."""
 
-from datetime import timedelta
-
 MAX_VERSIONS = 20
-TEMPORARY_LIFETIME = timedelta(hours=4)
 
 
 def active_prefix(branch, cursor):

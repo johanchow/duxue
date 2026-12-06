@@ -59,6 +59,26 @@ export function BlockRenderer(props: Props) {
   } = props;
   function content() {
     switch (b.kind) {
+      case 'audio_asset':
+        return (
+          <figure className="creative-audio">
+            <strong>{b.title || '朗读音频'}</strong>
+            {b.data_url ? (
+              <div className="creative-audio-controls">
+                <audio key={b.data_url} controls preload="metadata" src={b.data_url} aria-label={b.title || '朗读音频'} />
+                <a
+                  href={b.data_url.startsWith('/api/') ? b.data_url + (b.data_url.includes('?') ? '&' : '?') + 'download=true' : b.data_url}
+                  download={b.data_url.startsWith('data:') ? (b.title || '朗读音频') + '.mp3' : undefined}
+                >
+                  下载 MP3
+                </a>
+              </div>
+            ) : (
+              <p>音频暂不可用</p>
+            )}
+            {b.caption && <figcaption>{b.caption}</figcaption>}
+          </figure>
+        );
       case 'diagram':
         return (
           <figure className="creative-diagram">

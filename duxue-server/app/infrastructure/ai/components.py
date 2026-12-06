@@ -246,6 +246,31 @@ def has_json_wire_whitespace_gap(raw_wire: str) -> bool:
     )
 
 
+_LONG_OUTPUT_STREAM_THRESHOLD = 8192
+
+
+def _extract_choice_result(response, *, unwrap_fence: bool) -> ChatCompletionResult:
+    usage = getattr(response, "usage", None)
+    choice = response.choices[0]
+    raw_wire = choice.message.content or ""
+    finish_reason = getattr(choice, "finish_reason", None)
+    tokens_in = getattr(usage, "prompt_tokens", None)
+    tokens_out = getattr(usage, "completion_tokens", None)
+    tokens_reasoning = _reasoning_tokens(usage)
+    tokens_answer = _answer_tokens(tokens_out, tokens_reasoning)
+    return ChatCompletionResult(
+        raw=_unwrap_json_fence(raw_wire) if unwrap_fence else raw_wire.strip(),
+        raw_wire=raw_wire,
+        finish_reason=finish_reason,
+        stream_completed=finish_reason is not None,
+        provider_request_id=getattr(response, "id", None),
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        tokens_reasoning=tokens_reasoning,
+        tokens_answer=tokens_answer,
+    )
+
+
 def complete_json_chat(
     *,
     client: Any = None,
@@ -300,7 +325,8 @@ def complete_json_chat(
                 telemetry=telemetry,
             )
 
-    if not enable_thinking:
+    use_stream = enable_thinking or max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD
+    if not use_stream:
         response = client.chat.completions.create(
             model=model,
             messages=messages,
@@ -309,25 +335,7 @@ def complete_json_chat(
             response_format={"type": "json_object"},
             extra_body={"enable_thinking": False},
         )
-        usage = getattr(response, "usage", None)
-        choice = response.choices[0]
-        raw_wire = choice.message.content or ""
-        finish_reason = getattr(choice, "finish_reason", None)
-        tokens_in = getattr(usage, "prompt_tokens", None)
-        tokens_out = getattr(usage, "completion_tokens", None)
-        tokens_reasoning = _reasoning_tokens(usage)
-        tokens_answer = _answer_tokens(tokens_out, tokens_reasoning)
-        result = ChatCompletionResult(
-            raw=raw_wire.strip(),
-            raw_wire=raw_wire,
-            finish_reason=finish_reason,
-            stream_completed=finish_reason is not None,
-            provider_request_id=getattr(response, "id", None),
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            tokens_reasoning=tokens_reasoning,
-            tokens_answer=tokens_answer,
-        )
+        result = _extract_choice_result(response, unwrap_fence=False)
         if telemetry is not None:
             telemetry.update(
                 provider_request_id=result.provider_request_id,
@@ -340,11 +348,12 @@ def complete_json_chat(
             )
         return result
 
-    extra_body: dict[str, Any] = {"enable_thinking": True}
-    if reasoning_effort is not None:
-        extra_body["reasoning_effort"] = reasoning_effort
-    if thinking_budget is not None:
-        extra_body["thinking_budget"] = thinking_budget
+    extra_body: dict[str, Any] = {"enable_thinking": enable_thinking}
+    if enable_thinking:
+        if reasoning_effort is not None:
+            extra_body["reasoning_effort"] = reasoning_effort
+        if thinking_budget is not None:
+            extra_body["thinking_budget"] = thinking_budget
     request_kwargs: dict[str, Any] = {
         "model": model,
         "messages": messages,
@@ -354,30 +363,12 @@ def complete_json_chat(
         "stream_options": {"include_usage": True},
         "extra_body": extra_body,
     }
-    if resolved_thinking.supports_json_object_with_thinking:
+    if not enable_thinking or resolved_thinking.supports_json_object_with_thinking:
         request_kwargs["response_format"] = {"type": "json_object"}
     started = perf_counter()
     response = client.chat.completions.create(**request_kwargs)
     if hasattr(response, "choices"):
-        usage = getattr(response, "usage", None)
-        choice = response.choices[0]
-        raw_wire = choice.message.content or ""
-        finish_reason = getattr(choice, "finish_reason", None)
-        tokens_in = getattr(usage, "prompt_tokens", None)
-        tokens_out = getattr(usage, "completion_tokens", None)
-        tokens_reasoning = _reasoning_tokens(usage)
-        tokens_answer = _answer_tokens(tokens_out, tokens_reasoning)
-        result = ChatCompletionResult(
-            raw=_unwrap_json_fence(raw_wire),
-            raw_wire=raw_wire,
-            finish_reason=finish_reason,
-            stream_completed=finish_reason is not None,
-            provider_request_id=getattr(response, "id", None),
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            tokens_reasoning=tokens_reasoning,
-            tokens_answer=tokens_answer,
-        )
+        result = _extract_choice_result(response, unwrap_fence=enable_thinking)
         if telemetry is not None:
             telemetry.update(
                 provider_request_id=result.provider_request_id,

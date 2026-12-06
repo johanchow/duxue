@@ -1,0 +1,21 @@
+{
+  "id": "media.generate_audio",
+  "kind": "tool",
+  "owner_domain": "infrastructure",
+  "description": "将创作朗读稿合成为可保存的 MP3，支持中英文朗读、演讲、口号领读和节奏跟读。只提交要读出的纯文本。",
+  "access": "read",
+  "allowed_roles": ["teacher", "coach", "guardian"],
+  "input_schema": {
+    "type": "object",
+    "required": ["text"],
+    "additionalProperties": false,
+    "properties": {
+      "text": {"type": "string", "minLength": 1, "maxLength": 1500},
+      "title": {"type": "string", "maxLength": 80},
+      "style": {"type": "string", "maxLength": 300}
+    }
+  },
+  "output_schema": {"type": "object"},
+  "timeout_ms": 28000,
+  "handler_id": "media.generate_audio"
+}

@@ -303,6 +303,20 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         contracts["files"].update(reminder_policy.upgraded_contracts(contracts["files"]))
     from app.agent_runtime.skill_catalog import configured_skills
     education_skills = configured_skills(bundle.get("files", {}))
+    from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools, configured_tools
+
+    audio_tool = bundle["files"].get(CREATIVE_AUDIO_TOOL)
+    education_tools = None
+    if audio_tool is not None:
+        baseline = bootstrap_tools()
+        if not isinstance(audio_tool, dict):
+            raise ValueError("malformed creative audio tool")
+        if audio_tool.get("input_schema") != baseline[CREATIVE_AUDIO_TOOL]["input_schema"]:
+            raise ValueError("creative audio input contract changed")
+        education_tools = configured_tools({**baseline, CREATIVE_AUDIO_TOOL: audio_tool})
+    creative_skill = education_skills.get("skills/edu.creative_studio.json", {})
+    if "media.generate_audio" in creative_skill.get("tools", []) and education_tools is None:
+        raise ValueError("creative skill requires a managed audio tool definition")
     expected_files = (
         set(code_contract()["files"]) | workflow_files | set(split_files) | set(creative) | set(workspace) | set(stage)
         | (OBSERVATION_FILES if has_observation else set())
@@ -311,6 +325,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         | ({reminder_policy.FILE} if policy else set())
         | ({web_search.FILE} if web_search.FILE in file_names else set())
         | set(mentor_stage) | set(education_skills)
+        | ({CREATIVE_AUDIO_TOOL} if education_tools is not None else set())
     )
     if education_workspace.retired_configuration(file_names):
         expected_files -= education_workspace.RETIRED_FILES
@@ -330,7 +345,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     if bundle["compatibility"] != contract_compatibility(bundle["files"]):
         raise ValueError("code compatibility mismatch; validate the complete Admin snapshot")
     for name, doc in bundle["files"].items():
-        if name == reminder_policy.FILE or name in education_skills:
+        if name in {reminder_policy.FILE, CREATIVE_AUDIO_TOOL} or name in education_skills:
             continue
         if not isinstance(doc, dict):
             raise ValueError(f"{name}: malformed configuration")  # noqa: TRY004 - stable Admin validation protocol
@@ -381,6 +396,8 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     with tempfile.TemporaryDirectory(prefix="duxue-config-") as directory:
         root = Path(directory)
         for name, raw in bundle["files"].items():
+            if name == CREATIVE_AUDIO_TOOL:
+                continue  # Loaded by the education ToolRegistry, not the legacy ToolDefinition catalog.
             doc = copy.deepcopy(raw)
             if doc.get("kind") in {"agent", "gate", "tool", "workflow"}:
                 doc["version"] = bundle_id
@@ -395,6 +412,8 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
             target.write_text(json.dumps(doc, ensure_ascii=False))
         catalog = DefinitionCatalog(root)
         catalog.education_skills = education_skills
+        if education_tools is not None:
+            catalog.education_tools = education_tools
         catalog.observation_policy = policy
         catalog.artifact_digest = bundle_id
         from app.agent_specs.catalog import AgentCatalog

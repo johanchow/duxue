@@ -195,8 +195,15 @@ class ApiClient {
     await dio.post('/auth/contact/bind', data: {..._contact(value), 'code': code});
   }
 
-  Future<void> sendVerificationCode(String email) async {
-    await dio.post(email.contains('@') ? '/auth/email-code/send' : '/auth/sms-code/send', data: _contact(email));
+  Future<void> sendVerificationCode(String account, String captchaToken) async {
+    await dio.post(
+      account.contains('@') ? '/auth/email-code/send' : '/auth/sms-code/send',
+      data: {
+        ..._contact(account),
+        'captcha_scene': 'app',
+        'captcha_token': captchaToken,
+      },
+    );
   }
 
   Future<void> login(String email, String code) async {

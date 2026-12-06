@@ -844,3 +844,52 @@ def test_multi_photo_delivers_without_extra_whole_doc_review_and_drops_only_fail
     assert photo_blocks[0]["caption"] == "荔林小学大门"
     assert doc.delivery_note is not None and "部分照片已移除" in doc.delivery_note
     assert any(b.get("heading") == "能力与校验说明" for b in doc.blocks)
+
+
+def test_creative_revision_repairs_unaddressed_blocks_from_editable_targets():
+    prior = {
+        "blocks": [
+            {"kind": "markdown", "block_id": "lyrics", "text": "春天来啦"},
+            {"kind": "markdown", "block_id": "rhythm", "text": "每句拍手"},
+        ],
+    }
+    calls = []
+
+    def author(*, repair_feedback, **_):
+        calls.append(repair_feedback)
+        if repair_feedback is None:
+            return {"title": "儿歌", "blocks": [
+                {"kind": "markdown", "text": "春风来啦"},
+                {"kind": "markdown", "text": "一起读吧"},
+            ]}
+        assert "第 1 块" in repair_feedback and "第 2 块" in repair_feedback
+        assert "lyrics" in repair_feedback and "rhythm" in repair_feedback
+        return {"title": "儿歌", "blocks": [
+            {"kind": "markdown", "block_id": "lyrics", "text": "春风来啦"},
+            {"kind": "markdown", "operation": "add", "text": "一起读吧"},
+        ]}
+
+    doc = build_creative_document(
+        content="把第一句改成春风来啦，再加一句一起读吧",
+        previous=prior,
+        generator=author,
+    )
+    assert len(calls) == 2
+    assert [b["text"] for b in doc.blocks] == ["春风来啦", "每句拍手", "一起读吧"]
+    assert [b["block_id"] for b in doc.blocks[:2]] == ["lyrics", "rhythm"]
+
+
+def test_creative_revision_with_no_valid_target_reports_plain_language():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as failure:
+        build_creative_document(
+            content="改一下文稿",
+            previous={"blocks": [{"kind": "markdown", "block_id": "lyrics", "text": "旧稿"}]},
+            generator=lambda **_: {"title": "儿歌", "blocks": [
+                {"kind": "markdown", "text": "新稿"},
+                {"kind": "markdown", "text": "第二段"},
+            ]},
+        )
+    assert failure.value.status_code == 422
+    assert failure.value.detail == "这次修改未能定位到原稿中的段落，原稿已保留。请指出要修改的段落，或说明要新增的内容。"

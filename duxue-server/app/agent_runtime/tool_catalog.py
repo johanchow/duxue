@@ -28,6 +28,9 @@ _OPTIONAL_PHASE1_TOOLS = frozenset(
 )
 
 
+CREATIVE_AUDIO_TOOL = "tools/media.generate_audio.json"
+
+
 def configured_tools(files: dict[str, dict]) -> dict[str, dict]:
     declarations = {
         path: spec for path, spec in files.items() if path.startswith("tools/")
@@ -35,7 +38,7 @@ def configured_tools(files: dict[str, dict]) -> dict[str, dict]:
     if not declarations:
         return {}
     defaults = bootstrap_tools()
-    required_keys = set(defaults.keys()) - _OPTIONAL_PHASE1_TOOLS
+    required_keys = set(defaults.keys()) - _OPTIONAL_PHASE1_TOOLS - {CREATIVE_AUDIO_TOOL}
     if not required_keys.issubset(declarations.keys()) or not set(declarations.keys()).issubset(defaults.keys()):
         raise ValueError("incomplete education tool catalog")
     merged = {**{k: defaults[k] for k in _OPTIONAL_PHASE1_TOOLS if k in defaults}, **declarations}

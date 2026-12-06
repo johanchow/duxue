@@ -34,7 +34,11 @@ jobs:
       - run: bash tests/deployment.sh
       - run: bash tests/release-trigger.sh
       - run: npx playwright install --with-deps chromium
-      - run: |
+      - env:
+          CAPTCHA_PREFIX: test-prefix
+          CAPTCHA_WEB_SCENE_ID: test-web-scene
+          CAPTCHA_APP_SCENE_ID: test-app-scene
+        run: |
           npm start > /tmp/guardian-web-ci.log 2>&1 &
           trap 'kill $!' EXIT
           curl --retry 15 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:3031/ > /dev/null

@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.deps import Principal
-from app.api.schemas import EmailCodeRequest, WardCreate, WardPatch
+from app.api.schemas import ContactRequest, WardCreate, WardPatch
 from app.api.v1 import guardian_members as members
 from app.api.v1.identity import create_ward, delete_ward_data, list_wards, patch_ward
 from app.infrastructure.persistence.models import GuardianWardInvite, now
@@ -26,7 +26,7 @@ def household(db):
 def test_accept_same_daily_permissions_and_remove(db, household):
     ward_id, owner, guest, stranger, email = household
     invitation = members.invite(
-        ward_id, EmailCodeRequest(email=email.upper()), owner, db
+        ward_id, ContactRequest(email=email.upper()), owner, db
     )
     invite_id = invitation["id"]
     assert members.overview(guest, db)["incoming"][0]["ward_name"] == "小宇"
@@ -42,7 +42,7 @@ def test_accept_same_daily_permissions_and_remove(db, household):
     assert list_wards(owner, db)[0].display_name == "小海"
     assert members.overview(guest, db)["wards"][0]["can_leave"]
     with pytest.raises(HTTPException) as management_denied:
-        members.invite(ward_id, EmailCodeRequest(email=email), guest, db)
+        members.invite(ward_id, ContactRequest(email=email), guest, db)
     assert management_denied.value.status_code == 403
     with pytest.raises(HTTPException) as deletion_denied:
         delete_ward_data(ward_id, guest, db)
@@ -58,7 +58,7 @@ def test_accept_same_daily_permissions_and_remove(db, household):
 
 def test_cancel_expire_and_leave(db, household):
     ward_id, owner, guest, _, email = household
-    body = EmailCodeRequest(email=email)
+    body = ContactRequest(email=email)
     invite_id = members.invite(ward_id, body, owner, db)["id"]
     assert members.invite(ward_id, body, owner, db)["id"] == invite_id
     members.cancel(ward_id, invite_id, owner, db)

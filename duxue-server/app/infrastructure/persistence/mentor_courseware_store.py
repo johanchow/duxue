@@ -106,18 +106,23 @@ class InMemoryCoursewareRepository(MentorCoursewareRepository):
 class RedisCoursewareRepository(MentorCoursewareRepository):
     """Redis 4h-TTL repository using atomic Lua CAS on state_revision."""
 
-    def __init__(self, redis_client: Any, *, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> None:
+    def __init__(
+        self,
+        redis_client: Any,
+        *,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        key_prefix: str = "",
+    ) -> None:
         self._r = redis_client
         self._ttl = ttl_seconds
+        self._prefix = key_prefix
         self._cas = self._r.register_script(_CAS_LUA)
 
-    @staticmethod
-    def _key(courseware_id: UUID | str) -> str:
-        return f"duxue:mentor_courseware:{courseware_id}"
+    def _key(self, courseware_id: UUID | str) -> str:
+        return f"{self._prefix}duxue:mentor_courseware:{courseware_id}"
 
-    @staticmethod
-    def _cmd_key(guardian_id: UUID, command_id: str) -> str:
-        return f"duxue:mentor_courseware_cmd:{guardian_id}:{command_id}"
+    def _cmd_key(self, guardian_id: UUID, command_id: str) -> str:
+        return f"{self._prefix}duxue:mentor_courseware_cmd:{guardian_id}:{command_id}"
 
     def get(self, courseware_id: UUID) -> MentorCourseware | None:
         raw = self._r.get(self._key(courseware_id))
@@ -171,13 +176,19 @@ class InMemoryProductionStatusStore(ProductionStatusStore):
 
 
 class RedisProductionStatusStore(ProductionStatusStore):
-    def __init__(self, redis_client: Any, *, ttl_seconds: int = DEFAULT_TTL_SECONDS) -> None:
+    def __init__(
+        self,
+        redis_client: Any,
+        *,
+        ttl_seconds: int = DEFAULT_TTL_SECONDS,
+        key_prefix: str = "",
+    ) -> None:
         self._r = redis_client
         self._ttl = ttl_seconds
+        self._prefix = key_prefix
 
-    @staticmethod
-    def _key(courseware_id: UUID | str) -> str:
-        return f"duxue:mentor_courseware_status:{courseware_id}"
+    def _key(self, courseware_id: UUID | str) -> str:
+        return f"{self._prefix}duxue:mentor_courseware_status:{courseware_id}"
 
     def set_status(self, snapshot: ProductionStatusSnapshot) -> None:
         self._r.set(self._key(snapshot.courseware_id), json.dumps(snapshot.to_dict(), ensure_ascii=False), ex=self._ttl)
@@ -197,16 +208,40 @@ class RedisProductionStatusStore(ProductionStatusStore):
         )
 
 
+def _resolve_redis_url() -> str:
+    explicit = os.getenv("REDIS_URL", "").strip()
+    if explicit:
+        return explicit
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return ""
+    try:
+        from app.bootstrap.settings import settings
+
+        return (settings.redis_url or "").strip()
+    except Exception:
+        return ""
+
+
+def _resolve_redis_key_prefix(redis_url: str) -> str:
+    from urllib.parse import urlsplit
+
+    return "duxue:test:" if urlsplit(redis_url).username == "duxue_test" else ""
+
+
 def build_default_courseware_stores() -> tuple[MentorCoursewareRepository, ProductionStatusStore]:
-    """Use Redis when REDIS_URL is configured and reachable, else in-memory store."""
-    redis_url = os.getenv("REDIS_URL", "").strip()
+    """Use Redis when configured and reachable, else in-memory store."""
+    redis_url = _resolve_redis_url()
     if redis_url:
         try:
             import redis  # type: ignore[import-untyped]
 
             client = redis.Redis.from_url(redis_url, socket_timeout=2, socket_connect_timeout=2)
             client.ping()
-            return RedisCoursewareRepository(client), RedisProductionStatusStore(client)
+            prefix = _resolve_redis_key_prefix(redis_url)
+            return (
+                RedisCoursewareRepository(client, key_prefix=prefix),
+                RedisProductionStatusStore(client, key_prefix=prefix),
+            )
         except Exception:
             pass
     return InMemoryCoursewareRepository(), InMemoryProductionStatusStore()

@@ -13,10 +13,15 @@ const config: NextConfig = {
           {
             key: 'Content-Security-Policy',
             value:
-              "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob:",
+              "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob: https://o.alicdn.com https://g.alicdn.com https://x.alicdn.com https://static-captcha.aliyuncs.com",
           },
         ],
       },
+      // Aliyun's CAPTCHA CDN requires the requesting site's origin.
+      ...['/', '/auth-captcha'].map((source) => ({
+        source,
+        headers: [{ key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }],
+      })),
     ];
   },
 };

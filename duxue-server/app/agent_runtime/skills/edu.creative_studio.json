@@ -2,7 +2,7 @@
   "id": "edu.creative_studio",
   "kind": "skill",
   "display_name": "画图故事与知识卡片共创",
-  "description": "孩子或成人发起画图、共创绘本故事、做思维导图或知识卡片时触发。",
+  "description": "孩子或成人发起画图、共创绘本故事、做思维导图或知识卡片、创作朗读或跟读音频时触发。",
   "allowed_roles": [
     "teacher",
     "coach",
@@ -13,6 +13,7 @@
     "study.get_focus_state",
     "diagram.render_and_verify",
     "media.generate_image",
+    "media.generate_audio",
     "media.edit_image",
     "media.parse_attachment",
     "image.inspect_crop",

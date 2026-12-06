@@ -36,6 +36,7 @@ TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "image.annotate_overlay": ADULT_ROLES,
     "web.search": ALL_ROLES,
     "media.generate_image": ALL_ROLES,
+    "media.generate_audio": ADULT_ROLES,
     "media.edit_image": ALL_ROLES,
     "media.parse_attachment": ALL_ROLES,
     "diagram.render_and_verify": ALL_ROLES,

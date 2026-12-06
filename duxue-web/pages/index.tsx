@@ -1,9 +1,22 @@
+import { BrandLogo } from '../src/ui/BrandLogo';
+import type { GetServerSideProps } from 'next';
+import type { CaptchaConfig } from '../src/CaptchaButton';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../src/api';
 import Landing from '../src/Landing';
 import Workspace from '../src/Workspace';
 
-export default function Home() {
+export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig; demoVideoUrl: string }> = async () => ({
+  props: {
+    demoVideoUrl: process.env.HOME_DEMO_VIDEO_URL || '',
+    captcha: {
+      prefix: process.env.CAPTCHA_PREFIX || '',
+      scene: process.env.CAPTCHA_WEB_SCENE_ID || '',
+    },
+  },
+});
+
+export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig; demoVideoUrl: string }) {
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
     [email, setEmail] = useState(''),
@@ -12,8 +25,12 @@ export default function Home() {
     [msg, setMsg] = useState(''),
     [busy, setBusy] = useState(false),
     [wait, setWait] = useState(0);
+  const [initialPrompt, setInitialPrompt] = useState('');
+  const [messageTone, setMessageTone] = useState<'success' | 'error'>('success');
   const [binding, setBinding] = useState(false);
   const tabId = useRef('');
+  const captchaContact = useRef('');
+  const sending = useRef(false);
   useEffect(() => {
     tabId.current = crypto.randomUUID();
     api('session')
@@ -50,16 +67,20 @@ export default function Home() {
     channel.postMessage(tabId.current);
     channel.close();
   }
-  async function submit(send: boolean) {
+  async function submit(token?: string) {
     const value = email.trim();
     const contact = value.includes("@") ? { email: value } : { phone: value };
+    if (sending.current || (token && (!value || captchaContact.current !== value))) return;
+    captchaContact.current = '';
+    sending.current = true;
     setBusy(true);
     setMsg('');
     try {
-      if (send) {
-        await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', contact);
+      if (token) {
+        await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', { ...contact, captcha_scene: 'web', captcha_token: token });
         setCode('');
         setWait(60);
+        setMessageTone('success');
         setMsg('email' in contact
           ? '验证码已发送至你的邮箱，10 分钟内有效。'
           : `短信验证码已发送至 ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)}，10 分钟内有效。`);
@@ -75,20 +96,24 @@ export default function Home() {
         notifyTabs();
       }
     } catch (e) {
+      setMessageTone('error');
       setMsg((e as Error).message);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
   if (ready === null)
     return (
       <main className="loading-screen">
-        <span>正在打开读学工作台…</span>
+        <BrandLogo />
+        <span>正在打开知芽工作台…</span>
       </main>
     );
   if (ready && !binding)
     return (
       <Workspace
+        initialPrompt={initialPrompt}
         bind={() => { setBinding(true); setRegister(false); setEmail(''); setCode(''); setWait(0); setMsg(''); }}
         logout={async () => {
           await api('logout', 'POST');
@@ -99,6 +124,8 @@ export default function Home() {
     );
   return (
     <Landing
+      captcha={captcha}
+      demoVideoUrl={demoVideoUrl}
       binding={binding}
       cancel={() => setBinding(false)}
       register={register}
@@ -106,17 +133,20 @@ export default function Home() {
       code={code}
       name={name}
       msg={msg}
+      messageTone={messageTone}
       busy={busy}
       wait={wait}
-      onEmailChange={value => {setEmail(value); setCode(''); setWait(0); setMsg('');}}
+      onEmailChange={value => {captchaContact.current = ''; setEmail(value); setCode(''); setWait(0); setMsg('');}}
       onCodeChange={setCode}
       onNameChange={setName}
       onToggleRegister={(next) => {
         setRegister(next);
         setMsg('');
       }}
-      onSendCode={() => submit(true)}
-      onSubmit={() => submit(false)}
+      onStartCaptcha={() => { captchaContact.current = email.trim(); }}
+      onSendCode={submit}
+      onTryPrompt={setInitialPrompt}
+      onSubmit={() => submit()}
     />
   );
 }

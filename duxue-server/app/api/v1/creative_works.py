@@ -43,6 +43,7 @@ def owned(db, actor, work_id, lock=False):
         .filter(
             or_(
                 CreativeWork.saved.is_(True),
+                CreativeWork.expires_at.is_(None),
                 CreativeWork.expires_at > now(),
             )
         )

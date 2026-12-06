@@ -1,5 +1,12 @@
 # 平台
 
+- 2026-12-06 互动课件前端轮询容错与中长期架构优化（服务端 79 passed + `duxue-web` 12 passed + `tsc` 通过，零 DB 迁移）：
+  - **前端轮询瞬断退避重试**：`duxue-web/src/api.ts` 在抛出的 `Error` 上附带 `status`；新增 `duxue-web/src/features/artifact/hooks/pollingPolicy.ts` 并接入 `useArtifactWorkbench.ts`，对生成/修订中的互动课件遇到网络断开、5xx 或 429 时执行最多 5 次递增退避重试（`1.5s→8s`），4xx 确定性错误不重试，避免单次热重载或网络抖动导致轮询永久中止。
+  - **课件生产迁入 Celery Worker + Redis 状态共享**：`app/workers/celery_tasks.py` 新增 `duxue.produce_courseware_initial` 与 `duxue.produce_courseware_revision`（透传 W3C `traceparent` 保持 OTel/Langfuse 链路连通），`guardian_courseware.py`（含 `start_courseware_from_turn`）优先投递 Celery、broker 异常时优雅回退本地后台任务；`mentor_courseware_store.py` 补齐 `_resolve_redis_url()` 回退 `settings.redis_url`，修复 `REDIS_URL` 为空而使用 `REDIS_HOST/PORT` 时 API 与 Worker 状态存储隔离的问题。
+  - **长输出流式防误杀 + 前置求解基线复用**：`app/infrastructure/ai/components.py` 对 `max_tokens >= 8192` 的非思考 JSON 调用同样启用 `stream=True`（保持 `enable_thinking=False` 与 `response_format=json_object`），避免 `deepseek-v4-pro` 生成 24K 互动课件跨过 120s 非流式读超时误触发 fallback；新增 `app/infrastructure/persistence/mentor_baseline_cache.py`（Redis + 内存 30m TTL），`guardian_mentor.py` 写入、`ProblemSolvingAclAdapter.solve_and_verify` 命中即复用，消除从讲解切互动课件时的重复双路求解。
+
+- 2026-12-06，测试 Admin 草稿 rev2 发布为序号 23（运行版本 30），完整 85 文件同步为正式序号 13（运行版本 14），摘要 `c0604fda03596353865b4372550f3b2b3eea6ec011aff990c3e124bacb27a834`。与上一版相比，唯一配置差异是 `edu.creative-author` 的工具调用契约与提示词。两库备份已校验，完整包逐项回读一致，工作草稿均已发布。为避免旧部署流程的固定地址冲突和 OpenTelemetry 依赖问题，常规 Server 任务在部署之前取消；运维任务 47585409884 用已验证依赖层构建 `606ac3a`，临时容器验证后切换，新镜像 `sha256:c94c8e51c1ee…`。切换时公开 API 短暂返回 502，最终 API、Admin、Guardian Web 均返回 200，正式 API 与两类 Worker 共 5 个进程回报 R13 `loaded`。备份及回读证据在忽略目录 `duxue-server/var/qa/admin-promotion-20261206.Vc1jSw/`。
+
 - 2026-12-06，PR 前用全新 Python 3.12 跑全量时，导师距离证据契约偶发拿不到应触发备用求解的证伪。该契约测试通过真实符号计算核验公式与回退路由，隔离进程、超时和网络限制由数学执行器专项测试覆盖。
 
 - 2026-12-06 异常/超时治理规范与 `edu.creative_studio` 路线 B（`EduAgentOrchestrator` Tool-Calling Loop）落地：
@@ -351,3 +358,10 @@
 - 2026-12-05，PR #135 回归：单技能命令失败后禁止编排器重放，同一次导师超时应仅发一组进度与一个终止事件。创作软审核的 API 测试回读已保存的草稿和审核说明。历史课件失败码按[跨端渲染契约](../../docs/technical/ARCHITECTURE-frontend.md#32-各层详细边界)保留显示覆盖。原生 MathStage Bridge 测试先观察尺寸、再通过 WebView 控制器向子帧发出测试消息触发错误，避免基于固定计时器的竞态。由于 CI 单独编译 Debug 模拟器包时发生超时，按用户要求保留本地集成用例，iOS CI 执行无签名构建检查。
 
 - 2026-12-05，测试 Admin 草稿 rev5 发布为序号 22（运行版本 29），完整 85 文件同步为正式序号 12（运行版本 13），摘要 `6208fd4411a37043cf0deb19ea75a8fec78756702a6a8b5578cebade7fe935eb`。两库备份已校验，正式草稿使用配置升级入口导入，通过正式执行器和带审计的短时运维会话发布。两库发布包逐项回读一致，两边工作草稿均已清空，正式 API 与两类 Worker 共 5 个进程回报 `loaded`，公开 API、Admin、Guardian Web 均返回 200。普通 Server 部署先因预检抢占 API 固定 IP 失败，预检改用基础网络后又发现新构建的 OpenTelemetry SDK 移除了 `LoggingHandler`，曾导致 API 502。恢复上次健康镜像后，运维分支将 `a056dc8` 源码打包到此前健康依赖镜像上，经生产同环境的临时容器冷启动验证后上线（run 47510997883，新镜像 `sha256:4a70deccf4ac…`），随后切换配置。备份与证据留在本地忽略目录 `duxue-server/var/qa/admin-promotion-20261205.N2zigQ/`。
+
+- 2026-12-06 创作音频定义由测试 Admin 草稿加载，旧发布快照继续使用原作者输出 schema。音频工具由教育 ToolRegistry 装载，旧 ToolDefinition 只负责自身的配置格式。测试工作草稿 `bf37a373-d73c-43a6-832c-f5ee33bbe68d` rev2，digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b`，已核对加载与预检。
+- 2026-12-06 临时产物取消 4 小时自动过期，改为跟随源对话生命周期（见[产物领域设计](../../docs/technical/domain-artifact-workspace.md)）：新建/修订的未保存产物 `expires_at=None`，源对话删除或清空时将对应未保存产物标 `expires_at=now()` 交由 `expire_temporary` 物理清理，已保存产物不受影响。
+- 2026-12-06 互动课件状态与基线缓存（`mentor_courseware_store.py`、`mentor_baseline_cache.py`）补齐 `duxue:test:` Redis key 前缀，修复测试环境 `duxue_test` Redis ACL 拒绝无前缀 key 导致 `GET /guardian/courseware/{id}` 返回 500（`NoPermissionError`）。
+- 2026-12-06 互动课件 `assemble_sandbox_html` 新增确定性 JS 字符串内 LaTeX 单反斜杠修复（`repair_script_latex_escapes`）：只扫描执行型 `<script>` 中非 `String.raw` 字符串的 `$...$`/`$$...$$` 数学段，幂等补全 `\vec`/`\times`/`\theta`/`\sqrt`/`\cdot`/`\dfrac`/`\,` 等被 JS 引擎吃掉的单反斜杠，避免页面出现 `ec{AC}`/`imes`/`heta`/`dfrac` 乱码，历史与新生成课件均生效。
+
+- 2026-12-06，用户授权测试 Admin 发布与正式同步。两库备份后，测试创作音频草稿 rev2 发布为 R24（86 文件，digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b`）。正式 R13 的基线一致，新配置经 `config:import-upgrade` 写入正式草稿；旧正式执行器返回 `tool authority cannot expand`，须待 main 的 Admin/Server 代码升级后再校验发布。证据在 ignored `duxue-server/var/qa/admin-promotion-20261206/`。

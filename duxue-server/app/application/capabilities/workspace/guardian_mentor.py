@@ -639,6 +639,24 @@ def explain_for_guardian(
             content=question, images=valid_images, solver=solver,
             bank_lookup=bank_lookup, workflow_spec=child, allow_language_direct=scoped,
         )
+        if verified_solution is not None and not clean_window:
+            try:
+                from app.infrastructure.persistence.mentor_baseline_cache import (
+                    build_baseline_from_solution,
+                    put_cached_baseline,
+                )
+
+                put_cached_baseline(
+                    prompt_text=content,
+                    images=valid_images,
+                    baseline=build_baseline_from_solution(
+                        prompt_text=content, verified=verified_solution
+                    ),
+                )
+            except Exception:
+                import logging
+
+                logging.getLogger(__name__).debug("Failed to cache mentor solving baseline", exc_info=True)
         return {
             "status": verified_solution.status if verified_solution else "unavailable",
             **({"distance_evidence": verified_solution.stem.distance_evidence}

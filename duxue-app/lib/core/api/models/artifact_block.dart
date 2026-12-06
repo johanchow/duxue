@@ -25,6 +25,8 @@ sealed class ArtifactBlock {
             earned: raw['score_earned'] is num ? raw['score_earned'] : null,
             possible:
                 raw['score_possible'] is num ? raw['score_possible'] : null);
+      case 'audio_asset':
+        return AudioBlock(heading, field('title'), field('caption'));
       case 'diagram':
         return DiagramBlock(
             heading, field('source'), field('caption'), field('title'), field('format'));
@@ -75,6 +77,11 @@ class PictureBlock extends ArtifactBlock {
   const PictureBlock(
       super.heading, this.url, this.caption, this.credit, this.note);
   final String url, caption, credit, note;
+}
+
+class AudioBlock extends ArtifactBlock {
+  const AudioBlock(super.heading, this.title, this.caption);
+  final String title, caption;
 }
 
 class UnknownBlock extends ArtifactBlock {

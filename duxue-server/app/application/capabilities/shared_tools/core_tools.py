@@ -223,6 +223,7 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("math.compute", handle_math_compute)
     tool_reg.register_handler("web.search", handle_web_search)
     from app.application.capabilities.shared_tools.attachment_parser import handle_media_parse_attachment
+    from app.application.capabilities.creative.audio_tools import handle_media_generate_audio
     from app.application.capabilities.creative.creative_tools import (
         handle_artifact_compile_export,
         handle_diagram_render_and_verify,
@@ -238,6 +239,7 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("diagram.render_and_verify", handle_diagram_render_and_verify)
     tool_reg.register_handler("artifact.compile_export", handle_artifact_compile_export)
     tool_reg.register_handler("media.generate_image", handle_media_generate_image)
+    tool_reg.register_handler("media.generate_audio", handle_media_generate_audio)
     tool_reg.register_handler("media.edit_image", handle_media_edit_image)
     tool_reg.register_handler("media.parse_attachment", handle_media_parse_attachment)
     tool_reg.register_handler("image.inspect_crop", handle_image_inspect_crop)

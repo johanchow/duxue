@@ -372,6 +372,9 @@ def execute_turn(
                             for item in created
                         ]
                         answer = {**created[0], "artifacts": artifacts}
+                        media = [item for artifact in created for item in artifact.get("media", [])]
+                        if media:
+                            answer["media"] = media
                         if composite is not None:
                             if (
                                 len(created) > 1
@@ -402,6 +405,11 @@ def execute_turn(
                                     answer["courseware_prompt"] = composite.courseware_prompt
                             if composite.partial_failure_note:
                                 answer["partial_failure"] = True
+                            if any((doc.context or {}).get("audio_delivery_failed") for doc in ordered_documents):
+                                from app.application.capabilities.creative.audio_tools import AUDIO_UNAVAILABLE
+
+                                if AUDIO_UNAVAILABLE not in answer["content"]:
+                                    answer["content"] += " " + AUDIO_UNAVAILABLE
                     if requested_skills:
                         answer = {**answer, "requested_skills": list(requested_skills)}
                     if skill_hint:

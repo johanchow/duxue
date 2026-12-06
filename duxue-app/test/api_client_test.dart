@@ -154,21 +154,29 @@ void main() {
       tokens: tokens,
     );
 
-    await api.sendVerificationCode('parent@example.com');
+    await api.sendVerificationCode('parent@example.com', 'test-proof');
     await api.register('Parent', 'parent@example.com', '123456');
     await api.login('parent@example.com', '654321');
 
     expect(calls.map((call) => call.$1).toList(),
         ['/auth/email-code/send', '/auth/register', '/auth/login']);
-    expect(calls[0].$2, {'email': 'parent@example.com'});
+    expect(calls[0].$2, {
+      'email': 'parent@example.com',
+      'captcha_scene': 'app',
+      'captcha_token': 'test-proof',
+    });
     expect(calls[1].$2,
         {'name': 'Parent', 'email': 'parent@example.com', 'code': '123456'});
     expect(calls[2].$2, {'email': 'parent@example.com', 'code': '654321'});
-    await api.sendVerificationCode('13800138000');
+    await api.sendVerificationCode('13800138000', 'sms-proof');
     await api.register('Parent', '13800138000', '123456');
     await api.login('13800138000', '654321');
     expect(calls[3].$1, '/auth/sms-code/send');
-    expect(calls[3].$2, {'phone': '13800138000'});
+    expect(calls[3].$2, {
+      'phone': '13800138000',
+      'captcha_scene': 'app',
+      'captcha_token': 'sms-proof',
+    });
     expect(calls[4].$2, {'name': 'Parent', 'phone': '13800138000', 'code': '123456'});
     expect(calls[5].$2, {'phone': '13800138000', 'code': '654321'});
     expect(tokens.accessToken, 'guardian-access');

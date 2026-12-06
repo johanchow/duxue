@@ -11,6 +11,7 @@ import 'package:duxue_app/core/speech_playback.dart';
 import 'package:duxue_app/core/telemetry.dart';
 import 'package:duxue_app/features/day_story_pages.dart';
 import 'package:duxue_app/features/login_page.dart';
+import 'package:duxue_app/features/auth_captcha.dart';
 import 'package:duxue_app/features/ward_pages.dart';
 import 'package:duxue_app/main.dart' show routerProvider;
 import 'package:duxue_app/providers.dart';
@@ -609,7 +610,10 @@ class _EmailAuthApi extends _WardHomeApi {
   (String, String, String)? registration;
 
   @override
-  Future<void> sendVerificationCode(String email) async => sentTo = email;
+  Future<void> sendVerificationCode(String email, String captchaToken) async {
+    expect(captchaToken, 'test-proof');
+    sentTo = email;
+  }
 
   @override
   Future<void> register(String name, String email, String code) async {
@@ -1872,13 +1876,35 @@ void main() {
     expect(find.text('语音识别暂不可用，请稍后重试'), findsOneWidget);
   });
 
+  testWidgets('cancelled human verification does not send a code', (tester) async {
+    FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
+    final api = _EmailAuthApi();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        apiProvider.overrideWithValue(api),
+        guardianCaptchaProvider.overrideWithValue((_) async => null),
+      ],
+      child: const MaterialApp(home: LoginPage()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextFormField, '邮箱或手机号'), 'parent@example.com');
+    await tester.tap(find.text('获取验证码'));
+    await tester.pumpAndSettle();
+    expect(api.sentTo, isNull);
+    expect(find.text('获取验证码'), findsOneWidget);
+  });
+
   testWidgets('guardian registration sends and submits an email code',
       (tester) async {
     FlutterSecureStoragePlatform.instance =
         TestFlutterSecureStoragePlatform({});
     final api = _EmailAuthApi();
     await tester.pumpWidget(ProviderScope(
-      overrides: [apiProvider.overrideWithValue(api)],
+      overrides: [
+        apiProvider.overrideWithValue(api),
+        guardianCaptchaProvider.overrideWithValue((_) async => 'test-proof'),
+      ],
       child: const MaterialApp(home: LoginPage()),
     ));
     await tester.pumpAndSettle();
@@ -1904,7 +1930,10 @@ void main() {
         TestFlutterSecureStoragePlatform({});
     final api = _EmailAuthApi();
     await tester.pumpWidget(ProviderScope(
-      overrides: [apiProvider.overrideWithValue(api)],
+      overrides: [
+        apiProvider.overrideWithValue(api),
+        guardianCaptchaProvider.overrideWithValue((_) async => 'test-proof'),
+      ],
       child: const MaterialApp(home: LoginPage()),
     ));
     await tester.pumpAndSettle();
@@ -1933,7 +1962,10 @@ void main() {
         TestFlutterSecureStoragePlatform({});
     final api = _EmailAuthApi();
     await tester.pumpWidget(ProviderScope(
-      overrides: [apiProvider.overrideWithValue(api)],
+      overrides: [
+        apiProvider.overrideWithValue(api),
+        guardianCaptchaProvider.overrideWithValue((_) async => 'test-proof'),
+      ],
       child: const MaterialApp(home: LoginPage()),
     ));
     await tester.pumpAndSettle();

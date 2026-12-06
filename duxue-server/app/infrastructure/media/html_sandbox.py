@@ -310,6 +310,237 @@ def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
     return tuple(seen)
 
 
+_SCRIPT_BLOCK_RE = re.compile(
+    r"(<script\b([^>]*)>)(.*?)(</script>)", re.IGNORECASE | re.DOTALL
+)
+_SCRIPT_TYPE_RE = re.compile(
+    r"""\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE
+)
+_SCRIPT_SKIP_ATTR_RE = re.compile(r"\b(?:src|data-mathstage-lib)\s*=", re.IGNORECASE)
+_JS_UNICODE_OR_HEX_RE = re.compile(r"(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})")
+_LATEX_CMD_RE = re.compile(r"[A-Za-z]{2,}")
+_LATEX_SINGLE_CHAR_ESCAPES = frozenset(",;:!{}| ")
+_EXECUTABLE_JS_TYPES = frozenset(
+    {"", "text/javascript", "application/javascript", "module"}
+)
+
+
+def _repair_math_segment(segment: str) -> str:
+    """Double bare single-backslash LaTeX commands inside a JS string math span."""
+    out: list[str] = []
+    i = 0
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        if i + 1 >= n:
+            out.append(ch)
+            break
+        nxt = segment[i + 1]
+        if nxt == "\\":
+            # Already escaped for JS (e.g. \\vec or \\\\); keep idempotent.
+            out.append("\\\\")
+            i += 2
+            continue
+        rest = segment[i + 1 :]
+        if _JS_UNICODE_OR_HEX_RE.match(rest):
+            out.append("\\")
+            out.append(nxt)
+            i += 2
+            continue
+        cmd_match = _LATEX_CMD_RE.match(rest)
+        if cmd_match:
+            cmd = cmd_match.group(0)
+            out.append("\\\\")
+            out.append(cmd)
+            i += 1 + len(cmd)
+            continue
+        if nxt in _LATEX_SINGLE_CHAR_ESCAPES:
+            out.append("\\\\")
+            out.append(nxt)
+            i += 2
+            continue
+        out.append("\\")
+        out.append(nxt)
+        i += 2
+    return "".join(out)
+
+
+def _repair_js_string_latex(content: str) -> str:
+    """Repair unescaped LaTeX backslashes inside $...$ / $$...$$ spans of a JS string."""
+    if "\\" not in content or "$" not in content:
+        return content
+    out: list[str] = []
+    i = 0
+    n = len(content)
+    while i < n:
+        if content[i] != "$":
+            out.append(content[i])
+            i += 1
+            continue
+        # Count preceding backslashes to skip escaped \$
+        bs = 0
+        j = i - 1
+        while j >= 0 and content[j] == "\\":
+            bs += 1
+            j -= 1
+        if bs % 2 == 1:
+            out.append("$")
+            i += 1
+            continue
+        delim = "$$" if i + 1 < n and content[i + 1] == "$" else "$"
+        start_body = i + len(delim)
+        # Find matching unescaped closing delimiter
+        k = start_body
+        found = -1
+        while k < n:
+            if content.startswith(delim, k):
+                cbs = 0
+                m = k - 1
+                while m >= start_body and content[m] == "\\":
+                    cbs += 1
+                    m -= 1
+                if cbs % 2 == 0:
+                    found = k
+                    break
+            k += 1
+        if found == -1:
+            out.append(content[i:])
+            break
+        body = content[start_body:found]
+        out.append(delim)
+        out.append(_repair_math_segment(body))
+        out.append(delim)
+        i = found + len(delim)
+    return "".join(out)
+
+
+def _repair_js_code_latex(js: str) -> str:
+    """Lex JS code and repair single-backslash LaTeX inside non-raw string literals."""
+    if "\\" not in js or "$" not in js:
+        return js
+    out: list[str] = []
+    i = 0
+    n = len(js)
+    while i < n:
+        ch = js[i]
+        # Single-line comment
+        if ch == "/" and i + 1 < n and js[i + 1] == "/":
+            end = js.find("\n", i + 2)
+            if end == -1:
+                out.append(js[i:])
+                break
+            out.append(js[i : end + 1])
+            i = end + 1
+            continue
+        # Multi-line comment
+        if ch == "/" and i + 1 < n and js[i + 1] == "*":
+            end = js.find("*/", i + 2)
+            if end == -1:
+                out.append(js[i:])
+                break
+            out.append(js[i : end + 2])
+            i = end + 2
+            continue
+        # Single- or double-quoted string literal
+        if ch in ("'", '"'):
+            quote = ch
+            j = i + 1
+            while j < n:
+                if js[j] == "\\":
+                    j += 2
+                    continue
+                if js[j] == quote:
+                    break
+                if js[j] == "\n":
+                    # Unterminated single-line string; bail out safely
+                    j = n
+                    break
+                j += 1
+            if j < n and js[j] == quote:
+                out.append(quote)
+                out.append(_repair_js_string_latex(js[i + 1 : j]))
+                out.append(quote)
+                i = j + 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+        # Template literal (skip String.raw`...`)
+        if ch == "`":
+            prefix_tail = "".join(out[-20:]).rstrip()
+            is_raw = prefix_tail.endswith("String.raw")
+            out.append("`")
+            i += 1
+            seg_start = i
+            while i < n:
+                if js[i] == "\\":
+                    i += 2
+                    continue
+                if js[i] == "`":
+                    seg = js[seg_start:i]
+                    out.append(seg if is_raw else _repair_js_string_latex(seg))
+                    out.append("`")
+                    i += 1
+                    break
+                if js[i] == "$" and i + 1 < n and js[i + 1] == "{":
+                    seg = js[seg_start:i]
+                    out.append(seg if is_raw else _repair_js_string_latex(seg))
+                    # Balance braces for ${...} expression and keep raw
+                    expr_start = i
+                    i += 2
+                    depth = 1
+                    while i < n and depth > 0:
+                        if js[i] == "\\":
+                            i += 2
+                            continue
+                        if js[i] == "{":
+                            depth += 1
+                        elif js[i] == "}":
+                            depth -= 1
+                        i += 1
+                    out.append(js[expr_start:i])
+                    seg_start = i
+                    continue
+                i += 1
+            else:
+                out.append(js[seg_start:])
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def repair_script_latex_escapes(html_document: str) -> str:
+    """Fix bare single-backslash LaTeX commands inside inline JS string literals.
+
+    When LLMs emit HTML inside JSON, they often emit `\\vec` / `\\times` / `\\sqrt`
+    which JSON decodes to single-backslash `\\vec` inside JS `'...'` literals; the
+    JS engine then turns `\\v`/`\\t` into vertical/horizontal tabs and strips `\\`
+    from `\\sqrt`/`\\cdot`/`\\dfrac`/`\\,`.
+    """
+    if not html_document or "<script" not in html_document.lower():
+        return html_document
+
+    def _replace(match: re.Match[str]) -> str:
+        open_tag, attrs, body, close_tag = match.groups()
+        if _SCRIPT_SKIP_ATTR_RE.search(attrs or ""):
+            return match.group(0)
+        type_match = _SCRIPT_TYPE_RE.search(attrs or "")
+        if type_match:
+            script_type = (
+                type_match.group(1) or type_match.group(2) or type_match.group(3) or ""
+            ).strip().lower()
+            if script_type not in _EXECUTABLE_JS_TYPES:
+                return match.group(0)
+        return open_tag + _repair_js_code_latex(body) + close_tag
+
+    return _SCRIPT_BLOCK_RE.sub(_replace, html_document)
+
+
 def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None = None) -> str:
     """Inject strict offline CSP, MathStageBridge, and requested local libraries."""
     libs = normalize_runtime_libs(runtime_libs)
@@ -326,7 +557,7 @@ def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None
             head_parts.append(_offline_primitive_head_block(primitive))
     injection = "\n".join(head_parts) + "\n"
 
-    doc = html_document.strip()
+    doc = repair_script_latex_escapes(html_document.strip())
     head_open = re.search(r"<head\b[^>]*>", doc, re.IGNORECASE)
     if head_open:
         idx = head_open.end()

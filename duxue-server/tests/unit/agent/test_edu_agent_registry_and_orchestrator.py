@@ -32,12 +32,14 @@ from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian, create_ward
 
 
-def test_default_registries_validate_5_skills_and_11_tools():
+def test_default_registries_validate_adult_and_ward_skill_catalogs():
     tool_reg, skill_reg = build_default_registries()
-    assert len(tool_reg.list_specs()) == 17
+    assert tool_reg.get_spec("media.generate_audio") is not None
     adult_policy = evaluate_role_policy(role="teacher", context_ward_bound=True)
     ward_policy = evaluate_role_policy(role="ward", context_ward_bound=False)
     assert len(skill_reg.visible_catalog(adult_policy)) == 5
+    assert "media.generate_audio" in adult_policy.all_permitted_tools
+    assert "media.generate_audio" not in ward_policy.all_permitted_tools
     ward_skill_ids = {item["id"] for item in skill_reg.visible_catalog(ward_policy)}
     assert ward_skill_ids == {
         "edu.homework_tutoring",
@@ -335,7 +337,7 @@ def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
 
     catalog = deepcopy(bootstrap_tools())
-    assert len(catalog) == 17
+    assert "tools/media.generate_audio.json" in catalog
     assert catalog["tools/web.search.json"]["input_schema"] == SEARCH_CONTRACT["input_schema"]
 
     # Narrowing timeout and updating description is allowed

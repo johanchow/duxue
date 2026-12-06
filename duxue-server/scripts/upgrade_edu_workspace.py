@@ -131,11 +131,16 @@ def upgrade(record):
     if compile_bundle(bundle).digest != record["digest"]:
         raise ValueError("source digest mismatch")
     from app.agent_runtime.skill_catalog import bootstrap_skills
-    from app.agent_runtime.tool_catalog import bootstrap_tools
+    from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools
 
     existing_workspace = FILES <= bundle["files"].keys()
     for path, declaration in bootstrap_skills().items():
-        bundle["files"].setdefault(path, deepcopy(declaration))
+        if path in bundle["files"]:
+            continue
+        skill = deepcopy(declaration)
+        if CREATIVE_AUDIO_TOOL not in bundle["files"] and "media.generate_audio" in skill["tools"]:
+            skill["tools"].remove("media.generate_audio")
+        bundle["files"][path] = skill
     for path, declaration in bootstrap_tools().items():
         if path in bundle["files"] and path in {
             "tools/media.generate_image.json",
@@ -145,7 +150,7 @@ def upgrade(record):
             bundle["files"][path]["timeout_ms"] = declaration["timeout_ms"]
     source = bundle["files"]["agents/companion.intent.json"]
     template_model = source["models"][0]
-    for path, contract in contracts().items():
+    for path, contract in contracts(include_audio=CREATIVE_AUDIO_TOOL in bundle["files"]).items():
         if path.startswith("gates/"):
             gdoc = deepcopy(contract)
             gdoc.pop("version", None)
