@@ -27,4 +27,5 @@ def test_smtp_ssl_and_starttls_use_credentials_and_send_code():
         transport.login.assert_called_once_with("sender@example.com", "test-secret")
         message = transport.send_message.call_args.args[0]
         assert message["To"] == "parent@example.com"
-        assert "123456" in message.get_content()
+        assert message["Subject"] == "知芽登录验证码"
+        assert "您的知芽验证码是 123456" in message.get_content()

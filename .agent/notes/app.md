@@ -165,3 +165,5 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-06，PR 前全量单测发现家庭共管测试仍用发码请求 `EmailCodeRequest` 构造邀请，新增 CAPTCHA 必填字段后导致两项测试失败。邀请路由实际契约为 `ContactRequest`，已修正测试使用的请求类型，发码安全校验保持必填。 本轮 Server 1332 项单元测试全绿，Web 12 项测试及构建通过，Flutter 225 项测试及静态检查通过，定向 API/E2E 回归 35 通过、1 跳过。
 
 - 2026-12-06，PR #137 Server CI 在真实 PostgreSQL 并发注册用例发现旧 `_send` 三参数调用；本机临时 PG14 复现后，为测试补充必填 `CaptchaProof` 与云验签替身，并断言验签调用。并发单次消费断言保持，相关 17 项回归通过。
+
+- App 对外使用 Web 品牌「知芽」，Logo 源图见 `duxue-web/public/images/zhiya-logo.png`。摄像设备采集功能开放前隐藏 Eye 配对入口；学生 App 绑定独立可用。

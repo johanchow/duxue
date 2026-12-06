@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../shared/app_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
@@ -61,9 +62,9 @@ class _GuardianCoursewarePageState
   static const double _wideBreakpoint = 860;
   static const Color _bgColor = Color(0xfff8fafc);
   static const Color _borderColor = Color(0xffe2e8f0);
-  static const Color _teal = Color(0xff0f766e);
-  static const Color _blue = Color(0xff2563eb);
-  static const Color _blueSoft = Color(0xffdbeafe);
+  static const Color _teal = brandPrimary;
+  static const Color _blue = Color(0xff2f6673);
+  static const Color _blueSoft = Color(0xffe3f5fa);
   static const Color _green = Color(0xff059669);
   static const Color _greenSoft = Color(0xffd1fae5);
 

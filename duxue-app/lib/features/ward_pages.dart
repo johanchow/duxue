@@ -4,7 +4,6 @@ import 'login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:pretty_qr_code/pretty_qr_code.dart';
 import '../core/models.dart';
 import 'guardian_report_view.dart';
 import 'guardian_question_page.dart';
@@ -66,7 +65,7 @@ class _WardListPageState extends ConsumerState<WardListPage> {
                       tooltip: '全部孩子',
                       icon: const Icon(Icons.arrow_back),
                       onPressed: () => setState(() => selectedWardId = null))
-                  : null,
+                  : const Center(child: BrandLogo(size: 32)),
               title: Text(tab == 0
                   ? selected?.displayName ?? '孩子'
                   : ['孩子', '问答', '我的'][tab]),
@@ -147,7 +146,7 @@ class _WardListPageState extends ConsumerState<WardListPage> {
                     padding: const EdgeInsets.all(24),
                     child: Column(children: [
                       const Icon(Icons.child_care_outlined,
-                          size: 44, color: Color(0xff0f766e)),
+                          size: 44, color: brandPrimary),
                       const SizedBox(height: 12),
                       const Text('还没有孩子档案',
                           style: TextStyle(
@@ -214,8 +213,12 @@ class _WardListPageState extends ConsumerState<WardListPage> {
                 leading: CircleAvatar(child: Icon(Icons.person)),
                 title: Text('家长账号'),
                 subtitle: Text('管理账号与家庭'))),
-        ListTile(title: const Text('绑定登录方式'), onTap: () => Navigator.push(context,
-            MaterialPageRoute(builder: (_) => const LoginPage(bindContact: true)))),
+        ListTile(
+            title: const Text('绑定登录方式'),
+            onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const LoginPage(bindContact: true)))),
         const SectionLabel('家庭'),
         AppCard(
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -367,12 +370,6 @@ class _WardSettingsPageState extends ConsumerState<WardSettingsPage> {
             child: const ListTile(
                 leading: Icon(Icons.visibility_outlined),
                 title: Text('学习观察与晚间报告'))),
-        AppCard(
-            onTap: _invite,
-            child: const ListTile(
-                leading: Icon(Icons.qr_code),
-                title: Text('添加读学Eye 设备'),
-                subtitle: Text('用闲置 Android 手机扫码绑定'))),
         const SectionLabel('档案与进阶设置'),
         if (ward != null)
           AppCard(
@@ -415,36 +412,6 @@ class _WardSettingsPageState extends ConsumerState<WardSettingsPage> {
       wardName: ward?.displayName,
     );
   }
-
-  Future<void> _invite() async {
-    try {
-      final invite = await ref.read(apiProvider).invite(widget.wardId);
-      if (!mounted) return;
-      await showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-                  title: const Text('用读学Eye 扫码绑定'),
-                  content: SizedBox(
-                      width: 250,
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        PrettyQrView.data(
-                            data: invite['qr_payload'],
-                            decoration: const PrettyQrDecoration()),
-                        const SizedBox(height: 12),
-                        SelectableText(invite['invite_code'],
-                            style: Theme.of(context).textTheme.headlineMedium),
-                        const Text('10 分钟内一次性有效')
-                      ])),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('完成'))
-                  ]));
-      ref.invalidate(devicesProvider(widget.wardId));
-    } catch (e) {
-      if (mounted) showMessage(context, '生成邀请码失败：${userErrorMessage(e)}');
-    }
-  }
 }
 
 Future<void> showWardAppInviteDialog(
@@ -468,7 +435,7 @@ Future<void> showWardAppInviteDialog(
                       style: Theme.of(dialogContext).textTheme.headlineMedium),
                   const SizedBox(height: 10),
                   const Text(
-                      '请在孩子的手机或平板上打开「读学」，选择【我是孩子】并输入此 6 位码（10 分钟内有效；换机后旧设备会自动退出）。'),
+                      '请在孩子的手机或平板上打开「知芽」，选择【我是孩子】并输入此 6 位码（10 分钟内有效；换机后旧设备会自动退出）。'),
                 ]),
                 actions: [
                   TextButton(

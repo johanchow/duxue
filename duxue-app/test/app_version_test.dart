@@ -18,7 +18,7 @@ void main() {
     FlutterSecureStoragePlatform.instance =
         TestFlutterSecureStoragePlatform({});
     PackageInfo.setMockInitialValues(
-      appName: '读学',
+      appName: '知芽',
       packageName: 'com.duxue.app',
       version: '1.3.7',
       buildNumber: '42',

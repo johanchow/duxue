@@ -1650,7 +1650,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('我'), findsNothing);
-    expect(find.text('读学 AI'), findsWidgets);
+    expect(find.text('知芽助手'), findsWidgets);
 
     final list = tester.getRect(find.byKey(const Key('companion-chat-list')));
     final contentLeft = list.left + 16;
@@ -2095,6 +2095,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    expect(find.text('知芽'), findsOneWidget);
     await tester.tap(find.text('我是孩子'));
     await tester.pumpAndSettle();
 
@@ -2144,6 +2145,7 @@ void main() {
     await tester.tap(find.byTooltip('孩子设置'));
     await tester.pumpAndSettle();
     expect(find.text('绑定/更换学生 App 设备'), findsOneWidget);
+    expect(find.byIcon(Icons.qr_code), findsNothing);
   });
 
   for (final failFirst in [false, true]) {

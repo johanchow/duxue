@@ -1,7 +1,24 @@
 import 'package:flutter/material.dart';
 
-const brandBlue = Color(0xff2563eb);
-const appSurface = Color(0xfff8fafc);
+const brandPrimary = Color(0xff266a58);
+const appSurface = Color(0xfff6faf7);
+
+class BrandLogo extends StatelessWidget {
+  const BrandLogo({required this.size, super.key});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: ClipRect(
+          child: Transform.scale(
+            scale: 1.6,
+            child: Image.asset('assets/zhiya-logo.png',
+                excludeFromSemantics: true),
+          ),
+        ),
+      );
+}
 
 class AppCard extends StatelessWidget {
   const AppCard(

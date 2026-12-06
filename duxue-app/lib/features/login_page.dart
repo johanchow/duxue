@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers.dart';
 import '../shared/app_version_label.dart';
+import '../shared/app_ui.dart';
 import 'auth_captcha.dart';
 import 'day_story_pages.dart' show wardBindFailureMessage;
 
@@ -56,9 +57,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.auto_awesome, size: 56),
+                  const BrandLogo(size: 64),
                   const SizedBox(height: 12),
-                  Text('读学', style: Theme.of(context).textTheme.headlineLarge),
+                  Text('知芽', style: Theme.of(context).textTheme.headlineLarge),
                   const SizedBox(height: 8),
                   if (widget.bindContact)
                     const Text("绑定登录方式")

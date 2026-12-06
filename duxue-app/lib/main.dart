@@ -89,7 +89,8 @@ class DuxueApp extends ConsumerWidget {
   const DuxueApp({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(conversationLatencyProvider); // Resume unacknowledged turns on launch.
+    ref.watch(
+        conversationLatencyProvider); // Resume unacknowledged turns on launch.
     final telemetry = ref.watch(telemetryProvider);
     telemetry.recordEvent('app.startup', attributes: {'platform': 'flutter'});
     FlutterError.onError = (details) {
@@ -103,9 +104,19 @@ class DuxueApp extends ConsumerWidget {
       return false;
     };
     return MaterialApp.router(
-      title: '读学',
+      title: '知芽',
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: brandBlue),
+        colorScheme: ColorScheme.fromSeed(seedColor: brandPrimary).copyWith(
+          primary: brandPrimary,
+          onPrimary: const Color(0xffe4fff4),
+          primaryContainer: const Color(0xffcee9dd),
+          onPrimaryContainer: const Color(0xff145c4b),
+          secondaryContainer: const Color(0xffcee9dd),
+          surface: appSurface,
+          onSurface: const Color(0xff2b3531),
+          onSurfaceVariant: const Color(0xff57615d),
+          outlineVariant: const Color(0xffd4dfd9),
+        ),
         scaffoldBackgroundColor: appSurface,
         useMaterial3: true,
         appBarTheme: const AppBarTheme(
@@ -115,13 +126,13 @@ class DuxueApp extends ConsumerWidget {
             elevation: 0,
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
-                side: const BorderSide(color: Color(0xffe2e8f0)))),
+                side: const BorderSide(color: Color(0xffd4dfd9)))),
         inputDecorationTheme: InputDecorationTheme(
             filled: true,
             fillColor: Colors.white,
             border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xffe2e8f0)))),
+                borderSide: const BorderSide(color: Color(0xffd4dfd9)))),
       ),
       routerConfig: ref.watch(routerProvider),
     );

@@ -525,7 +525,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
             padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
             child: Row(children: [
               const Expanded(
-                  child: Text('读学',
+                  child: Text('知芽',
                       style: TextStyle(
                           fontSize: 20, fontWeight: FontWeight.w700))),
               if (sprint != null) _sprintHeaderAction(),
@@ -543,8 +543,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                       card
                     else ...[
                       const SizedBox(height: 40),
-                      const Icon(Icons.menu_book_outlined,
-                          size: 38, color: Color(0xff0f766e)),
+                      const BrandLogo(size: 48),
                       const SizedBox(height: 18),
                       const Text('先做手边的一小步',
                           style: TextStyle(
@@ -732,7 +731,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                 onPressed: _canSendDraft ? () => _sendDraft() : null,
                 style: IconButton.styleFrom(
                     backgroundColor: _canSendDraft
-                        ? const Color(0xff0f766e)
+                        ? brandPrimary
                         : const Color(0xffe2e8f0),
                     foregroundColor:
                         _canSendDraft ? Colors.white : const Color(0xff94a3b8),
@@ -857,7 +856,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       const Padding(
         padding: EdgeInsets.only(top: 14),
         child:
-            _ChatBubble(label: '读学 AI', text: '遇到问题随时问我；也可以试一轮专注挑战。'),
+            _ChatBubble(label: '知芽助手', text: '遇到问题随时问我；也可以试一轮专注挑战。'),
       ),
       for (final message in historyMessages) _chatMessage(message),
       for (final message in planMessages) _chatMessage(message),
@@ -900,7 +899,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
 
     return _HomeOverlay(
       banner: sprintSetupOpen ? _spokenSprintCard() : _activeSprintCard(),
-      title: '读学',
+      title: '知芽',
       subtitle: '问功课，也可以聊聊好奇的事。',
       bottomInset: stagedImages.isNotEmpty ? 164 : 92,
       onClose: _closeHomeOverlay,
@@ -1359,7 +1358,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                   FilledButton(
                       onPressed: () => Navigator.pop(dialogContext, true),
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xff0f766e),
+                        backgroundColor: brandPrimary,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10)),
@@ -1609,7 +1608,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         id: id,
         threadId: item['thread_id'] as String?,
         threadVersion: item['thread_version'] as int?,
-        label: item['author_type'] == 'ward' ? '我' : '读学 AI',
+        label: item['author_type'] == 'ward' ? '我' : '知芽助手',
         content: (item['author_type'] == 'ward' ? (interactionRef?['voice_display_text'] as String?) : null) ?? item['content'] as String,
         readable: item['can_read_aloud'] == true && item['id'] is String,
         commandId: item['command_id'] as String?,
@@ -1650,7 +1649,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         return;
       }
     }
-    planMessages.add(_ChatLine(label: '读学 AI', content: '', lessons: lessons));
+    planMessages.add(_ChatLine(label: '知芽助手', content: '', lessons: lessons));
   }
 
   Widget _pronunciationCard(Map<String, dynamic> lesson) =>
@@ -1980,7 +1979,7 @@ class _HomeOverlay extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const CircleAvatar(
-                                      backgroundColor: Color(0xff0f766e),
+                                      backgroundColor: brandPrimary,
                                       foregroundColor: Colors.white,
                                       child: Icon(Icons.auto_awesome)),
                                   const SizedBox(width: 12),
@@ -2112,11 +2111,11 @@ class _ChatBubble extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                   color: isWard
-                      ? const Color(0xffdbeafe)
+                      ? const Color(0xffcee9dd)
                       : const Color(0xfff8fafc),
                   border: Border.all(
                       color: isWard
-                          ? const Color(0xff93c5fd)
+                          ? const Color(0xffa9b4af)
                           : const Color(0xffe2e8f0)),
                   borderRadius: BorderRadius.circular(16)),
               child: Column(

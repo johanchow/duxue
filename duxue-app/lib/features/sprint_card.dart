@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../shared/app_ui.dart';
 
 /// Shared visual shell for intake, confirmation and the running round.
 class SprintPanel extends StatelessWidget {
@@ -22,7 +23,7 @@ class SprintPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final accent = dark ? const Color(0xff72ddcb) : const Color(0xff0f766e);
+    final accent = dark ? const Color(0xff72ddcb) : brandPrimary;
     return Theme(
       data: theme.copyWith(
           colorScheme: theme.colorScheme.copyWith(
@@ -193,7 +194,7 @@ class _SprintCardState extends State<SprintCard> {
         : null;
     final time = sprintTimeLabel(remaining);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final accent = dark ? const Color(0xff72ddcb) : const Color(0xff0f766e);
+    final accent = dark ? const Color(0xff72ddcb) : brandPrimary;
     final actionStyle = FilledButton.styleFrom(
         backgroundColor: accent.withValues(alpha: .12),
         foregroundColor: accent,
