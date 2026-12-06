@@ -42,5 +42,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/zhiya-logo.png
     - assets/support/
     - assets/math_stage/

@@ -935,7 +935,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
           Icon(
             verified ? Icons.verified_outlined : Icons.info_outline,
             size: 14,
-            color: verified ? const Color(0xff0f766e) : const Color(0xffb45309),
+            color: verified ? brandPrimary : const Color(0xffb45309),
           ),
           const SizedBox(width: 6),
           Flexible(
@@ -944,7 +944,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
               style: TextStyle(
                 fontSize: 12,
                 color: verified
-                    ? const Color(0xff0f766e)
+                    ? brandPrimary
                     : const Color(0xffb45309),
               ),
             ),

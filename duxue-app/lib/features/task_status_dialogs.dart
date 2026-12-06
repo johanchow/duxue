@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../shared/app_ui.dart';
 
-const Color _tealBrand = Color(0xff0f766e);
+const Color _tealBrand = brandPrimary;
 const Color _tealBrandLight = Color(0xfff0fdfa);
 const Color _orangePause = Color(0xffd97706);
 const Color _orangePauseLight = Color(0xfffffbeb);
@@ -437,11 +437,11 @@ class FinishTaskConfirmDialog extends StatelessWidget {
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       title: _buildDialogHeader(
         icon: Icons.check_circle_rounded,
-        iconColor: brandBlue,
+        iconColor: brandPrimary,
         iconBgColor: const Color(0xffeff6ff),
         title: '完成这项任务？',
         pillText: '结算中',
-        pillColor: brandBlue,
+        pillColor: brandPrimary,
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -454,7 +454,7 @@ class FinishTaskConfirmDialog extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: brandBlue,
+                color: brandPrimary,
               ),
             ),
           ),
@@ -481,7 +481,7 @@ class FinishTaskConfirmDialog extends StatelessWidget {
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
           style: FilledButton.styleFrom(
-            backgroundColor: brandBlue,
+            backgroundColor: brandPrimary,
             foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
             shape: RoundedRectangleBorder(

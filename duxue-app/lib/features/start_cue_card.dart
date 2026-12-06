@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../shared/app_ui.dart';
 
 /// 到点开始邀请。只渲染服务端给出的 `presented` 卡片和允许的按钮。
 class StartCueCard extends StatelessWidget {
@@ -69,7 +70,7 @@ class StartCueCard extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 8),
         child: FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xff0f766e),
+            backgroundColor: brandPrimary,
             minimumSize: const Size.fromHeight(46),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           ),

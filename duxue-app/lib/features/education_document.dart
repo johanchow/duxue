@@ -103,7 +103,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
           .exportArtifact(widget.id, format == 'gallery' ? 'png' : format);
       if (format == 'gallery') {
         await Gal.putImageBytes(bytes,
-            name: '读学-${DateTime.now().millisecondsSinceEpoch}');
+            name: '知芽-${DateTime.now().millisecondsSinceEpoch}');
         if (mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('已保存到相册')));
