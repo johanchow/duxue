@@ -31,8 +31,17 @@ class RegisterRequest(LoginRequest):
     name: str = Field(min_length=1, max_length=100)
 
 
-class EmailCodeRequest(BaseModel):
+class CaptchaProof(BaseModel):
+    captcha_scene: Literal["web", "app"]
+    captcha_token: str = Field(min_length=1, max_length=8192, repr=False)
+
+
+class EmailCodeRequest(CaptchaProof):
     email: str = Field(min_length=3, max_length=255)
+
+
+class SmsCodeRequest(ContactRequest, CaptchaProof):
+    pass
 
 
 class RefreshRequest(BaseModel):

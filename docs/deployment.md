@@ -191,6 +191,14 @@ docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml 
 
 正式环境首次验证脚本[production-smoke.mjs](../duxue-admin/scripts/production-smoke.mjs)在私有Docker网络执行：独立管理员登录/安全Cookie、未登录/跨站拒绝、35文件配置校验与真实意图模型调试、首次初始化发布、无业务写入的Workflow执行。首次管理员临时env在初始化后移除，登录凭据保存在本机忽略目录供用户领取。
 
+## Guardian 双端发码人机验证
+
+阿里云验证码 2.0 使用中国内地的两个正式场景。Web 和 App 的公开身份标及场景 ID 见 [Web 部署配置](../duxue-web/deploy/docker-compose.yml)。本地 Next.js 将这三项配置放入 `duxue-web/.env.local`，该文件不提交。
+
+FastAPI 的运行环境配置同一对 `CAPTCHA_WEB_SCENE_ID` 和 `CAPTCHA_APP_SCENE_ID`。使用专用 RAM 用户的 `CAPTCHA_ACCESS_KEY_ID` 和 `CAPTCHA_ACCESS_KEY_SECRET`，权限仅授予 `yundun-afs:VerifyCaptcha`。凭据保存在相应环境的服务端配置。验签失败或服务不可用时不发送短信或邮件。
+
+App 发布包默认加载 `https://create.duxuelai.xyz/auth-captcha`。其他环境通过 `GUARDIAN_CAPTCHA_URL` 指定对应的第一方 HTTPS 页面。本地 Android 调试包允许通过 `adb reverse tcp:3031 tcp:3031` 加载 `http://127.0.0.1:3031/auth-captcha`。发布时把包含该页面的 Web、双端发码表单和要求验签的 FastAPI 同批交付。
+
 ## Guardian Web 正式部署
 
 教师和家长工作台入口为 <https://create.duxuelai.xyz/>。阿里云公网 DNS 的 `create` A 记录指向 ECS `47.107.176.107`，TTL 10 分钟。Nginx 终止 TLS 并反代到 ECS 的 `127.0.0.1:3031`。上游是同台 ECS 的生产 FastAPI，账号和教学资源沿用生产业务库。Next.js 会话写入该单实例的 Docker 命名卷，容器重建后可恢复。

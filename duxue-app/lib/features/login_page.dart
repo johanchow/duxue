@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers.dart';
 import '../shared/app_version_label.dart';
+import 'auth_captcha.dart';
 import 'day_story_pages.dart' show wardBindFailureMessage;
 
 class LoginPage extends ConsumerStatefulWidget {
@@ -281,7 +282,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     if (formError != null) setState(() => formError = null);
     setState(() => codeSending = true);
     try {
-      await ref.read(apiProvider).sendVerificationCode(account);
+      FocusScope.of(context).unfocus();
+      final token = await ref.read(guardianCaptchaProvider)(context);
+      if (!mounted || token == null) return;
+      await ref.read(apiProvider).sendVerificationCode(account, token);
       if (!mounted) return;
       code.clear();
       resendTimer?.cancel();
@@ -394,6 +398,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       case DioExceptionType.badResponse:
         final status = error.response?.statusCode;
         if (status == 400) return '验证码无效或已过期，请重新获取';
+        if (status == 403 && codeSending) return '人机验证未通过，请重新验证';
         if (status == 404) return '请求的服务暂不可用，请稍后重试';
         if (status == 429) return '请求过于频繁，请稍后再试';
         if (status == 401) return '登录失败，请重试';

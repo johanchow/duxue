@@ -7,8 +7,8 @@ from app.api.contact import contact, normalize_email
 from sqlalchemy import text
 
 from app.infrastructure.messaging.email import send_email_code
-from app.api.schemas import ContactRequest
-from app.infrastructure.messaging import pnvs
+from app.api.schemas import CaptchaProof, SmsCodeRequest
+from app.infrastructure.messaging import captcha, pnvs
 from .guardian_members import require_ward_creator
 
 router = APIRouter(tags=["identity"])
@@ -77,18 +77,18 @@ def _utc(value: datetime) -> datetime:
 @router.post("/auth/email-code/send", status_code=202)
 def send_code(body: EmailCodeRequest, request: Request, db: Session = Depends(get_db)) -> dict:
     email = normalize_email(body.email)
-    return _send(email, request, db)
+    return _send(email, body, request, db)
 
 
 @router.post("/auth/sms-code/send", status_code=202)
-def send_sms(body: ContactRequest, request: Request, db: Session = Depends(get_db)):
+def send_sms(body: SmsCodeRequest, request: Request, db: Session = Depends(get_db)):
     kind, value = contact(body)
     if kind != "phone":
         raise HTTPException(422, "phone required")
-    return _send(value, request, db)
+    return _send(value, body, request, db)
 
 
-def _send(value: str, request: Request, db: Session):
+def _send(value: str, proof: CaptchaProof, request: Request, db: Session):
     current = now()
     ip_hash = _ip_hash(request)
     try:
@@ -102,6 +102,12 @@ def _send(value: str, request: Request, db: Session):
         ip_count = db.query(EmailAuthChallenge).filter(EmailAuthChallenge.request_ip_hash == ip_hash, EmailAuthChallenge.created_at >= current - timedelta(hours=1)).count()
         if contact_count >= 5 or ip_count >= 20:
             raise HTTPException(429, "验证码请求过于频繁，请稍后再试")
+        try:
+            passed = captcha.verify(proof.captcha_scene, proof.captcha_token)
+        except Exception:
+            raise HTTPException(503, "人机验证服务暂不可用，请稍后重试") from None
+        if not passed:
+            raise HTTPException(403, "人机验证未通过，请重新验证")
         if latest and latest.consumed_at is None:
             latest.consumed_at = current
         code = f"{secrets.randbelow(1_000_000):06d}" if "@" in value else None

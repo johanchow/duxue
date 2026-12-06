@@ -44,8 +44,13 @@ class EndToEndTest(unittest.TestCase):
     def request(self, method, path, *, token=None, device_token=None, **kwargs):
         if method == "POST" and path == "/auth/register":
             payload = dict(kwargs["json"])
-            with patch("app.api.v1.identity.send_email_code") as mail:
-                sent = self.client.post("/auth/email-code/send", json={"email": payload["email"]})
+            with (
+                patch("app.api.v1.identity.send_email_code") as mail,
+                patch("app.api.v1.identity.captcha.verify", return_value=True),
+            ):
+                sent = self.client.post("/auth/email-code/send", json={
+                    "email": payload["email"], "captcha_scene": "web", "captcha_token": "test-proof",
+                })
                 self.assertEqual(sent.status_code, 202, sent.text)
                 payload["code"] = mail.call_args.kwargs["code"]
             kwargs["json"] = payload

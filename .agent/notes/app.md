@@ -149,3 +149,5 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-05，聊天卡片携带的版本号需要与首次快照的 active_version 比较。命中活跃版本后，控制器跟随最新版本和媒体订阅；选择历史版本后固定读取对应快照。Flutter 回归覆盖从 v2 修订到 v3、撤销、重做和再次打开 v2。资源结构图保留产物 SVG 的原始视口；离线课件的 HTML 更换时重新启动看门狗并使旧桥接回调失效。
 
 - 2026-12-05，Android 真机邮箱发码超时排查：本机 API 健康和发码路由请求校验均即时响应，数据库查询及 SMTP TLS 握手正常。Flutter 使用手机回环地址，而 macOS 识别到 USB 上的小米 13 时 SDK ADB 设备列表仍为空。遇到相同文案先按 [App 本地调试](../../duxue-app/README.md#本地调试与遥测) 检查 ADB 设备和端口转发，再查发码请求日志。真机重试待 ADB 恢复后验证。
+
+- 2026-12-06，Guardian 双端在共享发码入口强制阿里云 CAPTCHA，接入与发布配置见[部署文档](../../docs/deployment.md#guardian-双端发码人机验证)。集成发现阿里云脚本 CDN 在跨域无 Referrer 时返回 401，登录页与验证页提供 origin。验签仅接受正式通过，服务异常、超载容灾或测试放行均不能触发发码。Android App 与手机 Chrome 的实测见[验收清单](../specs/guardian-auth-captcha.md)。

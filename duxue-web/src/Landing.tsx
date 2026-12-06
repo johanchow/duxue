@@ -1,10 +1,12 @@
 import { FormEvent } from 'react';
+import CaptchaButton, { type CaptchaConfig } from './CaptchaButton';
 import TaskIllustration from './TaskIllustration';
 
 export const APP_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_APP_DOWNLOAD_URL || 'https://download.duxuelai.xyz/';
 
 type LandingProps = {
+  captcha: CaptchaConfig;
   binding: boolean;
   cancel: () => void;
   register: boolean;
@@ -18,12 +20,13 @@ type LandingProps = {
   onCodeChange: (value: string) => void;
   onNameChange: (value: string) => void;
   onToggleRegister: (next: boolean) => void;
-  onSendCode: () => void;
+  onStartCaptcha: () => void;
+  onSendCode: (token: string) => void;
   onSubmit: () => void;
 };
 
 export default function Landing({
-  binding, cancel,
+  captcha, binding, cancel,
   register,
   email,
   code,
@@ -35,6 +38,7 @@ export default function Landing({
   onCodeChange,
   onNameChange,
   onToggleRegister,
+  onStartCaptcha,
   onSendCode,
   onSubmit,
 }: LandingProps) {
@@ -143,14 +147,10 @@ export default function Landing({
                         value={code}
                         onChange={(e) => onCodeChange(e.target.value)}
                       />
-                      <button
-                        type="button"
-                        className="code-btn"
+                      <CaptchaButton config={captcha} className="code-btn"
                         disabled={busy || wait > 0 || !email.trim()}
-                        onClick={onSendCode}
-                      >
-                        {wait ? wait + ' 秒后重发' : '获取验证码'}
-                      </button>
+                        label={wait ? wait + ' 秒后重发' : '获取验证码'}
+                        onClickCapture={onStartCaptcha} onVerified={onSendCode} />
                     </span>
                   </label>
 

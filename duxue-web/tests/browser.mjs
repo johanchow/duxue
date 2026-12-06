@@ -66,15 +66,30 @@ try {
       { role: 'assistant', message_id: id, content: reply, artifacts, courseware_id: artifacts.find(r => r.artifact_type === 'interactive_courseware')?.artifact_id },
     );
   }
+  await page.route('https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js', (route) => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.initAliyunCaptcha = (options) => {
+      document.querySelector(options.button).addEventListener('click', () => {
+        options.success('test-captcha-proof');
+      });
+      options.getInstance({});
+    };`,
+  }));
+  await page.addInitScript(() => {
+    window.DuxueCaptcha = { postMessage: (token) => { window.captchaProof = token; } };
+  });
+  await page.goto(new URL('/auth-captcha', url).href);
+  await page.getByRole('button', { name: '开始验证' }).click();
+  assert.equal(await page.evaluate(() => window.captchaProof), 'test-captcha-proof');
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
     const reply = (json, status = 200) => route.fulfill({ status, json });
     if (path === 'auth/email-code/send') {
-      assert.deepEqual(route.request().postDataJSON(), {email: 'teacher@example.test'});
+      assert.deepEqual(route.request().postDataJSON(), {email: 'teacher@example.test', captcha_scene: 'web', captcha_token: 'test-captcha-proof'});
       return reply({}, 202);
     }
     if (path === 'auth/sms-code/send') {
-      assert.deepEqual(route.request().postDataJSON(), {phone: '13800138000'});
+      assert.deepEqual(route.request().postDataJSON(), {phone: '13800138000', captcha_scene: 'web', captcha_token: 'test-captcha-proof'});
       return reply({}, 202);
     }
     if (path === 'auth/register' || path === 'auth/login') {

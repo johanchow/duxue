@@ -1,9 +1,20 @@
+import type { GetServerSideProps } from 'next';
+import type { CaptchaConfig } from '../src/CaptchaButton';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../src/api';
 import Landing from '../src/Landing';
 import Workspace from '../src/Workspace';
 
-export default function Home() {
+export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig }> = async () => ({
+  props: {
+    captcha: {
+      prefix: process.env.CAPTCHA_PREFIX || '',
+      scene: process.env.CAPTCHA_WEB_SCENE_ID || '',
+    },
+  },
+});
+
+export default function Home({ captcha }: { captcha: CaptchaConfig }) {
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
     [email, setEmail] = useState(''),
@@ -14,6 +25,8 @@ export default function Home() {
     [wait, setWait] = useState(0);
   const [binding, setBinding] = useState(false);
   const tabId = useRef('');
+  const captchaContact = useRef('');
+  const sending = useRef(false);
   useEffect(() => {
     tabId.current = crypto.randomUUID();
     api('session')
@@ -50,14 +63,17 @@ export default function Home() {
     channel.postMessage(tabId.current);
     channel.close();
   }
-  async function submit(send: boolean) {
+  async function submit(token?: string) {
     const value = email.trim();
     const contact = value.includes("@") ? { email: value } : { phone: value };
+    if (sending.current || (token && (!value || captchaContact.current !== value))) return;
+    captchaContact.current = '';
+    sending.current = true;
     setBusy(true);
     setMsg('');
     try {
-      if (send) {
-        await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', contact);
+      if (token) {
+        await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', { ...contact, captcha_scene: 'web', captcha_token: token });
         setCode('');
         setWait(60);
         setMsg('email' in contact
@@ -77,6 +93,7 @@ export default function Home() {
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -99,6 +116,7 @@ export default function Home() {
     );
   return (
     <Landing
+      captcha={captcha}
       binding={binding}
       cancel={() => setBinding(false)}
       register={register}
@@ -108,15 +126,16 @@ export default function Home() {
       msg={msg}
       busy={busy}
       wait={wait}
-      onEmailChange={value => {setEmail(value); setCode(''); setWait(0); setMsg('');}}
+      onEmailChange={value => {captchaContact.current = ''; setEmail(value); setCode(''); setWait(0); setMsg('');}}
       onCodeChange={setCode}
       onNameChange={setName}
       onToggleRegister={(next) => {
         setRegister(next);
         setMsg('');
       }}
-      onSendCode={() => submit(true)}
-      onSubmit={() => submit(false)}
+      onStartCaptcha={() => { captchaContact.current = email.trim(); }}
+      onSendCode={submit}
+      onSubmit={() => submit()}
     />
   );
 }

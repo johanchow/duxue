@@ -6,6 +6,9 @@ services:
       DUXUE_API_URL: http://guardian-web-api:8000
       GUARDIAN_WEB_ORIGIN: https://create.duxuelai.xyz
       GUARDIAN_TRUSTED_EDGE_IP: 172.30.31.1
+      CAPTCHA_PREFIX: kcl52t
+      CAPTCHA_WEB_SCENE_ID: vaqzjxtc
+      CAPTCHA_APP_SCENE_ID: v8fg9gts
       DUXUE_WEB_SESSION_DIR: /var/lib/guardian-web/sessions
     ports:
       - "127.0.0.1:3031:3031"

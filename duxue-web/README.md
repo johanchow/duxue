@@ -10,6 +10,8 @@ npm run dev
 
 本地入口为 http://127.0.0.1:3031 。默认上游为 http://127.0.0.1:8000 ，可通过 `DUXUE_API_URL` 指定。邮箱和短信验证码、Agent 配置、推理和文件存储使用上游服务的配置。
 
+发码前的人机验证使用[双端 CAPTCHA 配置](../docs/deployment.md#guardian-双端发码人机验证)。
+
 ## 验证与运行
 
 ```sh
