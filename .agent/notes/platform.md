@@ -367,3 +367,5 @@
 - 2026-12-06，用户授权测试 Admin 发布与正式同步。两库备份后，测试创作音频草稿 rev2 发布为 R24（86 文件，digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b`）。正式 R13 的基线一致，新配置经 `config:import-upgrade` 写入正式草稿；旧正式执行器返回 `tool authority cannot expand`，须待 main 的 Admin/Server 代码升级后再校验发布。证据在 ignored `duxue-server/var/qa/admin-promotion-20261206/`。
 
 - 2026-12-06，PR #137 合并为 `257dcfb` 后，正式 Admin 新执行器对音频草稿 rev2 校验通过。通过正常发布 API 发布为 R14（`ec4ed3ff-3b24-4624-868d-07434e730500`），与测试 R24 的 86 文件及 digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b` 完全一致，两边 working 草稿均为 0。Admin 部署成功；Server 部署 run `47649490499` 正在 ECS 拉取镜像，运行加载回执待核对，不能以发布记录代替已加载。
+
+- 正式 API 在 Guardian Web 网络持有固定 IP，滚动部署前使用同镜像、同配置和缓存挂载的 worker 临时容器运行 Agent 预检，避免新容器与在线 API 争用地址。2026-12-06 排查时，正式发布指针为 R14，在线 API 的 last-good 摘要仍对应 R13；两轮创作记录均未解锁音频工具。验证码邮件显式设置发件人显示名 zhiya，邮箱地址由 MAIL_FROM 提供。
