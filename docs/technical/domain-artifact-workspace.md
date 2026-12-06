@@ -204,7 +204,7 @@ stateDiagram-v2
 | 用户主动保存产物 | User/API intent | `POST /v1/artifacts/{id}/save` | `SaveEduArtifact` | `EduArtifact.save()` | `EduArtifactSaved` | 原图副本同事务提交；Ward 创作 Outbox 发 `CreationFootprintRecorded.v1` | 本地短事务 + CAS；仅 `ready` 且无在途修订可保存 |
 | 用户修改标题 | User/API intent | `PATCH /v1/artifacts/{id}` | `RenameEduArtifact` | `EduArtifact.rename()` | `EduArtifactRenamed` | 列表立即更新 | 本地短事务 + CAS；仅 `saved`，标题去空白 1–80 字 |
 | 用户确认删除 | User/API intent | `DELETE /v1/artifacts/{id}` | `DeleteEduArtifact` | `EduArtifact.delete()` | `EduArtifactDeleted` | 事务内删聚合与素材副本，作废在途任务 | 本地短事务；幂等返回 `204` |
-| 定时清理器检查到期 | Scheduled job | Infrastructure Scheduler | `ExpireTemporaryArtifact` | `EduArtifact.expire()` | `TemporaryArtifactExpired` | 级联清理到期临时记录 | 本地短事务；仅到期 `temporary`（4h），重复扫描无副作用 |
+| 定时清理器检查到期 | Scheduled job | Infrastructure Scheduler | `ExpireTemporaryArtifact` | `EduArtifact.expire()` | `TemporaryArtifactExpired` | 级联清理到期临时记录 | 本地短事务；仅清理已标到期的 `temporary`（如源对话删除/清空后），重复扫描无副作用 |
 
 ### 3.2 异步创建与局部修订时序图（由 `EduAgentOrchestrator` 驱动，本域与 `ProblemSolving` 零直接依赖）
 
@@ -567,7 +567,7 @@ erDiagram
 | Concern | Boundary / mechanism | Redaction, retention, or deletion | Evidence / metric / alert |
 | :--- | :--- | :--- | :--- |
 | Authorization | 所有读写强制校验 `owner_id + owner_role`；`ArtifactInvariantPolicy` 锁定角色可用 `artifact_type` | 跨账号一律 `403`；私有原图分角色前缀隔离 | 越权拒绝计数告警 |
-| Content & Code Safety | 生成接口返回内容过滤或拒答时不发布被拒内容；JS 预运行无凭证禁网 | 临时产物 4h 自动到期物理清理；删除产物同步擦除原图副本与版本行 | 安全拦截率、预运行失败率、静态降级率 |
+| Content & Code Safety | 生成接口返回内容过滤或拒答时不发布被拒内容；JS 预运行无凭证禁网 | 临时产物跟随源对话生命周期（不设固定 4h 超时），源对话删除或清空后标到期由定时任务物理清理；已保存产物不受对话删除影响，主动删除产物同步擦除原图副本与版本行 | 安全拦截率、预运行失败率、静态降级率 |
 | Trace & Operations | OpenTelemetry + Grafana + Langfuse 传播 `artifact_id`、`run_id`、`version_no` | 原始图片字节与敏感 PII 不入观测 | 分阶段耗时、`reused_block_count`、`verification_status` 分布 |
 
 ---

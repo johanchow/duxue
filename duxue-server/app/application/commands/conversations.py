@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.application.commands.companion_history import lock_history, visible_threads
@@ -174,6 +174,15 @@ def delete_thread(
     row.deleted = True
     row.focus_run_ref = None
     row.version += 1
+    db.execute(
+        update(coursewares)
+        .where(
+            coursewares.c.source_thread_id == row.id,
+            coursewares.c.retention_status == "temporary",
+            coursewares.c.expires_at.is_(None),
+        )
+        .values(expires_at=now())
+    )
     db.commit()
 
 
@@ -188,6 +197,15 @@ def clear_thread(
     row.focus_run_ref = None
     if actor_role != "ward":
         row.history_generation += 1
+    db.execute(
+        update(coursewares)
+        .where(
+            coursewares.c.source_thread_id == row.id,
+            coursewares.c.retention_status == "temporary",
+            coursewares.c.expires_at.is_(None),
+        )
+        .values(expires_at=now())
+    )
     db.commit()
     return thread_view(row)
 

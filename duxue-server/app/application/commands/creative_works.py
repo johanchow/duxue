@@ -1,7 +1,6 @@
 """Ward story creation and versioning. Model output never owns IDs or publication."""
 
 from uuid import uuid4
-from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 
 from fastapi import HTTPException
 from app.application.commands.artifact_workspace import apply as apply, delete_saved as delete_saved, rename_saved as rename_saved, view as view
@@ -111,7 +110,7 @@ def create_candidate(db, invocation):
 def persist_candidate(db, thread, interaction):
     story = Story.model_validate(interaction.pop("candidate"))
     work = CreativeWork(
-        ward_id=thread.ward_id, source_thread_id=thread.id, title=story.title, expires_at=now() + TEMPORARY_LIFETIME
+        ward_id=thread.ward_id, source_thread_id=thread.id, title=story.title, expires_at=None
     )
     db.add(work)
     db.flush()

@@ -157,3 +157,26 @@ def test_problem_solving_acl_reuses_cached_baseline_without_resolving():
         assert reused.summary_answer == "√2/3"
     finally:
         clear_memory_baseline_cache()
+
+
+def test_redis_courseware_stores_apply_test_acl_key_prefix():
+    from app.infrastructure.persistence.mentor_courseware_store import (
+        RedisCoursewareRepository,
+        RedisProductionStatusStore,
+        _resolve_redis_key_prefix,
+    )
+
+    assert _resolve_redis_key_prefix("redis://duxue_test:secret@127.0.0.1:16379/1") == "duxue:test:"
+    assert _resolve_redis_key_prefix("redis://duxue:secret@127.0.0.1:6379/0") == ""
+
+    class _DummyRedis:
+        def register_script(self, script):
+            return lambda **kwargs: 1
+
+    cid = uuid4()
+    gid = uuid4()
+    repo = RedisCoursewareRepository(_DummyRedis(), key_prefix="duxue:test:")
+    status_store = RedisProductionStatusStore(_DummyRedis(), key_prefix="duxue:test:")
+    assert repo._key(cid) == f"duxue:test:duxue:mentor_courseware:{cid}"
+    assert repo._cmd_key(gid, "cmd-1") == f"duxue:test:duxue:mentor_courseware_cmd:{gid}:cmd-1"
+    assert status_store._key(cid) == f"duxue:test:duxue:mentor_courseware_status:{cid}"

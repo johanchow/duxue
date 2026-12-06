@@ -85,6 +85,7 @@ try {
     window.DuxueCaptcha = { postMessage: (token) => { window.captchaProof = token; } };
   });
   await page.goto(new URL('/auth-captcha', url).href);
+  await page.locator('.captcha-brand .brand-logo img').evaluate(image => image.decode());
   await page.getByRole('button', { name: '开始验证' }).click();
   assert.equal(await page.evaluate(() => window.captchaProof), 'test-captcha-proof');
   await page.route('**/api/**', async (route) => {
@@ -240,8 +241,15 @@ try {
   });
   await page.goto(url);
   await page.getByRole('heading', { name: '会互动的课件，会启发的AI伴学' }).waitFor();
+  assert.equal(await page.title(), '知芽工作台 · 教师与家长的 AI 教育工作台');
+  await page.getByRole('link', { name: '知芽首页', exact: true }).locator('img').evaluate(image => image.decode());
+  const favicon = await page.locator('link[rel="icon"]').getAttribute('href');
+  const iconResponse = await page.request.get(new URL(favicon, url).href);
+  assert.equal(iconResponse.status(), 200);
+  assert((iconResponse.headers()['content-type'] || '').startsWith('image/'));
+
   assert(
-    (await page.getByRole('link', { name: /下载读学 App/ }).count()) >= 1,
+    (await page.getByRole('link', { name: /下载知芽 App/ }).count()) >= 1,
     'app download links missing',
   );
     assert.equal(await page.locator('.showcase-features article').count(), 3);
@@ -269,10 +277,12 @@ try {
   });
   assert.equal(await page.getByLabel('邮箱或手机号', { exact: true }).count(), 0);
   await page.getByRole('button', { name: '立即试做此课件' }).click();
-  await page.getByRole('dialog').getByRole('heading', { name: '创建读学账号' }).waitFor();
+  await page.getByRole('dialog').getByRole('heading', { name: '创建知芽账号' }).waitFor();
+  await page.getByRole('dialog').locator('.brand-logo img').evaluate(image => image.decode());
+
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '注册', exact: true }).click();
-  await page.getByRole('dialog').getByRole('heading', { name: '创建读学账号' }).waitFor();
+  await page.getByRole('dialog').getByRole('heading', { name: '创建知芽账号' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -305,6 +315,8 @@ try {
   await page.getByLabel('显示名称').fill('测试老师');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
+  await page.locator('.brand[title="知芽 · 教师与家长工作台"] img').evaluate(image => image.decode());
+
   assert.equal(await page.getByLabel('教学任务').inputValue(), '帮我制作一个可调节参数的二次函数课件，观察图像的开口、顶点和对称轴');
   assert.equal(await page.getByText('综合创作').count(), 0);
   assert.equal(await page.getByLabel('关联学生上下文').count(), 0);

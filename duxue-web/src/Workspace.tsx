@@ -1,3 +1,4 @@
+import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
 import { ChatMediaGallery } from './renderers/ChatMediaGallery';
 import { useChatTurn } from './features/chat/hooks/useChatTurn';
@@ -98,14 +99,14 @@ function formatDate(value?: string) {
     : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
+export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: () => void; logout: () => Promise<void>; initialPrompt?: string }) {
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
     [messages, setMessages] = useState<Data[]>([]),
     [initializing, setInitializing] = useState(true),
     [loadingThread, setLoadingThread] = useState(''),
-    [draft, setDraft] = useState(''),
+    [draft, setDraft] = useState(initialPrompt),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
     [library, setLibrary] = useState<Resource[]>([]),
@@ -702,9 +703,9 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
           onMouseLeave={handleSidebarLeave}
         >
           <div className="rail-top">
-            <div className="brand" title="读学 · 教师与家长工作台">
-              <b>读</b>
-              <span className="sidebar-brand-text">读学</span>
+            <div className="brand" title="知芽 · 教师与家长工作台">
+              <BrandLogo />
+              <span className="sidebar-brand-text">知芽</span>
             </div>
             <nav className="rail-nav" aria-label="工作区切换">
               {['工作台', '资源库'].map((s, i) => (
@@ -766,11 +767,11 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
               href={APP_DOWNLOAD_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="下载读学 App"
-              title="下载读学 App"
+              aria-label="下载知芽 App"
+              title="下载知芽 App"
             >
               <WorkbenchIcon path={railUtilityIcons.app} />
-              <span className="sidebar-label">下载读学 App</span>
+              <span className="sidebar-label">下载知芽 App</span>
             </a>
             <button
               type="button"
@@ -1017,7 +1018,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                 {showEmptyHero && (
                   <div className="work-hero">
                     <h1>今天准备教什么？</h1>
-                    <p>直接描述教学需求或上传材料，读学自动规划并生成对应教学资源。</p>
+                    <p>直接描述教学需求或上传材料，知芽自动规划并生成对应教学资源。</p>
                   </div>
                 )}
                 {messages.map((m, i) => {
@@ -1032,11 +1033,11 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                       : undefined;
                   return (
                     <article className={m.role} key={msgKey}>
-                      <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? '你' : '读'}</span>
+                      <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? '你' : <BrandLogo />}</span>
                       <div className="message-bubble">
                         {m.role === 'assistant' && (
                           <div className="message-meta-row">
-                            <span className="message-sender">读学助手</span>
+                            <span className="message-sender">知芽助手</span>
                             {typeof m.content === 'string' && m.content.trim() && (
                               <button
                                 type="button"

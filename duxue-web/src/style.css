@@ -569,17 +569,9 @@ small {
   margin-bottom: 6px;
   min-width: 0;
 }
-.brand b {
-  display: grid;
-  place-items: center;
-  flex: none;
+.brand > .brand-logo {
   width: 40px;
   height: 40px;
-  border-radius: 13px;
-  background: var(--secondary-container);
-  color: var(--brand);
-  border: 1px solid var(--line);
-  font: 700 19px 'PingFang SC', serif;
 }
 .sidebar-brand-text {
   font-size: 17px;
@@ -2155,7 +2147,7 @@ dialog::backdrop {
   .brand {
     margin-bottom: 0;
   }
-  .brand b {
+  .brand > .brand-logo {
     width: 34px;
     height: 34px;
     font-size: 16px;
@@ -2348,4 +2340,33 @@ dialog::backdrop {
   .chat-media-audio audio {
     display: none;
   }
+}
+
+
+.brand-logo {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 12px;
+  vertical-align: middle;
+  background: #f6faf7;
+}
+.brand-logo .brand-logo-image {
+  object-fit: contain;
+  transform: scale(1.6);
+}
+.message-avatar > .brand-logo {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.captcha-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--brand);
+  font-size: 20px;
 }

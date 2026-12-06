@@ -14,7 +14,10 @@ import time
 from typing import Any, Sequence
 
 from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
-from app.infrastructure.persistence.mentor_courseware_store import _resolve_redis_url
+from app.infrastructure.persistence.mentor_courseware_store import (
+    _resolve_redis_key_prefix,
+    _resolve_redis_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +28,12 @@ _KEY_PREFIX = "duxue:mentor_baseline_cache:"
 _lock = threading.Lock()
 _memory_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _redis_client: Any = None
+_redis_key_prefix: str = ""
 _redis_initialized = False
 
 
 def _get_redis():
-    global _redis_client, _redis_initialized
+    global _redis_client, _redis_key_prefix, _redis_initialized
     if _redis_initialized:
         return _redis_client
     with _lock:
@@ -43,8 +47,10 @@ def _get_redis():
                 client = redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2)
                 client.ping()
                 _redis_client = client
+                _redis_key_prefix = _resolve_redis_key_prefix(url)
             except Exception:
                 _redis_client = None
+                _redis_key_prefix = ""
         _redis_initialized = True
         return _redis_client
 
@@ -92,7 +98,7 @@ def get_cached_baseline(*, prompt_text: str, images: Sequence[str | bytes]) -> V
     client = _get_redis()
     if client is not None:
         try:
-            raw = client.get(_KEY_PREFIX + digest)
+            raw = client.get(_redis_key_prefix + _KEY_PREFIX + digest)
             if raw:
                 return VerificationBaseline.from_dict(json.loads(raw))
         except Exception:
@@ -118,7 +124,7 @@ def put_cached_baseline(
     client = _get_redis()
     if client is not None:
         try:
-            client.set(_KEY_PREFIX + digest, json.dumps(payload, ensure_ascii=False), ex=ttl_seconds)
+            client.set(_redis_key_prefix + _KEY_PREFIX + digest, json.dumps(payload, ensure_ascii=False), ex=ttl_seconds)
         except Exception:
             logger.debug("Redis mentor baseline cache write failed", exc_info=True)
     now = time.monotonic()

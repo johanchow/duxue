@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import CaptchaButton, { type CaptchaConfig } from './CaptchaButton';
 import TaskIllustration from './TaskIllustration';
+import { BrandLogo } from './ui/BrandLogo';
 
 export const APP_DOWNLOAD_URL =
   process.env.NEXT_PUBLIC_APP_DOWNLOAD_URL || 'https://download.duxuelai.xyz/';
@@ -341,50 +342,28 @@ export default function Landing({
         if (tops[i] <= vh * 0.48) currentId = ids[i];
       }
 
-      // 2) Batch all GPU-only style writes (transform & opacity only, no filter/blur)
+      // 2) Batch all GPU-only style writes (non-overlapping push-up entrance)
       for (let i = 0; i < sections.length; i++) {
         const sheet = sheets[i];
         if (!sheet) continue;
-        if (reduced) {
+        if (reduced || i === 0) {
           sheet.style.removeProperty('opacity');
           sheet.style.removeProperty('transform');
           continue;
         }
 
-        const nextTop = i + 1 < tops.length ? tops[i + 1] : vh * 2;
-        const coverRaw = i + 1 < tops.length ? Math.max(0, Math.min(1, (vh - nextTop) / (vh * 0.9))) : 0;
-        // Smoothstep easing for silky deceleration
-        const cover = coverRaw * coverRaw * (3 - 2 * coverRaw);
-
-        if (i === 0) {
-          if (cover <= 0.002) {
-            sheet.style.opacity = '1';
-            sheet.style.transform = 'none';
-          } else {
-            const s = (1 - cover * 0.05).toFixed(4);
-            const ty = (-cover * 18).toFixed(1);
-            sheet.style.opacity = (1 - cover * 0.35).toFixed(3);
-            sheet.style.transform = `translate3d(0, ${ty}px, 0) scale(${s})`;
-          }
-          continue;
-        }
-
         const enterRaw = Math.max(0, Math.min(1, (vh - tops[i]) / (vh * 0.88)));
-        const enter = 1 - Math.pow(1 - enterRaw, 2.2);
+        const enter = 1 - Math.pow(1 - enterRaw, 1.6);
 
-        if (cover > 0.005) {
-          const s = (1 - cover * 0.05).toFixed(4);
-          const ty = (-cover * 18).toFixed(1);
-          sheet.style.opacity = (1 - cover * 0.35).toFixed(3);
-          sheet.style.transform = `translate3d(0, ${ty}px, 0) scale(${s})`;
-        } else if (enterRaw >= 0.995) {
+        if (enterRaw >= 0.995) {
           sheet.style.opacity = '1';
           sheet.style.transform = 'none';
         } else {
-          const s = (0.955 + enter * 0.045).toFixed(4);
-          const rx = ((1 - enter) * 4.5).toFixed(2);
-          sheet.style.opacity = (0.42 + enter * 0.58).toFixed(3);
-          sheet.style.transform = `perspective(1400px) rotateX(${rx}deg) scale(${s})`;
+          const ty = ((1 - enter) * 24).toFixed(1);
+          const s = (0.975 + enter * 0.025).toFixed(4);
+          const rx = ((1 - enter) * 3.0).toFixed(2);
+          sheet.style.opacity = (0.45 + enterRaw * 0.55).toFixed(3);
+          sheet.style.transform = `perspective(1400px) translate3d(0, ${ty}px, 0) rotateX(${rx}deg) scale(${s})`;
         }
       }
 
@@ -474,15 +453,9 @@ export default function Landing({
         {/* Sticky Top Site Navigation */}
         <header className="showcase-header">
           <div className="showcase-container showcase-header-inner">
-            <a className="showcase-logo" href="#top" aria-label="读学首页">
-              <span className="showcase-logo-mark" aria-hidden="true">
-                <svg viewBox="0 0 32 32" width="20" height="20" fill="none">
-                  <path d="M6 22V10C6 8.34315 7.34315 7 9 7H14" stroke="#266A58" strokeWidth="2.4" strokeLinecap="round" />
-                  <path d="M6 22C10 22 12 14 16 14C20 14 21 21 26 17" stroke="#2F6673" strokeWidth="2.4" strokeLinecap="round" />
-                  <circle cx="25.5" cy="10.5" r="2.5" fill="#41836F" />
-                </svg>
-              </span>
-              <strong>读学</strong>
+            <a className="showcase-logo" href="#top" aria-label="知芽首页">
+              <BrandLogo />
+              <strong>知芽</strong>
             </a>
 
             <nav className="showcase-nav-links" aria-label="首页导航">
@@ -586,7 +559,7 @@ export default function Landing({
                     controls
                     playsInline
                     preload="metadata"
-                    aria-label="读学产品演示"
+                    aria-label="知芽产品演示"
                     src={demoVideoUrl}
                     onError={() => setVideoFailed(true)}
                   />
@@ -595,7 +568,7 @@ export default function Landing({
                     <div className="video-telemetry-bar">
                       <span className="telemetry-pill">
                         <i aria-hidden="true" />
-                        DUXUE STUDIO DEMO · 01:32
+                        ZHIYA STUDIO DEMO · 01:32
                       </span>
                       <span className="telemetry-spec">1080P · 60FPS</span>
                     </div>
@@ -636,7 +609,7 @@ export default function Landing({
               <div className="chapter-head">
                 <div>
                   <span className="chapter-num">CHAPTER 03 · 核心能力</span>
-                  <h2>为什么老师与家长选择读学</h2>
+                  <h2>为什么老师与家长选择知芽</h2>
                   <p>不止于生成静态 PPT，而是打造真正能动手探究、严核验、会启发的教学体验</p>
                 </div>
               </div>
@@ -701,7 +674,7 @@ export default function Landing({
                   <span className="chapter-num">CHAPTER 04 · 双端协同</span>
                   <h2>准备好开启下一堂灵动好课了吗？</h2>
                   <p>
-                    桌面工作台助老师与家长高效备课批改；孩子在读学 App 里通过启发式答疑独立思考与自由创作，每晚交付客观成长报告。
+                    桌面工作台助老师与家长高效备课批改；孩子在知芽 App 里通过启发式答疑独立思考与自由创作，每晚交付客观成长报告。
                   </p>
                 </div>
                 <div className="cta-actions">
@@ -717,7 +690,7 @@ export default function Landing({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    下载读学 App <span aria-hidden="true">↗</span>
+                    下载知芽 App <span aria-hidden="true">↗</span>
                   </a>
                 </div>
               </div>
@@ -729,11 +702,11 @@ export default function Landing({
         {/* Minimal Footer */}
         <footer className="showcase-footer">
           <div className="showcase-container showcase-footer-inner">
-            <span className="footer-copy">© 2026 读学 · 会互动的课件，会启发的AI伴学</span>
+            <span className="footer-copy">© 2026 知芽 · 会互动的课件，会启发的AI伴学</span>
             <div className="footer-links">
               <a href="#top">回到顶部</a>
               <a href="#demo">产品视频</a>
-              <a href={APP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">下载读学 App</a>
+              <a href={APP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer">下载知芽 App</a>
             </div>
           </div>
         </footer>
@@ -746,8 +719,9 @@ export default function Landing({
               onClick={() => { if (binding) cancel(); else setAuthOpen(false); }}>×</button>
             <form onSubmit={handleFormSubmit} className="auth-form">
               <div className="auth-head">
-                <h2 id="auth-title">{binding ? '绑定另一种登录方式' : register ? '创建读学账号' : '登录读学工作台'}</h2>
-                <p>邮箱或中国大陆手机号均可使用，与读学 App 共用账号。</p>
+                <BrandLogo />
+                <h2 id="auth-title">{binding ? '绑定另一种登录方式' : register ? '创建知芽账号' : '登录知芽工作台'}</h2>
+                <p>邮箱或中国大陆手机号均可使用，与知芽 App 共用账号。</p>
               </div>
 
               <label>

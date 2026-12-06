@@ -1,4 +1,3 @@
-from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -18,7 +17,11 @@ from app.infrastructure.persistence.models import ConversationThread, GuardianCo
 
 
 def live(now):
-    return or_(root.c.retention_status == "saved", root.c.expires_at > now)
+    return or_(
+        root.c.retention_status == "saved",
+        root.c.expires_at.is_(None),
+        root.c.expires_at > now,
+    )
 
 
 class PgCoursewareRepository:
@@ -110,7 +113,7 @@ class PgCoursewareRepository:
                         state_revision=courseware.state_revision,
                         payload=courseware.to_dict(),
                         updated_at=now,
-                        expires_at=now + TEMPORARY_LIFETIME,
+                        expires_at=None,
                     )
                 )
         except IntegrityError:
@@ -154,9 +157,7 @@ class PgCoursewareRepository:
                     retention_status=courseware.retention_status,
                     state_revision=courseware.state_revision,
                     updated_at=now,
-                    expires_at=now + TEMPORARY_LIFETIME
-                    if courseware.retention_status == "temporary"
-                    else None,
+                    expires_at=None,
                 )
                 if photos is not None:
                     values["photos"] = photos
@@ -213,6 +214,7 @@ class PgCoursewareRepository:
             return conn.execute(
                 delete(root).where(
                     root.c.retention_status == "temporary",
+                    root.c.expires_at.isnot(None),
                     root.c.expires_at <= datetime.now(timezone.utc),
                 )
             ).rowcount

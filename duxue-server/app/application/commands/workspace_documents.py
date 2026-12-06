@@ -12,7 +12,6 @@ from app.application.capabilities.creative.creative_tools import (
     verify_svg_diagram,
 )
 from app.application.capabilities.workspace import education_workspace as workspace
-from app.contexts.artifact_workspace.domain.versions import TEMPORARY_LIFETIME
 from app.infrastructure.persistence.models import (
     ArtifactCommand,
     ArtifactVersion,
@@ -144,7 +143,7 @@ def create(db, doc, owner, thread, keys, role="guardian"):
         owner_id=owner,
         title=doc.title,
         source_thread_id=thread.id,
-        expires_at=now() + TEMPORARY_LIFETIME,
+        expires_at=None,
         photos=list(doc.source_images),
         payload=payload,
     )
@@ -187,7 +186,7 @@ def owned(db, owner, artifact_id, lock=False):
         EduArtifact.artifact_type.in_(
             ("grading_report", "lesson_pack", "creative_work")
         ),
-        or_(EduArtifact.saved, EduArtifact.expires_at > now()),
+        or_(EduArtifact.saved, EduArtifact.expires_at.is_(None), EduArtifact.expires_at > now()),
     )
     row = (q.with_for_update() if lock else q).populate_existing().one_or_none()
     if row and not row.saved:
@@ -364,7 +363,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
         row.payload = {**row.payload, "library_title": row.title}
     else:
         artifact_workspace.apply(db, row, body.action, blocks)
-    row.expires_at = None if row.saved else now() + TEMPORARY_LIFETIME
+    row.expires_at = None
     if body.action in {"save", "rename"}:
         artifact_media_async.authorize_metadata_change(row, body.expected_revision)
     if blocks:

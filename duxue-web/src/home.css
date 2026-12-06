@@ -153,14 +153,10 @@
   letter-spacing: -0.02em;
 }
 
-.showcase-logo-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--home-secondary-container);
-  border: 1px solid var(--home-border);
-  display: grid;
-  place-items: center;
+.showcase-logo > .brand-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
 }
 
 .showcase-nav-links {
@@ -254,25 +250,18 @@
   font-size: 16px;
 }
 
-/* ---------- Book-Flip Upward Chapter Sheets (Sticky Stacked Deck) ---------- */
+/* ---------- Chapter Sections (Clean Non-Overlapping Push-Up Flow) ---------- */
 .chapter-deck {
   flex: 1;
-  perspective: 1400px;
 }
 
 .chapter-section {
-  position: sticky;
-  top: 68px;
+  position: relative;
   scroll-margin-top: 68px;
   min-height: calc(100dvh - 68px);
   display: flex;
   flex-direction: column;
 }
-
-.chapter-section:nth-child(1) { z-index: 1; }
-.chapter-section:nth-child(2) { z-index: 2; }
-.chapter-section:nth-child(3) { z-index: 3; }
-.chapter-section:nth-child(4) { z-index: 4; }
 
 .chapter-sheet {
   position: relative;
@@ -286,29 +275,25 @@
 }
 
 .chapter-section + .chapter-section .chapter-sheet {
-  border-top: 1.5px solid rgba(38, 106, 88, 0.2);
-  border-radius: 32px 32px 0 0;
-  box-shadow:
-    0 -18px 44px rgba(16, 48, 39, 0.11),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  border-top: 1px solid rgba(38, 106, 88, 0.14);
 }
 
-/* Keep chapter backdrops translucent without heavy full-screen backdrop-filter */
+/* Keep chapter backdrops translucent so particles & formulas shine through */
 .chapter-hero {
   background-color: transparent;
   padding-block: 44px 40px;
 }
 
 .chapter-video {
-  background: rgba(252, 254, 253, 0.78);
+  background: rgba(252, 254, 253, 0.72);
 }
 
 .chapter-bento {
-  background: rgba(238, 246, 242, 0.8);
+  background: rgba(238, 246, 242, 0.74);
 }
 
 .chapter-cta {
-  background: rgba(246, 250, 247, 0.82);
+  background: rgba(246, 250, 247, 0.76);
 }
 
 .chapter-inner {
@@ -1010,4 +995,11 @@
     opacity: 1 !important;
     filter: none !important;
   }
+}
+
+
+.showcase-auth-panel .auth-head > .brand-logo {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 12px;
 }

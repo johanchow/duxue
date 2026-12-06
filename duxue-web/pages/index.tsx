@@ -1,3 +1,4 @@
+import { BrandLogo } from '../src/ui/BrandLogo';
 import type { GetServerSideProps } from 'next';
 import type { CaptchaConfig } from '../src/CaptchaButton';
 import { useEffect, useRef, useState } from 'react';
@@ -102,7 +103,8 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
   if (ready === null)
     return (
       <main className="loading-screen">
-        <span>正在打开读学工作台…</span>
+        <BrandLogo />
+        <span>正在打开知芽工作台…</span>
       </main>
     );
   if (ready && !binding)

@@ -2,7 +2,6 @@
 
 from app.contexts.artifact_workspace.domain.versions import (
     MAX_VERSIONS,
-    TEMPORARY_LIFETIME,
     active_prefix,
     move_cursor,
 )
@@ -60,7 +59,7 @@ def apply(db, work, action, pages=None):
     else:
         raise HTTPException(409, "version operation unavailable")
     work.revision += 1
-    work.expires_at = None if work.saved else now() + TEMPORARY_LIFETIME
+    work.expires_at = None
     if (
         work.artifact_type == "creative_work"
         and (work.payload or {}).get("owner_role", "ward") == "ward"
@@ -111,7 +110,11 @@ def delete_saved(db, work):
 def expire_temporary(db):
     rows = (
         db.query(EduArtifact)
-        .filter(EduArtifact.saved.is_(False), EduArtifact.expires_at <= now())
+        .filter(
+            EduArtifact.saved.is_(False),
+            EduArtifact.expires_at.isnot(None),
+            EduArtifact.expires_at <= now(),
+        )
         .with_for_update(skip_locked=True)
         .limit(200)
         .all()
