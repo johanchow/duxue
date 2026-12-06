@@ -4,10 +4,11 @@ import asyncio
 import base64
 import binascii
 import json
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
@@ -131,6 +132,39 @@ def source_page(
         media_type=media_types[header],
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+@router.get("/{artifact_id}/audio/{block_id}")
+def audio_asset(
+    artifact_id: UUID,
+    block_id: UUID,
+    version: Annotated[int, Query(ge=1)],
+    actor: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+    byte_range: Annotated[str | None, Header(alias="Range")] = None,
+    download: bool = False,
+):
+    from urllib.parse import quote
+
+    from app.application.capabilities.creative.audio_tools import AUDIO_MIME
+
+    row = workspace_documents.owned(db, actor.user_id, artifact_id)
+    audio, title = workspace_documents.read_audio(db, row, block_id, version)
+    headers = {"Cache-Control": "private, no-store", "Accept-Ranges": "bytes"}
+    if download:
+        filename = quote(f"{title}.mp3", safe="")
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{filename}"
+    if byte_range and not download:
+        match = re.fullmatch(r"bytes=([0-9]{0,12})-([0-9]{0,12})", byte_range)
+        if match and any(match.groups()):
+            first, last = match.groups()
+            start = int(first) if first else max(0, len(audio) - int(last))
+            end = min(int(last), len(audio) - 1) if first and last else len(audio) - 1
+            if start <= end:
+                headers["Content-Range"] = f"bytes {start}-{end}/{len(audio)}"
+                return Response(audio[start:end + 1], status_code=206, media_type=AUDIO_MIME, headers=headers)
+        return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{len(audio)}"})
+    return Response(audio, media_type=AUDIO_MIME, headers=headers)
 
 
 @router.get("/{artifact_id}/export")

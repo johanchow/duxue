@@ -66,6 +66,9 @@ class LocalStorage:
     def write_generated_png(self, key: str, data: bytes) -> None:
         self.write_reviewed_photo(key, data)
 
+    def write_generated_audio(self, key: str, data: bytes) -> None:
+        self.write_reviewed_photo(key, data)
+
     def write_reviewed_photo(self, key: str, data: bytes) -> None:
         try:
             self.write_uploaded(key, data, immutable=True)
@@ -145,6 +148,14 @@ class OssStorage:
 
     def write_generated_png(self, key: str, data: bytes) -> None:
         self.internal_bucket.put_object(key, data, headers={"Content-Type": "image/png"})
+
+    def write_generated_audio(self, key: str, data: bytes) -> None:
+        from oss2.exceptions import OssError
+
+        try:
+            self.internal_bucket.put_object(key, data, headers={"Content-Type": "audio/mpeg"})
+        except OssError as exc:
+            raise OSError("generated audio upload failed") from exc
 
     def write_reviewed_photo(self, key: str, data: bytes) -> None:
         from oss2.exceptions import OssError

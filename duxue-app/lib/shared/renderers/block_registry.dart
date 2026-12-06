@@ -72,6 +72,10 @@ class BlockRenderer extends StatelessWidget {
           load: loadPicture,
           open: openPicture,
           message: mediaMessage),
+      AudioBlock b => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(b.title.isEmpty ? '朗读音频' : b.title),
+          if (b.caption.isNotEmpty) Text(b.caption),
+        ]),
       UnknownBlock() => const Text('当前版本暂不支持此内容'),
     };
     return Padding(

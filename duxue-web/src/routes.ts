@@ -16,6 +16,7 @@ const paths: Record<string, string[]> = {
     `v1/artifacts/${id}/export`,
     `v1/artifacts/${id}/media-events`,
     `v1/artifacts/${id}/images/[0-3]`,
+    `v1/artifacts/${id}/audio/${id}`,
     `guardian/courseware/${id}(/status|/photos)?`,
   ],
   POST: [

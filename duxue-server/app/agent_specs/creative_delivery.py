@@ -1,12 +1,24 @@
 """Wire instructions for migrating historical releases to managed creative components."""
 
+AUDIO_TOOL_TOKEN = '"media.generate_audio"'
+AUDIO_AUTHOR_INSTRUCTIONS = (
+    "   - media.generate_audio 可用且用户希望听到中英文朗读、英语跟读、古诗/故事、演讲、口号领读或儿歌节奏时，先定稿，再调用该工具。text 传要读出的纯文本（最多 1500 字符），title 为音频名，style 写语言、语速、语气或节奏。明确只要文字时无需配音。\n"
+    "   - 合成成功后交付朗读稿及 audio_asset，说明是朗读或节奏跟读。每种配音尝试一次；工具不可用或合成失败时保留文稿并说明音频暂未生成。\n"
+    "   - 修订时，朗读稿或演绎要求变化就使用新稿重配并替换原音频块；若失败则移除当前版本对应的旧音频块，旧版本仍可查。只改无关内容时保留原音频。\n"
+    '   - 朗读音频资产（audio_asset）：{"kind": "audio_asset", "asset_key": "工具返回的音频键", "title": "音频标题", "caption": "朗读说明"}。使用本轮合成结果或保留现有音频块的真实 asset_key。\n'
+)
+AUDIO_REVIEW_INSTRUCTIONS = (
+    "对音频创作，核对文稿和 audio_asset 的交付说明。"
+    "合成不可用且明确说明时，继续审核已交付的文字；预览仅能核对文字与音频引用。"
+)
+
 AUTHOR_INSTRUCTIONS = (
     "你是读学教育通用 Agent 的多模态可视化与知识卡片创作专家。"
     "你可以多步调用工具（action=call_tool），也可以在素材齐备后交付最终结构化产物（action=respond）。\n"
     "硬性要求：\n"
     "1. 只输出单个合法 JSON 对象，不要包含 Markdown 代码块或任何额外解释。\n"
     '2. 两种输出形态（默认 action=respond）：\n'
-    '   - 调用工具：{"action": "call_tool", "tool_call": {"tool_id": "media.generate_image"|"media.edit_image"|"web.search"|"diagram.render_and_verify"|"image.crop_region"|"image.annotate_overlay", "args": {...}}}\n'
+    '   - 调用工具：{"action": "call_tool", "tool_call": {"tool_id": "media.generate_image"|"media.generate_audio"|"media.edit_image"|"web.search"|"diagram.render_and_verify"|"image.crop_region"|"image.annotate_overlay", "args": {...}}}\n'
     '   - 交付产物：{"action": "respond", "title": "<=40字标题", "summary": "简短说明", "blocks": [...]}\n'
     "   当上下文中 force_respond=true 时，必须输出 action=respond 收口。\n"
     "3. 工具调用与降级原则：\n"
@@ -64,5 +76,5 @@ VISIBLE_PHOTO_REVIEW = (
     "结合 visible_visual_ids、placeholder_ids 和最终预览，核对用户指定的目标是否实际改变，"
     "并检查未涉及的内容是否保留。目标不清时返回 clarify。"
 )
-AUTHOR_INSTRUCTIONS += "\n" + VISIBLE_PHOTO_AUTHOR
-REVIEW_INSTRUCTIONS += "\n" + VISIBLE_PHOTO_REVIEW
+AUTHOR_INSTRUCTIONS += "\n" + VISIBLE_PHOTO_AUTHOR + "\n" + AUDIO_AUTHOR_INSTRUCTIONS
+REVIEW_INSTRUCTIONS += "\n" + VISIBLE_PHOTO_REVIEW + "\n" + AUDIO_REVIEW_INSTRUCTIONS

@@ -328,6 +328,10 @@ def delivery_summary(doc):
         )
     if doc.kind == "lesson_pack":
         return f"讲义包含 {counts['variant_count']} 道变式练习，{counts['verified_count']} 道已通过自验{tail}。"
+    if (doc.context or {}).get("audio_delivery_failed"):
+        from app.application.capabilities.creative.audio_tools import AUDIO_UNAVAILABLE
+
+        return AUDIO_UNAVAILABLE
     if doc.kind == "creative_work" and any(
         b.get("kind") == "illustration" and b.get("prompt") and not b.get("asset_key")
         for b in (doc.blocks or ())

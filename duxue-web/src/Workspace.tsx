@@ -31,10 +31,10 @@ const starters = [
     prompt: '把直角三角形勾股定理做成可拖拽边长的动态互动课件，方便课堂讲解。',
   },
   {
-    title: '创作「二十四节气」记忆儿歌',
+    title: '创作「二十四节气」有声儿歌',
     tag: '自由创作',
-    desc: '画原理图、写歌、做闪卡或小实验，直接描述即可',
-    prompt: '帮我给小学三年级创作一首《二十四节气》韵律记忆儿歌，带拍手节奏和记忆要点。',
+    desc: '生成节奏儿歌与朗读音频，也支持画原理图、做闪卡',
+    prompt: '帮我给小学三年级创作一首《二十四节气》韵律记忆儿歌，带拍手节奏，并配上轻快的朗读音频。',
   },
 ];
 const navigationIcons = [
@@ -85,7 +85,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     setResource(next);
     if (next?.artifact_id !== resource?.artifact_id || next?.version !== resource?.version)
       setArtifactData(undefined);
-    setEditing(true);
+    setEditing(next?.artifact_type !== 'creative_work');
     setWideArtifact(false);
     setMobilePaper(!!next);
   }

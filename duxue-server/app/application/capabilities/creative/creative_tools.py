@@ -198,6 +198,10 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
                 f"<figcaption>{html.escape(caption)}</figcaption>" if caption else ""
             )
             parts.append(f"<figure class='diagram-block'>{body}{cap_html}</figure>")
+        elif kind == "audio_asset":
+            title = html.escape(str(block.get("title") or "朗读音频"))
+            caption = html.escape(str(block.get("caption") or ""))
+            parts.append(f"<section><strong>{title}</strong><p>{caption}</p></section>")
         elif kind in {"illustration", "photo", "image_asset"}:
             data_url = str(block.get("data_url") or "")
             caption = str(block.get("caption") or "")

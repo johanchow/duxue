@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from contextlib import aclosing
 from uuid import uuid4
 
 from websockets.asyncio.client import connect
@@ -103,21 +104,40 @@ def distinguish_negative_powers(text: str) -> str:
 
 async def tutor_audio_frames(text: str):
     text = distinguish_negative_powers(text)
+    parameters = {
+        "text_type": "PlainText",
+        "voice": settings.tutor_tts_voice,
+        "format": "mp3",
+        "sample_rate": 22050,
+        "enable_markdown_filter": True,
+        "instruction": "像耐心的一对一老师，语速自然。条件和关键词轻轻重读，提问前稍停。忠实朗读原文。",
+    }
+    model = settings.tutor_tts_model
+    if MATH_DELIMITERS.search(text):
+        model = "cosyvoice-v3-flash"
+        parameters.update(voice="longanyang")
+        parameters.pop("instruction")
+    async with aclosing(_speech_frames(text, model, parameters)) as frames:
+        async for chunk in frames:
+            yield chunk
+
+
+async def creative_audio(text: str, *, instruction: str) -> bytes:
+    parameters = {
+        "text_type": "PlainText",
+        "voice": settings.tutor_tts_voice,
+        "format": "mp3",
+        "sample_rate": 22050,
+        "instruction": instruction,
+    }
+    return b"".join([
+        chunk async for chunk in _speech_frames(text, settings.tutor_tts_model, parameters)
+    ])
+
+
+async def _speech_frames(text, model, parameters):
     deadline = asyncio.get_running_loop().time() + 25
     async with asyncio.timeout_at(deadline):
-        parameters = {
-            "text_type": "PlainText",
-            "voice": settings.tutor_tts_voice,
-            "format": "mp3",
-            "sample_rate": 22050,
-            "enable_markdown_filter": True,
-            "instruction": "像耐心的一对一老师，语速自然。条件和关键词轻轻重读，提问前稍停。忠实朗读原文。",
-        }
-        model = settings.tutor_tts_model
-        if MATH_DELIMITERS.search(text):
-            model = "cosyvoice-v3-flash"
-            parameters.update(voice="longanyang")
-            parameters.pop("instruction")
         task = await SpeechTask.open(
             task="tts", function="SpeechSynthesizer", model=model, parameters=parameters
         )

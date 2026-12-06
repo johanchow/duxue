@@ -7,6 +7,7 @@ export const blockKinds = [
   'photo',
   'illustration',
   'image_asset',
+  'audio_asset',
 ] as const;
 export type BlockKind = (typeof blockKinds)[number];
 
@@ -41,8 +42,31 @@ export type ArtifactBlock = Common &
         caption?: string;
         note?: string;
       }
+    | {
+        kind: 'audio_asset';
+        data_url?: string;
+        title?: string;
+        caption?: string;
+        mime_type?: 'audio/mpeg';
+      }
     | { kind: 'unknown' }
   );
+
+export function audioSource(value?: string): string | undefined {
+  if (!value || /[\s\\]/.test(value)) return;
+  if (/^data:audio\/mpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  try {
+    const base = 'https://duxue.invalid';
+    const url = new URL(value, base);
+    if (value.startsWith('/api/')) {
+      if (url.origin === base && url.pathname.startsWith('/api/')) return value;
+    } else if (value.startsWith('https://') && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch {
+    // Malformed media address.
+  }
+}
 
 export function parseBlock(value: unknown): ArtifactBlock {
   if (!value || typeof value !== 'object') return { kind: 'unknown' };
@@ -91,6 +115,15 @@ export function parseBlock(value: unknown): ArtifactBlock {
         format: text('format'),
         title: text('title'),
         caption: text('caption'),
+      };
+    case 'audio_asset':
+      return {
+        ...common,
+        kind,
+        data_url: audioSource(text('data_url')),
+        title: text('title'),
+        caption: text('caption'),
+        mime_type: row.mime_type === 'audio/mpeg' ? 'audio/mpeg' : undefined,
       };
     case 'photo':
     case 'illustration':

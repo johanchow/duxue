@@ -1467,3 +1467,38 @@ dialog::backdrop {
     padding: 8px 10px;
   }
 }
+
+.chat-media-audio,
+.creative-audio {
+  display: grid;
+  gap: .65rem;
+  padding: .85rem 1rem;
+  margin: .65rem 0;
+  max-width: 100%;
+  border-radius: 14px;
+  background: var(--surface-low, var(--brand-soft));
+}
+
+.chat-media-audio audio,
+.creative-audio audio {
+  width: 100%;
+  max-width: 30rem;
+}
+
+.creative-audio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem 1rem;
+}
+
+.creative-audio figcaption {
+  color: var(--muted);
+}
+
+@media print {
+  .creative-audio-controls,
+  .chat-media-audio audio {
+    display: none;
+  }
+}

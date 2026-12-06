@@ -133,6 +133,7 @@ class CreativeBlock(BaseModel):
         "image_annotate",
         "image_edit",
         "image_asset",
+        "audio_asset",
     ]
 
 
@@ -140,6 +141,7 @@ class CreativeToolCall(BaseModel):
     model_config = ConfigDict(extra="ignore")
     tool_id: Literal[
         "media.generate_image",
+        "media.generate_audio",
         "media.edit_image",
         "web.search",
         "diagram.render_and_verify",
@@ -427,7 +429,7 @@ def multi_node_workflows() -> dict[str, dict]:
     }
 
 
-def contracts(files=None):
+def contracts(files=None, *, include_audio=True):
     all_base = code_contract()["files"]
     base = all_base["agents/companion.intent.json"]
     gate_base = all_base["gates/tutoring.authority.json"]
@@ -464,6 +466,12 @@ def contracts(files=None):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.creative-author" and (
+            not include_audio or (files is not None and "tools/media.generate_audio.json" not in files)
+        ):
+            definitions = doc["output_schema"]["$defs"]
+            definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")
+            definitions["CreativeToolCall"]["properties"]["tool_id"]["enum"].remove("media.generate_audio")
         if name == "edu.creative-author" and files and "action" not in files[path]["output_schema"]["properties"]:
             # Preserve compilation of historical snapshots before the tool-calling loop upgrade.
             doc["output_schema"]["properties"].pop("action", None)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 const url = process.env.WEB_TEST_URL || 'http://127.0.0.1:3031';
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || 'chrome',
@@ -59,7 +60,12 @@ try {
   let reportUnavailable = true;
   const courseware = { artifact_id: id, artifact_type: 'interactive_courseware', title: '乘法竖式' };
   const report = { artifact_id: reportId, artifact_type: 'grading_report', title: '两页批改', version: 1 };
+  const creativeId = 'acc0ccbc-80e4-44c0-9667-722ecb315372';
+  const creative = { artifact_id: creativeId, artifact_type: 'creative_work', title: '四季儿歌', version: 1 };
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
+  const audioPath = `/api/v1/artifacts/${reportId}/audio/${id}`;
+  const audioUrl = audioPath + '?version=1';
+  const mp3 = readFileSync(new URL('../../duxue-app/assets/support/offer_help.mp3', import.meta.url));
   function historyTurn(user, artifacts, reply, attachment_keys = []) {
     messageItems.push(
       { role: 'user', message_id: id, content: user, attachment_keys },
@@ -101,10 +107,22 @@ try {
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
     if (workbench && path === 'materials') return reply({ key: 'material-page' });
+    if (workbench && '/api/' + path === audioPath) {
+      const download = new URL(route.request().url()).searchParams.has('download');
+      return route.fulfill({
+        contentType: 'audio/mpeg',
+        headers: download ? { 'Content-Disposition': 'attachment; filename="reading.mp3"' } : {},
+        body: mp3,
+      });
+    }
     if (workbench && path.includes('/images/')) return route.fulfill({ contentType: 'image/png', body: png });
     if (workbench && path === 'v1/agent/turns') {
       const body = route.request().postDataJSON();
       assert.equal(body.thread_id, id);
+      if (body.content === '创作一首四季儿歌') {
+        historyTurn(body.content, [creative], '四季儿歌已就绪');
+        return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'result', value: creative })}\n\n` });
+      }
       if (body.requested_artifacts?.[0] === 'interactive_courseware') {
         assert(body.content.includes('第 2 页'));
         assert(body.content.includes('v1'));
@@ -125,11 +143,15 @@ try {
         for (let previous = 0; previous < 8; previous++)
           historyTurn('先检查材料 ' + previous, [], '准备好了。');
         historyTurn(body.content, [report], '已批改 2 题', body.attachment_keys);
+        messageItems.at(-1).media = [{ kind: 'audio', url: audioUrl, title: '朗读示例', mime_type: 'audio/mpeg' }];
       }
       const result = body.requested_artifacts ? { courseware_id: id } : report;
       return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'result', value: result })}
 
 ` });
+    }
+    if (workbench && path === 'v1/artifacts/' + creativeId) {
+      return reply({ ...creative, active_version: 1, state_revision: 1, blocks: [{ kind: 'markdown', text: '春夏秋冬' }] });
     }
     if (workbench && path === 'v1/artifacts/' + reportId + '/media-events') {
       sentMedia = true;
@@ -145,6 +167,7 @@ try {
         { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干' },
         { kind: 'image_asset', data_url: 'data:image/png;base64,' + png.toString('base64'), caption: '红笔批注图' },
         { kind: 'diagram', title: '无源结构图' },
+        { kind: 'audio_asset', data_url: audioUrl, title: '朗读示例', caption: '节奏跟读' },
         { kind: 'photo', source_url: 'javascript:void(0)', source_title: '无效来源', data_url: 'data:image/png;base64,AAAA', caption: '损坏照片' },
         { kind: 'photo', source_url: 'https://example.org/picture' },
         { kind: 'future_block' },
@@ -354,6 +377,23 @@ try {
   await page.getByRole('button', {name:'重新读取'}).click();
   await page.getByRole('img', { name: '红笔批注图' }).waitFor();
   await page.getByText('当前版本暂不支持此内容').waitFor();
+  for (const player of [page.locator('.chat-media-audio audio'), page.locator('.creative-audio audio')]) {
+    await player.waitFor();
+    assert.equal(await player.getAttribute('src'), audioUrl);
+    await player.evaluate(async audio => {
+      await audio.play();
+      audio.pause();
+      if (!Number.isFinite(audio.duration) || audio.duration <= 0) throw new Error('Audio did not decode');
+    });
+  }
+  const [audioDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: '下载 MP3' }).click(),
+  ]);
+  assert.deepEqual(readFileSync(await audioDownload.path()), mp3);
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('.creative-audio audio:visible').count(), 0);
+  await page.emulateMedia({ media: 'screen' });
   assert.equal(await page.getByRole('button', {name:'重新读取'}).count(), 0);
   assert.equal(await page.getByRole('img', {name:'无源结构图'}).count(), 0);
   assert.equal(await page.locator('.paper details.answers').count(), 0);
@@ -428,6 +468,16 @@ try {
   await page.reload();
   await page.getByText('已从 v1 修订至 v2。放慢动画节奏').waitFor();
   assert.equal(await page.locator('.artifact-card').filter({ hasText: '乘法竖式' }).count(), 2);
+  await composer.fill('创作一首四季儿歌');
+  await composer.press('Enter');
+  await page.getByText('四季儿歌已就绪', { exact: true }).waitFor();
+  await page.locator('.paper').getByText('春夏秋冬').waitFor();
+  assert.equal(await page.getByRole('button', { name: '普通对话', exact: true }).getAttribute('aria-pressed'), 'true');
+  await composer.fill('改第一句');
+  await page.getByRole('button', { name: '修订当前产物', exact: true }).click();
+  assert(await page.getByRole('button', { name: '提交修订', exact: true }).isEnabled());
+  await composer.clear();
+  await page.getByRole('button', { name: '关闭资源' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.artifact-card').filter({ hasText: '乘法竖式' }).last().click();
   assert.equal(await page.getByLabel('教学任务').isVisible(), false);

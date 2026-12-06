@@ -87,7 +87,7 @@ flowchart TB
 - 收敛服务端输出给客户端的 6 类稳定展示契约：
   1. `sse_stages`（如 `route`、`draft`、`check`、`read`、`solve`、`explain`、`verify_grading`、`author_lesson`、`verify_variants`、`author_creative` 等）
   2. `artifact_types`（`interactive_courseware`、`grading_report`、`lesson_pack`、`creative_work`）
-  3. `artifact_blocks`（`teaching_notes`、`variant_question`、`grading_item`、`diagram`、`markdown`、`photo`、`illustration`、`image_asset`）
+  3. `artifact_blocks`（`teaching_notes`、`variant_question`、`grading_item`、`diagram`、`markdown`、`photo`、`illustration`、`image_asset`、`audio_asset`）
   4. `grading_statuses`（`correct`、`partial`、`incorrect`、`needs_manual_review`、`verified`、`not_applicable`）
   5. `courseware_failure_reasons`（当前终态失败码及对应恢复策略）与 `legacy_courseware_failure_reasons`（历史产物失败码，客户端保留展示）
   6. `visual_kinds`（`steps`、`compare`、`segment`、`number_line`、`svg`、`web_photo`）与 `mathstage_bridge_events`（`mathstage:ready`、`mathstage:size`、`mathstage:heartbeat`、`mathstage:error`）

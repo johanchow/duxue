@@ -96,6 +96,38 @@ def require_review(doc, phase):
         raise HTTPException(422, "无法交付尚未核验的产物")
 
 
+def _audio_url(row, block, version):
+    from app.application.capabilities.creative.audio_tools import owns_audio
+
+    if block.get("kind") == "audio_asset" and owns_audio(row.owner_id, block.get("asset_key")):
+        return f"/api/v1/artifacts/{row.id}/audio/{block['block_id']}?version={version}"
+    return None
+
+
+def audio_items(row, blocks, version):
+    from app.application.capabilities.creative.audio_tools import AUDIO_MIME
+
+    return [
+        {"kind": "audio", "url": url, "title": block["title"], "mime_type": AUDIO_MIME}
+        for block in blocks
+        if (url := _audio_url(row, block, version))
+    ]
+
+
+def read_audio(db, row, block_id, version):
+    from app.application.capabilities.creative.audio_tools import MAX_AUDIO_BYTES
+    from app.infrastructure.storage.object_storage import storage
+
+    snapshot = artifact_workspace.view(db, row, version_no=version)["pages"]
+    for block in snapshot["blocks"]:
+        if block.get("block_id") == str(block_id) and _audio_url(row, block, version):
+            try:
+                return storage.read_limited(block["asset_key"], MAX_AUDIO_BYTES), block["title"]
+            except FileNotFoundError:
+                break
+    raise HTTPException(404, "音频不可用")
+
+
 def create(db, doc, owner, thread, keys, role="guardian"):
     require_review(doc, "write")
     cls = (
@@ -128,7 +160,9 @@ def create(db, doc, owner, thread, keys, role="guardian"):
     )
     artifact_media_async.queue_illustrations(db, root, version, doc.instruction, role)
     require_review(doc, "respond")
+    media = audio_items(root, doc.blocks, 1)
     return {
+        **({"media": media} if media else {}),
         "artifact_id": root.id,
         "artifact_type": doc.kind,
         "content": workspace.delivery_summary(doc),
@@ -174,6 +208,8 @@ def view(db, row, *, for_revision=False, version_no=None):
     version = data.pop("pages")
     blocks = artifact_media_async.media_view(version["blocks"], row.owner_id)
     for idx, block in enumerate(blocks):
+        if url := _audio_url(row, block, data["version"]):
+            blocks[idx] = {**block, "data_url": url}
         if block.get("kind") == "diagram" and block.get("format") == "mermaid":
             try:
                 blocks[idx] = {
@@ -338,7 +374,9 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
     result = view(db, row)
     row.title = result["title"]
     if blocks:
+        media = audio_items(row, doc.blocks, result["version"])
         reply = {
+            **({"media": media} if media else {}),
             "content": f"已从 v{original['version']} 修订至 v{result['version']}。{blocks['change_summary']}",
             "artifacts": [{
                 "artifact_id": str(row.id),

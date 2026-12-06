@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from app.agent_specs.creative_delivery import AUTHOR_INSTRUCTIONS, REVIEW_INSTRUCTIONS
 from app.agent_specs.education_workspace import CreativeDraft, DeliveryReview
+from app.application.capabilities.creative.audio_tools import AUDIO_MIME, AUDIO_UNAVAILABLE, owns_audio
 from app.application.capabilities.creative.creative_tools import (
     compile_artifact_bytes,
     render_mermaid,
@@ -230,6 +231,20 @@ def _validate_blocks(
                     "caption": str(block.get("caption") or "")[:200],
                 }
             )
+        elif kind == "audio_asset":
+            key = block.get("asset_key")
+            if not isinstance(key, str) or not key:
+                errors.append(f"第 {idx} 个音频资产块缺少音频引用")
+                continue
+            valid.append(
+                {
+                    "kind": kind,
+                    "asset_key": key,
+                    "title": str(block.get("title") or "朗读音频")[:80],
+                    "caption": str(block.get("caption") or "")[:200],
+                    "mime_type": AUDIO_MIME,
+                }
+            )
         elif kind == "image_asset":
             if not block.get("asset_key") and not block.get("data_url"):
                 errors.append(f"第 {idx} 个图片资产块缺少图片引用")
@@ -383,6 +398,8 @@ def build_creative_document(
 
     previous = dict(previous or {})
     previous = {**previous.pop("delivery_context", {}), **previous}
+    if prior_results := previous.pop("loop_tool_results", None):
+        previous["prior_tool_results"] = prior_results
     prior_images = {
         b["asset_key"]: b["data_url"]
         for b in previous.get("blocks", [])
@@ -412,6 +429,10 @@ def build_creative_document(
             and b["block_id"] not in previous["visible_visual_ids"]
         ]
     by_id = {b["block_id"]: b for b in prior}
+    prior_audio = {
+        b["asset_key"] for b in prior
+        if b.get("kind") == "audio_asset" and owns_audio(owner, b.get("asset_key"))
+    }
 
     base_extras = dict(getattr(tool_context, "extras", None) or {})
     loop_generated_assets: dict[str, bytes] = dict(
@@ -439,7 +460,31 @@ def build_creative_document(
     feedback: str | None = None
     last_candidate: tuple[str, list[dict], dict[str, bytes], list[str]] | None = None
     respond_attempts = 0
+    revision_targets_missing = False
     holder: dict[str, Any] = {"doc": None, "error": None}
+
+    def persist_assets(blocks, assets):
+        from app.infrastructure.storage.object_storage import storage
+
+        failed_audio = set()
+        for key, raw in assets.items():
+            if owns_audio(owner, key):
+                try:
+                    storage.write_generated_audio(key, raw)
+                except (OSError, HTTPException):
+                    failed_audio.add(key)
+            else:
+                storage.write_generated_png(key, raw)
+        if failed_audio:
+            blocks[:] = [b for b in blocks if b.get("asset_key") not in failed_audio]
+        return bool(failed_audio)
+
+    def audio_failed(tool_results, blocks):
+        attempts = [r for r in tool_results if r.get("tool_id") == "media.generate_audio"]
+        return bool(attempts) and not any(
+            b["kind"] == "audio_asset" and b.get("asset_key") in loop_generated_assets
+            for b in blocks
+        )
 
     def _build_draft_document(
         draft: CreativeDraft,
@@ -447,7 +492,8 @@ def build_creative_document(
         *,
         is_last_attempt: bool,
     ) -> tuple[Document | None, str | None]:
-        nonlocal last_candidate
+        nonlocal last_candidate, revision_targets_missing
+        revision_targets_missing = False
         if not draft.title.strip():
             return None, "产物标题不能为空"
         removed = set(draft.remove_ids)
@@ -457,9 +503,10 @@ def build_creative_document(
         photo_requests = set()
         explicit_placeholders = set()
         wrong_visual = False
+        unaddressed_blocks = []
         if removed - by_id.keys():
             errors.append("删除目标已失效")
-        for item in draft.blocks:
+        for position, item in enumerate(draft.blocks, 1):
             raw = item.model_dump()
             key = raw.get("target_block_id") or raw.get("block_id")
             if (
@@ -481,7 +528,7 @@ def build_creative_document(
             if raw["kind"] == "photo" and raw.get("operation") == "clarify":
                 raise PhotoUnavailable.clarification()
             if prior and key is None and raw.get("operation") != "add":
-                errors.append("修订需要目标 block_id；新增块应指定 operation=add")
+                unaddressed_blocks.append(f"第 {position} 块（{raw['kind']}）")
                 continue
             if key is not None and (
                 not isinstance(key, str)
@@ -497,10 +544,18 @@ def build_creative_document(
                 key = key or str(uuid4())
                 candidate = valid[0]
                 original = by_id.get(key, {})
+                if candidate["kind"] == "audio_asset":
+                    akey = candidate["asset_key"]
+                    if not owns_audio(owner, akey) or (
+                        akey not in loop_generated_assets and akey not in prior_audio
+                    ):
+                        errors.append("音频资产引用无效：只能引用本轮工具生成或已有版本的音频")
+                        continue
                 if candidate["kind"] == "image_asset":
                     akey = candidate.get("asset_key")
                     if akey and (
-                        akey not in loop_generated_assets and akey not in prior_images
+                        (akey not in loop_generated_assets and akey not in prior_images)
+                        or owns_audio(owner, akey)
                     ):
                         errors.append("图片资产引用无效：只能引用本轮工具生成或已有版本的 asset_key")
                         continue
@@ -555,6 +610,14 @@ def build_creative_document(
                     }
                 touched.add(key)
                 updated[key] = {**candidate, "block_id": key}
+        revision_targets_missing = bool(unaddressed_blocks)
+        if revision_targets_missing:
+            targets = "、".join(f"{key}（{block['kind']}）" for key, block in by_id.items())
+            errors.append(
+                "、".join(unaddressed_blocks)
+                + "缺少修订目标。替换时填写原稿的 block_id，新增时填写 operation=add。"
+                + f"原稿块 ID：{targets}。未修改的块无需输出。"
+            )
         blocks = [b for key, b in updated.items() if key not in removed]
         if wrong_visual:
             if is_last_attempt:
@@ -585,7 +648,7 @@ def build_creative_document(
         if image_op_errors:
             return None, "；".join(image_op_errors)
 
-        # Include any PNGs generated via ToolExecutor in the agent loop that are referenced by blocks.
+        # Only persist tool assets referenced by the accepted draft.
         for block in blocks:
             akey = block.get("asset_key")
             if akey and akey in loop_generated_assets:
@@ -640,14 +703,13 @@ def build_creative_document(
                     )
                     return None, rejection
 
-        if generated_assets:
-            from app.infrastructure.storage.object_storage import storage
-
-            for key, raw in generated_assets.items():
-                storage.write_generated_png(key, raw)
+        audio_write_failed = persist_assets(blocks, generated_assets)
+        audio_delivery_failed = audio_write_failed or audio_failed(loop_tool_results, blocks)
         note_parts: list[str] = []
+        if audio_delivery_failed:
+            note_parts.append(AUDIO_UNAVAILABLE)
         if errors:
-            note_parts.append("部分图形未通过校验：" + (feedback or ""))
+            note_parts.append("部分内容未通过校验：" + (feedback or ""))
         if photo_drop_notes:
             note_parts.append("部分照片已移除：" + "；".join(photo_drop_notes))
         note = "；".join(note_parts) if note_parts else None
@@ -660,13 +722,15 @@ def build_creative_document(
                     "block_id": str(uuid4()),
                 }
             )
-        if any(b.get("prompt") and not b.get("asset_key") for b in blocks):
+        if not note and any(b.get("prompt") and not b.get("asset_key") for b in blocks):
             note = "插画已排队，完成后可在资源中查看"
         context = {
             k: v
             for k, v in previous.items()
             if k in {"window", "original_request", "completed_steps", "tool_results"}
         }
+        if audio_delivery_failed:
+            context["audio_delivery_failed"] = True
         if loop_tool_results:
             context["loop_tool_results"] = [
                 {
@@ -697,7 +761,7 @@ def build_creative_document(
         )
 
     def _planner(state: dict[str, Any]) -> OrchestratorStep:
-        nonlocal feedback, respond_attempts
+        nonlocal feedback, respond_attempts, revision_targets_missing
         if not state["active_skill"]:
             return OrchestratorStep(action="load_skill", skill_id="edu.creative_studio")
 
@@ -728,6 +792,7 @@ def build_creative_document(
             try:
                 draft = CreativeDraft.model_validate(generate(**args))
             except (ValueError, TypeError) as exc:
+                revision_targets_missing = False
                 feedback = f"候选结构无效：{exc}"
                 respond_attempts += 1
                 if respond_attempts >= 2 or force_respond:
@@ -739,7 +804,6 @@ def build_creative_document(
                 and draft.tool_call is not None
                 and not force_respond
             ):
-                feedback = None
                 try:
                     notify_node_started(draft.tool_call.tool_id)
                 except Exception:  # noqa: BLE001 - stage notification is best-effort
@@ -766,14 +830,19 @@ def build_creative_document(
             if respond_attempts >= 2 or force_respond:
                 break
 
+        if revision_targets_missing:
+            holder["error"] = HTTPException(
+                422, "这次修改未能定位到原稿中的段落，原稿已保留。请指出要修改的段落，或说明要新增的内容。"
+            )
+            return OrchestratorStep(action="respond", content="creative_failed")
+
         if last_candidate is not None:
             draft_title, draft_blocks, draft_assets, _draft_errors = last_candidate
-            if draft_assets:
-                from app.infrastructure.storage.object_storage import storage
-
-                for key, raw in draft_assets.items():
-                    storage.write_generated_png(key, raw)
+            audio_write_failed = persist_assets(draft_blocks, draft_assets)
             review_note = (feedback or "交付验收提出修改建议，请查看后继续修订")[:300]
+            audio_delivery_failed = audio_write_failed or audio_failed(loop_tool_results, draft_blocks)
+            if audio_delivery_failed:
+                review_note = f"{AUDIO_UNAVAILABLE} {review_note}"
             draft_blocks = [
                 *draft_blocks,
                 {
@@ -788,6 +857,8 @@ def build_creative_document(
                 for k, v in previous.items()
                 if k in {"window", "original_request", "completed_steps", "tool_results"}
             }
+            if audio_delivery_failed:
+                context["audio_delivery_failed"] = True
             evidence = (
                 evidence_digest(
                     {"title": draft_title, "blocks": draft_blocks, "instruction": content}

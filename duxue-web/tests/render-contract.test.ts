@@ -102,3 +102,24 @@ test('chat media contract parses image/audio/video and degrades unknown kinds sa
   );
   assert.equal(items[3].rawKind, '3d_model');
 });
+
+test('audio blocks accept MP3 and reject unsafe addresses', () => {
+  for (const data_url of [
+    'data:audio/mpeg;base64,YWJj',
+    'https://cdn.example.org/read.mp3',
+    '/api/v1/artifacts/sample/audio/reading?version=1',
+  ]) {
+    assert.deepEqual(parseBlock({ kind: 'audio_asset', data_url, mime_type: 'audio/mpeg', title: '朗读' }), {
+      kind: 'audio_asset', block_id: undefined, heading: undefined, data_url,
+      mime_type: 'audio/mpeg', title: '朗读', caption: undefined,
+    });
+  }
+  for (const data_url of [
+    'javascript:alert(1)', 'data:text/html;base64,YWJj', 'data:audio/mpeg;base64,<html>',
+    'http://example.org/a.mp3', '//example.org/a.mp3', '/api/../outside', '/api/\\example.org',
+  ]) {
+    const block = parseBlock({ kind: 'audio_asset', data_url });
+    assert.ok(block.kind === 'audio_asset');
+    assert.equal(block.data_url, undefined);
+  }
+});

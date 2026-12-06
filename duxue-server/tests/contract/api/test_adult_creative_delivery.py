@@ -442,3 +442,71 @@ def test_catalog_and_explicit_requests_observe_same_active_skill_set(
         ).status_code
         == 422
     )
+
+
+def test_audio_delivery_addresses_are_versioned_and_authorized(
+    client, db, adult_session, monkeypatch,
+):
+    from app.application.capabilities.creative import audio_tools
+    from app.infrastructure.storage.object_storage import storage
+
+    headers, send = adult_session
+    blobs = {}
+    monkeypatch.setattr(storage, "write_generated_audio", blobs.__setitem__)
+    monkeypatch.setattr(storage, "read_limited", lambda key, maximum: blobs[key])
+    monkeypatch.setattr(studio, "review_delivery", lambda *_: None)
+
+    async def synth(text, **_):
+        return text.encode()
+
+    monkeypatch.setattr(audio_tools, "creative_audio", synth)
+
+    def author(*, previous, **_):
+        blocks = previous.get("blocks", [])
+        audio_text = "summer" if blocks else "spring"
+        results = previous.get("loop_tool_results", [])
+        if not results:
+            return {"action": "call_tool", "tool_call": {
+                "tool_id": "media.generate_audio", "args": {"text": audio_text},
+            }}
+        text = {"kind": "markdown", "text": audio_text}
+        audio = {"kind": "audio_asset", "asset_key": results[-1]["data"]["asset_key"], "title": "朗读"}
+        if blocks:
+            text["block_id"] = blocks[0]["block_id"]
+            audio["block_id"] = blocks[1]["block_id"]
+        return {"title": "四季朗读", "blocks": [text, audio]}
+
+    monkeypatch.setattr(studio, "generate_creative_payload", author)
+    response = send("读出 spring", skill_hint="edu.creative_studio")
+    assert response.status_code == 200, response.text
+    reply = response.json()
+    [inline] = reply["media"]
+    assert inline["kind"] == "audio"
+    artifact = f"/v1/artifacts/{reply['artifact_id']}"
+    first = client.get(artifact, headers=headers).json()
+    assert first["blocks"][1]["data_url"] == inline["url"]
+    old_url = inline["url"].removeprefix("/api")
+    playback = client.get(old_url, headers={**headers, "Range": "bytes=1-3"})
+    assert playback.status_code == 206
+    assert playback.headers["Content-Range"] == "bytes 1-3/6"
+    assert playback.content == b"pri"
+    download = client.get(old_url + "&download=true", headers=headers)
+    assert download.content == b"spring"
+    assert download.headers["Content-Type"] == "audio/mpeg"
+    assert download.headers["Content-Disposition"].endswith(".mp3")
+
+    revision = client.post(
+        artifact + "/commands", headers=headers,
+        json={"action": "revise", "instruction": "换成 summer，并重新朗读",
+              "command_id": str(uuid4()), "expected_revision": first["state_revision"]},
+    )
+    assert revision.status_code == 200, revision.text
+    new_url = revision.json()["blocks"][1]["data_url"].removeprefix("/api")
+    assert new_url != old_url
+    assert client.get(new_url, headers=headers).content == b"summer"
+    assert client.get(old_url, headers=headers).content == b"spring"
+
+    other = create_guardian(db)
+    db.commit()
+    other_headers = {"Authorization": "Bearer " + create_access_token(user_id=other.id, role="guardian")}
+    assert client.get(old_url, headers=other_headers).status_code == 404
