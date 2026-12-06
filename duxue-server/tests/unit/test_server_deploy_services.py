@@ -48,3 +48,16 @@ def test_production_api_trusts_only_the_guardian_web_container():
     workflow = (server.parent / ".github/workflows/server-deploy.yml").read_text()
     assert f"duxue-server/{overlay.name}" in workflow
     assert f":{overlay.name} &&" in workflow
+
+
+def test_preflight_uses_new_image_without_claiming_live_api_address():
+    server = Path(__file__).resolve().parents[2]
+    compose = yaml.safe_load((server / "docker-compose.yml").read_text())["services"]
+    overlay = yaml.safe_load((server / "docker-compose.guardian-web.yml").read_text())["services"]
+    workflow = (server.parent / ".github/workflows/server-deploy.yml").read_text()
+    command = next(line for line in workflow.splitlines() if "python -m app.agent_specs preflight" in line)
+    tokens = shlex.split(command.split("until ", 1)[1].split(";", 1)[0])
+    service = tokens[tokens.index("--no-deps") + 1]
+    assert service not in overlay
+    for key in ("image", "env_file", "volumes"):
+        assert compose[service][key] == compose["api"][key]
