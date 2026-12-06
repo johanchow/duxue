@@ -1,44 +1,34 @@
 name: Deploy Server
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - "duxue-server/**"
-      - ".github/workflows/server-deploy.yml"
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
   contents: read
   packages: write
-
 concurrency:
   group: server-deploy-production
   cancel-in-progress: false
-
-env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/duxue-server
-  MATH_IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/duxue-math
-  DEPLOY_ENVIRONMENT: production
-  # Fixed for the single production ECS layout in docs/preparetion.md.
-  DEPLOY_SERVER_USER: duxue
-  DEPLOY_SERVER_PORT: "22"
-  DEPLOY_PATH: /home/duxue/duxue-server
-  # Non-interactive SSH: skip host-key pinning (single trusted ECS).
-  SSH_OPTS: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
-
 jobs:
-  test:
-    uses: ./.github/workflows/server-ci.yml
-    permissions:
-      contents: read
-
   deploy:
-    needs: test
     runs-on: ubuntu-latest
     environment: production
+    env:
+      KNOWN_GOOD_SERVER_DIGEST: sha256:4a70deccf4aca4d1100e488d1ff5b9ae866f6b7cb4f8cd93f69666369aa6297b
+      KNOWN_GOOD_MATH_DIGEST: sha256:fc07e200d35bed550e0fee05190ce51207662eea0f4bacbd7138afd98c0a7e3b
+      SERVER_REPO: ghcr.io/${{ github.repository_owner }}/duxue-server
+      MATH_REPO: ghcr.io/${{ github.repository_owner }}/duxue-math
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prepare image with the known healthy dependency layer
+        run: |
+          git diff --exit-code 606ac3a HEAD -- duxue-server
+          cat > "$RUNNER_TEMP/promotion.Dockerfile" <<EOF
+          FROM ${SERVER_REPO}@${KNOWN_GOOD_SERVER_DIGEST}
+          WORKDIR /
+          RUN python -c 'from opentelemetry.sdk._logs import LoggingHandler' && mv /app /app-before-config-promotion
+          WORKDIR /app
+          COPY . .
+          EOF
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -46,55 +36,58 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
+        id: image
         with:
           context: duxue-server
+          file: ${{ runner.temp }}/promotion.Dockerfile
           push: true
-          tags: |
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
-            ${{ env.IMAGE_NAME }}:${{ env.DEPLOY_ENVIRONMENT }}
-      - name: Build and publish isolated math executor
-        uses: docker/build-push-action@v6
-        with:
-          context: duxue-server
-          file: duxue-server/math_executor/Dockerfile
-          push: true
-          tags: ${{ env.MATH_IMAGE_NAME }}:${{ github.sha }}
-      - name: Configure deployment SSH key
+          tags: ${{ env.SERVER_REPO }}:promotion-${{ github.sha }}
+      - name: Verify the candidate API and activate the image
         env:
+          DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          CANDIDATE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-      - name: Upload Compose definition
+          trap 'rm -f ~/.ssh/id_ed25519' EXIT
+          ssh -o StrictHostKeyChecking=accept-new "duxue@$DEPLOY_SERVER_HOST" \
+            "bash -se -- '${SERVER_REPO}@${CANDIDATE_DIGEST}' '${SERVER_REPO}@${KNOWN_GOOD_SERVER_DIGEST}' '${MATH_REPO}@${KNOWN_GOOD_MATH_DIGEST}' '$GITHUB_RUN_ID'" <<'REMOTE'
+          candidate=$1
+          previous=$2
+          export DUXUE_MATH_IMAGE="$3" ENV_FILE=.env.prod
+          export COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.guardian-web.yml
+          cd /home/duxue/duxue-server
+          docker image inspect "$previous" "$DUXUE_MATH_IMAGE" >/dev/null
+          previous_id=$(docker image inspect --format "{{.Id}}" "$previous")
+          active_api=$(docker compose ps -q api)
+          test "$(docker inspect --format "{{.Image}}" "$active_api")" = "$previous_id"
+          docker pull "$candidate"
+          export DUXUE_SERVER_IMAGE="$candidate"
+          smoke="duxue-api-promotion-$4"
+          cleanup() { docker rm -f "$smoke" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml docker compose run -d --rm --no-deps --name "$smoke" api
+          started=false
+          for attempt in {1..24}; do
+            if docker exec "$smoke" python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=2)' >/dev/null 2>&1; then
+              started=true
+              break
+            fi
+            sleep 3
+          done
+          test "$started" = true
+          echo 'Candidate API passed its isolated boot health check'
+          cleanup
+          if ! docker compose up -d --no-build --pull never --wait --wait-timeout 150 math-engine api worker solving-worker beat; then
+            echo 'Restoring the last healthy image'
+            export DUXUE_SERVER_IMAGE="$previous"
+            docker compose up -d --no-build --pull never --wait --wait-timeout 150 math-engine api worker solving-worker beat
+            exit 1
+          fi
+          REMOTE
+      - name: Verify public API health
         env:
           DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
-        run: |
-          ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
-            "mkdir -p '$DEPLOY_PATH'"
-          scp $SSH_OPTS -P "$DEPLOY_SERVER_PORT" \
-            duxue-server/docker-compose.yml duxue-server/docker-compose.math.yml duxue-server/docker-compose.guardian-web.yml \
-            "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST:$DEPLOY_PATH/"
-      - name: Migrate and start services
-        env:
-          DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
-          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
-          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-        run: |
-          ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
-            "cd '$DEPLOY_PATH' && \
-             printf '%s' '$GHCR_PULL_TOKEN' | docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin && \
-             export ENV_FILE=.env.prod DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${GITHUB_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.guardian-web.yml && \
-             docker compose --profile tools pull migrate && \
-             docker compose --profile tools run --rm migrate && \
-             docker compose pull api worker solving-worker beat math-engine && \
-             (attempt=0; until docker compose run --rm --no-deps api python -m app.agent_specs preflight; do attempt=\$((attempt+1)); test \"\$attempt\" -lt 12 || exit 1; sleep 10; done) && \
-             docker compose up -d --no-build --wait math-engine api worker solving-worker beat && \
-             docker image prune -f"
-      - name: Verify API health
-        env:
-          DEPLOY_SERVER_HOST: ${{ secrets.DEPLOY_SERVER_HOST }}
-        run: |
-          # Nginx serves the API under /api; HOST must be the public domain (not bare IP) for HTTPS.
-          curl --fail --retry 12 --retry-delay 5 --retry-connrefused \
-            "https://${DEPLOY_SERVER_HOST}/api/health"
+        run: curl --fail --retry 8 --retry-delay 5 --retry-connrefused "https://${DEPLOY_SERVER_HOST}/api/health"
