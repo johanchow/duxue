@@ -1,5 +1,10 @@
 # 平台
 
+- 2026-12-07 修复互动课件在 Celery Worker 离线沙箱预运行报 `ModuleNotFoundError: No module named 'html_sandbox_executor'` 并纳入独立 HTML 沙箱正式部署（11 passed + `ruff` + `bash -n` + `docker compose config` 通过）：
+  - **根因**：正式与本地 Worker 此前以裸 `celery -A ...` 脚本启动，Celery 加载应用时用 `cwd_in_path()` 临时插入工作目录、加载完即移出 `sys.path`，导致任务运行期懒导入顶级包 `html_sandbox_executor` 必败；且 `server-deploy.yml` 未部署 `docker-compose.sandbox.yml`。
+  - **修复**：`duxue-server/docker-compose.yml`（`worker`/`solving-worker`/`beat`）、`scripts/dev_local.sh` 及 `README.md` 统一改为 `python -m celery ...`，业务代码保持零侵入；`html_sandbox_executor/Dockerfile` 补装 `fonts-noto-cjk` 防止中文截图变方框；`.github/workflows/server-deploy.yml` 纳入 `duxue-html-sandbox` 镜像构建推送与 `docker-compose.sandbox.yml` 拉起。
+  - **验证**：新增 `tests/unit/test_celery_entrypoint_import.py` 用真实 Celery 子进程与隔离 `filesystem://` 队列证实旧入口复现 `ModuleNotFoundError`、新入口通过；更新 `tests/unit/test_server_deploy_services.py` 锁定 `python -m celery` 与 `html-sandbox` 发布契约。部署上线后须在正式 `worker` 容器经 `HTML_SANDBOX_SOCKET` 预运行最小中文 HTML 验收。
+
 - 2026-12-06 互动课件前端轮询容错与中长期架构优化（服务端 79 passed + `duxue-web` 12 passed + `tsc` 通过，零 DB 迁移）：
   - **前端轮询瞬断退避重试**：`duxue-web/src/api.ts` 在抛出的 `Error` 上附带 `status`；新增 `duxue-web/src/features/artifact/hooks/pollingPolicy.ts` 并接入 `useArtifactWorkbench.ts`，对生成/修订中的互动课件遇到网络断开、5xx 或 429 时执行最多 5 次递增退避重试（`1.5s→8s`），4xx 确定性错误不重试，避免单次热重载或网络抖动导致轮询永久中止。
   - **课件生产迁入 Celery Worker + Redis 状态共享**：`app/workers/celery_tasks.py` 新增 `duxue.produce_courseware_initial` 与 `duxue.produce_courseware_revision`（透传 W3C `traceparent` 保持 OTel/Langfuse 链路连通），`guardian_courseware.py`（含 `start_courseware_from_turn`）优先投递 Celery、broker 异常时优雅回退本地后台任务；`mentor_courseware_store.py` 补齐 `_resolve_redis_url()` 回退 `settings.redis_url`，修复 `REDIS_URL` 为空而使用 `REDIS_HOST/PORT` 时 API 与 Worker 状态存储隔离的问题。

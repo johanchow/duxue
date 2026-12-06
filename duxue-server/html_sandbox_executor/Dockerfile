@@ -1,8 +1,10 @@
 FROM python:3.13-slim
 
 WORKDIR /srv
-RUN pip install --no-cache-dir 'playwright>=1.50.0' \
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && pip install --no-cache-dir 'playwright>=1.50.0' \
     && playwright install --with-deps chromium-headless-shell \
+    && rm -rf /var/lib/apt/lists/* \
     && useradd -u 10002 -m sandbox
 
 COPY html_sandbox_executor /srv/html_sandbox_executor
