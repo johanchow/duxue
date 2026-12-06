@@ -319,3 +319,75 @@ def recover_artifact_media():
     from app.application.commands.artifact_media_async import recover_media_jobs
     with SessionLocal() as db:
         recover_media_jobs(db, render_creative_illustrations.delay, timestamp=time())
+
+
+@celery_app.task(name="duxue.produce_courseware_initial")
+@_observed_task
+def produce_courseware_initial(
+    *,
+    courseware_id: str,
+    thread_id: str | None = None,
+    as_child: bool = False,
+    traceparent: str | None = None,
+):
+    from uuid import UUID
+
+    from opentelemetry import context as otel_context
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    from app.api.v1.guardian_courseware import get_courseware_services
+
+    _, _, orchestrator = get_courseware_services()
+    ctx = (
+        TraceContextTextMapPropagator().extract({"traceparent": traceparent})
+        if traceparent
+        else otel_context.get_current()
+    )
+    token = otel_context.attach(ctx)
+    try:
+        orchestrator.run_initial(UUID(courseware_id), thread_id=thread_id, as_child=as_child)
+    finally:
+        otel_context.detach(token)
+
+
+@celery_app.task(name="duxue.produce_courseware_revision")
+@_observed_task
+def produce_courseware_revision(
+    *,
+    courseware_id: str,
+    revision_id: str,
+    base_version_no: int,
+    started_state_revision: int,
+    instruction: str,
+    target_step_id: str | None = None,
+    allow_unverified_override: bool = False,
+    thread_id: str | None = None,
+    traceparent: str | None = None,
+):
+    from uuid import UUID
+
+    from opentelemetry import context as otel_context
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    from app.api.v1.guardian_courseware import get_courseware_services
+
+    _, _, orchestrator = get_courseware_services()
+    ctx = (
+        TraceContextTextMapPropagator().extract({"traceparent": traceparent})
+        if traceparent
+        else otel_context.get_current()
+    )
+    token = otel_context.attach(ctx)
+    try:
+        orchestrator.run_revision(
+            courseware_id=UUID(courseware_id),
+            revision_id=revision_id,
+            base_version_no=base_version_no,
+            started_state_revision=started_state_revision,
+            instruction=instruction,
+            target_step_id=target_step_id,
+            allow_unverified_override=allow_unverified_override,
+            thread_id=thread_id,
+        )
+    finally:
+        otel_context.detach(token)

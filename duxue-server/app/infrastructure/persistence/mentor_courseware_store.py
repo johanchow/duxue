@@ -197,9 +197,23 @@ class RedisProductionStatusStore(ProductionStatusStore):
         )
 
 
+def _resolve_redis_url() -> str:
+    explicit = os.getenv("REDIS_URL", "").strip()
+    if explicit:
+        return explicit
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return ""
+    try:
+        from app.bootstrap.settings import settings
+
+        return (settings.redis_url or "").strip()
+    except Exception:
+        return ""
+
+
 def build_default_courseware_stores() -> tuple[MentorCoursewareRepository, ProductionStatusStore]:
-    """Use Redis when REDIS_URL is configured and reachable, else in-memory store."""
-    redis_url = os.getenv("REDIS_URL", "").strip()
+    """Use Redis when configured and reachable, else in-memory store."""
+    redis_url = _resolve_redis_url()
     if redis_url:
         try:
             import redis  # type: ignore[import-untyped]

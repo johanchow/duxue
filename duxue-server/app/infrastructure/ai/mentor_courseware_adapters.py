@@ -121,6 +121,16 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
                 if image is None:
                     raise ValueError("Courseware attachment unavailable")
                 images.append(image)
+            from app.infrastructure.persistence.mentor_baseline_cache import (
+                build_baseline_from_solution,
+                get_cached_baseline,
+                put_cached_baseline,
+            )
+
+            cached = get_cached_baseline(prompt_text=prompt_text, images=images)
+            if cached is not None:
+                logger.info("Reused cached ProblemSolving baseline (hash=%s)", cached.baseline_hash)
+                return cached
             with pin_release():
                 verified = _solve_for_mentor(
                     content=prompt_text,
@@ -130,25 +140,9 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
                 )
             if verified is None:
                 raise ValueError("Mentor solver unavailable")
-            approaches = [a.to_dict() if hasattr(a, "to_dict") else dict(a) for a in (verified.approaches or [])]
-            raw_answers = verified.final_answers
-            if isinstance(raw_answers, dict):
-                final_answers = [f"{k}: {v}" if len(raw_answers) > 1 else str(v) for k, v in raw_answers.items()]
-            else:
-                final_answers = [str(a) for a in (raw_answers or [])]
-            summary = (
-                "；".join(final_answers)
-                if final_answers
-                else (verified.stem.raw_text[:200] if verified.stem else prompt_text[:200])
-            )
-            return VerificationBaseline.create(
-                confidence=verified.confidence if verified.confidence in {"high", "medium", "low"} else "low",
-                summary_answer=summary,
-                stem_text=verified.stem.raw_text if verified.stem else prompt_text,
-                subject=verified.stem.subject if verified.stem else "general",
-                approaches=approaches,
-                final_answers=final_answers,
-            )
+            baseline = build_baseline_from_solution(prompt_text=prompt_text, verified=verified)
+            put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
+            return baseline
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("ProblemSolving ACL fallback to low-confidence baseline: %s", exc)
             return VerificationBaseline.create(

@@ -34,7 +34,7 @@ export async function api(
       window.dispatchEvent(new Event('session-ended'));
     const detail = (await r.json().catch(() => ({}))).detail;
     const message = typeof detail === 'string' ? detail : detail?.message;
-    throw new Error(
+    const error = new Error(
       message === 'account not found'
         ? '该联系方式尚未注册，可使用当前验证码注册。'
         : message === 'email already registered' || message === 'phone already registered'
@@ -48,7 +48,9 @@ export async function api(
               } as Record<number, string>
             )[r.status] ||
             '操作失败，请重试',
-    );
+    ) as Error & { status?: number };
+    error.status = r.status;
+    throw error;
   }
   return r.status === 204 ? null : r.json();
 }

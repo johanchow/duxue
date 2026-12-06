@@ -1,5 +1,10 @@
 # 平台
 
+- 2026-12-06 互动课件前端轮询容错与中长期架构优化（服务端 79 passed + `duxue-web` 12 passed + `tsc` 通过，零 DB 迁移）：
+  - **前端轮询瞬断退避重试**：`duxue-web/src/api.ts` 在抛出的 `Error` 上附带 `status`；新增 `duxue-web/src/features/artifact/hooks/pollingPolicy.ts` 并接入 `useArtifactWorkbench.ts`，对生成/修订中的互动课件遇到网络断开、5xx 或 429 时执行最多 5 次递增退避重试（`1.5s→8s`），4xx 确定性错误不重试，避免单次热重载或网络抖动导致轮询永久中止。
+  - **课件生产迁入 Celery Worker + Redis 状态共享**：`app/workers/celery_tasks.py` 新增 `duxue.produce_courseware_initial` 与 `duxue.produce_courseware_revision`（透传 W3C `traceparent` 保持 OTel/Langfuse 链路连通），`guardian_courseware.py`（含 `start_courseware_from_turn`）优先投递 Celery、broker 异常时优雅回退本地后台任务；`mentor_courseware_store.py` 补齐 `_resolve_redis_url()` 回退 `settings.redis_url`，修复 `REDIS_URL` 为空而使用 `REDIS_HOST/PORT` 时 API 与 Worker 状态存储隔离的问题。
+  - **长输出流式防误杀 + 前置求解基线复用**：`app/infrastructure/ai/components.py` 对 `max_tokens >= 8192` 的非思考 JSON 调用同样启用 `stream=True`（保持 `enable_thinking=False` 与 `response_format=json_object`），避免 `deepseek-v4-pro` 生成 24K 互动课件跨过 120s 非流式读超时误触发 fallback；新增 `app/infrastructure/persistence/mentor_baseline_cache.py`（Redis + 内存 30m TTL），`guardian_mentor.py` 写入、`ProblemSolvingAclAdapter.solve_and_verify` 命中即复用，消除从讲解切互动课件时的重复双路求解。
+
 - 2026-12-06，PR 前用全新 Python 3.12 跑全量时，导师距离证据契约偶发拿不到应触发备用求解的证伪。该契约测试通过真实符号计算核验公式与回退路由，隔离进程、超时和网络限制由数学执行器专项测试覆盖。
 
 - 2026-12-06 异常/超时治理规范与 `edu.creative_studio` 路线 B（`EduAgentOrchestrator` Tool-Calling Loop）落地：

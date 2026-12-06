@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import base64
+import logging
+import os
 import threading
-from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -49,6 +50,7 @@ from app.infrastructure.persistence.mentor_courseware_store import (
 from app.infrastructure.storage.object_storage import storage
 
 router = APIRouter(prefix="/guardian/courseware", tags=["guardian-courseware"])
+logger = logging.getLogger(__name__)
 
 _safety = LocalSafetyScreening()
 from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
@@ -137,6 +139,137 @@ def _run_with_trace(ctx, fn, *args, **kwargs):
         otel_context.detach(token)
 
 
+def _inject_traceparent(ctx) -> str | None:
+    carrier: dict[str, str] = {}
+    TraceContextTextMapPropagator().inject(carrier, context=ctx)
+    return carrier.get("traceparent")
+
+
+def _should_use_celery(orchestrator) -> bool:
+    if orchestrator is not _orchestrator:
+        return False
+    if os.getenv("COURSEWARE_INLINE_BACKGROUND") == "1":
+        return False
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("COURSEWARE_FORCE_CELERY") != "1":
+        return False
+    return True
+
+
+def _dispatch_initial(
+    *,
+    orchestrator,
+    courseware_id: UUID,
+    trace_ctx,
+    thread_id: str | None = None,
+    as_child: bool = False,
+    background_tasks: BackgroundTasks | None = None,
+) -> None:
+    if _should_use_celery(orchestrator):
+        try:
+            from app.workers.celery_tasks import produce_courseware_initial
+
+            produce_courseware_initial.delay(
+                courseware_id=str(courseware_id),
+                thread_id=thread_id,
+                as_child=as_child,
+                traceparent=_inject_traceparent(trace_ctx),
+            )
+            return
+        except Exception:
+            logger.warning(
+                "Failed to enqueue courseware initial task to Celery; falling back to local background execution (courseware_id=%s)",
+                courseware_id,
+                exc_info=True,
+            )
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _run_with_trace,
+            trace_ctx,
+            orchestrator.run_initial,
+            courseware_id,
+            thread_id=thread_id,
+            as_child=as_child,
+        )
+    else:
+        thread = threading.Thread(
+            target=_run_with_trace,
+            args=(trace_ctx, orchestrator.run_initial, courseware_id),
+            kwargs={"thread_id": thread_id, "as_child": as_child},
+            daemon=True,
+        )
+        thread.start()
+
+
+def _dispatch_revision(
+    *,
+    orchestrator,
+    courseware_id: UUID,
+    revision_id: str,
+    base_version_no: int,
+    started_state_revision: int,
+    instruction: str,
+    target_step_id: str | None,
+    allow_unverified_override: bool,
+    trace_ctx,
+    thread_id: str | None = None,
+    background_tasks: BackgroundTasks | None = None,
+) -> None:
+    if _should_use_celery(orchestrator):
+        try:
+            from app.workers.celery_tasks import produce_courseware_revision
+
+            produce_courseware_revision.delay(
+                courseware_id=str(courseware_id),
+                revision_id=revision_id,
+                base_version_no=base_version_no,
+                started_state_revision=started_state_revision,
+                instruction=instruction,
+                target_step_id=target_step_id,
+                allow_unverified_override=allow_unverified_override,
+                thread_id=thread_id,
+                traceparent=_inject_traceparent(trace_ctx),
+            )
+            return
+        except Exception:
+            logger.warning(
+                "Failed to enqueue courseware revision task to Celery; falling back to local background execution (courseware_id=%s revision_id=%s)",
+                courseware_id,
+                revision_id,
+                exc_info=True,
+            )
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _run_with_trace,
+            trace_ctx,
+            orchestrator.run_revision,
+            courseware_id=courseware_id,
+            revision_id=revision_id,
+            base_version_no=base_version_no,
+            started_state_revision=started_state_revision,
+            instruction=instruction,
+            target_step_id=target_step_id,
+            allow_unverified_override=allow_unverified_override,
+            thread_id=thread_id,
+        )
+    else:
+        thread = threading.Thread(
+            target=_run_with_trace,
+            args=(trace_ctx, orchestrator.run_revision),
+            kwargs={
+                "courseware_id": courseware_id,
+                "revision_id": revision_id,
+                "base_version_no": base_version_no,
+                "started_state_revision": started_state_revision,
+                "instruction": instruction,
+                "target_step_id": target_step_id,
+                "allow_unverified_override": allow_unverified_override,
+                "thread_id": thread_id,
+            },
+            daemon=True,
+        )
+        thread.start()
+
+
 def start_courseware_from_turn(
     *,
     guardian_id: UUID,
@@ -145,7 +278,7 @@ def start_courseware_from_turn(
     attachment_keys: list[str],
     thread_id: str | None = None,
 ) -> str:
-    """Create courseware draft and spawn async production directly under the active skill span."""
+    """Create courseware draft and enqueue async production directly under the active skill span."""
     prompt = (prompt_text or "").strip() or "请看这张图片，生成分步深度教学课件。"
     if _safety.blocks_input(text=prompt):
         raise HTTPException(400, {"code": "input_safety_blocked", "message": "输入内容未通过安全检查"})
@@ -159,13 +292,13 @@ def start_courseware_from_turn(
     )
     if not res.idempotent_replay:
         trace_ctx = otel_context.get_current()
-        thread = threading.Thread(
-            target=_run_with_trace,
-            args=(trace_ctx, _orchestrator.run_initial, res.courseware_id),
-            kwargs={"thread_id": thread_id, "as_child": True},
-            daemon=True,
+        _dispatch_initial(
+            orchestrator=_orchestrator,
+            courseware_id=res.courseware_id,
+            trace_ctx=trace_ctx,
+            thread_id=thread_id,
+            as_child=True,
         )
-        thread.start()
     return str(res.courseware_id)
 
 
@@ -200,12 +333,12 @@ def create_courseware(
     if not res.idempotent_replay:
         trace_ctx = _capture_trace_context(request)
         thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
-        background_tasks.add_task(
-            _run_with_trace,
-            trace_ctx,
-            orchestrator.run_initial,
-            res.courseware_id,
+        _dispatch_initial(
+            orchestrator=orchestrator,
+            courseware_id=res.courseware_id,
+            trace_ctx=trace_ctx,
             thread_id=thread_id,
+            background_tasks=background_tasks,
         )
 
     return {
@@ -334,10 +467,8 @@ def request_revision(
         # while still binding the conversation thread_id when available for session grouping.
         trace_ctx = _capture_trace_context(None)
         thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
-        background_tasks.add_task(
-            _run_with_trace,
-            trace_ctx,
-            orchestrator.run_revision,
+        _dispatch_revision(
+            orchestrator=orchestrator,
             courseware_id=courseware_id,
             revision_id=res.revision_id,
             base_version_no=res.base_version_no,
@@ -345,7 +476,9 @@ def request_revision(
             instruction=body.instruction,
             target_step_id=body.target_step_id,
             allow_unverified_override=body.allow_unverified_override,
+            trace_ctx=trace_ctx,
             thread_id=thread_id,
+            background_tasks=background_tasks,
         )
 
     return {
