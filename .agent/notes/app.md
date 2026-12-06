@@ -161,3 +161,5 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-06，用户指定新品牌「知芽」和 Stitch Logo 3A「轨生新芽」。Web 可见文案及 Logo 已更新，用户原图发布到 `duxue-web/public/images/zhiya-logo.png`，共用 `BrandLogo` 组件收紧留白并由 Next Image 提供小尺寸优化图。首页、工作台、助手头像、登录注册、加载页及验证页统一展示，favicon 使用同一素材。验收见[首页清单](../specs/guardian-home-showcase.md)。
 
 - 2026-12-06，检查本地测试环境的 CAPTCHA：运行中 FastAPI 的两个发码接口缺失凭证返回 422，伪造 Web 凭证返回 403，Chrome 实际加载阿里云 SDK 并显示二次挑战。无痕模式说明归[部署配置](../../docs/deployment.md#guardian-双端发码人机验证)。登录注册弹层统一品牌、表单和移动端布局，成功与失败消息由明确状态区分。脚本加载失败保留单个重试按钮；SDK 报错后立即作废旧实例回调并替换绑定按钮，避免失效实例继续触发发码请求。认证回归先复现双按钮及旧回调问题再修复，运行方式见 [Web README](../../duxue-web/README.md#验证与运行)。
+
+- 2026-12-06，PR 前全量单测发现家庭共管测试仍用发码请求 `EmailCodeRequest` 构造邀请，新增 CAPTCHA 必填字段后导致两项测试失败。邀请路由实际契约为 `ContactRequest`，已修正测试使用的请求类型，发码安全校验保持必填。 本轮 Server 1332 项单元测试全绿，Web 12 项测试及构建通过，Flutter 225 项测试及静态检查通过，定向 API/E2E 回归 35 通过、1 跳过。

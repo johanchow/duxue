@@ -286,5 +286,3 @@ def test_prerun_renders_repaired_js_latex_without_corrupted_commands():
     assert res.passed is True, f"unexpected errors: {res.errors}"
     for broken in ("ec{AC}", "imes", "heta", "dfrac", "cdot"):
         assert broken not in res.text_preview, f"found corrupted LaTeX token {broken!r} in {res.text_preview!r}"
-
-
