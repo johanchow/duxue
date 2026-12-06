@@ -200,3 +200,5 @@
 - 2026-12-04，用户先移除了「模糊答卷待复核」，再确认移除「仅替换课堂结束测验」和「青蛙逐跳与奇偶性」。默认本地批次剩 19 例。`edu-full-20261204.aXpiFK/review-19/` 展示保留用例的既有回执，16 通过、3 未通过，原批次仍可审计。此次仅更新本地评测清单，Langfuse 课件源条目未修改。
 
 - 2026-12-05，本地「电与磁相互转换」课件只读排查。测试库中课件 `7418f958-a661-462b-9c23-ab37df95af76` 自 18:12:27（上海时间）停在 `drafting`，无版本或失败原因。模型审计 `0915b1bb7edac8056c573ff59144f81d` 最后记录为 `courseware.plan` 成功。运行期间观察到启用 `--reload` 的 API 更换子进程；对话入口以 API 内守护线程运行初版制作，进程退出会中断制作，原草稿不会自动续跑。未取得旧进程退出日志，无法确认首次重载的触发文件或中断时正在执行的调用。长耗时本地联调用 [dev_local.sh 的关闭热重载选项](../../duxue-server/scripts/dev_local.sh)。
+
+- 2026-12-06，正式 API/Worker 启动崩溃根因是 OpenTelemetry 1.46 移除 SDK 中的 `LoggingHandler`，而 requirements 只有下界。修复改用 `opentelemetry.instrumentation.logging.handler`，显式安装 logging 包，并将 OTEL 发行套件锁定为 SDK/exporter 1.46.1、instrumentation 0.67b1。新增独立进程回归在启用 OTLP 时初始化并实际向内存 exporter 写入日志，避免默认 `OTEL_SDK_DISABLED=true` 漏测启动路径。生产修复镜像也执行同一启动/日志探针。 本轮 30 项相关测试与全量 1334 项单元测试均通过。

@@ -369,3 +369,5 @@
 - 2026-12-06，PR #137 合并为 `257dcfb` 后，正式 Admin 新执行器对音频草稿 rev2 校验通过。通过正常发布 API 发布为 R14（`ec4ed3ff-3b24-4624-868d-07434e730500`），与测试 R24 的 86 文件及 digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b` 完全一致，两边 working 草稿均为 0。Admin 部署成功；Server 部署 run `47649490499` 正在 ECS 拉取镜像，运行加载回执待核对，不能以发布记录代替已加载。
 
 - 正式 API 在 Guardian Web 网络持有固定 IP，滚动部署前使用同镜像、同配置和缓存挂载的 worker 临时容器运行 Agent 预检，避免新容器与在线 API 争用地址。2026-12-06 排查时，正式发布指针为 R14，在线 API 的 last-good 摘要仍对应 R13；两轮创作记录均未解锁音频工具。验证码邮件显式设置发件人显示名 zhiya，邮箱地址由 MAIL_FROM 提供。
+
+- 2026-12-06，正式启动故障的依赖原因与回归见 [observability 笔记](observability.md)。在 ECS 以已下载的 `ef98932` 镜像构建 `duxue-server:ef98932-otel-hotfix`（`7db891461cd1`），补充 logging 包及修正导入，保留本轮业务代码与遥测。镜像内开启 OTLP 的启动与导出探针、R14 配置预检通过后替换 API、worker、solving-worker、beat；API/Web 已健康，公网 API 返回 200。Admin 回读确认三个服务共五个进程加载 R14，证据见 ignored `duxue-server/var/qa/admin-promotion-20261206/verified-final.json`。ECS 修复文件与恢复命令保存在 `/home/duxue/duxue-server/hotfix-otel-20261206/`，下次正常部署须包含本次代码修复。
