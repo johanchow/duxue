@@ -186,7 +186,7 @@ ${block.stem}`.slice(0, 2400);
           </div>
           <div className="paper-actions">
             {cw && hasCourseware && (
-              <button onClick={() => {
+              <button className="primary" onClick={() => {
                 if (presentation) {
                   setPresentation(false);
                   if (document.fullscreenElement) void document.exitFullscreen();
@@ -195,7 +195,24 @@ ${block.stem}`.slice(0, 2400);
                   panel.current?.requestFullscreen?.().catch(() => {});
                 }
               }}>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                  {presentation ? (
+                    <path d="M6 6h12v12H6z" />
+                  ) : (
+                    <path d="M8 5v14l11-7z" />
+                  )}
+                </svg>
                 {presentation ? '退出授课' : '全屏授课'}
+              </button>
+            )}
+            {!presentation && data && !historical && (!cw || hasCourseware) && (
+              <button
+                type="button"
+                className={saved ? 'paper-saved-btn' : 'paper-save-btn'}
+                disabled={busy || saved}
+                onClick={() => void command('save')}
+              >
+                {saved ? '已保存' : '保存到资源库'}
               </button>
             )}
             {!presentation && data && (
@@ -226,9 +243,6 @@ ${block.stem}`.slice(0, 2400);
                   )}
                   {!historical && (!cw || hasCourseware) && (
                     <>
-                      <button disabled={busy || saved} onClick={() => { closeMenu(); void command('save'); }}>
-                        {saved ? '已保存' : '保存到资源库'}
-                      </button>
                       <button disabled={busy || data.active_revision_pending} onClick={() => { closeMenu(); editInConversation(); }}>
                         在对话中修订
                       </button>
@@ -287,7 +301,14 @@ ${block.stem}`.slice(0, 2400);
           <button onClick={() => { setError(''); setEpoch((n) => n + 1); }}>重新读取</button>
         </p>
       )}
-      {!data && !error && <p>正在打开…</p>}
+      {!data && !error && (
+        <div className="paper-skeleton" role="status" aria-label="正在打开教学资源">
+          <span className="skeleton-bar medium" />
+          <span className="skeleton-bar long" />
+          <span className="skeleton-bar long" />
+          <span className="skeleton-bar short" />
+        </div>
+      )}
       {data && (
         <>
           {(curVer?.change_summary || data.change_summary) &&

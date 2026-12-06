@@ -239,15 +239,24 @@ try {
     throw new Error('Unexpected route ' + path);
   });
   await page.goto(url);
-  await page.getByRole('heading', { name: '读学教学工作台' }).waitFor();
+  await page.getByRole('heading', { name: '会互动的课件，会启发的AI伴学' }).waitFor();
   assert(
     (await page.getByRole('link', { name: /下载读学 App/ }).count()) >= 2,
     'app download links missing',
   );
-  await page.locator('.hero-photo').evaluate((img) => img.decode());
-  assert.equal(await page.locator('.feature-strip .task-art').count(), 3);
+  assert.equal(await page.locator('.showcase-features .task-art').count(), 3);
+  assert.equal(await page.getByLabel('邮箱或手机号', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: '注册', exact: true }).click();
+  await page.getByRole('dialog').getByRole('heading', { name: '创建读学账号' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
-  assert(await page.getByRole('button', { name: '登录工作台' }).isVisible());
+  assert(await page.getByRole('button', { name: '登录', exact: true }).isVisible());
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('dialog').waitFor();
+  await page.getByRole('dialog').getByRole('button', { name: '没有账号？去注册' }).focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.getByRole('button', { name: '关闭登录注册' }).evaluate(e => e === document.activeElement), true);
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -339,7 +348,8 @@ try {
     'mobile overflow',
   );
   await page.getByRole('button', { name: '退出登录' }).click();
-  await page.getByRole('button', { name: '登录工作台' }).waitFor();
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('dialog').waitFor();
   assert(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,

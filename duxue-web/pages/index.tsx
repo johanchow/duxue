@@ -5,8 +5,9 @@ import { api } from '../src/api';
 import Landing from '../src/Landing';
 import Workspace from '../src/Workspace';
 
-export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig }> = async () => ({
+export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig; demoVideoUrl: string }> = async () => ({
   props: {
+    demoVideoUrl: process.env.HOME_DEMO_VIDEO_URL || '',
     captcha: {
       prefix: process.env.CAPTCHA_PREFIX || '',
       scene: process.env.CAPTCHA_WEB_SCENE_ID || '',
@@ -14,7 +15,7 @@ export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig }> 
   },
 });
 
-export default function Home({ captcha }: { captcha: CaptchaConfig }) {
+export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig; demoVideoUrl: string }) {
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
     [email, setEmail] = useState(''),
@@ -117,6 +118,7 @@ export default function Home({ captcha }: { captcha: CaptchaConfig }) {
   return (
     <Landing
       captcha={captcha}
+      demoVideoUrl={demoVideoUrl}
       binding={binding}
       cancel={() => setBinding(false)}
       register={register}

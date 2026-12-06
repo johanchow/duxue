@@ -31,6 +31,7 @@ const paths: Record<string, string[]> = {
     `v1/artifacts/${id}/commands`,
   ],
   DELETE: [
+    `v1/conversations/${id}`,
     `v1/artifacts/${id}`,
     `guardian/courseware/${id}`,
     `wards/${id}/guardian-members/(me|${id})`,

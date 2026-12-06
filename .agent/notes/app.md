@@ -151,3 +151,7 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-05，Android 真机邮箱发码超时排查：本机 API 健康和发码路由请求校验均即时响应，数据库查询及 SMTP TLS 握手正常。Flutter 使用手机回环地址，而 macOS 识别到 USB 上的小米 13 时 SDK ADB 设备列表仍为空。遇到相同文案先按 [App 本地调试](../../duxue-app/README.md#本地调试与遥测) 检查 ADB 设备和端口转发，再查发码请求日志。真机重试待 ADB 恢复后验证。
 
 - 2026-12-06，Guardian 双端在共享发码入口强制阿里云 CAPTCHA，接入与发布配置见[部署文档](../../docs/deployment.md#guardian-双端发码人机验证)。集成发现阿里云脚本 CDN 在跨域无 Referrer 时返回 401，登录页与验证页提供 origin。验签仅接受正式通过，服务异常、超载容灾或测试放行均不能触发发码。Android App 与手机 Chrome 的实测见[验收清单](../specs/guardian-auth-captcha.md)。
+
+- 2026-12-06，Guardian Web 未登录首页采用用户确定的「会互动的课件，会启发的AI伴学」，内容顺序为品牌首屏、演示视频、教学能力、App 引导。登录注册弹层复用现有 CAPTCHA 与验证码流程，支持 Escape 和焦点循环。视频配置归[Web README](../../duxue-web/README.md#首页演示视频)，用户尚未提供本轮视频。独立 home.css 限定展示页样式，减少动态效果偏好时停用动画。
+
+- 2026-12-06，Guardian Web 工作台体验优化：移除「孩子与家庭」导航入口；左侧边栏改为 64px 图标栏悬停平滑展开为 268px 悬浮覆盖层（含菜单文字、历史对话列表与行内重命名/删除，BFF 白名单补齐 `DELETE v1/conversations/{id}`）；放宽单栏对话区至 `1120px`；引入 `initializing`/`loadingThread` 与按 `thread_id` 的内存消息缓存及骨架屏，消除首屏和切换历史对话闪现欢迎页的问题；增强输入区自动增高与拖拽反馈、错误提示关闭、AI 回复复制、资源库搜索与卡片快捷管理，并将「保存到资源库」外露至产物工具栏。

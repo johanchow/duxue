@@ -35,3 +35,7 @@ npm start
 互动课件由服务端核验基线、HTML 沙箱预运行及独立教学审核后交付，Web 使用隔离 iframe 展示。启动超时、心跳中断或脚本异常时显示容器外的静态降级内容，可以重新加载。运行与审核边界见 [MathStage 设计](../docs/technical/domain-artifact-workspace.md#六端侧交互渲染底座离线-web-数理舞台duxue-mathstage-runtime)。
 
 核心真实服务验证通过 `npm run test:courseware:live` 手动执行，覆盖生成交互、局部修订/撤销重做、保存重开，不接入 PR 或发布前 E2E。账号准备、环境要求、feature map 与证据格式见[手动验收](tests/README.md)。
+
+## 首页演示视频
+
+首页视频使用运行时环境变量 `HOME_DEMO_VIDEO_URL`，填同源视频路径或 HTTPS MP4 地址。未设置时显示视频预告封面。配置后提供原生播放控件，支持移动端内联播放。Docker 部署时在 Compose 环境文件中设置该变量。

@@ -7,10 +7,10 @@ import { Artifact, COURSEWARE_FAILURE_MESSAGES } from './Artifact';
 import { Rich } from './renderers/Rich';
 import type { Data, Resource } from './api/resources';
 import { ProgressBanner } from './ProgressBanner';
-import Family from './Family';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
 import { artifactLabels as kinds, artifactReferences, deliveryLabels, verificationLabels } from './workbench';
+
 const starters = [
   {
     title: '批改作业并诊断错因',
@@ -37,33 +37,80 @@ const starters = [
     prompt: '帮我给小学三年级创作一首《二十四节气》韵律记忆儿歌，带拍手节奏，并配上轻快的朗读音频。',
   },
 ];
+
 const navigationIcons = [
   'M4 5h16v11H9l-5 4V5Z M8 9h8 M8 12h5',
   'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5',
-  'M3 10l9-7 9 7 M5 9v11h14V9 M10 20v-6h4v6',
 ];
+
+const railUtilityIcons = {
+  history: 'M12 8v4l3 2 M3.05 11a9 9 0 1 1 .5 4 M3 16v-5h5',
+  app: 'M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3',
+  bind: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
+  rename: 'M12 20h9 M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z',
+  trash: 'M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6',
+  copy: 'M9 9h11v11H9z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  check: 'M20 6 9 17l-5-5',
+  plus: 'M12 5v14 M5 12h14',
+};
+
+const revisionSuggestions: Record<string, string[]> = {
+  interactive_courseware: ['放慢演示节奏并补充引导提问', '增加一组对比参数切换'],
+  lesson_pack: ['补充 2 道分层变式练习题', '精简为 15 分钟课堂板书提纲'],
+  grading_report: ['按知识点归类错因并给复习建议', '把错题改写成同类巩固练习'],
+  creative_work: ['换成更适合学生朗读的表达', '补充 2 个课堂互动小提问'],
+};
+
 const artifactIcons: Record<string, string> = {
   grading_report: 'M6 3h12v18H6z M9 8h6 M9 14l2 2 4-4',
   lesson_pack: 'M4 5h7l1 2 1-2h7v13h-7l-1 2-1-2H4z M12 7v11',
   interactive_courseware: 'M3 5h18v12H3z M8 21h8 M12 17v4 M10 8l5 3-5 3z',
   creative_work: 'M4 4h16v16H4z M6 17l5-6 3 4 2-2 2 4 M16 8h.01',
 };
-function WorkbenchIcon({ path }: { path: string }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"
-    fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d={path} />
-  </svg>;
+
+function WorkbenchIcon({ path, size = 18 }: { path: string; size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={path} />
+    </svg>
+  );
 }
+
+function formatDate(value?: string) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString('zh-CN', sameYear
+    ? { month: 'numeric', day: 'numeric' }
+    : { year: 'numeric', month: 'numeric', day: 'numeric' });
+}
+
 export default function Workspace({ logout, bind }: { bind: () => void; logout: () => Promise<void> }) {
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
     [messages, setMessages] = useState<Data[]>([]),
+    [initializing, setInitializing] = useState(true),
+    [loadingThread, setLoadingThread] = useState(''),
     [draft, setDraft] = useState(''),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
     [library, setLibrary] = useState<Resource[]>([]),
     [filter, setFilter] = useState(''),
+    [libraryQuery, setLibraryQuery] = useState(''),
     [pending, setPending] = useState<Record<string, string>>({}),
     [pendingLogs, setPendingLogs] = useState<Record<string, string[]>>({}),
     [creating, setCreating] = useState(false),
@@ -72,8 +119,19 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     [artifactEpoch, setArtifactEpoch] = useState(0),
     [wideArtifact, setWideArtifact] = useState(false),
     [mobilePaper, setMobilePaper] = useState(false),
+    [mobileHistoryOpen, setMobileHistoryOpen] = useState(false),
+    [sidebarHovered, setSidebarHovered] = useState(false),
+    [renamingThread, setRenamingThread] = useState<{ id: string; title: string } | null>(null),
+    [deletingThread, setDeletingThread] = useState<Data | null>(null),
+    [threadBusy, setThreadBusy] = useState(false),
+    [renamingResource, setRenamingResource] = useState<{ item: Resource; title: string } | null>(null),
+    [deletingResource, setDeletingResource] = useState<Resource | null>(null),
+    [resourceBusy, setResourceBusy] = useState(false),
+    [dragging, setDragging] = useState(false),
+    [copiedId, setCopiedId] = useState(''),
     [artifactData, setArtifactData] = useState<Data>(),
     [outgoing, setOutgoing] = useState<Record<string, { text: string; files: File[] }>>({});
+
   const target = artifactData?.id === resource?.artifact_id && artifactData?.requested === resource?.version
     ? artifactData : undefined;
   const revisionTarget = editing && target?.editable ? target : undefined;
@@ -81,6 +139,14 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
   const conversation = useRef<HTMLDivElement>(null);
   const scrollThread = useRef(tid);
   const inFlight = useRef(new Set<string>());
+  const messageCache = useRef(new Map<string, Data[]>());
+  const dragDepth = useRef(0);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteThreadDialog = useRef<HTMLDialogElement>(null);
+  const deleteResourceDialog = useRef<HTMLDialogElement>(null);
+
+  const sidebarExpanded = sidebarHovered || !!renamingThread || !!deletingThread;
+
   function showResource(next?: Resource) {
     setResource(next);
     if (next?.artifact_id !== resource?.artifact_id || next?.version !== resource?.version)
@@ -88,13 +154,28 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     setEditing(next?.artifact_type !== 'creative_work');
     setWideArtifact(false);
     setMobilePaper(!!next);
+    if (next) setMobileHistoryOpen(false);
   }
+
   useEffect(() => {
     const node = conversation.current;
     const smooth = scrollThread.current === tid && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     scrollThread.current = tid;
     if (node) node.scrollTo({ top: node.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
   }, [messages.length, outgoing, tid]);
+
+  useEffect(() => {
+    if (deletingThread && !deleteThreadDialog.current?.open) {
+      deleteThreadDialog.current?.showModal();
+    }
+  }, [deletingThread]);
+
+  useEffect(() => {
+    if (deletingResource && !deleteResourceDialog.current?.open) {
+      deleteResourceDialog.current?.showModal();
+    }
+  }, [deletingResource]);
+
   const fileInput = useRef<HTMLInputElement>(null),
     promptInput = useRef<HTMLTextAreaElement>(null),
     generation = useRef(0),
@@ -104,7 +185,17 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
   const { drafts, submit, complete } = useChatTurn();
   const busy = creating || !!pending[tid],
     progress = pending[tid] || '准备材料';
+  const maxPromptLength = revisionTarget?.courseware ? 1200 : 2400;
   const fail = (e: unknown) => setError((e as Error).message);
+
+  // Auto-grow composer textarea
+  useEffect(() => {
+    const el = promptInput.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 200) + 'px';
+  }, [draft, tid, section, resource]);
+
   async function list(path: string) {
     let cursor = '',
       items: Data[] = [];
@@ -117,42 +208,165 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     } while (cursor);
     return items;
   }
+
   async function refresh() {
     setLibrary((await list('v1/artifacts')) as Resource[]);
   }
+
   async function open(id: string) {
     const n = ++generation.current;
     if (tid) drafts.current.set(tid, { text: draft, files });
     const saved = id ? drafts.current.get(id) : undefined;
     setTid(id);
     showResource();
-    setMessages([]);
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
     setError('');
     sectionSet('工作台');
-    if (id) {
+    setMobileHistoryOpen(false);
+    if (!id) {
+      setLoadingThread('');
+      setMessages([]);
+      return;
+    }
+    const cached = messageCache.current.get(id);
+    if (cached) {
+      setMessages(cached);
+      setLoadingThread('');
+    } else {
+      setMessages([]);
+      setLoadingThread(id);
+    }
+    try {
       const m = await api('v1/conversations/' + id + '/messages');
+      messageCache.current.set(id, m.items);
       if (n === generation.current) {
         setMessages(m.items);
+        setLoadingThread('');
+      }
+    } catch (e) {
+      if (n === generation.current) {
+        setLoadingThread('');
+        fail(e);
       }
     }
   }
+
   useEffect(() => {
     alive.current = true;
     list('v1/conversations')
       .then(async (t) => {
-        if (alive.current) {
-          setThreads(t);
-          if (!generation.current && t.length) await open(t[0].thread_id);
+        if (!alive.current) return;
+        setThreads(t);
+        if (!generation.current && t.length) {
+          await open(t[0].thread_id);
         }
+        if (alive.current) setInitializing(false);
       })
-      .catch(fail);
+      .catch((e) => {
+        if (alive.current) {
+          setInitializing(false);
+          fail(e);
+        }
+      });
     refresh().catch(fail);
     return () => {
       alive.current = false;
+      if (leaveTimer.current) clearTimeout(leaveTimer.current);
     };
   }, []);
+
+  async function confirmRenameThread() {
+    if (!renamingThread) return;
+    const title = renamingThread.title.trim();
+    if (!title) {
+      setRenamingThread(null);
+      return;
+    }
+    setThreadBusy(true);
+    setError('');
+    try {
+      await api('v1/conversations/' + renamingThread.id, 'PATCH', { title });
+      setThreads((ts) =>
+        ts.map((t) => (t.thread_id === renamingThread.id ? { ...t, title } : t)),
+      );
+      setRenamingThread(null);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setThreadBusy(false);
+    }
+  }
+
+  async function confirmDeleteThread() {
+    if (!deletingThread) return;
+    const targetId = deletingThread.thread_id;
+    setThreadBusy(true);
+    setError('');
+    try {
+      await api('v1/conversations/' + targetId, 'DELETE');
+      messageCache.current.delete(targetId);
+      drafts.current.delete(targetId);
+      const remaining = threads.filter((t) => t.thread_id !== targetId);
+      setThreads(remaining);
+      deleteThreadDialog.current?.close();
+      setDeletingThread(null);
+      if (tid === targetId) {
+        if (remaining.length > 0) {
+          await open(remaining[0].thread_id);
+        } else {
+          await open('');
+        }
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setThreadBusy(false);
+    }
+  }
+
+  async function mutateLibraryResource(item: Resource, remove: boolean, nextTitle?: string) {
+    const path = item.artifact_type === 'interactive_courseware'
+      ? 'guardian/courseware/' + item.artifact_id
+      : 'v1/artifacts/' + item.artifact_id;
+    setResourceBusy(true);
+    setError('');
+    try {
+      let revision = (item as Data).state_revision as number | undefined;
+      if (!revision) {
+        const snapshot = await api(path);
+        revision = snapshot?.state_revision;
+      }
+      await api(path, remove ? 'DELETE' : 'PATCH', {
+        command_id: crypto.randomUUID(),
+        expected_state_revision: revision || 1,
+        title: remove ? '' : (nextTitle || '').trim(),
+      });
+      if (remove && resource?.artifact_id === item.artifact_id) {
+        showResource();
+      }
+      await refresh();
+      if (remove) {
+        deleteResourceDialog.current?.close();
+        setDeletingResource(null);
+      } else {
+        setRenamingResource(null);
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setResourceBusy(false);
+    }
+  }
+
+  function copyMessage(id: string, text: string) {
+    if (!text) return;
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? '' : cur)), 1800);
+    }).catch(() => {});
+  }
+
   function add(input: File[]) {
     if (
       input.some(
@@ -168,6 +382,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     setFiles([...files, ...input]);
     setError('');
   }
+
   async function course(message: Data, keys: string[], prompt: string) {
     const traceHeaders: Record<string, string> = {};
     if (typeof message._traceparent === 'string' && message._traceparent)
@@ -194,17 +409,21 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       artifact_id: d.courseware_id,
       title: '互动课件',
     });
-    setMessages((m) =>
-      m.map((item) =>
+    setMessages((m) => {
+      const updated = m.map((item) =>
         item.role === 'assistant' && item.message_id === message.message_id
           ? { ...item, courseware_id: d.courseware_id }
           : item,
-      ),
-    );
+      );
+      if (message.thread_id) messageCache.current.set(message.thread_id, updated);
+      return updated;
+    });
   }
+
   const refreshingDelivery = messages.some((item) => artifactReferences(item).some(
     (ref) => ref.delivery_status === 'drafting' || ref.delivery_status === 'revising',
   ));
+
   useEffect(() => {
     if (!tid || !refreshingDelivery || section !== '工作台') return;
     let live = true;
@@ -212,6 +431,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
     async function refreshDelivery() {
       try {
         const page = await api('v1/conversations/' + tid + '/messages');
+        messageCache.current.set(tid, page.items);
         if (live && active.current.id === tid && !inFlight.current.has(tid)) setMessages(page.items);
       } catch {
         // A dropped poll can be retried without affecting the conversation.
@@ -287,6 +507,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       const { keys, answer } = result;
       if (!alive.current) return;
       const history = await api('v1/conversations/' + id + '/messages');
+      messageCache.current.set(id, history.items);
       if (visible()) setMessages(history.items);
       setThreads((ts) =>
         ts.map((t) =>
@@ -346,84 +567,341 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
       });
     }
   }
+
   function nav(s: string) {
     ++generation.current;
     sectionSet(s);
     showResource();
     setError('');
+    setMobileHistoryOpen(false);
     if (s === '资源库') refresh().catch(fail);
   }
+
+  function handleSidebarEnter() {
+    if (leaveTimer.current) {
+      clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
+    setSidebarHovered(true);
+  }
+
+  function handleSidebarLeave() {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => {
+      setSidebarHovered(false);
+      leaveTimer.current = null;
+    }, 140);
+  }
+
+  const activeThreadTitle = threads.find((t) => t.thread_id === tid)?.title || '新对话';
+  const activeSuggestions = revisionTarget
+    ? revisionSuggestions[resource?.artifact_type || ''] || revisionSuggestions.lesson_pack
+    : [];
+  const isThreadLoading = (initializing || (!!loadingThread && loadingThread === tid)) && messages.length === 0 && !outgoing[tid];
+  const showEmptyHero = !isThreadLoading && messages.length === 0 && !outgoing[tid];
+
+  const filteredLibrary = library.filter((r) => {
+    if (filter && r.artifact_type !== filter) return false;
+    const q = libraryQuery.trim().toLowerCase();
+    if (q && !(r.title || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  function renderHistoryList(onSelectAfter?: () => void) {
+    return (
+      <div className="history" aria-label="历史对话列表">
+        {threads.length === 0 && <p className="history-empty">暂无历史对话</p>}
+        {threads.map((t) => {
+          if (renamingThread && renamingThread.id === t.thread_id) {
+            return (
+              <form
+                key={t.thread_id}
+                className="history-rename-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void confirmRenameThread();
+                }}
+              >
+                <input
+                  aria-label="对话标题"
+                  autoFocus
+                  maxLength={80}
+                  disabled={threadBusy}
+                  value={renamingThread.title}
+                  onChange={(e) => setRenamingThread({ id: t.thread_id, title: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setRenamingThread(null);
+                  }}
+                />
+                <button type="submit" className="history-inline-btn" disabled={threadBusy || !renamingThread.title.trim()} aria-label="保存标题">
+                  <WorkbenchIcon path={railUtilityIcons.check} size={14} />
+                </button>
+              </form>
+            );
+          }
+          return (
+            <div
+              key={t.thread_id}
+              className={['history-item', tid === t.thread_id && 'selected'].filter(Boolean).join(' ')}
+            >
+              <button
+                type="button"
+                className="history-item-main"
+                disabled={creating}
+                title={t.title}
+                onClick={() => {
+                  onSelectAfter?.();
+                  open(t.thread_id).catch(fail);
+                }}
+              >
+                <span className="history-title">{t.title}</span>
+                {pending[t.thread_id] && <span className="history-dot">生成中</span>}
+              </button>
+              <div className="history-item-actions">
+                <button
+                  type="button"
+                  className="history-action-btn"
+                  aria-label="重命名对话"
+                  title="重命名"
+                  disabled={creating || threadBusy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRenamingThread({ id: t.thread_id, title: t.title || '' });
+                  }}
+                >
+                  <WorkbenchIcon path={railUtilityIcons.rename} size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="history-action-btn danger"
+                  aria-label="删除对话"
+                  title="删除对话"
+                  disabled={creating || threadBusy}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeletingThread(t);
+                  }}
+                >
+                  <WorkbenchIcon path={railUtilityIcons.trash} size={14} />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="shell">
-      <aside className="nav">
-        <div className="brand">
-          <b>读</b> 读学
-        </div>
-        <small>教师与家长工作台</small>
-        {['工作台', '资源库', '孩子与家庭'].map((s, i) => (
-          <button
-            className={section === s ? 'active' : ''}
-            key={s}
-            onClick={() => nav(s)}
-            disabled={creating}
-          >
-            <WorkbenchIcon path={navigationIcons[i]} />
-            {s}
-          </button>
-        ))}
-        <div className="history">
-          <small>最近对话</small>
-          {threads.map((t) => (
-            <button
-              disabled={creating}
-              key={t.thread_id}
-              className={tid === t.thread_id ? 'selected' : ''}
-              onClick={() => open(t.thread_id).catch(fail)}
-            >
-              {t.title}
-              {pending[t.thread_id] ? ' · 生成中' : ''}
-            </button>
-          ))}
-        </div>
-        <a
-          className="nav-app-link"
-          href={APP_DOWNLOAD_URL}
-          target="_blank"
-          rel="noopener noreferrer"
+      <div className="sidebar-slot">
+        <aside
+          className={['nav', sidebarExpanded && 'expanded'].filter(Boolean).join(' ')}
+          aria-label="主导航"
+          onMouseEnter={handleSidebarEnter}
+          onMouseLeave={handleSidebarLeave}
         >
-          下载读学 App ↗
-        </a>
-        <button onClick={bind}>绑定登录方式</button>
-        <button onClick={() => logout().catch(fail)}>退出登录</button>
-      </aside>
+          <div className="rail-top">
+            <div className="brand" title="读学 · 教师与家长工作台">
+              <b>读</b>
+              <span className="sidebar-brand-text">读学</span>
+            </div>
+            <nav className="rail-nav" aria-label="工作区切换">
+              {['工作台', '资源库'].map((s, i) => (
+                <button
+                  type="button"
+                  className={['rail-btn', section === s && 'active'].filter(Boolean).join(' ')}
+                  key={s}
+                  aria-label={s}
+                  title={s}
+                  onClick={() => nav(s)}
+                  disabled={creating}
+                >
+                  <WorkbenchIcon path={navigationIcons[i]} />
+                  <span className="sidebar-label">{s}</span>
+                </button>
+              ))}
+              {section === '工作台' && (
+                <button
+                  type="button"
+                  className={['rail-btn', 'mobile-history-toggle', mobileHistoryOpen && 'active'].filter(Boolean).join(' ')}
+                  aria-label="最近对话"
+                  aria-expanded={mobileHistoryOpen}
+                  title="最近对话"
+                  onClick={() => setMobileHistoryOpen((v) => !v)}
+                  disabled={creating}
+                >
+                  <WorkbenchIcon path={railUtilityIcons.history} />
+                  <span className="sidebar-label">最近对话</span>
+                </button>
+              )}
+            </nav>
+          </div>
+
+          <div className="sidebar-history-section">
+            <div className="sidebar-history-rail-icon" aria-hidden="true" title="最近对话">
+              <WorkbenchIcon path={railUtilityIcons.history} />
+            </div>
+            <div className="sidebar-history-body">
+              <div className="sidebar-history-head">
+                <strong>最近对话</strong>
+                <button
+                  type="button"
+                  className="sidebar-new-btn"
+                  disabled={creating}
+                  title="新建对话"
+                  aria-label="侧栏新建对话"
+                  onClick={() => open('').catch(fail)}
+                >
+                  <WorkbenchIcon path={railUtilityIcons.plus} size={14} />
+                </button>
+              </div>
+              {renderHistoryList()}
+            </div>
+          </div>
+
+          <div className="rail-bottom">
+            <a
+              className="rail-btn"
+              href={APP_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="下载读学 App"
+              title="下载读学 App"
+            >
+              <WorkbenchIcon path={railUtilityIcons.app} />
+              <span className="sidebar-label">下载读学 App</span>
+            </a>
+            <button
+              type="button"
+              className="rail-btn"
+              aria-label="绑定登录方式"
+              title="绑定登录方式"
+              onClick={bind}
+            >
+              <WorkbenchIcon path={railUtilityIcons.bind} />
+              <span className="sidebar-label">绑定登录方式</span>
+            </button>
+            <button
+              type="button"
+              className="rail-btn"
+              aria-label="退出登录"
+              title="退出登录"
+              onClick={() => logout().catch(fail)}
+            >
+              <WorkbenchIcon path={railUtilityIcons.logout} />
+              <span className="sidebar-label">退出登录</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {mobileHistoryOpen && section === '工作台' && (
+        <aside className="history-drawer mobile-only" aria-label="最近对话列表">
+          <div className="history-drawer-head">
+            <strong>最近对话</strong>
+            <button
+              type="button"
+              className="history-drawer-close"
+              aria-label="收起最近对话"
+              onClick={() => setMobileHistoryOpen(false)}
+            >
+              ×
+            </button>
+          </div>
+          {renderHistoryList(() => setMobileHistoryOpen(false))}
+        </aside>
+      )}
+
+      <dialog
+        ref={deleteThreadDialog}
+        onClose={() => setDeletingThread(null)}
+        aria-label="删除对话"
+      >
+        <p>确定删除对话「{deletingThread?.title || '未命名对话'}」？删除后无法恢复。</p>
+        <div className="tools">
+          <button type="button" onClick={() => deleteThreadDialog.current?.close()}>取消</button>
+          <button type="button" className="danger-btn" disabled={threadBusy} onClick={() => void confirmDeleteThread()}>
+            {threadBusy ? '删除中…' : '确认删除'}
+          </button>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={deleteResourceDialog}
+        onClose={() => setDeletingResource(null)}
+        aria-label="删除资源"
+      >
+        <p>确定删除「{deletingResource?.title || '教学资源'}」及其历史版本？</p>
+        <div className="tools">
+          <button type="button" onClick={() => deleteResourceDialog.current?.close()}>取消</button>
+          <button
+            type="button"
+            className="danger-btn"
+            disabled={resourceBusy}
+            onClick={() => deletingResource && void mutateLibraryResource(deletingResource, true)}
+          >
+            {resourceBusy ? '删除中…' : '确认删除'}
+          </button>
+        </div>
+      </dialog>
+
       <main className={['desk', resource && 'split', section === '工作台' && 'workbench',
         wideArtifact && 'paper-wide', mobilePaper && resource && 'paper-active'].filter(Boolean).join(' ')}>
         <header>
-          <strong>{section === '工作台' ? threads.find((t) => t.thread_id === tid)?.title || '新对话' : section}</strong>
-          {resource && (
-            <div className="view-controls">
-              <button className="desktop-view" onClick={() => setWideArtifact(!wideArtifact)}>
-                {wideArtifact ? '恢复分屏' : '展开产物'}
-              </button>
-              <button className="mobile-view" onClick={() => setMobilePaper(!mobilePaper)}>
-                {mobilePaper ? '返回对话' : '查看产物'}
-              </button>
+          <div className="desk-header-left">
+            <div className="desk-title-stack">
+              <strong>{section === '工作台' ? activeThreadTitle : section}</strong>
+              <span className="desk-subtitle">
+                {section === '工作台'
+                  ? resource
+                    ? '双栏协同 · 对话即可修订右侧产物'
+                    : '教师与家长 AI 工作台'
+                  : '已保存的批改诊断、教案与互动课件'}
+              </span>
             </div>
-          )}
-          {section === '工作台' && (
-            <button disabled={creating} onClick={() => open('').catch(fail)}>
-              ＋ 新建对话
-            </button>
-          )}
+          </div>
+          <div className="desk-header-actions">
+            {resource && (
+              <div className="view-controls">
+                <button className="desktop-view" onClick={() => setWideArtifact(!wideArtifact)}>
+                  {wideArtifact ? '恢复分屏' : '展开产物'}
+                </button>
+                <button className="mobile-view" onClick={() => setMobilePaper(!mobilePaper)}>
+                  {mobilePaper ? '返回对话' : '查看产物'}
+                </button>
+              </div>
+            )}
+            {section === '工作台' && (
+              <button disabled={creating} onClick={() => open('').catch(fail)}>
+                ＋ 新建对话
+              </button>
+            )}
+          </div>
         </header>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <div className="desk-alert" role="alert">
+            <span>{error}</span>
+            <button type="button" className="alert-close" aria-label="关闭提示" onClick={() => setError('')}>
+              ×
+            </button>
+          </div>
+        )}
         <div className="workbody">
-          {section === '孩子与家庭' ? (
-            <Family changed={async () => {}} />
-          ) : section === '资源库' ? (
-            <>
-              <h1>我的资源库</h1>
-              <div className="tools">
+          {section === '资源库' ? (
+            <div className="library-shell">
+              <div className="library-head">
+                <h1>我的资源库</h1>
+                <input
+                  type="search"
+                  className="library-search"
+                  aria-label="搜索资源"
+                  placeholder="搜索已保存的资源…"
+                  value={libraryQuery}
+                  onChange={(e) => setLibraryQuery(e.target.value)}
+                />
+              </div>
+              <div className="tools library-filters">
                 {['', ...Object.keys(kinds)].map((k) => (
                   <button
                     className={filter === k ? 'active' : ''}
@@ -435,30 +913,116 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                 ))}
               </div>
               <div className="cards">
-                {library
-                  .filter((r) => !filter || r.artifact_type === filter)
-                  .map((r) => (
-                    <button key={r.artifact_id} data-artifact-id={r.artifact_id} onClick={() => showResource(r)}>
-                      <small>{kinds[r.artifact_type] || '教学资源'}</small>
-                      <h3>{r.title}</h3>
-                    </button>
-                  ))}
+                {filteredLibrary.map((r) => {
+                  const updated = formatDate((r as Data).updated_at || (r as Data).created_at);
+                  if (renamingResource && renamingResource.item.artifact_id === r.artifact_id) {
+                    return (
+                      <form
+                        key={r.artifact_id}
+                        className="library-card library-card-editing"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (renamingResource.title.trim()) {
+                            void mutateLibraryResource(r, false, renamingResource.title);
+                          }
+                        }}
+                      >
+                        <small>{kinds[r.artifact_type] || '教学资源'}</small>
+                        <input
+                          aria-label="资源名称"
+                          autoFocus
+                          maxLength={80}
+                          disabled={resourceBusy}
+                          value={renamingResource.title}
+                          onChange={(e) => setRenamingResource({ item: r, title: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') setRenamingResource(null);
+                          }}
+                        />
+                        <div className="tools">
+                          <button type="submit" className="primary" disabled={resourceBusy || !renamingResource.title.trim()}>
+                            保存
+                          </button>
+                          <button type="button" disabled={resourceBusy} onClick={() => setRenamingResource(null)}>
+                            取消
+                          </button>
+                        </div>
+                      </form>
+                    );
+                  }
+                  return (
+                    <div key={r.artifact_id} className="library-card">
+                      <button
+                        type="button"
+                        className="library-card-main"
+                        data-artifact-id={r.artifact_id}
+                        onClick={() => showResource(r)}
+                      >
+                        <div className="library-card-top">
+                          <small>{kinds[r.artifact_type] || '教学资源'}</small>
+                          {updated && <span className="library-card-date">{updated}</span>}
+                        </div>
+                        <h3>{r.title}</h3>
+                      </button>
+                      <div className="library-card-actions">
+                        <button
+                          type="button"
+                          className="card-action-btn"
+                          aria-label="重命名资源"
+                          title="重命名"
+                          disabled={resourceBusy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenamingResource({ item: r, title: r.title || '' });
+                          }}
+                        >
+                          <WorkbenchIcon path={railUtilityIcons.rename} size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="card-action-btn danger"
+                          aria-label="删除资源"
+                          title="删除"
+                          disabled={resourceBusy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingResource(r);
+                          }}
+                        >
+                          <WorkbenchIcon path={railUtilityIcons.trash} size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              {!library.some((r) => !filter || r.artifact_type === filter) && (
-                <p>此处显示主动保存的教学资源。</p>
+              {filteredLibrary.length === 0 && (
+                <p className="library-empty">
+                  {libraryQuery.trim() ? '未找到匹配的教学资源。' : '此处显示主动保存的教学资源。'}
+                </p>
               )}
-            </>
+            </div>
           ) : (
             <>
               <div className="conversation" ref={conversation}>
-              {messages.length === 0 && !outgoing[tid] && (
-                <div className="work-hero">
-                  <h1>今天准备教什么？</h1>
-                  <p>直接描述教学需求或上传材料，读学自动规划并生成对应教学资源。</p>
-                </div>
-              )}
+                {isThreadLoading && (
+                  <div className="conversation-skeleton" role="status" aria-label="正在加载对话">
+                    <div className="skeleton-row user"><span className="skeleton-bar short" /></div>
+                    <div className="skeleton-row assistant">
+                      <span className="skeleton-bar long" />
+                      <span className="skeleton-bar medium" />
+                    </div>
+                  </div>
+                )}
+                {showEmptyHero && (
+                  <div className="work-hero">
+                    <h1>今天准备教什么？</h1>
+                    <p>直接描述教学需求或上传材料，读学自动规划并生成对应教学资源。</p>
+                  </div>
+                )}
                 {messages.map((m, i) => {
                   const prev = messages[i - 1],
+                    msgKey = m.message_id || String(i),
                     source = prev?.attachment_keys?.length
                       ? '/api/v1/conversations/' +
                         tid +
@@ -467,9 +1031,28 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                         '/images/'
                       : undefined;
                   return (
-                    <article className={m.role} key={i}>
+                    <article className={m.role} key={msgKey}>
                       <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? '你' : '读'}</span>
                       <div className="message-bubble">
+                        {m.role === 'assistant' && (
+                          <div className="message-meta-row">
+                            <span className="message-sender">读学助手</span>
+                            {typeof m.content === 'string' && m.content.trim() && (
+                              <button
+                                type="button"
+                                className="message-copy-btn"
+                                aria-label="复制回复内容"
+                                onClick={() => copyMessage(msgKey, m.content)}
+                              >
+                                <WorkbenchIcon
+                                  path={copiedId === msgKey ? railUtilityIcons.check : railUtilityIcons.copy}
+                                  size={13}
+                                />
+                                <span>{copiedId === msgKey ? '已复制' : '复制'}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
                         <Rich text={m.content} />
                         {chatVisualCaption(m.visual) && <p>{chatVisualCaption(m.visual)}</p>}
                         {m.media && <ChatMediaGallery media={m.media} />}
@@ -519,133 +1102,179 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
                     </article>
                   );
                 })}
-              {outgoing[tid] && (
-                <article className="user" aria-label="正在发送的消息">
-                  <span className="message-avatar" aria-hidden="true">你</span>
-                  <div className="message-bubble">
-                    <Rich text={outgoing[tid].text} />
-                    {outgoing[tid].files.map((file, i) => <FileThumbnail key={i} file={file} />)}
-                    <small>正在发送</small>
-                  </div>
-                </article>
-              )}
-              {busy && (
-                <ProgressBanner
-                  current={progress}
-                  recent={pendingLogs[tid] || []}
-                />
-              )}
-              {messages.length === 0 && !outgoing[tid] && (
-                <div className="starters" aria-label="快捷示例">
-                  {starters.map((s) => (
-                    <button type="button" className="starter" key={s.title} disabled={busy}
-                      onClick={() => { setDraft(s.prompt); promptInput.current?.focus(); }}>
-                      <div className="starter-head"><strong>{s.title}</strong><span className="starter-tag">{s.tag}</span></div>
-                      <small>{s.desc}</small>
-                    </button>
-                  ))}
-                </div>
-              )}
-              </div>
-              <div
-                className="composer"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (!busy && !revisionTarget) add(Array.from(e.dataTransfer.files));
-                }}
-              >
-                {resource && (
-                  <div className="focus-context">
-                    <div className="composer-modes" role="group" aria-label="发送模式">
-                      <button type="button" aria-pressed={editing} disabled={busy} onClick={() => setEditing(true)}>
-                        修订当前产物
-                      </button>
-                      <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}>
-                        普通对话
-                      </button>
+                {outgoing[tid] && (
+                  <article className="user" aria-label="正在发送的消息">
+                    <span className="message-avatar" aria-hidden="true">你</span>
+                    <div className="message-bubble">
+                      <Rich text={outgoing[tid].text} />
+                      {outgoing[tid].files.map((file, i) => <FileThumbnail key={i} file={file} />)}
+                      <small>正在发送</small>
                     </div>
-                    <p className="composer-mode-description" aria-live="polite">
-                      {editing ? (
-                        <>
-                          <strong>{target?.title || resource.title || '教学资源'}</strong>
-                          {target?.number ? ' · v' + target.number : ''}
-                          {revisionTarget ? ' · 本条消息将作为修订要求' : ' · 当前版本暂不可修订'}
-                        </>
-                      ) : '可自由提问或发起新任务。'}
-                    </p>
+                  </article>
+                )}
+                {busy && (
+                  <ProgressBanner
+                    current={progress}
+                    recent={pendingLogs[tid] || []}
+                  />
+                )}
+                {showEmptyHero && (
+                  <div className="starters" aria-label="快捷示例">
+                    {starters.map((s) => (
+                      <button type="button" className="starter" key={s.title} disabled={busy}
+                        onClick={() => { setDraft(s.prompt); promptInput.current?.focus(); }}>
+                        <div className="starter-head"><strong>{s.title}</strong><span className="starter-tag">{s.tag}</span></div>
+                        <small>{s.desc}</small>
+                      </button>
+                    ))}
                   </div>
                 )}
-                <textarea
-                  ref={promptInput}
-                  aria-label="教学任务"
-                  maxLength={revisionTarget?.courseware ? 1200 : 2400}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                    event.preventDefault();
-                    void send();
+              </div>
+              <div className="composer-wrap">
+                {activeSuggestions.length > 0 && !busy && (
+                  <div className="suggestion-chips" aria-label="快捷修订建议">
+                    {activeSuggestions.map((tip) => (
+                      <button
+                        type="button"
+                        key={tip}
+                        className="suggestion-chip"
+                        onClick={() => {
+                          setDraft(tip);
+                          promptInput.current?.focus();
+                        }}
+                      >
+                        ✦ {tip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div
+                  className={['composer', dragging && 'dragging'].filter(Boolean).join(' ')}
+                  onDragEnter={(e) => {
+                    e.preventDefault();
+                    if (busy || revisionTarget) return;
+                    dragDepth.current += 1;
+                    setDragging(true);
                   }}
-                  value={draft}
-                  disabled={busy}
-                  onPaste={(e) => {
-                    if (!revisionTarget && e.clipboardData.files.length) {
-                      e.preventDefault();
-                      add(Array.from(e.clipboardData.files));
-                    }
+                  onDragOver={(e) => {
+                    e.preventDefault();
                   }}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={revisionTarget ? "说明要修改的位置和要求" : "说说你想做什么，或上传教学材料"}
-                />
-                {files.map((f, i) => (
-                  <div key={i} className="row">
-                    <FileThumbnail file={f} />
-                    <small>
-                      第 {i + 1} 页 · {f.name}
-                    </small>
-                    <button
-                      disabled={!i || busy}
-                      onClick={() => {
-                        const copy = [...files];
-                        [copy[i], copy[i - 1]] = [copy[i - 1], copy[i]];
-                        setFiles(copy);
+                  onDragLeave={(e) => {
+                    e.preventDefault();
+                    dragDepth.current = Math.max(0, dragDepth.current - 1);
+                    if (dragDepth.current === 0) setDragging(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    dragDepth.current = 0;
+                    setDragging(false);
+                    if (!busy && !revisionTarget) add(Array.from(e.dataTransfer.files));
+                  }}
+                >
+                  {dragging && (
+                    <div className="composer-drop-hint" aria-live="polite">
+                      松开以上传教学材料（JPG / PNG / WebP，最多 4 张）
+                    </div>
+                  )}
+                  {resource && (
+                    <div className="focus-context">
+                      <div className="composer-modes" role="group" aria-label="发送模式">
+                        <button type="button" aria-pressed={editing} disabled={busy} onClick={() => setEditing(true)}>
+                          修订当前产物
+                        </button>
+                        <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}>
+                          普通对话
+                        </button>
+                      </div>
+                      <p className="composer-mode-description" aria-live="polite">
+                        {editing ? (
+                          <>
+                            <strong>{target?.title || resource.title || '教学资源'}</strong>
+                            {target?.number ? ' · v' + target.number : ''}
+                            {revisionTarget ? ' · 本条消息将作为修订要求' : ' · 当前版本暂不可修订'}
+                          </>
+                        ) : '可自由提问或发起新任务。'}
+                      </p>
+                    </div>
+                  )}
+                  <textarea
+                    ref={promptInput}
+                    aria-label="教学任务"
+                    maxLength={maxPromptLength}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      event.preventDefault();
+                      void send();
+                    }}
+                    value={draft}
+                    disabled={busy}
+                    onPaste={(e) => {
+                      if (!revisionTarget && e.clipboardData.files.length) {
+                        e.preventDefault();
+                        add(Array.from(e.clipboardData.files));
+                      }
+                    }}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={revisionTarget ? '说明要修改的位置和要求' : '说说你想做什么，或拖拽/粘贴教学材料'}
+                  />
+                  {files.map((f, i) => (
+                    <div key={i} className="row">
+                      <FileThumbnail file={f} />
+                      <small>
+                        第 {i + 1} 页 · {f.name}
+                      </small>
+                      <button
+                        disabled={!i || busy}
+                        onClick={() => {
+                          const copy = [...files];
+                          [copy[i], copy[i - 1]] = [copy[i - 1], copy[i]];
+                          setFiles(copy);
+                        }}
+                      >
+                        上移
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                      >
+                        移除
+                      </button>
+                    </div>
+                  ))}
+                  <div className="tools">
+                    <input
+                      hidden
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      ref={fileInput}
+                      onChange={(e) => {
+                        add(Array.from(e.target.files || []));
+                        e.target.value = '';
                       }}
-                    >
-                      上移
-                    </button>
+                    />
                     <button
-                      disabled={busy}
-                      onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                      type="button"
+                      className="composer-upload-btn"
+                      disabled={busy || !!revisionTarget}
+                      onClick={() => fileInput.current?.click()}
                     >
-                      移除
+                      ＋ 上传材料
+                    </button>
+                    <span className="composer-hint">
+                      {draft.length > maxPromptLength * 0.75
+                        ? `${draft.length} / ${maxPromptLength}`
+                        : 'Enter 发送 · Shift+Enter 换行'}
+                    </span>
+                    <button
+                      className="primary send"
+                      disabled={busy || awaitingArtifact || (editing && !!resource && !revisionTarget) ||
+                        (!draft.trim() && !files.length) || (!!revisionTarget && !!files.length)}
+                      onClick={() => void send()}
+                    >
+                      {busy ? progress : revisionTarget ? '提交修订' : resource ? '发送消息' : '开始生成 ↗'}
                     </button>
                   </div>
-                ))}
-                <div className="tools">
-                  <input
-                    hidden
-                    type="file"
-                    multiple
-                    accept="image/jpeg,image/png,image/webp"
-                    ref={fileInput}
-                    onChange={(e) => {
-                      add(Array.from(e.target.files || []));
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    disabled={busy || !!revisionTarget}
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    ＋ 上传材料
-                  </button>
-                  <button
-                    className="primary send"
-                    disabled={busy || awaitingArtifact || (editing && !!resource && !revisionTarget) ||
-                      (!draft.trim() && !files.length) || (!!revisionTarget && !!files.length)}
-                    onClick={() => void send()}
-                  >
-                    {busy ? progress : revisionTarget ? '提交修订' : resource ? '发送消息' : '开始生成 ↗'}
-                  </button>
                 </div>
               </div>
             </>
@@ -653,7 +1282,7 @@ export default function Workspace({ logout, bind }: { bind: () => void; logout: 
         </div>
         {resource && (
           <Artifact
-            key={resource.artifact_id + ":" + (resource.version || "active")}
+            key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}
             reload={artifactEpoch}
             loaded={setArtifactData}

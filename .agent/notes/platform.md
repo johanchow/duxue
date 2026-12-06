@@ -5,6 +5,8 @@
   - **课件生产迁入 Celery Worker + Redis 状态共享**：`app/workers/celery_tasks.py` 新增 `duxue.produce_courseware_initial` 与 `duxue.produce_courseware_revision`（透传 W3C `traceparent` 保持 OTel/Langfuse 链路连通），`guardian_courseware.py`（含 `start_courseware_from_turn`）优先投递 Celery、broker 异常时优雅回退本地后台任务；`mentor_courseware_store.py` 补齐 `_resolve_redis_url()` 回退 `settings.redis_url`，修复 `REDIS_URL` 为空而使用 `REDIS_HOST/PORT` 时 API 与 Worker 状态存储隔离的问题。
   - **长输出流式防误杀 + 前置求解基线复用**：`app/infrastructure/ai/components.py` 对 `max_tokens >= 8192` 的非思考 JSON 调用同样启用 `stream=True`（保持 `enable_thinking=False` 与 `response_format=json_object`），避免 `deepseek-v4-pro` 生成 24K 互动课件跨过 120s 非流式读超时误触发 fallback；新增 `app/infrastructure/persistence/mentor_baseline_cache.py`（Redis + 内存 30m TTL），`guardian_mentor.py` 写入、`ProblemSolvingAclAdapter.solve_and_verify` 命中即复用，消除从讲解切互动课件时的重复双路求解。
 
+- 2026-12-06，测试 Admin 草稿 rev2 发布为序号 23（运行版本 30），完整 85 文件同步为正式序号 13（运行版本 14），摘要 `c0604fda03596353865b4372550f3b2b3eea6ec011aff990c3e124bacb27a834`。与上一版相比，唯一配置差异是 `edu.creative-author` 的工具调用契约与提示词。两库备份已校验，完整包逐项回读一致，工作草稿均已发布。为避免旧部署流程的固定地址冲突和 OpenTelemetry 依赖问题，常规 Server 任务在部署之前取消；运维任务 47585409884 用已验证依赖层构建 `606ac3a`，临时容器验证后切换，新镜像 `sha256:c94c8e51c1ee…`。切换时公开 API 短暂返回 502，最终 API、Admin、Guardian Web 均返回 200，正式 API 与两类 Worker 共 5 个进程回报 R13 `loaded`。备份及回读证据在忽略目录 `duxue-server/var/qa/admin-promotion-20261206.Vc1jSw/`。
+
 - 2026-12-06，PR 前用全新 Python 3.12 跑全量时，导师距离证据契约偶发拿不到应触发备用求解的证伪。该契约测试通过真实符号计算核验公式与回退路由，隔离进程、超时和网络限制由数学执行器专项测试覆盖。
 
 - 2026-12-06 异常/超时治理规范与 `edu.creative_studio` 路线 B（`EduAgentOrchestrator` Tool-Calling Loop）落地：

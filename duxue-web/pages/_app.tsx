@@ -1,6 +1,7 @@
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import '../src/style.css';
+import '../src/home.css';
 import 'katex/dist/katex.min.css';
 export default function App({ Component, pageProps }: AppProps) {
   return (
