@@ -24,6 +24,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
     [msg, setMsg] = useState(''),
     [busy, setBusy] = useState(false),
     [wait, setWait] = useState(0);
+  const [initialPrompt, setInitialPrompt] = useState('');
   const [binding, setBinding] = useState(false);
   const tabId = useRef('');
   const captchaContact = useRef('');
@@ -107,6 +108,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
   if (ready && !binding)
     return (
       <Workspace
+        initialPrompt={initialPrompt}
         bind={() => { setBinding(true); setRegister(false); setEmail(''); setCode(''); setWait(0); setMsg(''); }}
         logout={async () => {
           await api('logout', 'POST');
@@ -137,6 +139,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
       }}
       onStartCaptcha={() => { captchaContact.current = email.trim(); }}
       onSendCode={submit}
+      onTryPrompt={setInitialPrompt}
       onSubmit={() => submit()}
     />
   );

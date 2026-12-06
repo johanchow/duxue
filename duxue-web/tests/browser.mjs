@@ -241,11 +241,36 @@ try {
   await page.goto(url);
   await page.getByRole('heading', { name: '会互动的课件，会启发的AI伴学' }).waitFor();
   assert(
-    (await page.getByRole('link', { name: /下载读学 App/ }).count()) >= 2,
+    (await page.getByRole('link', { name: /下载读学 App/ }).count()) >= 1,
     'app download links missing',
   );
-  assert.equal(await page.locator('.showcase-features .task-art').count(), 3);
+    assert.equal(await page.locator('.showcase-features article').count(), 3);
+  await page.evaluate(() => {
+    const demo = document.querySelector('#demo');
+    window.scrollTo({ top: demo.getBoundingClientRect().top + scrollY - innerHeight * .4, behavior: 'instant' });
+  });
+  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#demo .chapter-sheet')).opacity) < .99);
+  await page.locator('#demo').scrollIntoViewIfNeeded();
+  await page.getByRole('complementary', { name: '页面章节' }).getByRole('link', { name: '产品视频' }).waitFor();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#demo .chapter-sheet')).transform === 'none');
+  assert(await page.locator('.showcase-particles').evaluate(async canvas => {
+    const before = canvas.toDataURL();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return canvas.toDataURL() === before;
+  }));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+
+  await page.getByRole('button', { name: '数学 · 二次函数图像', exact: true }).click();
+  await page.getByText('“帮我制作一个可调节参数的二次函数课件，观察图像的开口、顶点和对称轴”', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '数学 · 二次函数图像', exact: true }).evaluate(e => {
+    if (e.getAttribute('aria-pressed') !== 'true') throw new Error('Prompt selection did not update');
+  });
   assert.equal(await page.getByLabel('邮箱或手机号', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: '立即试做此课件' }).click();
+  await page.getByRole('dialog').getByRole('heading', { name: '创建读学账号' }).waitFor();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '注册', exact: true }).click();
   await page.getByRole('dialog').getByRole('heading', { name: '创建读学账号' }).waitFor();
   await page.keyboard.press('Escape');
@@ -280,8 +305,11 @@ try {
   await page.getByLabel('显示名称').fill('测试老师');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
+  assert.equal(await page.getByLabel('教学任务').inputValue(), '帮我制作一个可调节参数的二次函数课件，观察图像的开口、顶点和对称轴');
   assert.equal(await page.getByText('综合创作').count(), 0);
   assert.equal(await page.getByLabel('关联学生上下文').count(), 0);
+  assert(await page.getByRole('button', { name: '开始生成 ↗' }).isEnabled());
+  await page.getByLabel('教学任务').clear();
   assert(await page.getByRole('button', { name: '开始生成 ↗' }).isDisabled());
   await page.getByRole('button', { name: /备一节勾股定理讲义/ }).click();
   assert((await page.getByLabel('教学任务').inputValue()).includes('勾股定理'));
