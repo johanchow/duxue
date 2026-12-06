@@ -51,13 +51,14 @@ websockets>=15.0
 playwright>=1.50.0
 
 # ── 可观测性（OTEL 自动插桩，靠环境变量启用，零业务代码改动）
-opentelemetry-distro>=0.50b0
-opentelemetry-exporter-otlp>=1.29.0
-opentelemetry-instrumentation-fastapi>=0.50b0
-opentelemetry-instrumentation-sqlalchemy>=0.50b0
-opentelemetry-instrumentation-celery>=0.50b0
-opentelemetry-instrumentation-redis>=0.50b0
-opentelemetry-instrumentation-httpx>=0.50b0
+opentelemetry-distro==0.67b1
+opentelemetry-exporter-otlp==1.46.1
+opentelemetry-instrumentation-fastapi==0.67b1
+opentelemetry-instrumentation-sqlalchemy==0.67b1
+opentelemetry-instrumentation-celery==0.67b1
+opentelemetry-instrumentation-redis==0.67b1
+opentelemetry-instrumentation-httpx==0.67b1
+opentelemetry-instrumentation-logging==0.67b1
 # Optional in-process LLM tracing. Disabled unless LANGFUSE_ENABLED=true.
 langfuse>=5.0.2,<6.0.0
 structlog>=24.4.0

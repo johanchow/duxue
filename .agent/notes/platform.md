@@ -1,5 +1,10 @@
 # 平台
 
+- 2026-12-07 修复互动课件在 Celery Worker 离线沙箱预运行报 `ModuleNotFoundError: No module named 'html_sandbox_executor'` 并纳入独立 HTML 沙箱正式部署（11 passed + `ruff` + `bash -n` + `docker compose config` 通过）：
+  - **根因**：正式与本地 Worker 此前以裸 `celery -A ...` 脚本启动，Celery 加载应用时用 `cwd_in_path()` 临时插入工作目录、加载完即移出 `sys.path`，导致任务运行期懒导入顶级包 `html_sandbox_executor` 必败；且 `server-deploy.yml` 未部署 `docker-compose.sandbox.yml`。
+  - **修复**：`duxue-server/docker-compose.yml`（`worker`/`solving-worker`/`beat`）、`scripts/dev_local.sh` 及 `README.md` 统一改为 `python -m celery ...`，业务代码保持零侵入；`html_sandbox_executor/Dockerfile` 补装 `fonts-noto-cjk` 防止中文截图变方框；`.github/workflows/server-deploy.yml` 纳入 `duxue-html-sandbox` 镜像构建推送与 `docker-compose.sandbox.yml` 拉起。
+  - **验证**：新增 `tests/unit/test_celery_entrypoint_import.py` 用真实 Celery 子进程与隔离 `filesystem://` 队列证实旧入口复现 `ModuleNotFoundError`、新入口通过；更新 `tests/unit/test_server_deploy_services.py` 锁定 `python -m celery` 与 `html-sandbox` 发布契约。部署上线后须在正式 `worker` 容器经 `HTML_SANDBOX_SOCKET` 预运行最小中文 HTML 验收。
+
 - 2026-12-06 互动课件前端轮询容错与中长期架构优化（服务端 79 passed + `duxue-web` 12 passed + `tsc` 通过，零 DB 迁移）：
   - **前端轮询瞬断退避重试**：`duxue-web/src/api.ts` 在抛出的 `Error` 上附带 `status`；新增 `duxue-web/src/features/artifact/hooks/pollingPolicy.ts` 并接入 `useArtifactWorkbench.ts`，对生成/修订中的互动课件遇到网络断开、5xx 或 429 时执行最多 5 次递增退避重试（`1.5s→8s`），4xx 确定性错误不重试，避免单次热重载或网络抖动导致轮询永久中止。
   - **课件生产迁入 Celery Worker + Redis 状态共享**：`app/workers/celery_tasks.py` 新增 `duxue.produce_courseware_initial` 与 `duxue.produce_courseware_revision`（透传 W3C `traceparent` 保持 OTel/Langfuse 链路连通），`guardian_courseware.py`（含 `start_courseware_from_turn`）优先投递 Celery、broker 异常时优雅回退本地后台任务；`mentor_courseware_store.py` 补齐 `_resolve_redis_url()` 回退 `settings.redis_url`，修复 `REDIS_URL` 为空而使用 `REDIS_HOST/PORT` 时 API 与 Worker 状态存储隔离的问题。
@@ -369,3 +374,5 @@
 - 2026-12-06，PR #137 合并为 `257dcfb` 后，正式 Admin 新执行器对音频草稿 rev2 校验通过。通过正常发布 API 发布为 R14（`ec4ed3ff-3b24-4624-868d-07434e730500`），与测试 R24 的 86 文件及 digest `f5d438c1c3c7863e855dcad815c82bd2c838ffdf2863aab1facf1b1dab5cd51b` 完全一致，两边 working 草稿均为 0。Admin 部署成功；Server 部署 run `47649490499` 正在 ECS 拉取镜像，运行加载回执待核对，不能以发布记录代替已加载。
 
 - 正式 API 在 Guardian Web 网络持有固定 IP，滚动部署前使用同镜像、同配置和缓存挂载的 worker 临时容器运行 Agent 预检，避免新容器与在线 API 争用地址。2026-12-06 排查时，正式发布指针为 R14，在线 API 的 last-good 摘要仍对应 R13；两轮创作记录均未解锁音频工具。验证码邮件显式设置发件人显示名 zhiya，邮箱地址由 MAIL_FROM 提供。
+
+- 2026-12-06，正式启动故障的依赖原因与回归见 [observability 笔记](observability.md)。在 ECS 以已下载的 `ef98932` 镜像构建 `duxue-server:ef98932-otel-hotfix`（`7db891461cd1`），补充 logging 包及修正导入，保留本轮业务代码与遥测。镜像内开启 OTLP 的启动与导出探针、R14 配置预检通过后替换 API、worker、solving-worker、beat；API/Web 已健康，公网 API 返回 200。Admin 回读确认三个服务共五个进程加载 R14，证据见 ignored `duxue-server/var/qa/admin-promotion-20261206/verified-final.json`。ECS 修复文件与恢复命令保存在 `/home/duxue/duxue-server/hotfix-otel-20261206/`，下次正常部署须包含本次代码修复。

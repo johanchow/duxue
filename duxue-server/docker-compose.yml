@@ -25,7 +25,7 @@ services:
   worker:
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: celery -A app.workers.celery_tasks worker -Q celery -l info
+    command: python -m celery -A app.workers.celery_tasks worker -Q celery -l info
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: worker
@@ -35,7 +35,7 @@ services:
   solving-worker:
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: celery -A app.workers.celery_tasks worker -Q solving -c 2 -l info
+    command: python -m celery -A app.workers.celery_tasks worker -Q solving -c 2 -l info
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: solving-worker
@@ -45,7 +45,7 @@ services:
   beat:
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: celery -A app.workers.celery_tasks beat -l info
+    command: python -m celery -A app.workers.celery_tasks beat -l info
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: beat

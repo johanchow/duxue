@@ -10,7 +10,7 @@ def test_deployment_pulls_and_starts_all_runtime_services():
     server = Path(__file__).resolve().parents[2]
     compose = yaml.safe_load((server / "docker-compose.yml").read_text())
     required = set(compose["services"]) - {"migrate"}
-    required.add("math-engine")
+    required.update({"math-engine", "html-sandbox"})
     workflow = yaml.safe_load(
         (server.parent / ".github/workflows/server-deploy.yml").read_text()
     )
@@ -25,6 +25,30 @@ def test_deployment_pulls_and_starts_all_runtime_services():
         command = next(tokens for tokens in commands
                        if tokens[:3] == ["docker", "compose", action])
         assert required <= set(command), f"{action} missing services: {required - set(command)}"
+
+
+def test_celery_services_and_local_script_use_python_module_entrypoint():
+    server = Path(__file__).resolve().parents[2]
+    compose = yaml.safe_load((server / "docker-compose.yml").read_text())["services"]
+    for name in ("worker", "solving-worker", "beat"):
+        cmd = compose[name]["command"]
+        assert cmd.startswith("python -m celery "), f"{name} must start via 'python -m celery': {cmd}"
+
+    dev_script = (server / "scripts/dev_local.sh").read_text()
+    assert '-m celery -A app.workers.celery_tasks worker' in dev_script
+    assert '"${VENV_CELERY}" -A' not in dev_script
+
+
+def test_production_deployment_includes_isolated_html_sandbox():
+    server = Path(__file__).resolve().parents[2]
+    workflow = (server.parent / ".github/workflows/server-deploy.yml").read_text()
+    assert "duxue-server/html_sandbox_executor/Dockerfile" in workflow
+    assert "duxue-server/docker-compose.sandbox.yml" in workflow
+    assert "DUXUE_HTML_SANDBOX_IMAGE=" in workflow
+    assert "docker-compose.sandbox.yml" in workflow
+
+    sandbox_dockerfile = (server / "html_sandbox_executor/Dockerfile").read_text()
+    assert "fonts-noto-cjk" in sandbox_dockerfile
 
 
 def test_production_api_trusts_only_the_guardian_web_container():

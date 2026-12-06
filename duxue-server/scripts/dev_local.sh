@@ -13,9 +13,8 @@ SERVER_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${SERVER_DIR}"
 
 VENV_PY="${SERVER_DIR}/.venv/bin/python"
-VENV_CELERY="${SERVER_DIR}/.venv/bin/celery"
 
-if [[ ! -x "${VENV_PY}" || ! -x "${VENV_CELERY}" ]]; then
+if [[ ! -x "${VENV_PY}" ]]; then
   echo "❌ 未找到 ${SERVER_DIR}/.venv，请先初始化虚拟环境。" >&2
   exit 1
 fi
@@ -78,13 +77,13 @@ trap cleanup INT TERM EXIT
 export MATH_ENGINE_MODE="${MATH_ENGINE_MODE:-subprocess}"
 
 echo "🚀 [celery-default] 启动默认队列 Worker (-Q celery)..."
-"${VENV_CELERY}" -A app.workers.celery_tasks worker \
+"${VENV_PY}" -m celery -A app.workers.celery_tasks worker \
   -Q celery --pool=solo -n "local-default@%h" -l info &
 PIDS+=("$!")
 
 if [[ "${SKIP_SOLVING}" -eq 0 ]]; then
   echo "🚀 [celery-solving] 启动求解队列 Worker (-Q solving, MATH_ENGINE_MODE=${MATH_ENGINE_MODE})..."
-  "${VENV_CELERY}" -A app.workers.celery_tasks worker \
+  "${VENV_PY}" -m celery -A app.workers.celery_tasks worker \
     -Q solving --pool=solo -n "local-solving@%h" -l info &
   PIDS+=("$!")
 fi
