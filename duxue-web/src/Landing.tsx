@@ -63,6 +63,7 @@ type LandingProps = {
   code: string;
   name: string;
   msg: string;
+  messageTone: 'success' | 'error';
   busy: boolean;
   wait: number;
   onEmailChange: (value: string) => void;
@@ -82,6 +83,7 @@ export default function Landing({
   code,
   name,
   msg,
+  messageTone,
   busy,
   wait,
   onEmailChange,
@@ -714,14 +716,19 @@ export default function Landing({
 
       {visible && (
         <div className="showcase-auth-backdrop">
-          <div className="showcase-auth-panel" ref={authPanel} role="dialog" aria-modal="true" aria-labelledby="auth-title">
+          <div className="showcase-auth-panel" ref={authPanel} role="dialog" aria-modal="true" aria-labelledby="auth-title" aria-describedby="auth-description">
             <button className="showcase-auth-close" aria-label={binding ? '返回工作台' : '关闭登录注册'} disabled={busy}
-              onClick={() => { if (binding) cancel(); else setAuthOpen(false); }}>×</button>
+              onClick={() => { if (binding) cancel(); else setAuthOpen(false); }}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+            <div className="auth-brand">
+              <BrandLogo />
+              <div><strong>知芽</strong><span>会互动的课件，会启发的AI伴学</span></div>
+            </div>
             <form onSubmit={handleFormSubmit} className="auth-form">
               <div className="auth-head">
-                <BrandLogo />
                 <h2 id="auth-title">{binding ? '绑定另一种登录方式' : register ? '创建知芽账号' : '登录知芽工作台'}</h2>
-                <p>邮箱或中国大陆手机号均可使用，与知芽 App 共用账号。</p>
+                <p id="auth-description">{binding ? '验证后，将邮箱或手机号绑定到当前账号。' : register ? '开启你的 AI 教学与伴学之旅。' : '欢迎回来，继续你的教学灵感。'}</p>
               </div>
 
               <label>
@@ -742,7 +749,9 @@ export default function Landing({
                 <label>
                   显示名称
                   <input
+                    disabled={busy}
                     required
+                    autoComplete="nickname"
                     maxLength={100}
                     placeholder="如：林老师 / 乐乐妈妈"
                     value={name}
@@ -753,8 +762,9 @@ export default function Landing({
 
               <label>
                 验证码
-                <span className="row">
+                <span className="row auth-code-row">
                   <input
+                    disabled={busy}
                     required
                     pattern="[0-9]{6}"
                     maxLength={6}
@@ -771,14 +781,20 @@ export default function Landing({
                 </span>
               </label>
 
+              <p className="auth-security-note">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M10 2 3.5 4.5V9c0 4 3 6.5 6.5 8 3.5-1.5 6.5-4 6.5-8V4.5L10 2Z" /><path d="m7 9 2 2 4-4" /></svg>
+                安全验证通过后发送验证码
+              </p>
+
               {msg && (
-                <p className="auth-status" role="status">
+                <p className={`auth-status auth-status-${messageTone}`} role={messageTone === 'error' ? 'alert' : 'status'}>
                   {msg}
                 </p>
               )}
 
               <button className="primary wide auth-submit" disabled={busy}>
-                {binding ? '确认绑定' : register ? '注册并进入工作台' : '登录工作台'}
+                {busy ? '正在处理…' : binding ? '确认绑定' : register ? '注册并进入工作台' : '登录工作台'}
+                <span aria-hidden="true">↗</span>
               </button>
               {binding ? (
                 <button type="button" disabled={busy} onClick={cancel}>返回工作台</button>
@@ -792,6 +808,7 @@ export default function Landing({
                   {register ? '已有账号？去登录' : '没有账号？去注册'}
                 </button>
               )}
+              <p className="auth-account-note">邮箱 / 中国大陆手机号 · 与知芽 App 共用账号</p>
             </form>
           </div>
         </div>

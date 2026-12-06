@@ -26,6 +26,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
     [busy, setBusy] = useState(false),
     [wait, setWait] = useState(0);
   const [initialPrompt, setInitialPrompt] = useState('');
+  const [messageTone, setMessageTone] = useState<'success' | 'error'>('success');
   const [binding, setBinding] = useState(false);
   const tabId = useRef('');
   const captchaContact = useRef('');
@@ -79,6 +80,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
         await api('email' in contact ? 'auth/email-code/send' : 'auth/sms-code/send', 'POST', { ...contact, captcha_scene: 'web', captcha_token: token });
         setCode('');
         setWait(60);
+        setMessageTone('success');
         setMsg('email' in contact
           ? '验证码已发送至你的邮箱，10 分钟内有效。'
           : `短信验证码已发送至 ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)}，10 分钟内有效。`);
@@ -94,6 +96,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
         notifyTabs();
       }
     } catch (e) {
+      setMessageTone('error');
       setMsg((e as Error).message);
     } finally {
       sending.current = false;
@@ -130,6 +133,7 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
       code={code}
       name={name}
       msg={msg}
+      messageTone={messageTone}
       busy={busy}
       wait={wait}
       onEmailChange={value => {captchaContact.current = ''; setEmail(value); setCode(''); setWait(0); setMsg('');}}

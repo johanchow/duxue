@@ -195,6 +195,8 @@ docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml 
 
 阿里云验证码 2.0 使用中国内地的两个正式场景。Web 和 App 的公开身份标及场景 ID 见 [Web 部署配置](../duxue-web/deploy/docker-compose.yml)。本地 Next.js 将这三项配置放入 `duxue-web/.env.local`，该文件不提交。
 
+当前使用无痕验证，低风险访问可能直接通过，有风险时才展示二次挑战；未出现弹窗不能作为防护失效的判断依据。验证方式见[阿里云场景管理](https://help.aliyun.com/zh/captcha/captcha2-0/user-guide/scene-management/)。检查时应确认运行中的发码接口拒绝缺失和无效凭证，并核对浏览器实际加载了 SDK 和对应场景。
+
 FastAPI 的运行环境配置同一对 `CAPTCHA_WEB_SCENE_ID` 和 `CAPTCHA_APP_SCENE_ID`。使用专用 RAM 用户的 `CAPTCHA_ACCESS_KEY_ID` 和 `CAPTCHA_ACCESS_KEY_SECRET`，权限仅授予 `yundun-afs:VerifyCaptcha`。凭据保存在相应环境的服务端配置。验签失败或服务不可用时不发送短信或邮件。
 
 App 发布包默认加载 `https://create.duxuelai.xyz/auth-captcha`。其他环境通过 `GUARDIAN_CAPTCHA_URL` 指定对应的第一方 HTTPS 页面。本地 Android 调试包允许通过 `adb reverse tcp:3031 tcp:3031` 加载 `http://127.0.0.1:3031/auth-captcha`。发布时把包含该页面的 Web、双端发码表单和要求验签的 FastAPI 同批交付。

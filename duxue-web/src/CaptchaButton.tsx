@@ -70,6 +70,8 @@ export default function CaptchaButton({
     let active = true;
     const unavailable = () => {
       if (!active) return;
+      active = false;
+      clearTimeout(timer);
       setReady(false);
       setFailed(true);
     };
@@ -102,17 +104,16 @@ export default function CaptchaButton({
 
   return (
     <>
-      <button key={retry} id="captcha-trigger" type="button" className={className}
-        disabled={!ready || disabled} onClickCapture={onClickCapture}>
-        {label}
+      <button key={`${retry}-${failed}`} id="captcha-trigger" type="button" className={className}
+        disabled={disabled || (!ready && !failed)} aria-busy={!ready && !failed}
+        onClickCapture={failed ? undefined : onClickCapture}
+        onClick={failed ? () => {
+          setFailed(false);
+          setRetry(value => value + 1);
+        } : undefined}>
+        {failed ? '重试人机验证' : ready ? label : '加载安全验证…'}
       </button>
       <span key={'captcha-' + retry} id="captcha-element" />
-      {failed && (
-        <button type="button" className={className} onClick={() => {
-          setFailed(false);
-          setRetry(retry + 1);
-        }}>重试人机验证</button>
-      )}
     </>
   );
 }
