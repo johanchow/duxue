@@ -48,6 +48,8 @@ def test_production_deployment_includes_isolated_html_sandbox():
     assert "docker-compose.sandbox.yml" in workflow
 
     sandbox_dockerfile = (server / "html_sandbox_executor/Dockerfile").read_text()
+    system_packages, _ = sandbox_dockerfile.split("&& playwright install", 1)
+    assert "libatomic1" in system_packages.split()
     assert "fonts-noto-cjk" in sandbox_dockerfile
 
 
