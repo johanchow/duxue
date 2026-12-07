@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-MAX_WIRE_BYTES = 2_400_000
+MAX_WIRE_BYTES = 4_000_000
 MAX_REQUESTS_BEFORE_RECYCLE = 50
 DEFAULT_TIMEOUT_MS = 8000
 MAX_CONCURRENT_REQUESTS = 4
@@ -208,6 +208,53 @@ class WarmChromiumWorker:
             if not health.get("ok"):
                 errors.append(str(health.get("reason") or "页面渲染为空"))
 
+            interactions_tested = 0
+            if not errors:
+                smoke = page.evaluate(
+                    """() => {
+                      const controls = Array.isArray(window.__MATHSTAGE_CONTROLS__)
+                        ? window.__MATHSTAGE_CONTROLS__
+                        : [];
+                      if (controls.length === 0) {
+                        return { tested: 0, failures: [] };
+                      }
+                      function visualDigest() {
+                        const text = (document.body && document.body.innerText) || '';
+                        const svgs = Array.from(document.querySelectorAll('svg'))
+                          .map(s => s.innerHTML.length + ':' + s.innerHTML.slice(0, 180) + ':' + s.innerHTML.slice(-180))
+                          .join('|');
+                        return text + '||' + svgs;
+                      }
+                      const testable = controls.filter(c => c && c.kind !== 'reset_all').slice(0, 6);
+                      const failures = [];
+                      let tested = 0;
+                      for (const ctrl of testable) {
+                        tested += 1;
+                        try {
+                          const beforeVal = JSON.stringify(typeof ctrl.readValue === 'function' ? ctrl.readValue() : null);
+                          const beforeVis = visualDigest();
+                          if (typeof ctrl.applyTestStep === 'function') {
+                            ctrl.applyTestStep();
+                          }
+                          const afterVal = JSON.stringify(typeof ctrl.readValue === 'function' ? ctrl.readValue() : null);
+                          const afterVis = visualDigest();
+                          if (beforeVal === afterVal && beforeVis === afterVis) {
+                            failures.push('交互控件未生效: ' + (ctrl.label || ctrl.id) + ' (' + ctrl.kind + ')');
+                          }
+                        } catch (err) {
+                          failures.push('交互控件异常 (' + (ctrl.label || ctrl.id) + '): ' + (err && err.message ? err.message : String(err)));
+                        }
+                      }
+                      if (window.MathStageReactive && typeof window.MathStageReactive.resetAll === 'function') {
+                        try { window.MathStageReactive.resetAll(); } catch (_) {}
+                      }
+                      return { tested, failures };
+                    }"""
+                )
+                interactions_tested = int(smoke.get("tested") or 0)
+                for failure in smoke.get("failures") or ():
+                    errors.append(str(failure))
+
             if not errors and capture_screenshot:
                 raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)
                 screenshot_url = "data:image/jpeg;base64," + base64.b64encode(
@@ -223,6 +270,7 @@ class WarmChromiumWorker:
                 "screenshot_data_url": None,
                 "text_preview": text_preview,
                 "stage": "browser_prerun",
+                "interactions_tested": interactions_tested,
             }
         return {
             "passed": True,
@@ -230,6 +278,7 @@ class WarmChromiumWorker:
             "screenshot_data_url": screenshot_url,
             "text_preview": text_preview,
             "stage": "ok",
+            "interactions_tested": interactions_tested,
         }
 
 

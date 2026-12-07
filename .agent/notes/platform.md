@@ -1,5 +1,10 @@
 # 平台
 
+- 2026-12-07 MathStage 全学科互动双轨离线内核（Phase 1 + Phase 2 核心）落地（63 passed + Playwright 交互烟测通过，零 DB/Admin 快照破坏）：
+  - **全理科通用反应式基座**：新增 `vendor/mathstage-reactive.js`（零依赖 MIT，`window.MathStageReactive`），实现 `createStore`/`derived`/11 类标准交互原语（`slider`/`toggle`/`stepper`/`playback`/`presetButtons`/`resetButton`/`predictVerify`/`bindDrag`/`bindHotspots`）与全局注册表 `window.__MATHSTAGE_CONTROLS__`；在 `assemble_sandbox_html` 中作为基础运行时始终前置注入，因此不改动 `mathstage.py` 的 `Literal` Schema（避免破坏现有 Admin 快照 `compatibility` 摘要），且任一学科课件零遗漏可用。
+  - **动态几何约束内核（JSXGraph）**：引入离线 `jsxgraph@1.10.1`（MIT，`jsxgraphcore.js` + `jsxgraph.css`），在 `mathstage-geom.js` 新增声明式 `window.MathStageBoard`（自由点 `point`、路径动点 `glider`、交点/垂足 `foot`/中点/函数曲线与 `onUpdate` 联动，自动注册控件并接入 `resetAll`）；`mathstage-physics.js` 的 `optics` 支持 `draggableObject: true` 直接拖动物体并在 $F/2F$ 临界点吸附。
+  - **Playwright 交互行为自动验收**：`html_sandbox_executor/server.py` 放宽 `MAX_WIRE_BYTES` 至 `4_000_000`，在首屏健康检查后自动枚举至多 6 个非重置标准控件执行 `applyTestStep()`，断言零报错且值或画布确有变化，随后 `resetAll()` 恢复初态截首屏图；新增 `tests/unit/tutoring/test_mathstage_interactive_engine.py` 覆盖真实拖拽约束、光学拖物及假控件/崩溃控件拦截。设计事实源见 [MathStage 全学科交互引擎专题](../../docs/technical/topic-mathstage-interactive.md)。
+
 - 2026-12-07 修复互动课件在 Celery Worker 离线沙箱预运行报 `ModuleNotFoundError: No module named 'html_sandbox_executor'` 并纳入独立 HTML 沙箱正式部署（11 passed + `ruff` + `bash -n` + `docker compose config` 通过）：
   - **根因**：正式与本地 Worker 此前以裸 `celery -A ...` 脚本启动，Celery 加载应用时用 `cwd_in_path()` 临时插入工作目录、加载完即移出 `sys.path`，导致任务运行期懒导入顶级包 `html_sandbox_executor` 必败；且 `server-deploy.yml` 未部署 `docker-compose.sandbox.yml`。
   - **修复**：`duxue-server/docker-compose.yml`（`worker`/`solving-worker`/`beat`）、`scripts/dev_local.sh` 及 `README.md` 统一改为 `python -m celery ...`，业务代码保持零侵入；`html_sandbox_executor/Dockerfile` 补装 `fonts-noto-cjk` 防止中文截图变方框；`.github/workflows/server-deploy.yml` 纳入 `duxue-html-sandbox` 镜像构建推送与 `docker-compose.sandbox.yml` 拉起。
