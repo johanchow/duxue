@@ -376,3 +376,5 @@
 - 正式 API 在 Guardian Web 网络持有固定 IP，滚动部署前使用同镜像、同配置和缓存挂载的 worker 临时容器运行 Agent 预检，避免新容器与在线 API 争用地址。2026-12-06 排查时，正式发布指针为 R14，在线 API 的 last-good 摘要仍对应 R13；两轮创作记录均未解锁音频工具。验证码邮件显式设置发件人显示名 zhiya，邮箱地址由 MAIL_FROM 提供。
 
 - 2026-12-06，正式启动故障的依赖原因与回归见 [observability 笔记](observability.md)。在 ECS 以已下载的 `ef98932` 镜像构建 `duxue-server:ef98932-otel-hotfix`（`7db891461cd1`），补充 logging 包及修正导入，保留本轮业务代码与遥测。镜像内开启 OTLP 的启动与导出探针、R14 配置预检通过后替换 API、worker、solving-worker、beat；API/Web 已健康，公网 API 返回 200。Admin 回读确认三个服务共五个进程加载 R14，证据见 ignored `duxue-server/var/qa/admin-promotion-20261206/verified-final.json`。ECS 修复文件与恢复命令保存在 `/home/duxue/duxue-server/hotfix-otel-20261206/`，下次正常部署须包含本次代码修复。
+
+- HTML 沙箱镜像须在调用 Playwright CLI 前安装 Debian 的 `libatomic1`。Playwright 1.65.3 自带的 Node 在 linux/amd64 缺少该库时会在安装 Chromium 依赖前退出（127）。

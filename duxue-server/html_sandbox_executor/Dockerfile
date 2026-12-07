@@ -1,7 +1,7 @@
 FROM python:3.13-slim
 
 WORKDIR /srv
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 fonts-noto-cjk \
     && pip install --no-cache-dir 'playwright>=1.50.0' \
     && playwright install --with-deps chromium-headless-shell \
     && rm -rf /var/lib/apt/lists/* \
