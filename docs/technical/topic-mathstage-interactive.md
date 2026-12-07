@@ -55,7 +55,7 @@ flowchart TB
     subgraph L1["① 底层能力引擎 · vendor/ 按需离线注入 (runtime_libs)"]
         direction LR
         subgraph T1["轨 A：动态几何约束内核"]
-            G1["JSXGraph (MIT, ~350KB)<br/>点/线/圆/交点/垂足/切线/Glider/轨迹"]
+            G1["JSXGraph (MIT, 925129 bytes)<br/>点/线/圆/交点/垂足/切线/Glider/轨迹"]
             G2["MathStageBoard 薄封装<br/>极简声明式 API + 控件注册"]
             G1 --> G2
         end
@@ -82,7 +82,7 @@ flowchart TB
 
 | 轨道 | 负责场景 | 选型与协议 | 离线体量预算 | 核心职责 |
 | :--- | :--- | :--- | :--- | :--- |
-| **轨 A：几何约束内核** | 平面几何、解析几何、动点问题、函数变换、轨迹与圆锥曲线 | **JSXGraph**（MIT/LGPL 双协议，选用 MIT）+ 薄封装 `MathStageBoard` | ~350KB（与现有 `three.min.js` 608KB 同量级） | 现成几何 DAG 依赖图、交点/垂足/中点/切线求解、Glider 路径动点、自动坐标缩放与触摸拖拽 |
+| **轨 A：几何约束内核** | 平面几何、解析几何、动点问题、函数变换、轨迹与圆锥曲线 | **JSXGraph**（MIT/LGPL 双协议，选用 MIT）+ 薄封装 `MathStageBoard` | 当前 vendored JS 为 925,129 字节（与现有 `three.min.js` 608KB 同量级） | 现成几何 DAG 依赖图、交点/垂足/中点/切线求解、Glider 路径动点、自动坐标缩放与触摸拖拽 |
 | **轨 B：全理科通用反应式内核** | 算术竖式、物理（光学/电路/力学）、化学（滴定/平衡/装置）、生物（种群/代谢/结构/遗传） | 自研 **`mathstage-reactive.js`**（参考 PhET Axon，零依赖） | <15KB | `createStore` / `derived` 依赖重算、`rAF` 节流渲染、时间步进器（`Play/Pause/Step`）、`bindDrag` 受约束拖拽与临界点吸附 |
 | **按需物理/3D/公式扩展** | 刚体碰撞/斜面滑块/抛体、立体几何/分子 3D、数学与化学公式 | **Matter.js**（MIT，按需新增）、既有 `three.min.js`、`katex` + `mhchem` | Matter.js ~90KB；其余已内置 | 仅在 `courseware.plan` 语义命中时注入，零无谓负载 |
 
@@ -104,7 +104,7 @@ flowchart TB
 | `drag_on_path` | 路径约束动点（Glider） | 初中压轴动点问题（沿线段/圆/抛物线滑动）、圆周角定理 | 拖动实时投影回合法路径 + 可选 Trace 轨迹与联动函数图 |
 | `drag_handle` | 1D 轴/角度/滑片拖拽 | 光具座拖蜡烛改物距 $u$、拖滑动变阻器滑片、调斜面倾角 $\theta$ | 轴向/角度约束 + 临界点吸附（如 $u=2f$）+ 物理定律重算 |
 | `hotspot_select` | 分层结构点击探索 | 细胞器解剖、化学实验仪器说明、电路元件高亮 | 点击/聚焦高亮、详情卡片联动、无障碍键盘可达 |
-| `predict_verify` | 猜测—验证微交互 | 让学生先拖出预测像的位置/顶点坐标，再点“验证”看真值与误差 | 课堂提问利器；天然契合 Ward 端防泄题的启发探索 |
+| `predict_verify` | 猜测—验证微交互 | 先拖出预测像的位置/顶点坐标，点击验证后比较预测与观察 | 课堂提问利器；天然契合 Ward 端防泄题的启发探索 |
 | `preset_state` | 教学关键帧预设 | 一键切至“$u=2f$ 等大实像”“$\Delta=0$ 相切”“等腰直角三角形” | 教师授课免手抖调参，瞬间切换典型临界案例 |
 | `reset_all` | 一键状态重置 | 所有交互课件标配 | 恢复初始 `VerificationBaseline` 对应状态并清空 Trace |
 
@@ -123,7 +123,7 @@ flowchart TB
 | `runtime_libs` ID | 状态 | 核心能力（升级后） |
 | :--- | :--- | :--- |
 | `reactive` | **新增（基础依赖）** | `window.MathStageReactive`：通用状态容器、派生计算、控件渲染与注册、时间轴、`bindDrag`；`geom`/`physics`/`chem`/`bio` 均可复用 |
-| `geom` | **升级（兼容旧 API）** | 保留既有静态 `coordPlane`/`triangle`/`circleGeometry` 兼容；新增基于 **JSXGraph** 的 `window.MathStageBoard`（声明式自由点、Glider 动点、交点/垂足/切线/轨迹、滑块与联动读数） |
+| `geom` / `board-v1` | **分别按需加载** | `geom` 保留静态 `coordPlane`/`triangle`/`circleGeometry`；`board-v1` 加载离线 JSXGraph、reactive 和 `window.MathStageBoard`（声明式自由点、Glider 动点、交点/垂足/切线/轨迹、滑块与联动读数） |
 | `arith` | **保留并增强** | 既有竖式（`longDivision`/`verticalMul`/`verticalAddSub`）、分数条、数轴；接入 `reactive` 统一 `stepper`/`preset_state` 与“教师改数确定性重算” |
 | `physics` | **升级** | 受力分解、电路、透镜成像接入 `reactive` + `drag_handle`（直接拖蜡烛/滑片/倾角）与临界点吸附；复杂动力学场景按需叠加 `matter` |
 | `matter` | **新增（按需）** | 离线 `Matter.js` 薄封装，承载斜面滑块、碰撞、弹簧/抛体等 2D 实时动力学实验 |
@@ -149,7 +149,7 @@ interface MathStageControlDescriptor {
     | "hotspot_select" | "predict_verify" | "preset_state" | "reset_all";
   label: string;
   readValue: () => unknown;
-  /** 沙箱探针调用：将控件驱动到合法测试态（例如中值、下一步或路径 0.5 处） */
+  /** 内核单测调用：将控件驱动到合法测试态（例如中值、下一步或路径 0.5 处） */
   applyTestStep: () => void;
   /** 可选：返回当前画面暴露的关键计算读数，供与确定性算子比对 */
   readDerivedMetrics?: () => Record<string, number | string>;
@@ -157,14 +157,12 @@ interface MathStageControlDescriptor {
 ```
 
 ### 5.2 沙箱预运行增量校验步骤（`media.script_sandbox_prerun`）
-在现有首屏无报错 + 非白屏 + 截首屏图之后，若检测到 `window.__MATHSTAGE_CONTROLS__` 非空，自动执行**有界交互烟测**（单次总时长受既有沙箱墙钟预算约束）：
-1. **枚举采样**：最多采样前 6 个标准控件，逐一记录交互前状态快照与主画布 DOM/SVG 摘要；
-2. **真实驱动**：调用 `applyTestStep()`（或对原生控件执行 Playwright 真实点击/输入）；
-3. **三项断言**：
-   - **稳定性**：交互过程零 `pageerror` 与零 `console.error`；
-   - **有效性**：控件值与画布 DOM/SVG/关键数值确实发生变化（防“假滑块/死按钮”）；
-   - **客观真值（可选）**：对绑定了确定性算子的算术/几何/物理读数，校验更新后结果满足守恒律或与确定性算子一致；
-4. **复位截图**：执行 `reset_all` 恢复初始教学状态，确保首屏缩略图干净。
+在现有首屏无报错 + 非白屏 + 截首屏图之后，读取必需控件清单与实际注册表，执行**有界交互烟测**（单次总时长受既有沙箱墙钟预算约束）：
+1. **界面驱动**：首屏截图在操作前采集。沙箱通过控件注册的真实 DOM 目标执行键盘、点击和连续指针移动，先核验并执行 `window.MathStageRequiredControls` 声明的必需操作，再用其他控件补足六项抽查，另查复位按钮。`applyTestStep` 仅供内核测试。
+2. **观察结果**：原生参数滑块可以用 `outputSelector` 指定联动画布或读数；截图比较屏蔽控件自身的徽标。凸透镜支持拖至 2F 时，核验物距、像距与画面中的等大倒立实像。
+3. **整页复位**：同一个入口恢复 Store、画板自由量、播放、预测反馈与预设选择；沙箱点击按钮并比对抽查控件的初值。
+4. **兼容**：Admin 的 v1 输出契约继续校验旧快照。v2 允许显式声明 `reactive`、`board-v1`；初期通过 `geom` 直接引用 MathStageBoard 的草稿仍会补齐依赖。预运行和历史版本读取走同一组装函数。
+5. **预测反馈**：标准组件默认只反馈预测与观察是否一致。经 Guardian 身份校验的课件可显式提供格式化函数展示真值；Ward 端的完整生成内容仍受原有答案保护策略约束。
 
 ---
 
@@ -173,7 +171,7 @@ interface MathStageControlDescriptor {
 1. **沙箱隔离零松动**：所有新增 `vendor/` 脚本（`mathstage-reactive.js`、JSXGraph、Matter.js）均以**本地离线内联**方式注入，严格维持 `<iframe sandbox="allow-scripts">`（禁 `allow-same-origin`）与 CSP `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;`。
 2. **前端 L1–L4 零侵入**：纯沙箱内部引擎与原语升级对 Guardian Web `MathStageHost` 和 Flutter `webview_flutter` 透明，无需改动双端业务层。
 3. **L0 Bridge 增量扩展预留**：仅当后续需要在 Ward 端将 `predict_verify` 的探索结果回传给宿主对话上下文时，再按 [ARCHITECTURE-frontend.md](ARCHITECTURE-frontend.md#L93-L125) 规范在 `contracts/render/` 增量登记新 `mathstage_bridge_events` 事件。
-4. **单文件体积预算**：维持 `MAX_RAW_HTML_BYTES` 上限保护；由于离线库由服务端 `assemble_sandbox_html` 在发送端侧前按 `runtime_libs` 精确拼接，LLM 自身生成代码更短，端侧仅按需加载命中的库（常规单页总负载控制在 500KB 以内）。
+4. **单文件体积预算**：维持 `MAX_RAW_HTML_BYTES` 上限保护；由于离线库由服务端 `assemble_sandbox_html` 在发送端侧前按 `runtime_libs` 精确拼接，LLM 自身生成代码更短，端侧仅按需加载命中的库（原始 HTML 与注库后体积分开计量，含画板的页面仅引擎 JS 即超过 900KB）。
 
 ---
 
@@ -182,5 +180,5 @@ interface MathStageControlDescriptor {
 | 阶段 | 核心交付 | 验收目标 |
 | :--- | :--- | :--- |
 | **Phase 1：反应式基座 + 交互验收协议** | 落地 `mathstage-reactive.js`（`reactive`）、`window.__MATHSTAGE_CONTROLS__` 协议；升级 `physics`（光具座拖蜡烛、电路拖滑片）与 `arith`（统一 `stepper`/`preset_state`）；升级 `html_sandbox.py` 支持 Playwright 控件自动烟测 | 物理/算术交互课件零手写拖拽脚手架；沙箱自动驱动滑块/拖拽并断言画面更新且无报错；旧课件 100% 回归兼容 |
-| **Phase 2：动态几何约束内核（JSXGraph）** | `vendor/` 引入 JSXGraph（MIT）并封装 `MathStageBoard` 纳入 `geom`；开放 `drag_point` / `drag_on_path`（动点）/ 轨迹 Trace / 联动函数图；同步更新 `courseware.plan` 原语目录 | 典型初中动点题、三角形三线关系、二次函数变换课件端到端生成通过，拖拽过程几何约束零漂移，Web 与 App 触控流畅 |
+| **Phase 2：动态几何约束内核（JSXGraph）** | `vendor/` 引入 JSXGraph（MIT）并封装 `MathStageBoard` 纳入 `board-v1`；开放 `drag_point` / `drag_on_path`（动点）/ 轨迹 Trace / 联动函数图；同步更新 `courseware.plan` 原语目录 | 典型初中动点题、三角形三线关系、二次函数变换课件端到端生成通过，拖拽过程几何约束零漂移，Web 与 App 触控流畅 |
 | **Phase 3：跨理科扩展与课堂微交互** | 接入 `matter`（2D 动力学）、升级 `chem`（滴定/平衡状态机）、新增 `bio`（种群曲线/分层解剖/遗传模拟）；落地 `predict_verify` 猜测—验证原语与教学关键帧预设 | 理化生高频实验均可通过标准原语声明式生成，Ward 端探索模式守住防泄题红线 |

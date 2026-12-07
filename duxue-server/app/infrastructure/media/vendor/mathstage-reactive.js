@@ -2,6 +2,9 @@
 (function (global) {
   "use strict";
 
+  var guardianView = typeof document !== "undefined" && document.currentScript &&
+    document.currentScript.dataset.guardianView === "true";
+
   var VALID_KINDS = {
     slider: true,
     toggle: true,
@@ -99,9 +102,11 @@
       throw new Error("Invalid MathStage control kind: " + (desc && desc.kind));
     }
     var id = String(desc.id || (desc.kind + "_" + (++_controlSeq)));
+    if (desc.element) desc.element.setAttribute("data-ms-control", id);
     var entry = {
       id: id,
       kind: desc.kind,
+      outputSelector: desc.outputSelector || null,
       label: String(desc.label || id),
       readValue: typeof desc.readValue === "function" ? desc.readValue : function () { return null; },
       applyTestStep: typeof desc.applyTestStep === "function" ? desc.applyTestStep : function () {},
@@ -129,7 +134,7 @@
   function resetAll() {
     _stores.forEach(function (s) { s.reset(); });
     _resetHooks.forEach(function (fn) {
-      try { fn(); } catch (_) {}
+      fn();
     });
   }
 
@@ -296,7 +301,8 @@
 
     registerControl({
       id: opts.id || ("slider_" + key),
-      kind: "slider",
+      kind: "slider", element: input,
+      outputSelector: opts.outputSelector,
       label: label,
       readValue: function () { return store.get(key); },
       applyTestStep: function () {
@@ -343,7 +349,7 @@
 
     registerControl({
       id: opts.id || ("toggle_" + key),
-      kind: "toggle",
+      kind: "toggle", element: input,
       label: label,
       readValue: function () { return Boolean(store.get(key)); },
       applyTestStep: function () { store.set(key, !store.get(key)); }
@@ -404,7 +410,7 @@
 
     registerControl({
       id: opts.id || ("stepper_" + key),
-      kind: "stepper",
+      kind: "stepper", element: box,
       label: label,
       readValue: function () { return store.get(key); },
       applyTestStep: function () {
@@ -482,7 +488,7 @@
 
     registerControl({
       id: opts.id || ("playback_" + key),
-      kind: "playback",
+      kind: "playback", element: stepBtn,
       label: label,
       readValue: function () { return store.get(key); },
       applyTestStep: function () {
@@ -504,6 +510,7 @@
     box.className = "ms-ctrl ms-btn-group";
     var activeIdx = -1;
 
+    onResetAll(function () { activeIdx = -1; });
     list.forEach(function (preset, idx) {
       var btn = document.createElement("button");
       btn.type = "button";
@@ -522,7 +529,7 @@
     if (list.length > 0) {
       registerControl({
         id: opts.id || "preset_state",
-        kind: "preset_state",
+        kind: "preset_state", element: box,
         label: label,
         readValue: function () { return activeIdx; },
         applyTestStep: function () {
@@ -546,7 +553,7 @@
     btn.className = "ms-ctrl ms-btn";
     btn.textContent = label;
     btn.addEventListener("click", function () {
-      if (store && typeof store.reset === "function") store.reset();
+      resetAll();
       if (typeof opts.onReset === "function") opts.onReset();
     });
     el.innerHTML = "";
@@ -554,11 +561,11 @@
 
     registerControl({
       id: opts.id || "reset_all",
-      kind: "reset_all",
+      kind: "reset_all", element: btn,
       label: label,
       readValue: function () { return store ? store.snapshot() : null; },
       applyTestStep: function () {
-        if (store && typeof store.reset === "function") store.reset();
+        resetAll();
         if (typeof opts.onReset === "function") opts.onReset();
       }
     });
@@ -597,18 +604,19 @@
       }
       resultEl.style.display = "block";
       resultEl.className = "ms-predict-result " + (matched ? "ms-predict-ok" : "ms-predict-diff");
-      if (typeof opts.format === "function") {
+      if (guardianView && typeof opts.format === "function") {
         resultEl.textContent = opts.format(pred, truth, matched);
       } else {
         resultEl.textContent = matched
-          ? "预测准确！预测值 " + pred + " 与真实结果 " + truth + " 一致。"
-          : "接近了！你的预测是 " + pred + "，真实结果是 " + truth + "，再观察一下规律。";
+          ? "你的预测与观察结果一致。"
+          : "预测与观察结果不同，请再比较一次。";
       }
       return { matched: matched, pred: pred, truth: truth };
     }
 
     btn.addEventListener("click", evaluate);
     onResetAll(function () {
+      checkedCount = 0;
       resultEl.style.display = "none";
       resultEl.textContent = "";
     });
@@ -618,7 +626,7 @@
 
     registerControl({
       id: opts.id || "predict_verify",
-      kind: "predict_verify",
+      kind: "predict_verify", element: btn,
       label: label,
       readValue: function () { return checkedCount; },
       applyTestStep: evaluate
@@ -645,8 +653,19 @@
     var node = resolveEl(el);
     if (!node) return null;
     opts = opts || {};
+    if (opts.register !== false) {
+      var id = opts.id || node.getAttribute("data-ms-control") || ("drag_" + (++_controlSeq));
+      registerControl(Object.assign({}, opts, {
+        id: id, kind: opts.kind || "drag_handle", element: node, label: opts.label || "拖拽对象"
+      }));
+    }
+    if (node.__dragOptions) {
+      Object.assign(node.__dragOptions, opts);
+      return node;
+    }
+    node.__dragOptions = opts;
     var svgRoot = node.ownerSVGElement || node;
-    var dragging = false;
+    var activePointer = null;
 
     node.style.cursor = opts.cursor || "grab";
     node.style.touchAction = "none";
@@ -667,7 +686,8 @@
     }
 
     node.addEventListener("pointerdown", function (evt) {
-      dragging = true;
+      if (activePointer !== null || evt.button !== 0) return;
+      activePointer = evt.pointerId;
       node.style.cursor = "grabbing";
       if (typeof node.setPointerCapture === "function") {
         try { node.setPointerCapture(evt.pointerId); } catch (_) {}
@@ -677,14 +697,14 @@
     });
 
     node.addEventListener("pointermove", function (evt) {
-      if (!dragging) return;
+      if (activePointer !== evt.pointerId) return;
       evt.preventDefault();
       emitFromEvent(evt);
     });
 
     function endDrag(evt) {
-      if (!dragging) return;
-      dragging = false;
+      if (activePointer !== evt.pointerId) return;
+      activePointer = null;
       node.style.cursor = opts.cursor || "grab";
       if (typeof node.releasePointerCapture === "function") {
         try { node.releasePointerCapture(evt.pointerId); } catch (_) {}
@@ -692,17 +712,8 @@
     }
     node.addEventListener("pointerup", endDrag);
     node.addEventListener("pointercancel", endDrag);
+    node.addEventListener("lostpointercapture", endDrag);
 
-    if (opts.register !== false) {
-      registerControl({
-        id: opts.id || ("drag_" + (++_controlSeq)),
-        kind: opts.kind || "drag_handle",
-        label: opts.label || "拖拽对象",
-        readValue: opts.readValue || function () { return null; },
-        applyTestStep: opts.applyTestStep || function () {},
-        readDerivedMetrics: opts.readDerivedMetrics
-      });
-    }
     return node;
   }
 
@@ -713,6 +724,11 @@
     var activeClass = opts.activeClass || "ms-hotspot-active";
     var nodes = Array.prototype.slice.call(root.querySelectorAll(selector || "[data-hotspot]"));
     var selectedId = null;
+
+    onResetAll(function () {
+      selectedId = null;
+      nodes.forEach(function (node) { node.classList.remove(activeClass); });
+    });
 
     function selectNode(node) {
       nodes.forEach(function (n) { n.classList.remove(activeClass); });
@@ -729,7 +745,7 @@
     if (nodes.length > 0) {
       registerControl({
         id: opts.id || "hotspot_select",
-        kind: "hotspot_select",
+        kind: "hotspot_select", element: nodes[0],
         label: opts.label || "热点区域探索",
         readValue: function () { return selectedId; },
         applyTestStep: function () {

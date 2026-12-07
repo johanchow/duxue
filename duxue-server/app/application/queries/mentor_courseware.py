@@ -76,7 +76,7 @@ class MentorCoursewareQueryService:
                 "methodology_key": cur.methodology_key,
                 "html_document": cur.html_document,
                 "rendered_html": (
-                    assemble_sandbox_html(cur.html_document, cur.runtime_libs)
+                    assemble_sandbox_html(cur.html_document, cur.runtime_libs, guardian_view=True)
                     if cur.html_document.strip()
                     else ""
                 ),

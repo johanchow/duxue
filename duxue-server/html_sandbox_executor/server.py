@@ -35,6 +35,114 @@ def _error_response(message: str, stage: str = "sandbox_error") -> dict[str, Any
     }
 
 
+_READ_CONTROL = "id => window.__MATHSTAGE_CONTROLS__.find(c => c.id === id).readValue()"
+
+
+def _drag_control(page: Any, target: Any, cid: str, before: Any) -> None:
+    target.scroll_into_view_if_needed(timeout=800)
+    box = target.bounding_box()
+    if not box:
+        raise ValueError("拖动目标不可见")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    try:
+        double_focus = target.get_attribute("data-double-focus")
+        if double_focus and float(double_focus) != before:
+            svg = target.locator("xpath=ancestor::*[local-name()='svg'][1]")
+            mark = svg.get_by_text("2F", exact=True).first.bounding_box()
+            if not mark:
+                raise ValueError("缺少 2F 刻度")
+            page.mouse.move(mark["x"] + mark["width"] / 2, y, steps=5)
+            metrics = page.evaluate(
+                "id => window.__MATHSTAGE_CONTROLS__.find(c => c.id === id).readDerivedMetrics()",
+                cid,
+            )
+            if (
+                metrics["objectDistance"] != float(double_focus)
+                or metrics["imageDistance"] != float(double_focus)
+                or not svg.get_by_text("像 (倒立等大实像)", exact=True).is_visible()
+            ):
+                raise ValueError("物体拖至 2F 后，像距或可见成像结果错误")
+        else:
+            page.mouse.move(x + 26, y + 18, steps=5)
+        if page.evaluate(_READ_CONTROL, cid) == before:
+            page.mouse.move(x - 26, y - 18, steps=8)
+    finally:
+        page.mouse.up()
+
+
+def _exercise_controls(page: Any, errors: list[str]) -> int:
+    from playwright.sync_api import Error as PlaywrightError
+
+    controls = page.evaluate("""() => (window.__MATHSTAGE_CONTROLS__ || [])
+        .map(c => ({id: c.id, kind: c.kind, label: c.label, outputSelector: c.outputSelector, initial: c.readValue()}))""")
+    required = page.evaluate("() => window.MathStageRequiredControls ?? []")
+    if not isinstance(required, list) or not all(
+        isinstance(cid, str) for cid in required
+    ):
+        errors.append("MathStageRequiredControls 须为控件 ID 数组")
+        return 0
+    missing = set(required) - {c["id"] for c in controls}
+    if missing:
+        errors.append("缺少课件声明的交互控件: " + ", ".join(sorted(missing)))
+        return 0
+    primary = [c for c in controls if c["kind"] != "reset_all" and c["id"] in required]
+    secondary = [
+        c for c in controls if c["kind"] != "reset_all" and c["id"] not in required
+    ]
+    actions = primary + secondary[: max(0, 6 - len(primary))]
+    resets = [c for c in controls if c["kind"] == "reset_all"]
+    resets = [c for c in resets if c["id"] in required] or resets[:1]
+    tested = 0
+    for ctrl in actions + resets:
+        cid, kind = ctrl["id"], ctrl["kind"]
+        try:
+            escaped = page.evaluate("id => CSS.escape(id)", cid)
+            target = page.locator(f"[data-ms-control={escaped}]")
+            if target.count() != 1:
+                raise ValueError("缺少唯一的界面操作目标")
+            before = page.evaluate(_READ_CONTROL, cid)
+            is_range = target.evaluate("el => el.type === 'range'")
+            region = (
+                page.locator(ctrl["outputSelector"]) if ctrl["outputSelector"] else page
+            )
+            mask = [page.locator(".ms-slider-wrap")]
+            if is_range:
+                target.scroll_into_view_if_needed(timeout=800)
+            previous_output = (
+                region.screenshot(mask=mask, timeout=900) if is_range else None
+            )
+            if is_range:
+                direction = target.evaluate(
+                    "el => Number(el.value) < (Number(el.max)+Number(el.min))/2"
+                )
+                target.press("End" if direction else "Home", timeout=800)
+            elif kind.startswith("drag_") or kind == "slider":
+                _drag_control(page, target, cid, before)
+            elif kind in {"stepper", "preset_state"}:
+                target.locator("button:enabled").first.click(timeout=800)
+            else:
+                target.click(timeout=800)
+            page.evaluate(
+                "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            if kind == "reset_all":
+                for other in actions:
+                    if page.evaluate(_READ_CONTROL, other["id"]) != other["initial"]:
+                        raise ValueError("复位后仍有已修改的控件")
+            elif page.evaluate(_READ_CONTROL, cid) == before or (
+                is_range
+                and region.screenshot(mask=mask, timeout=900) == previous_output
+            ):
+                raise ValueError("操作后未观察到变化")
+            tested += 1
+        except (ValueError, PlaywrightError) as exc:
+            errors.append(f"交互控件未生效: {ctrl['label']} ({kind}): {exc}")
+            break
+    return tested
+
+
 def _browser_process(connection) -> None:
     """Own all Playwright/Chromium descendants in a separately killable session."""
     os.setsid()
@@ -208,58 +316,14 @@ class WarmChromiumWorker:
             if not health.get("ok"):
                 errors.append(str(health.get("reason") or "页面渲染为空"))
 
-            interactions_tested = 0
-            if not errors:
-                smoke = page.evaluate(
-                    """() => {
-                      const controls = Array.isArray(window.__MATHSTAGE_CONTROLS__)
-                        ? window.__MATHSTAGE_CONTROLS__
-                        : [];
-                      if (controls.length === 0) {
-                        return { tested: 0, failures: [] };
-                      }
-                      function visualDigest() {
-                        const text = (document.body && document.body.innerText) || '';
-                        const svgs = Array.from(document.querySelectorAll('svg'))
-                          .map(s => s.innerHTML.length + ':' + s.innerHTML.slice(0, 180) + ':' + s.innerHTML.slice(-180))
-                          .join('|');
-                        return text + '||' + svgs;
-                      }
-                      const testable = controls.filter(c => c && c.kind !== 'reset_all').slice(0, 6);
-                      const failures = [];
-                      let tested = 0;
-                      for (const ctrl of testable) {
-                        tested += 1;
-                        try {
-                          const beforeVal = JSON.stringify(typeof ctrl.readValue === 'function' ? ctrl.readValue() : null);
-                          const beforeVis = visualDigest();
-                          if (typeof ctrl.applyTestStep === 'function') {
-                            ctrl.applyTestStep();
-                          }
-                          const afterVal = JSON.stringify(typeof ctrl.readValue === 'function' ? ctrl.readValue() : null);
-                          const afterVis = visualDigest();
-                          if (beforeVal === afterVal && beforeVis === afterVis) {
-                            failures.push('交互控件未生效: ' + (ctrl.label || ctrl.id) + ' (' + ctrl.kind + ')');
-                          }
-                        } catch (err) {
-                          failures.push('交互控件异常 (' + (ctrl.label || ctrl.id) + '): ' + (err && err.message ? err.message : String(err)));
-                        }
-                      }
-                      if (window.MathStageReactive && typeof window.MathStageReactive.resetAll === 'function') {
-                        try { window.MathStageReactive.resetAll(); } catch (_) {}
-                      }
-                      return { tested, failures };
-                    }"""
-                )
-                interactions_tested = int(smoke.get("tested") or 0)
-                for failure in smoke.get("failures") or ():
-                    errors.append(str(failure))
-
             if not errors and capture_screenshot:
                 raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)
                 screenshot_url = "data:image/jpeg;base64," + base64.b64encode(
                     raw_jpg
                 ).decode("ascii")
+            interactions_tested = 0
+            if not errors:
+                interactions_tested = _exercise_controls(page, errors)
         finally:
             context.close()
 

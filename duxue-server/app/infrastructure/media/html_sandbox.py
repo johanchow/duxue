@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
-    {"katex", "three", "reactive", "arith", "geom", "physics", "chem"}
+    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem"}
 )
 PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -22,6 +22,11 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     },
     {
         "id": "geom",
+        "use_when": "初中/高中平面直角坐标系、函数图像（一次/二次/反比例/三角函数）、三角形辅助线（高线/中线）与圆/弦/圆周角几何演示",
+    },
+    {"id": "reactive", "use_when": "滑块、预测、复位、物理拖动与联动控件"},
+    {
+        "id": "board-v1",
         "use_when": "初中/高中动态几何（JSXGraph 拖拽顶点、动点问题 Glider、交点/垂足/中点/切线/轨迹）与函数图像实时变换",
     },
     {
@@ -43,10 +48,10 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
 )
 PRIMITIVE_DOCS: dict[str, str] = {
     "reactive": (
-        "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动注册交互验收探针，无需手写滑块/按钮 CSS 与 Pointer 事件）：\n"
+        "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动注册交互验收探针，在 window.MathStageRequiredControls 中声明本课必需的控件 ID，滑块用 outputSelector 指定联动图形或读数，预测默认只反馈是否一致，无需手写滑块/按钮 CSS 与 Pointer 事件）：\n"
         "- `const store = window.MathStageReactive.createStore({ a: 1, showAux: true, step: 0 })`\n"
         "- `store.derived('delta', s => s.b*s.b - 4*s.a*s.c)`，`store.subscribe(snap => { ... })`，`store.set(k, v)` / `store.patch({...})` / `store.reset()`\n"
-        "- 标准控件：`slider('#el', store, 'a', { label, min, max, step, unit, snapPoints })`、`toggle('#el', store, 'showAux', { label })`、`stepper('#el', store, 'step', { min, max, labels })`、`playback('#el', store, 't', { min, max, step })`、`presetButtons('#el', store, [{ label, values }])`、`resetButton('#el', store)`、`predictVerify('#el', { getPrediction, getTruth, tolerance })`、`bindDrag(svgEl, { kind, axis, bounds, snapPoints, toWorld, onDrag, readValue, applyTestStep })`、`bindHotspots('#root', '[data-hotspot]', { onSelect })`。"
+        "- 标准控件：`slider('#el', store, 'a', { label, min, max, step, unit, snapPoints, outputSelector })`、`toggle('#el', store, 'showAux', { label })`、`stepper('#el', store, 'step', { min, max, labels })`、`playback('#el', store, 't', { min, max, step })`、`presetButtons('#el', store, [{ label, values }])`、`resetButton('#el', store)`、`predictVerify('#el', { getPrediction, getTruth, tolerance })`、`bindDrag(svgEl, { kind, axis, bounds, snapPoints, toWorld, onDrag, readValue, applyTestStep })`、`bindHotspots('#root', '[data-hotspot]', { onSelect })`。"
     ),
     "arith": (
         "原语库 `arith`（已在 runtime_libs 声明 `\"arith\"` 后自动挂载为全局 `window.MathStageArith`）：\n"
@@ -62,7 +67,13 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "你只需编写清爽的页面布局、例题切换/数字输入框、上一步/下一步/播放/重播控制栏与口语化精讲条，并在状态变化时调用对应原语渲染即可。"
     ),
     "geom": (
-        "动态几何与函数引擎 `geom`（已内置离线 JSXGraph + `window.MathStageBoard` 动态约束画板 + 全局 `window.MathStageReactive` 控件基座，同时保留 `window.MathStageGeom` 静态图）：\n"
+        "原语库 `geom`（在 runtime_libs 声明 `\"geom\"` 后自动挂载为全局 `window.MathStageGeom`）：\n"
+        "- `window.MathStageGeom.coordPlane('#stage', { xRange: [-6, 6], yRange: [-5, 5], functions: [{ type: 'quadratic', a: 1, b: -2, c: -3, label: 'y=x²-2x-3' }], points: [{ x: 1, y: -4, label: '顶点(1,-4)' }], segments: [{ from: [1,-5], to: [1,5], dashed: true }] })`\n"
+        "- `window.MathStageGeom.triangle('#stage', { A: [0,0], B: [6,0], C: [2,4], showAltitude: true, showMedian: true })` 返回 `{ sides, angles, area, centroid }`。\n"
+        "- `window.MathStageGeom.circleGeometry('#stage', { radius: 5, centralAngleDeg: 100, showInscribed: true })` 返回 `{ radius, chordLength, centralAngleDeg, inscribedAngleDeg }`。"
+    ),
+    "board-v1": (
+        "动态几何与函数引擎 `board-v1`（已内置离线 JSXGraph + `window.MathStageBoard` 动态约束画板 + 全局 `window.MathStageReactive` 控件基座）：\n"
         "优先使用 `window.MathStageBoard` 构建可拖拽/动点/实时联动图形（DAG 自动维护几何约束，严禁手写 SVG 拖拽坐标换算）：\n"
         "- `const b = window.MathStageBoard.create('#stage', { xRange: [-6, 6], yRange: [-5, 5], keepAspectRatio: true })`\n"
         "- 自由点与路径动点：`const A = b.point(0, 0, { name: 'A' })`、`const P = b.glider(1, 0, segAB, { name: 'P', trace: false })`\n"
@@ -70,7 +81,7 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "- 控件与联动：用 `window.MathStageReactive`（`createStore`/`slider`/`toggle`/`stepper`/`playback`/`presetButtons`/`predictVerify`/`resetButton`）建控件并 `b.onUpdate(...)` 同步公式读数；滑块变动后调 `b.update()`。"
     ),
     "physics": (
-        "原语库 `physics`（挂载 `window.MathStagePhysics`，已默认内置 `window.MathStageReactive` 滑块/开关/预设/重置/猜测验证控件）：\n"
+        "原语库 `physics`（挂载 `window.MathStagePhysics`，动态拖动需同时声明 runtime_libs 中的 reactive，以启用 `window.MathStageReactive` 滑块/开关/预设/重置/猜测验证控件）：\n"
         "- `window.MathStagePhysics.forceDiagram('#stage', { surface: 'incline', inclineDeg: 30, showComponents: true, forces: [{ label: 'G', angleDeg: -90, magnitude: 10 }, { label: 'N', angleDeg: 60, magnitude: 8.66 }] })` 返回 `{ netFx, netFy, netMagnitude, netAngleDeg }`。\n"
         "- `window.MathStagePhysics.circuit('#stage', { mode: 'series', voltage: 6, switchClosed: true, resistors: [{ label: 'R1', ohms: 10 }, { label: 'R2', ohms: 20 }] })` 返回 `{ totalResistance, totalCurrent, branches }`。\n"
         "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4, draggableObject: true, onObjectMove: u => store.set('u', u) })` 支持直接拖动物体改变物距并在 F/2F 处吸附，返回 `{ imageDistance, magnification, nature }`。"
@@ -314,9 +325,10 @@ def _offline_jsxgraph_head_block() -> str:
     )
 
 
-def _offline_primitive_head_block(lib: str) -> str:
+def _offline_primitive_head_block(lib: str, *, guardian_view: bool = False) -> str:
     js = _load_vendor_text(f"mathstage-{lib}.js")
-    return f'<script data-mathstage-lib="{lib}">{js}</script>'
+    audience = ' data-guardian-view="true"' if guardian_view else ""
+    return f'<script data-mathstage-lib="{lib}"{audience}>{js}</script>'
 
 
 def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
@@ -561,20 +573,28 @@ def repair_script_latex_escapes(html_document: str) -> str:
     return _SCRIPT_BLOCK_RE.sub(_replace, html_document)
 
 
-def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None = None) -> str:
+def assemble_sandbox_html(
+    html_document: str, runtime_libs: Sequence[str] | None = None, *, guardian_view: bool = False
+) -> str:
     """Inject strict offline CSP, MathStageBridge, and requested local libraries."""
     libs = normalize_runtime_libs(runtime_libs)
     head_parts = [
         f'<meta http-equiv="Content-Security-Policy" content="{_SANDBOX_CSP}">',
         f'<script data-mathstage-lib="bridge">{_MATHSTAGE_BRIDGE_SCRIPT}</script>',
-        _offline_primitive_head_block("reactive"),
     ]
+    # Early dynamic drafts used the old geom ID and implicit reactive global.
+    uses_board = "board-v1" in libs or ("geom" in libs and "MathStageBoard" in html_document)
+    if uses_board or "reactive" in libs or "MathStageReactive" in html_document or (
+        "physics" in libs and "draggableObject" in html_document
+    ):
+        head_parts.append(_offline_primitive_head_block("reactive", guardian_view=guardian_view))
     if "katex" in libs:
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())
-    if "geom" in libs:
+    if uses_board:
         head_parts.append(_offline_jsxgraph_head_block())
+        head_parts.append(_offline_primitive_head_block("board-v1"))
     for primitive in ("arith", "geom", "physics", "chem"):
         if primitive in libs:
             head_parts.append(_offline_primitive_head_block(primitive))
@@ -781,6 +801,7 @@ def prerun_html_sandbox(
     html_document: str,
     *,
     runtime_libs: Sequence[str] | None = None,
+    guardian_view: bool = False,
     timeout_ms: int = 8000,
     capture_screenshot: bool = True,
     socket_path: str | None = None,
@@ -790,7 +811,7 @@ def prerun_html_sandbox(
     if violations:
         return SandboxPrerunResult(passed=False, errors=tuple(violations), stage="static_safety")
 
-    assembled = assemble_sandbox_html(html_document, runtime_libs)
+    assembled = assemble_sandbox_html(html_document, runtime_libs, guardian_view=guardian_view)
     uds = socket_path if socket_path is not None else os.environ.get("HTML_SANDBOX_SOCKET", "").strip()
     if uds:
         return _prerun_via_socket(

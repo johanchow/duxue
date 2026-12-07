@@ -7,7 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
-from app.agent_specs.configuration import fetch_admin_snapshot
 from app.agent_specs.mathstage import (
     AUTHOR,
     AUTHOR_FAST,
@@ -227,7 +226,7 @@ PROMPTS = {
         "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，"
         "判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n"
         "规则：\n"
-        "1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条选 `arith`；平面坐标系/函数图像/三角形辅助线/圆周角选 `geom`；受力分析/串并联电路/透镜成像光路选 `physics`；化学发生集气装置/原子离子结构/酸碱滴定曲线选 `chem`；含数学公式或化学方程式选 `katex`；需 3D 立体模型选 `three`）。\n"
+        "1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条选 `arith`；静态几何图选 `geom`；动态几何画板选 `board-v1`；参数控件或拖动物体选 `reactive`；受力分析/串并联电路/透镜成像光路选 `physics`；化学发生集气装置/原子离子结构/酸碱滴定曲线选 `chem`；含数学公式或化学方程式选 `katex`；需 3D 立体模型选 `three`）。\n"
         "2. `complexity`：\n"
         "   - 若命中 `arith`/`geom`/`physics`/`chem` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n"
         "   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n"
@@ -288,6 +287,7 @@ PROMPTS = {
 
 def _fetch_raw_working_draft():
     import os
+
     import httpx
     from dotenv import load_dotenv
 

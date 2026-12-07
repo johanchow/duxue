@@ -9,6 +9,8 @@ from typing import Any
 from uuid import UUID
 
 from app.agent_specs.release_runtime import pin_release
+from app.application.capabilities.workspace.guardian_experience import _image
+from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.application.ports.mentor_courseware import (
     CoursewareMediaRenderPort,
     DirectorDraftResult,
@@ -19,8 +21,6 @@ from app.application.ports.mentor_courseware import (
     ProblemVerificationPort,
 )
 from app.application.ports.problem_solving import QwenProblemSolverGateway
-from app.application.capabilities.workspace.guardian_experience import _image
-from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareStep,
@@ -56,6 +56,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
         res = prerun_html_sandbox(
             html_document,
             runtime_libs=runtime_libs,
+            guardian_view=True,
             timeout_ms=8000,
             capture_screenshot=True,
         )
@@ -255,14 +256,16 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
 
         try:
             with pin_release():
-                if "courseware.plan" not in load_definitions().units:
+                plan = load_definitions().units.get("courseware.plan")
+                if plan is None:
                     return (), "complex"
+            allowed = plan.output_schema["properties"]["recommended_primitives"]["items"]["enum"]
             user_msg = json.dumps(
                 {
                     "prompt_text": prompt_text,
                     "subject": baseline.subject,
                     "stem_text": baseline.stem_text[:600],
-                    "primitive_catalog": list(PRIMITIVE_CATALOG),
+                    "primitive_catalog": [item for item in PRIMITIVE_CATALOG if item["id"] in allowed],
                 },
                 ensure_ascii=False,
             )
@@ -469,7 +472,7 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
         if not all(_valid_finding(f) for f in raw_findings):
             # Malformed findings must never upgrade a failed verdict to passed.
             return PedagogicalJudgeResult(
-                passed=False if not data["passed"] else False,
+                passed=False,
                 critique=str(data.get("critique") or ""),
                 issues=("judge_invalid_findings",),
             )

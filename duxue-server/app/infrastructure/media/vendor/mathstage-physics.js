@@ -248,7 +248,10 @@
     var width = opts.width || 580;
     var height = opts.height || 300;
     var cx = width / 2, cy = height / 2;
-    var pxPerUnit = Math.min(8, (width * 0.42) / Math.max(u, fAbs * 2.2, isFinite(v) ? Math.min(Math.abs(v), 45) : 30));
+    var uMin = opts.uRange ? opts.uRange[0] : 3;
+    var uMax = opts.uRange ? opts.uRange[1] : Math.max(40, fAbs * 3.5);
+    var visibleExtent = opts.draggableObject ? uMax : Math.max(u, fAbs * 2.2, isFinite(v) ? Math.min(Math.abs(v), 45) : 30);
+    var pxPerUnit = Math.min(8, width * 0.42 / visibleExtent);
     var scaleH = pxPerUnit * 1.4;
 
     var svg = svgEl("svg", {
@@ -311,8 +314,23 @@
       }, "像 (" + nature + ")"));
     }
 
-    el.innerHTML = "";
-    el.appendChild(svg);
+    var previous = opts.draggableObject && el.querySelector("svg .ms-optics-object");
+    if (previous && previous.__dragOptions) {
+      // Keep the captured pointer on its original connected group.
+      var liveSvg = previous.ownerSVGElement;
+      previous.replaceChildren.apply(previous, Array.from(objGroup.childNodes));
+      Array.from(liveSvg.children).forEach(function (child) {
+        if (child !== previous) child.remove();
+      });
+      var afterObject = false;
+      Array.from(svg.children).forEach(function (child) {
+        if (child === objGroup) afterObject = true;
+        else liveSvg.insertBefore(child, afterObject ? null : previous);
+      });
+      objGroup = previous;
+    } else {
+      el.replaceChildren(svg);
+    }
 
     var result = {
       lensType: lensType,
@@ -324,8 +342,11 @@
     };
 
     if (opts.draggableObject && global.MathStageReactive && typeof global.MathStageReactive.bindDrag === "function") {
-      var uMin = opts.uRange ? opts.uRange[0] : 3;
-      var uMax = opts.uRange ? opts.uRange[1] : Math.max(40, fAbs * 3.5);
+      if (f > 0 && uMin <= 2 * f && uMax >= 2 * f && Math.abs(2 * f - round2(2 * f)) < 1e-8) {
+        objGroup.dataset.doubleFocus = String(round2(2 * f));
+      } else {
+        delete objGroup.dataset.doubleFocus;
+      }
       var onMove = typeof opts.onObjectMove === "function" ? opts.onObjectMove : null;
       global.MathStageReactive.bindDrag(objGroup, {
         id: opts.dragId || "optics_object_u",

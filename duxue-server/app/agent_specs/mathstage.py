@@ -24,7 +24,7 @@ MAX_MODEL_CALLS = 6
 class CoursewarePlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recommended_primitives: list[
-        Literal["arith", "geom", "physics", "chem", "katex", "three"]
+        Literal["arith", "geom", "board-v1", "reactive", "physics", "chem", "katex", "three"]
     ] = Field(default_factory=list)
     complexity: Literal["standard", "complex"] = "complex"
 
@@ -34,7 +34,7 @@ class HtmlDraft(BaseModel):
     change_summary: str = Field(min_length=1, max_length=500)
     methodology_key: str | None = None
     runtime_libs: list[
-        Literal["katex", "three", "arith", "geom", "physics", "chem"]
+        Literal["katex", "three", "arith", "geom", "board-v1", "reactive", "physics", "chem"]
     ] = Field(default_factory=list)
     fallback_summary: str = Field(min_length=1, max_length=4000)
     html_document: str = Field(min_length=1, max_length=320000)
@@ -106,6 +106,10 @@ def contracts(files=None):
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
+        versioned_libs = not gate and (
+            files is None
+            or files.get(f"agents/{name}.json", {}).get("output_contract") == name + ".output.v2"
+        )
         screenshot_review = (
             files is None
             or files.get(f"gates/{REVIEW}.json", {}).get("input_contract")
@@ -125,7 +129,7 @@ def contracts(files=None):
             risk_tier="protected" if gate else "standard",
             input_contract=name
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
-            output_contract=name + ".output.v1",
+            output_contract=name + (".output.v2" if versioned_libs else ".output.v1"),
             context_builder_id=name.replace("-", "_") + ".context",
             accepts_images=gate and screenshot_review,
             prompt={"id": name + ".prompt"},
@@ -135,9 +139,13 @@ def contracts(files=None):
                 else [{"component_id": name}, {"component_id": f"{name}-backup"}]
             ),
         )
-        doc["provider_output_schema" if gate else "output_schema"] = (
-            schema.model_json_schema()
-        )
+        output = schema.model_json_schema()
+        if not gate and not versioned_libs:
+            # Published v1 Admin bundles retain their exact original fingerprint.
+            field = "recommended_primitives" if name == PLAN else "runtime_libs"
+            items = output["properties"][field]["items"]
+            items["enum"] = [value for value in items["enum"] if value not in {"reactive", "board-v1"}]
+        doc["provider_output_schema" if gate else "output_schema"] = output
         if gate:
             doc.update(on_error="deny", safety_class="protected")
         result[f"{'gates' if gate else 'agents'}/{name}.json"] = doc
