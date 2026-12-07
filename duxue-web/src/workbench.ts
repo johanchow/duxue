@@ -34,6 +34,8 @@ export const deliveryLabels: Record<string, string> = {
 };
 
 export const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
+  problem_context_missing:
+    '缺少具体题目内容或题图，请补充完整题目或上传题图后重试。',
   output_length_truncated:
     '本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。',
   model_timeout: '生成服务响应超时，可能是当前任务耗时过长或服务短暂繁忙。',

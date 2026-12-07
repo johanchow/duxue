@@ -141,7 +141,8 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
             if verified is None:
                 raise ValueError("Mentor solver unavailable")
             baseline = build_baseline_from_solution(prompt_text=prompt_text, verified=verified)
-            put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
+            if not baseline.missing_problem_context:
+                put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
             return baseline
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("ProblemSolving ACL fallback to low-confidence baseline: %s", exc)

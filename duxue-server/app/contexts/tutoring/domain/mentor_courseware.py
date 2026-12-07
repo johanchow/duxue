@@ -66,6 +66,7 @@ class VerificationBaseline:
     dossier_ref: str | None = None
     approaches: tuple[dict[str, Any], ...] = ()
     final_answers: tuple[str, ...] = ()
+    missing_problem_context: bool = False
 
     @classmethod
     def create(
@@ -78,6 +79,7 @@ class VerificationBaseline:
         dossier_ref: str | None = None,
         approaches: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
         final_answers: list[str] | tuple[str, ...] = (),
+        missing_problem_context: bool = False,
     ) -> VerificationBaseline:
         norm_approaches = tuple(approaches)
         norm_answers = tuple(str(a) for a in final_answers)
@@ -101,10 +103,11 @@ class VerificationBaseline:
             dossier_ref=dossier_ref,
             approaches=norm_approaches,
             final_answers=norm_answers,
+            missing_problem_context=bool(missing_problem_context),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "baseline_hash": self.baseline_hash,
             "confidence": self.confidence,
             "summary_answer": self.summary_answer,
@@ -114,6 +117,9 @@ class VerificationBaseline:
             "approaches": list(self.approaches),
             "final_answers": list(self.final_answers),
         }
+        if self.missing_problem_context:
+            payload["missing_problem_context"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> VerificationBaseline:
@@ -126,6 +132,7 @@ class VerificationBaseline:
             dossier_ref=raw.get("dossier_ref"),
             approaches=tuple(raw.get("approaches") or ()),
             final_answers=tuple(str(x) for x in (raw.get("final_answers") or ())),
+            missing_problem_context=bool(raw.get("missing_problem_context", False)),
         )
 
 

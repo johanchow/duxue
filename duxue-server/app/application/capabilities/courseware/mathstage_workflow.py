@@ -117,6 +117,11 @@ def produce(
                 attachment_keys=courseware.attachment_keys,
                 guardian_id=courseware.guardian_id,
             )
+            if getattr(baseline, "missing_problem_context", False):
+                raise CoursewareInvariantViolationError(
+                    "problem_context_missing",
+                    "缺少具体题目内容或题图，请补充完整题目或上传题图后重试。",
+                )
             attached = owner._commands.attach_baseline(
                 courseware_id=courseware.courseware_id, baseline=baseline
             )
