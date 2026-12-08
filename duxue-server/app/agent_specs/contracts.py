@@ -55,7 +55,20 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         else:
             IDS[unit_id].model_validate(payload)
     elif unit_id in MATHSTAGE_UNITS:
-        MATHSTAGE_UNITS[unit_id].model_validate(payload)
+        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v3":
+            from app.agent_specs.mathstage import ActionCoursewarePlan
+
+            ActionCoursewarePlan.model_validate(payload)
+        elif unit_id in {"courseware.author", "courseware.author-fast"} and unit.output_contract == f"{unit_id}.output.v3":
+            from app.agent_specs.mathstage import SceneHtmlDraft
+
+            SceneHtmlDraft.model_validate(payload)
+        elif unit_id == "courseware.revise" and unit.output_contract == f"{unit_id}.output.v3":
+            from app.agent_specs.mathstage import SceneHtmlRevision
+
+            SceneHtmlRevision.model_validate(payload)
+        else:
+            MATHSTAGE_UNITS[unit_id].model_validate(payload)
     elif unit_id in WORKSPACE_UNITS:
         WORKSPACE_UNITS[unit_id].model_validate(payload)
     elif unit_id in {"ward.story-pages", "ward.anti_ghostwriting"}:

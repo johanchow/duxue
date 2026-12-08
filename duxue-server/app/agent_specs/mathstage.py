@@ -6,9 +6,10 @@ Editable prompts, model settings, topology and retry edges belong to Admin.
 from copy import deepcopy
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.agent_specs.configuration import code_contract
+from app.infrastructure.media.scene_spec import BoardSceneSpec
 
 FLOW = "interactive-courseware"
 PLAN = "courseware.plan"
@@ -24,9 +25,49 @@ MAX_MODEL_CALLS = 6
 class CoursewarePlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recommended_primitives: list[
-        Literal["arith", "geom", "physics", "chem", "katex", "three"]
+        Literal[
+            "arith", "geom", "board-v1", "reactive", "physics", "chem", "katex", "three"
+        ]
     ] = Field(default_factory=list)
     complexity: Literal["standard", "complex"] = "complex"
+
+
+class LearningAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    control_id: str = Field(min_length=1, max_length=80)
+    kind: Literal[
+        "drag_point",
+        "drag_on_path",
+        "drag_handle",
+        "slider",
+        "toggle",
+        "stepper",
+        "playback",
+        "preset_state",
+        "hotspot_select",
+        "predict_verify",
+    ]
+    output_id: str = Field(
+        min_length=1, max_length=80, description="独立、可见的教学读数或说明的 DOM id"
+    )
+    unchanged_ids: list[str] = Field(default_factory=list, max_length=4)
+    destination_id: str | None = Field(
+        default=None, description="拖动终点在可见画布上的标记 DOM id"
+    )
+    expected_text: str | None = Field(
+        default=None, description="动作完成后的预期可见读数"
+    )
+
+
+class ActionCoursewarePlan(CoursewarePlan):
+    learning_actions: list[LearningAction] = Field(min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def distinct_control_ids(self):
+        ids = [a.control_id for a in self.learning_actions]
+        if len(set(ids)) != len(ids):
+            raise ValueError("每个规划动作须使用唯一 control_id")
+        return self
 
 
 class HtmlDraft(BaseModel):
@@ -34,7 +75,9 @@ class HtmlDraft(BaseModel):
     change_summary: str = Field(min_length=1, max_length=500)
     methodology_key: str | None = None
     runtime_libs: list[
-        Literal["katex", "three", "arith", "geom", "physics", "chem"]
+        Literal[
+            "katex", "three", "arith", "geom", "board-v1", "reactive", "physics", "chem"
+        ]
     ] = Field(default_factory=list)
     fallback_summary: str = Field(min_length=1, max_length=4000)
     html_document: str = Field(min_length=1, max_length=320000)
@@ -51,6 +94,21 @@ class HtmlRevision(HtmlDraft):
     patches: list[Patch] = Field(default_factory=list, max_length=30)
     requires_reverify: StrictBool = False
     is_visual_only: StrictBool = False
+
+
+class SceneHtmlDraft(HtmlDraft):
+    html_document: str = Field(default="", max_length=320000)
+    scene_spec: BoardSceneSpec | None = None
+
+    @model_validator(mode="after")
+    def require_html_or_scene_spec(self):
+        if not self.html_document.strip() and not self.scene_spec:
+            raise ValueError("html_document 或 scene_spec 至少须提供一个")
+        return self
+
+
+class SceneHtmlRevision(HtmlRevision):
+    scene_spec: BoardSceneSpec | None = None
 
 
 class ReviewResult(BaseModel):
@@ -101,11 +159,33 @@ FILES = {
 }
 
 
-def contracts(files=None):
+def contracts(files=None, *, include_legacy_v3: bool = False):
     base = code_contract()["files"]
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
+        action_plan = name == PLAN and (
+            (files is None and include_legacy_v3)
+            or (
+                files is not None
+                and files.get(f"agents/{PLAN}.json", {}).get("output_contract")
+                == PLAN + ".output.v3"
+            )
+        )
+        scene_contract = name in {AUTHOR, AUTHOR_FAST, REVISE} and (
+            (files is None and include_legacy_v3)
+            or (
+                files is not None
+                and files.get(f"agents/{name}.json", {}).get("output_contract")
+                == name + ".output.v3"
+            )
+        )
+        versioned_libs = action_plan or scene_contract or (
+            not gate
+            and files is not None
+            and files.get(f"agents/{name}.json", {}).get("output_contract")
+            == name + ".output.v2"
+        )
         screenshot_review = (
             files is None
             or files.get(f"gates/{REVIEW}.json", {}).get("input_contract")
@@ -125,7 +205,14 @@ def contracts(files=None):
             risk_tier="protected" if gate else "standard",
             input_contract=name
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
-            output_contract=name + ".output.v1",
+            output_contract=name
+            + (
+                ".output.v3"
+                if action_plan or scene_contract
+                else ".output.v2"
+                if versioned_libs
+                else ".output.v1"
+            ),
             context_builder_id=name.replace("-", "_") + ".context",
             accepts_images=gate and screenshot_review,
             prompt={"id": name + ".prompt"},
@@ -135,9 +222,26 @@ def contracts(files=None):
                 else [{"component_id": name}, {"component_id": f"{name}-backup"}]
             ),
         )
-        doc["provider_output_schema" if gate else "output_schema"] = (
-            schema.model_json_schema()
+        output_model = (
+            ActionCoursewarePlan
+            if action_plan
+            else SceneHtmlRevision
+            if scene_contract and name == REVISE
+            else SceneHtmlDraft
+            if scene_contract
+            else schema
         )
+        output = output_model.model_json_schema()
+        if not gate and not versioned_libs:
+            # Published v1 Admin bundles retain their exact original fingerprint.
+            field = "recommended_primitives" if name == PLAN else "runtime_libs"
+            items = output["properties"][field]["items"]
+            items["enum"] = [
+                value
+                for value in items["enum"]
+                if value not in {"reactive", "board-v1"}
+            ]
+        doc["provider_output_schema" if gate else "output_schema"] = output
         if gate:
             doc.update(on_error="deny", safety_class="protected")
         result[f"{'gates' if gate else 'agents'}/{name}.json"] = doc
@@ -180,7 +284,9 @@ def validate_safety(document):
         if node == FLOW + ".review":
             gates |= 2
         if definition.get("handler_id") == "courseware.publish" and gates != 3:
-            raise ValueError("Interactive courseware publication bypasses a mandatory gate")
+            raise ValueError(
+                "Interactive courseware publication bypasses a mandatory gate"
+            )
         frontier.extend(
             (e["to"], gates) for e in document["edges"] if e["from"] == node
         )

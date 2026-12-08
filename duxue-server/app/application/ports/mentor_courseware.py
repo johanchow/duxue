@@ -118,6 +118,7 @@ class PedagogicalDirectorPort(Protocol):
         compact_mode: bool = False,
         recommended_primitives: tuple[str, ...] = (),
         fast_path: bool = False,
+        learning_actions: tuple[dict, ...] = (),
     ) -> DirectorDraftResult: ...
 
     def draft_revision(
@@ -143,6 +144,7 @@ class PedagogicalJudgePort(Protocol):
         screenshot_data_url: str | None = None,
         revision_instruction: str | None = None,
         previous_html: str | None = None,
+        learning_actions: tuple[dict, ...] = (),
     ) -> PedagogicalJudgeResult: ...
 
 
@@ -156,4 +158,5 @@ class CoursewareMediaRenderPort(Protocol):
         html_document: str,
         *,
         runtime_libs: tuple[str, ...] = (),
+        learning_actions: tuple[dict, ...] = (),
     ) -> HtmlSandboxCheckResult: ...

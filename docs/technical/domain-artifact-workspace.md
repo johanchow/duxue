@@ -5,9 +5,9 @@
 逐题核验接收 `ProblemSolving` 的求解结果，并统一遵循 `ProblemProfile` 与 `VerificationRoutingPolicy`（见 [ProblemSolving §4.2.1](domain-problem-solving.md#421-统一题目分类模型problemprofile与核验路由策略verificationroutingpolicy)）：开放活动/说理类（`open_rubric`）跳过重型数值求解并标记为 `not_applicable`；客观题中 `ready` 且高置信（`high`）直接采信；若双路独立求解均存活且答案一致（`route_count >= 2`、`comparison == "consistent"`，含确定性引擎无法判定时由全学科语义一致性裁判确认等价）、无题干争议、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`），同样形成参考基准（不改变 `Tutoring` 学生答疑的 `high`-only 门禁）。未达上述条件但存在单一候选答案且题干无争议时，仍可由隔离算术引擎对规范化后的纯算式题干（`×/x/÷` 归一为 `*/`）做精确等值证明。备课由 `edu-lesson-pack` workflow 驱动；跨轮次对话自动透传上一轮产物的结构化摘要（含待复核题题干）；`lesson_pack` 局部修订保留未修改变式题并直接复用其既有核验结果。批改判定支持四态（`correct` / `partial` / `incorrect` / `needs_manual_review`）与可选分值（`score_earned` / `score_possible`），原图红笔批注工具（`image.annotate_overlay`）同步支持红勾（`check`）、红半勾（`partial` / `half_check`）与红叉（`cross`）。
 
 
-> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.2 · 2026-12-01  
+> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.3 · 2026-12-07  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
-> 关联：[DDD 系统总览](ddd-overview.md) · [Conversation 与通用 Agent 编排](domain-conversation.md) · [ProblemSolving](domain-problem-solving.md) · [Tutoring](domain-tutoring.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
+> 关联：[DDD 系统总览](ddd-overview.md) · [Conversation 与通用 Agent 编排](domain-conversation.md) · [ProblemSolving](domain-problem-solving.md) · [Tutoring](domain-tutoring.md) · [MathStage 全学科交互引擎与协议专题](topic-mathstage-interactive.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
 全系统 Domain Inventory、Domain Map 与分层架构图唯一归属 [ddd-overview.md](ddd-overview.md)。本 Domain 是 **Core Domain**，负责双端所有多形态、可版本化、可对话局部修订的教育产物（`EduArtifact`）的生命周期、核验诚实与资产沉淀。
 
@@ -79,7 +79,7 @@
 | `ArtifactPatch` | Value Object | `patch_id` | 局部修订指令：`op`（`insert \| update \| delete \| split \| replace`）、`target_block_id`、`requires_reverify` 与候选块载荷；作为 `ArtifactInvariantPolicy` 的输入值对象参与局部重算与差异审计 |
 | `DeliveryGrade` | Value Object | None | 产物版本交付成色闭集（与 `VerificationStatus` 正交，仅 `status == "ready"` 生效）：`verified`（沙箱与质量审核全通过）\| `draft_needs_review`（安全通过、主形态可渲染，存在软校验提示或裁判未就绪）\| `fallback_only`（动态主形态渲染失败，已自动降级为可阅读/可继续修复的静态结构版） |
 | `ReviewWarningCode` | Value Object | None | 非阻断审校提示闭集（配合 `review_notes[]` 透传端侧，支撑一键按提示续修）：`html_sandbox_failed \| pedagogical_review_failed \| delivery_review_warning \| partial_media_dropped \| review_unavailable \| budget_reached_with_draft` |
-| `ProductionFailureReason` | Value Object | None | 终态失败闭集（仅在触碰内容安全硬红线或无任何可渲染草稿时落 `status == "failed"`）：`output_safety_blocked \| output_length_truncated \| model_timeout \| model_output_invalid \| production_failed`；决定端侧人话提示与恢复动作，禁止将已有可用草稿的软审校瑕疵归入终态失败 |
+| `ProductionFailureReason` | Value Object | None | 终态失败闭集（仅在触碰内容安全硬红线、缺少必要题面输入或无任何可渲染草稿时落 `status == "failed"`）：`output_safety_blocked \| problem_context_missing \| output_length_truncated \| model_timeout \| model_output_invalid \| production_failed`；决定端侧人话提示与恢复动作，禁止将已有可用草稿的软审校瑕疵归入终态失败，亦禁止在题面缺失时硬造课件并标 `verified` |
 
 ### 2.4 Aggregate Internal UML
 
@@ -217,36 +217,43 @@ sequenceDiagram
     participant RN as Model Director, Render & Judge (Infrastructure)
     participant AGG as EduArtifact (Aggregate Root)
 
-    U->>IF: 在对话中创建产物 或 从「我的资源库」发起局部修订
+    U->>IF: 在对话中创建产物（经 Conversation Handoff 解析）或 从「我的资源库」发起局部修订
     IF->>CMD: CreateEduArtifact / RequestArtifactRevision
     CMD->>AGG: 校验权限与 CAS，创建 drafting 或锁定 active_revision_id（本地短事务）
     CMD-->>IF: 202 Accepted {artifact_id, state_revision}
     CMD--)PM: 触发异步编排 / 局部修订任务
 
     Note over PM: 若需核验/批改/出题自验，由 EduAgentOrchestrator 调用 ProblemSolving Tool 获取 VerificationBaseline
-    opt 取得新的 VerificationBaseline
-        PM->>CMD: AttachVerificationBaseline(artifact_id, baseline)
-        CMD->>AGG: 挂接不可变基线（本地短事务，首段核验速览可读）
-    end
+    alt 读题判定题面与原图均缺失（needs_student_confirmation=true 且无有效题干/小问）
+        PM->>CMD: FailArtifactProduction(problem_context_missing)
+        CMD->>AGG: 初版立即置 failed（fail-fast，严禁臆造课件或标 verified）
+    else 取得有效 VerificationBaseline 或无需独立求解
+        opt 取得新的 VerificationBaseline
+            PM->>CMD: AttachVerificationBaseline(artifact_id, baseline)
+            CMD->>AGG: 挂接不可变基线（本地短事务，首段核验速览可读）
+        end
 
-    PM->>RN: 生成初稿（courseware.author，24K 上限）或局部 Patch（courseware.revise）（事务外）
-    opt 初稿触发 length_truncated / json_parse_error / contract_error 且预算允许
-        PM->>RN: 复用既有基线触发至多 1 次精简模式重生成（author_compact，compact_mode=true）
-    end
-    alt 未获得合法候选（精简重生成仍失败 或 超时/初始化异常）
-        PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
-        CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本（永不永久卡死 drafting）
-    else 已获得合法候选
-        PM->>RN: MathStage 脚本隔离预运行（至多 2 次修复）→ 异构质量审稿（至多 1 次修复）（事务外）
-        alt 审核通过
-            PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
-            CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
-        else 有界重试耗尽
+        PM->>RN: 生成初稿（courseware.author，24K 上限）或局部 Patch（courseware.revise）（事务外）
+        opt 初稿触发 length_truncated / json_parse_error / contract_error 且预算允许
+            PM->>RN: 复用既有基线触发至多 1 次精简模式重生成（author_compact，compact_mode=true）
+        end
+        alt 未获得合法候选（精简重生成仍失败 或 超时/初始化异常）
             PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
-            CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本
+            CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本（永不永久卡死 drafting）
+        else 已获得合法候选
+            PM->>RN: MathStage 脚本隔离预运行（至多 2 次修复）→ 异构质量审稿（至多 1 次修复）（事务外）
+            alt 审核通过
+                PM->>CMD: PublishArtifactVersion(candidate_version, expected_state_revision)
+                CMD->>AGG: ArtifactInvariantPolicy + ArtifactVersionPolicy + CAS 校验并发布版本
+            else 有界重试耗尽
+                PM->>CMD: FailArtifactProduction(reason_code, degraded_text?)
+                CMD->>AGG: 初版置 failed；修订仅释放槽位保留原 ready 版本
+            end
         end
     end
 ```
+
+> **跨轮创建与失败重试的上下文边界**：从对话转入异步课件创建（含按钮直达与失败重试）时，自包含题干与历史题图由 `Conversation` 的统一 Handoff Context 解析并装配（见 [domain-conversation.md §3.4.3](domain-conversation.md#3-统一跨轮上下文与-skill-交接契约unified-handoff-context2026-12-07-演进)）；失败课件点击重试时须保留原课件已绑定的 `attachment_keys` 或经同线程 Handoff 重新解析，严禁固定传空附件覆盖原题图。
 
 #### Sequence Diagram Participant Inventory（Async Production）
 
@@ -575,6 +582,8 @@ erDiagram
 ## 六、端侧交互渲染底座：离线 Web 数理舞台（Duxue MathStage Runtime）
 
 > 适用于 `interactive_courseware`（成人完整动态课件 + Ward 原理探索演示）及其他需要预定外交互动画的教育产物：采用**「沙箱自包含 HTML/CSS/JS（主路径）+ 既有预置组件兼容 + 容器外已审核静态图文降级」**混合路线，由服务端 LLM 基于确定性核验基线生成交互代码，客户端提供统一隔离 HTML 容器渲染，彻底摆脱按学科题型穷举前端组件白名单的限制。
+>
+> **全学科交互引擎演进专题**：底层单一标准 Web 主路径（原生 SVG / Canvas 2D + 原生 HTML 控件 + Pointer Events + 按需离线扩展库 `katex`/`three`/`arith`/`physics`/`chem`/`geom`）、11 类标准 K12 交互枚举及 Playwright 真实交互自动验收协议，见唯一事实源 [MathStage 全学科交互引擎与协议专题设计](topic-mathstage-interactive.md)。
 
 1. **三层渲染路径**：
    - **`math_stage_script`（预定外任意交互/动画主路径）**：针对乘法竖式、分数拆解、几何动态演示、函数变换、物理实验等任意不预设场景，在先取得 `ProblemSolving` 不可变 `VerificationBaseline`（验证优先）的前提下，由 LLM 生成**单文件自包含 HTML/CSS/JS**（内联样式与原生 JS/SVG/Canvas，零外部 CDN 依赖；或遵守 `mount` / `render` / `dispose` 契约的脚本），按内容哈希绑定 `runtime_version`；

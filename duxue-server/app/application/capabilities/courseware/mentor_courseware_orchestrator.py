@@ -253,6 +253,7 @@ class MentorCoursewareOrchestrator:
 from app.contexts.artifact_workspace.domain.delivery import PRODUCTION_FAILURE_REASONS
 
 _INITIAL_FAILURE_MESSAGES: dict[str, str] = {
+    "problem_context_missing": "缺少具体题目内容或题图，请补充完整题目或上传题图后重试。",
     "output_length_truncated": "本次要求的互动功能较多，单次生成的课件代码超出长度上限，未能完整输出。",
     "model_timeout": "生成服务响应超时，可能是当前任务耗时较长或服务短暂繁忙。",
     "model_output_invalid": "模型未返回符合格式的课件结构，未能完成生成。",
@@ -267,6 +268,13 @@ def _classify_failure_reason(error: Exception) -> str:
     code = getattr(error, "code", None)
     if code in PRODUCTION_FAILURE_REASONS:
         return code
+    if code in {
+        "html_patch_failed",
+        "html_revision_empty",
+        "html_revision_unchanged",
+        "scene_spec_invalid",
+    }:
+        return "model_output_invalid"
     if isinstance(error, (TimeoutError, ModelTimeBudgetExceeded)):
         return "model_timeout"
     if isinstance(error, ModelGatewayError):

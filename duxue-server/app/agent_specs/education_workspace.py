@@ -64,7 +64,12 @@ class SkillChoice(SkillChoiceLegacy):
     intermediate_only: bool = Field(
         default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
     )
-    sub_goal: str | None = Field(default=None, max_length=1000)
+    sub_goal: str | None = Field(default=None, max_length=2400)
+    source_image_refs: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description="按需从 previous.window 引用的历史图片脱敏编号（如 hist_img_1）",
+    )
     finish_reason: (
         Literal["all_done", "precondition_unmet", "needs_clarification"] | None
     ) = None
@@ -74,6 +79,15 @@ class SkillChoice(SkillChoiceLegacy):
     def normalize_sub_goal(cls, value):
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("source_image_refs", mode="before")
+    @classmethod
+    def normalize_source_image_refs(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [item.strip() for item in value if isinstance(item, str) and item.strip()]
         return value
 
 
@@ -538,6 +552,17 @@ def contracts(files=None, *, include_audio=True):
             result[planner]["output_schema"]["properties"]["sub_goal"]["anyOf"][0][
                 "minLength"
             ] = 1
+        if any(
+            branch.get("type") == "string" and branch.get("maxLength") == 1000
+            for branch in planner_props.get("sub_goal", {}).get("anyOf", [])
+        ):
+            result[planner]["output_schema"]["properties"]["sub_goal"]["anyOf"][0][
+                "maxLength"
+            ] = 1000
+        if "source_image_refs" not in planner_props:
+            result[planner]["output_schema"]["properties"].pop(
+                "source_image_refs", None
+            )
         if "intermediate_only" not in planner_props:
             result[planner]["output_schema"]["properties"].pop(
                 "intermediate_only", None

@@ -248,7 +248,10 @@
     var width = opts.width || 580;
     var height = opts.height || 300;
     var cx = width / 2, cy = height / 2;
-    var pxPerUnit = Math.min(8, (width * 0.42) / Math.max(u, fAbs * 2.2, isFinite(v) ? Math.min(Math.abs(v), 45) : 30));
+    var uMin = opts.uRange ? opts.uRange[0] : 3;
+    var uMax = opts.uRange ? opts.uRange[1] : Math.max(40, fAbs * 3.5);
+    var visibleExtent = opts.draggableObject ? uMax : Math.max(u, fAbs * 2.2, isFinite(v) ? Math.min(Math.abs(v), 45) : 30);
+    var pxPerUnit = Math.min(8, width * 0.42 / visibleExtent);
     var scaleH = pxPerUnit * 1.4;
 
     var svg = svgEl("svg", {
@@ -272,11 +275,22 @@
       }
     });
 
-    // Object arrow
+    // Object arrow (optional direct drag along principal axis)
     var ox = cx - u * pxPerUnit;
     var oy = cy - h * scaleH;
-    svg.appendChild(svgEl("line", { x1: ox, y1: cy, x2: ox, y2: oy, stroke: "#1d4ed8", "stroke-width": 3 }));
-    svg.appendChild(svgEl("text", { x: ox, y: oy - 8, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: "#1d4ed8" }, "物"));
+    var objGroup = svgEl("g", { class: "ms-optics-object" });
+    if (opts.draggableObject) {
+      objGroup.appendChild(svgEl("rect", {
+        x: ox - 18, y: Math.min(cy, oy) - 10, width: 36, height: Math.abs(cy - oy) + 20,
+        fill: "transparent"
+      }));
+      objGroup.appendChild(svgEl("circle", {
+        cx: ox, cy: cy, r: 6, fill: "#1d4ed8", stroke: "#ffffff", "stroke-width": 2
+      }));
+    }
+    objGroup.appendChild(svgEl("line", { x1: ox, y1: cy, x2: ox, y2: oy, stroke: "#1d4ed8", "stroke-width": 3 }));
+    objGroup.appendChild(svgEl("text", { x: ox, y: oy - 8, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: "#1d4ed8" }, opts.draggableObject ? "物(可拖)" : "物"));
+    svg.appendChild(objGroup);
 
     // Rays and Image
     if (isFinite(v)) {
@@ -300,9 +314,25 @@
       }, "像 (" + nature + ")"));
     }
 
-    el.innerHTML = "";
-    el.appendChild(svg);
-    return {
+    var previous = opts.draggableObject && el.querySelector("svg .ms-optics-object");
+    if (previous && previous.__dragOptions) {
+      // Keep the captured pointer on its original connected group.
+      var liveSvg = previous.ownerSVGElement;
+      previous.replaceChildren.apply(previous, Array.from(objGroup.childNodes));
+      Array.from(liveSvg.children).forEach(function (child) {
+        if (child !== previous) child.remove();
+      });
+      var afterObject = false;
+      Array.from(svg.children).forEach(function (child) {
+        if (child === objGroup) afterObject = true;
+        else liveSvg.insertBefore(child, afterObject ? null : previous);
+      });
+      objGroup = previous;
+    } else {
+      el.replaceChildren(svg);
+    }
+
+    var result = {
       lensType: lensType,
       focalLength: round2(f),
       objectDistance: round2(u),
@@ -310,6 +340,45 @@
       magnification: isFinite(m) ? round2(m) : null,
       nature: nature
     };
+
+    if (opts.draggableObject && global.MathStageReactive && typeof global.MathStageReactive.bindDrag === "function") {
+      if (f > 0 && uMin <= 2 * f && uMax >= 2 * f && Math.abs(2 * f - round2(2 * f)) < 1e-8) {
+        objGroup.dataset.doubleFocus = String(round2(2 * f));
+      } else {
+        delete objGroup.dataset.doubleFocus;
+      }
+      var onMove = typeof opts.onObjectMove === "function" ? opts.onObjectMove : null;
+      global.MathStageReactive.bindDrag(objGroup, {
+        id: opts.dragId || "optics_object_u",
+        kind: "drag_handle",
+        label: "拖动物体改变物距 u",
+        axis: "x",
+        bounds: { x: [uMin, uMax] },
+        snapPoints: [fAbs, fAbs * 2],
+        snapThreshold: 0.6,
+        toWorld: function (localX) {
+          return { x: round2((cx - localX) / pxPerUnit), y: 0 };
+        },
+        onDrag: function (world) {
+          if (onMove) onMove(round2(world.x));
+        },
+        readValue: function () { return round2(u); },
+        applyTestStep: function () {
+          if (!onMove) return;
+          var nextU = Math.abs(u - fAbs * 2) > 1 ? fAbs * 2 : fAbs * 1.5;
+          onMove(round2(nextU));
+        },
+        readDerivedMetrics: function () {
+          return {
+            objectDistance: result.objectDistance,
+            imageDistance: result.imageDistance === null ? "Infinity" : result.imageDistance,
+            nature: result.nature
+          };
+        }
+      });
+    }
+
+    return result;
   }
 
   global.MathStagePhysics = Object.freeze({

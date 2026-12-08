@@ -83,3 +83,5 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-06 成人创作新增 MP3 朗读资产。意图和配音风格经创作 Prompt 判断，代码校验同账户真实资产。对话媒体在产物生成后从版本块生成，固定到该版本。创作内层本轮工具结果与历史摘要分开，避免修订把上一轮的成功状态误当作已重配。交付与导出契约见 [ArtifactWorkspace 设计](../../docs/technical/domain-artifact-workspace.md#七多模态教育材料扩充架构目标演进)。
 
 - 2026-12-06 创作舞台打开后默认保留普通对话入口，用户可显式切换到「修订当前产物」。修订候选缺少定位时，给作者标明缺失的候选块序号与现有合法 ID，再试后仍无法定位则保留原版本，返回面向用户的提示。
+
+- 2026-12-07 排查正式环境 09:48 互动课件（trace `6edecb6243c63114f5063c879ef47fbb`）：从带图答疑转做互动课件时，`requested_skills`/`skill_hint` 直达路径跳过 Planner 直接把 5 字短句 `"解答这个题"` 与空附件传给 `create_courseware`，且历史投影原本剥掉了历史图片引用；下游 `stem-extract` 返回 `needs_student_confirmation=true` 后也未阻断，硬造课件并标 `verified`。已在 Application 层 `app/application/agent_entry/handoff_context.py` 统一收口线程历史投影（保留脱敏 `image_refs` 与请求内受权映射 `authorized_history_images`）与跨技能 Handoff 解析：`SkillChoice` 新增 `source_image_refs` 并将 `sub_goal` 上限扩至 2400（兼容历史 Admin 快照），直达路径存在前文时走锁定目标技能的轻量 Handoff 解析并按白名单装配历史图片；`interactive-courseware` 准备阶段对 `missing_problem_context` 立即 fail-fast 为 `problem_context_missing`；Web 失败卡片同步引导补充题目。Admin 线上/测试草稿的 `edu.skill-planner` Prompt 与 Schema 需按 `scripts/upgrade_edu_workspace.py` 导入发布后对自由对话路由生效。

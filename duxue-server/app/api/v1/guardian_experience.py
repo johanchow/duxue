@@ -18,14 +18,12 @@ from app.api.deps import Principal, current_guardian
 from app.api.reply_events import GUIDE_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
+from app.application.agent_entry.handoff_context import build_adult_thread_context
 from app.application.agent_entry.role_policy import normalize_role
 from app.application.agent_entry.selected_skill import adult_reply, run_adult_composite_turn
 from app.application.queries.problem_dossier import GetProblemDossierQuery
 from app.application.queries.pronunciation_speech import canonical_rate
-from app.application.queries.run_transcript import (
-    MAX_UTTERANCES,
-    select_recent_utterances,
-)
+from app.application.queries.run_transcript import MAX_UTTERANCES
 from app.application.capabilities.workspace.guardian_experience import (
     ExperienceMode,
     experience_turn,
@@ -90,41 +88,6 @@ _MENTOR_STAGES = {
 }
 
 
-def _history_windows(recent):
-    """Project delivered turns, preserving the domain's latest topic boundary."""
-    visible = []
-    domain = []
-    for turn in reversed(recent):
-        pair = [
-            {
-                "turn_id": turn.id,
-                "author": "ward",
-                "text": turn.content,
-                "attachment_refs": turn.attachments,
-            },
-            {
-                "turn_id": turn.id,
-                "author": "companion",
-                "text": turn.reply.get("content", ""),
-            },
-        ]
-        visible.extend(pair)
-        saved = (
-            turn.continuation.get("window") if turn.reply.get("state_token") else None
-        )
-        if saved and saved[-1].get("author") == "companion":
-            # Keep domain turn IDs, signed handoffs and deliberate topic resets.
-            # Composite delivery may have replaced the domain's final text.
-            domain = [*saved[:-1], {**saved[-1], "text": pair[-1]["text"]}]
-        else:
-            domain.extend(pair)
-    transcript, _ = select_recent_utterances(visible, exclude_turn_id=None)
-    window, _ = select_recent_utterances(domain, exclude_turn_id=None)
-    return [
-        {"author": row["author"], "text": row["text"]} for row in transcript
-    ], window
-
-
 def execute_turn(
     body, request, response, principal, db, *, plan=False, skill_hint=None, requested_skills=()
 ):
@@ -154,6 +117,7 @@ def execute_turn(
         return past.reply
 
     previous_context = None
+    authorized_history_images: dict[str, str] = {}
     if body.thread_id:
         thread = thread_for(db, principal, body.thread_id)
         version = thread.version
@@ -172,25 +136,11 @@ def execute_turn(
             )
             if recent:
                 previous = recent[0]
-                transcript, window = _history_windows(recent)
-                previous_context = {
-                    "window": transcript,
-                    "request": previous.content,
-                    "reply": str(previous.reply.get("content") or "")[:2000],
-                }
-                if previous.reply.get("artifact_type"):
-                    previous_context["artifact_type"] = previous.reply["artifact_type"]
-                prev_artifact_id = previous.reply.get("artifact_id")
-                if not prev_artifact_id and isinstance(previous.reply.get("artifacts"), list):
-                    for art in reversed(previous.reply["artifacts"]):
-                        if isinstance(art, dict) and art.get("artifact_id"):
-                            prev_artifact_id = art["artifact_id"]
-                            break
-                if prev_artifact_id:
-                    previous_context["artifact_id"] = str(prev_artifact_id)
+
+                def _load_artifact_summary(artifact_id: str) -> dict | None:
                     try:
                         prev_row = workspace_documents.owned(
-                            db, principal.user_id, prev_artifact_id
+                            db, principal.user_id, artifact_id
                         )
                         prev_view = workspace_documents.view(db, prev_row)
                         prev_doc = education_workspace.Document(
@@ -198,11 +148,15 @@ def execute_turn(
                             title=str(prev_view.get("title") or prev_row.title or ""),
                             blocks=list(prev_view.get("blocks") or []),
                         )
-                        previous_context["artifact_summary"] = (
-                            education_workspace.summarize_document(prev_doc)
-                        )
+                        return education_workspace.summarize_document(prev_doc)
                     except HTTPException:
-                        pass
+                        return None
+
+                previous_context, window, authorized_history_images = (
+                    build_adult_thread_context(
+                        recent, artifact_summary_loader=_load_artifact_summary
+                    )
+                )
                 if not state.get("handoff"):
                     state = {**previous.continuation, "window": window}
             elif not state.get("handoff"):
@@ -268,6 +222,7 @@ def execute_turn(
                     message=body.content,
                     attachments=body.attachment_keys,
                     previous=previous,
+                    authorized_history_images=authorized_history_images,
                     invoke_domain=domain_reply,
                     create_courseware=create_courseware,
                     skill_hint=skill_hint,

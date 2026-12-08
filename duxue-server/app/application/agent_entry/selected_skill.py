@@ -321,9 +321,11 @@ def run_adult_composite_turn(
     skill_hint=None,
     initial_choice=None,
     requested_skills=(),
+    authorized_history_images=None,
     max_skills: int = MAX_SKILLS_PER_TURN,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
+    from app.application.agent_entry.handoff_context import effective_attachments_for_step
     from app.application.agent_entry.role_policy import ADULT_ROLES
     from app.application.commands.workspace_documents import honest
     from app.application.capabilities.workspace import education_workspace as ws
@@ -346,6 +348,29 @@ def run_adult_composite_turn(
     pending_choice = initial_choice
     in_general_mode = False
     search_count = 0
+    resolved_handoffs: dict[str, tuple[str, list[str]]] = {}
+
+    def _resolve_locked_handoff(target_skill: str) -> tuple[str, list[str]]:
+        if target_skill in resolved_handoffs:
+            return resolved_handoffs[target_skill]
+        if not previous:
+            resolved_handoffs[target_skill] = (message, [])
+            return message, []
+        try:
+            resolved = ws.choose_skill(
+                content=message,
+                keys=attachments,
+                previous=previous,
+                role=role,
+                locked_skill=target_skill,
+                completed_steps=list(completed_steps) if completed_steps else None,
+            )
+            goal = resolved.sub_goal or message
+            refs = list(getattr(resolved, "source_image_refs", None) or ())
+        except Exception:  # noqa: BLE001 - never block explicit button/retry if planner fails
+            goal, refs = message, []
+        resolved_handoffs[target_skill] = (goal, refs)
+        return goal, refs
 
     def _effective_action(choice):
         if choice.action is not None:
@@ -394,9 +419,16 @@ def run_adult_composite_turn(
         nonlocal domain_reply
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
+        step_attachments = (
+            list(args["attachment_keys"])
+            if "attachment_keys" in args
+            else list(attachments)
+        )
         if target_skill == "edu.interactive_courseware" and create_courseware is not None:
             try:
-                cid = create_courseware(prompt_text=sub_goal, attachment_keys=attachments)
+                cid = create_courseware(
+                    prompt_text=sub_goal, attachment_keys=step_attachments
+                )
             except Exception as exc:
                 if completed_steps:
                     partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
@@ -428,7 +460,7 @@ def run_adult_composite_turn(
             doc = ws.build_document(
                 owner=owner,
                 content=sub_goal,
-                keys=attachments,
+                keys=step_attachments,
                 skill=target_skill,
                 previous=merged_prev,
                 **({"tool_context": _context} if target_skill == "edu.creative_studio" else {}),
@@ -528,12 +560,13 @@ def run_adult_composite_turn(
             summary_content = domain_reply["content"]
             return _respond()
 
+        step_image_refs: list[str] = []
         if requested_skills:
             if len(completed_steps) >= len(requested_skills):
                 summary_content = _default_summary()
                 return _respond()
             target = requested_skills[len(completed_steps)]
-            sub_goal = message
+            sub_goal, step_image_refs = _resolve_locked_handoff(target)
             if target == "edu.interactive_courseware":
                 # Carry only checked corrections from this turn into the teaching handoff.
                 corrections = [
@@ -543,7 +576,7 @@ def run_adult_composite_turn(
                 ]
                 if corrections:
                     sub_goal = (
-                        message[:1200]
+                        sub_goal[:1200]
                         + "\n已核验的错题：\n"
                         + "\n".join(corrections)[:1100]
                     )
@@ -561,7 +594,7 @@ def run_adult_composite_turn(
                 )
                 return _respond()
             target = skill_hint
-            sub_goal = message
+            sub_goal, step_image_refs = _resolve_locked_handoff(target)
             action = "run_skill"
         else:
             if pending_choice is None:
@@ -583,6 +616,7 @@ def run_adult_composite_turn(
             action = _effective_action(pending_choice)
             target = pending_choice.skill
             sub_goal = pending_choice.sub_goal or message
+            step_image_refs = list(getattr(pending_choice, "source_image_refs", None) or ())
 
             if action == "finish":
                 media_items = _collect_inline_media(
@@ -676,7 +710,11 @@ def run_adult_composite_turn(
             summary_content = _default_summary()
             return _respond()
 
-        if target == "edu.worksheet_grading" and not attachments:
+        step_attachments = effective_attachments_for_step(
+            attachments, step_image_refs, authorized_history_images
+        )
+
+        if target == "edu.worksheet_grading" and not step_attachments:
             if completed_steps:
                 partial_failure_note = "批改作业需要上传作业照片，已先交付其他已完成内容。"
                 summary_content = _default_summary()
@@ -707,6 +745,7 @@ def run_adult_composite_turn(
                     "artifact_type": kind,
                     "skill_id": target,
                     "sub_goal": sub_goal,
+                    "attachment_keys": step_attachments,
                     "tool_results": list(state["tool_results"]),
                     "intermediate_only": intermediate_only,
                 },
@@ -721,6 +760,7 @@ def run_adult_composite_turn(
                         "artifact_type": "interactive_courseware",
                         "skill_id": target,
                         "sub_goal": sub_goal,
+                        "attachment_keys": step_attachments,
                     },
                 )
             recommend_courseware = True

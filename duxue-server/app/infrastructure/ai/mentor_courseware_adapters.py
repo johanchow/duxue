@@ -9,6 +9,8 @@ from typing import Any
 from uuid import UUID
 
 from app.agent_specs.release_runtime import pin_release
+from app.application.capabilities.workspace.guardian_experience import _image
+from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.application.ports.mentor_courseware import (
     CoursewareMediaRenderPort,
     DirectorDraftResult,
@@ -19,8 +21,6 @@ from app.application.ports.mentor_courseware import (
     ProblemVerificationPort,
 )
 from app.application.ports.problem_solving import QwenProblemSolverGateway
-from app.application.capabilities.workspace.guardian_experience import _image
-from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareStep,
@@ -33,6 +33,12 @@ from app.infrastructure.media.html_sandbox import (
     extract_focus_hints,
     normalize_runtime_libs,
     prerun_html_sandbox,
+    primitive_docs_for,
+    remove_redundant_runtime_scripts,
+)
+from app.infrastructure.media.scene_spec import (
+    compile_scene_spec_to_html,
+    validate_scene_spec,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,10 +58,13 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
         html_document: str,
         *,
         runtime_libs: tuple[str, ...] = (),
+        learning_actions: tuple[dict, ...] = (),
     ) -> HtmlSandboxCheckResult:
         res = prerun_html_sandbox(
             html_document,
             runtime_libs=runtime_libs,
+            guardian_view=True,
+            learning_actions=learning_actions,
             timeout_ms=8000,
             capture_screenshot=True,
         )
@@ -141,7 +150,8 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
             if verified is None:
                 raise ValueError("Mentor solver unavailable")
             baseline = build_baseline_from_solution(prompt_text=prompt_text, verified=verified)
-            put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
+            if not baseline.missing_problem_context:
+                put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
             return baseline
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("ProblemSolving ACL fallback to low-confidence baseline: %s", exc)
@@ -244,7 +254,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         *,
         prompt_text: str,
         baseline: VerificationBaseline,
-    ) -> tuple[tuple[str, ...], str]:
+    ) -> tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[dict, ...]]:
         """Mode A progressive disclosure: ask courseware.plan for needed primitives & complexity."""
         from app.agent_specs.definitions import load_definitions
         from app.infrastructure.media.html_sandbox import (
@@ -252,16 +262,21 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             normalize_runtime_libs,
         )
 
+        action_plan = False
         try:
             with pin_release():
-                if "courseware.plan" not in load_definitions().units:
+                plan = load_definitions().units.get("courseware.plan")
+                if plan is None:
                     return (), "complex"
+            action_plan = plan.output_contract == "courseware.plan.output.v3"
+            allowed = plan.output_schema["properties"]["recommended_primitives"]["items"]["enum"]
             user_msg = json.dumps(
                 {
                     "prompt_text": prompt_text,
                     "subject": baseline.subject,
                     "stem_text": baseline.stem_text[:600],
-                    "primitive_catalog": list(PRIMITIVE_CATALOG),
+                    **({"verification_baseline": baseline.to_dict()} if action_plan else {}),
+                    "primitive_catalog": [item for item in PRIMITIVE_CATALOG if item["id"] in allowed],
                 },
                 ensure_ascii=False,
             )
@@ -270,14 +285,25 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 model=self._model,
                 user=user_msg,
             )
-            primitives = normalize_runtime_libs(data.get("recommended_primitives"))
+            catalog_ids = frozenset(item["id"] for item in PRIMITIVE_CATALOG)
+            primitives = tuple(
+                lib
+                for lib in normalize_runtime_libs(data.get("recommended_primitives"))
+                if lib in catalog_ids
+            )
+            # Only deterministic vertical arithmetic (optionally with KaTeX) uses the fast path;
+            # any 2D/3D dynamic or physics/chem interactive courseware uses the strong author path.
             complexity = (
                 "standard"
-                if data.get("complexity") == "standard" and "three" not in primitives
+                if data.get("complexity") == "standard"
+                and "arith" in primitives
+                and set(primitives) <= {"arith", "katex"}
                 else "complex"
             )
             return primitives, complexity
-        except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
+        except Exception as exc:
+            if action_plan:
+                raise
             logger.warning("courseware.plan fallback to complex path: %s", exc)
             return (), "complex"
 
@@ -290,15 +316,35 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         compact_mode: bool = False,
         recommended_primitives: tuple[str, ...] = (),
         fast_path: bool = False,
+        learning_actions: tuple[dict, ...] = (),
     ) -> DirectorDraftResult:
-        from app.infrastructure.media.html_sandbox import primitive_docs_for
-
         payload: dict[str, Any] = {
             "task": "draft_initial_html_courseware",
             "prompt_text": prompt_text,
             "target_grade_hint": target_grade_hint,
             "verification_baseline": baseline.to_dict(),
+            "interaction_guidelines": (
+                "【必做 · 真正可交互（严禁做成只有翻页的静态 PPT）】\n"
+                "1. 2D 动态几何/函数/理化交互直接使用标准原生 SVG 或 Canvas 2D + 原生 HTML 控件"
+                "（<input type='range'>、<input type='checkbox'>、<button>）+ Pointer Events"
+                "（pointerdown/pointermove/pointerup + setPointerCapture + touch-action:none），"
+                "不要引入未声明的外部库或 JSXGraph。\n"
+                "2. 请根据本课学科与知识点特点，从以下 11 类标准 K12 交互枚举中选用恰当组合，优先围绕核心教学规律的「变与不变」设计直接交互（如拖动改变几何形状/物体位置、调节核心自变量实时观察因变量），避免用网格线显隐等与核心规律无关的纯装饰开关凑数，确保操作后图形、几何/物理关系与公式读数立刻同步实时生效（类 GeoGebra 体验）：\n"
+                "   - slider（连续/离散参数滑块，<input type='range'>）\n"
+                "   - toggle（辅助线/图层开关，<input type='checkbox'>）\n"
+                "   - stepper（真分步演播，第 0 步不剧透）\n"
+                "   - playback（过程动画播放/暂停/重播）\n"
+                "   - drag_point（画布自由拖点，标 data-draggable='true'）\n"
+                "   - drag_on_path（沿线段/平行线/曲线滑动的约束动点，标 data-draggable='true'）\n"
+                "   - drag_handle（1D 滑片/物体/倾角拖动，标 data-draggable='true'）\n"
+                "   - hotspot_select（分层结构点击高亮与说明）\n"
+                "   - predict_verify（先猜后验微交互）\n"
+                "   - preset_state（典型临界关键帧一键预设）\n"
+                "   - reset_all（一键状态重置，标配）"
+            ),
         }
+        if learning_actions:
+            payload["learning_actions"] = list(learning_actions)
         docs = primitive_docs_for(recommended_primitives)
         if docs:
             payload["available_primitives"] = docs
@@ -316,7 +362,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             model=self._model,
             user=user_msg,
         )
-        html_doc = str(data.get("html_document") or "").strip()
+        raw_scene_spec = data.get("scene_spec")
+        if isinstance(raw_scene_spec, dict) and raw_scene_spec:
+            validated_spec, spec_errors = validate_scene_spec(
+                raw_scene_spec, learning_actions=learning_actions
+            )
+            if spec_errors or validated_spec is None:
+                raise CoursewareInvariantViolationError(
+                    "scene_spec_invalid", "声明式场景校验失败：" + "；".join(spec_errors[:4])
+                )
+            html_doc, compiled_libs = compile_scene_spec_to_html(validated_spec)
+            libs = normalize_runtime_libs((*compiled_libs, *(data.get("runtime_libs") or ())))
+        else:
+            libs = normalize_runtime_libs(data.get("runtime_libs"))
+            html_doc = remove_redundant_runtime_scripts(str(data.get("html_document") or "").strip(), libs)
         steps = _parse_steps(data.get("steps") or []) if not html_doc else ()
         return DirectorDraftResult(
             change_summary=str(data.get("change_summary") or "初版互动动态课件"),
@@ -324,7 +383,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             steps=steps,
             requires_reverify=False,
             html_document=html_doc,
-            runtime_libs=normalize_runtime_libs(data.get("runtime_libs")),
+            runtime_libs=libs,
             fallback_summary=str(data.get("fallback_summary") or baseline.summary_answer[:240]),
         )
 
@@ -347,7 +406,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             "target_step_id": target_step_id,
             "critique": critique,
             "current_html": current_version.html_document,
+            "learning_actions": list(current_version.learning_actions),
             "current_runtime_libs": list(current_version.runtime_libs),
+            "available_primitives": primitive_docs_for(current_version.runtime_libs),
             "current_methodology_key": current_version.methodology_key,
             "verification_baseline": baseline.to_dict(),
         }
@@ -359,21 +420,82 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             model=self._model,
             user=user_msg,
         )
+        raw_scene_spec = data.get("scene_spec")
         patches = data.get("patches")
         full_html = str(data.get("html_document") or "").strip()
         next_html = current_version.html_document
-        libs = normalize_runtime_libs(data.get("runtime_libs") or current_version.runtime_libs)
+        raw_libs = data.get("runtime_libs")
+        libs = normalize_runtime_libs(
+            raw_libs if isinstance(raw_libs, list) else current_version.runtime_libs
+        )
 
-        if isinstance(patches, list) and patches and current_version.html_document.strip():
+        if isinstance(raw_scene_spec, dict) and raw_scene_spec:
+            validated_spec, spec_errors = validate_scene_spec(
+                raw_scene_spec, learning_actions=current_version.learning_actions
+            )
+            if spec_errors or validated_spec is None:
+                raise CoursewareInvariantViolationError(
+                    "scene_spec_invalid", "声明式场景校验失败：" + "；".join(spec_errors[:4])
+                )
+            next_html, compiled_libs = compile_scene_spec_to_html(validated_spec)
+            libs = normalize_runtime_libs((*compiled_libs, *libs))
+        elif isinstance(patches, list) and patches and current_version.html_document.strip():
             patched, patch_errors = apply_html_patches(current_version.html_document, patches)
             if not patch_errors:
                 next_html = patched
             else:
-                raise CoursewareInvariantViolationError("html_patch_failed", "补丁未能精确应用：" + "；".join(patch_errors))
+                logger.warning(
+                    "courseware.revise patch mismatch, retrying with full html_document: %s",
+                    "；".join(patch_errors[:3]),
+                )
+                retry_payload = {
+                    **payload_dict,
+                    "force_full_html": True,
+                    "patch_fallback_note": (
+                        "上一次局部补丁未能精确命中原文（"
+                        + "；".join(patch_errors[:3])
+                        + "）。请将 patches 置为 []，直接在 html_document 中返回修改后的完整可用 HTML 文档，"
+                        "并完整保留未修改的内容与交互。"
+                    ),
+                }
+                retry_data = _call_chat_json(
+                    component="courseware.revise",
+                    model=self._model,
+                    user=json.dumps(retry_payload, ensure_ascii=False),
+                )
+                retry_full_html = str(retry_data.get("html_document") or "").strip()
+                retry_patches = retry_data.get("patches")
+                retry_raw_libs = retry_data.get("runtime_libs")
+                retry_libs = normalize_runtime_libs(
+                    retry_raw_libs if isinstance(retry_raw_libs, list) else libs
+                )
+                if isinstance(retry_patches, list) and retry_patches:
+                    retry_patched, retry_errors = apply_html_patches(
+                        current_version.html_document, retry_patches
+                    )
+                    if not retry_errors:
+                        data = retry_data
+                        libs = retry_libs
+                        next_html = retry_patched
+                    else:
+                        raise CoursewareInvariantViolationError(
+                            "html_patch_failed",
+                            "补丁未能精确应用：" + "；".join(retry_errors),
+                        )
+                elif retry_full_html:
+                    data = retry_data
+                    libs = retry_libs
+                    next_html = retry_full_html
+                else:
+                    raise CoursewareInvariantViolationError(
+                        "html_patch_failed",
+                        "补丁未能精确应用：" + "；".join(patch_errors),
+                    )
         elif full_html:
             next_html = full_html
         elif libs == current_version.runtime_libs:
             raise CoursewareInvariantViolationError("html_revision_empty", "修订未提供有效补丁或完整课件")
+        next_html = remove_redundant_runtime_scripts(next_html, libs)
         if next_html == current_version.html_document and libs == current_version.runtime_libs:
             raise CoursewareInvariantViolationError("html_revision_unchanged", "修订未产生内容变化")
 
@@ -408,10 +530,9 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         screenshot_data_url: str | None = None,
         revision_instruction: str | None = None,
         previous_html: str | None = None,
+        learning_actions: tuple[dict, ...] = (),
     ) -> PedagogicalJudgeResult:
         try:
-            from app.infrastructure.media.html_sandbox import primitive_docs_for
-
             payload: dict[str, Any] = {
                 "prompt_text": prompt_text,
                 "verification_baseline": baseline.to_dict(),
@@ -420,6 +541,8 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 "fallback_summary": draft.fallback_summary,
                 "injected_runtime_libs": list(draft.runtime_libs),
             }
+            if learning_actions:
+                payload["learning_actions"] = list(learning_actions)
             if draft.runtime_libs:
                 payload["injected_lib_docs"] = primitive_docs_for(draft.runtime_libs)
             if draft.html_document:
@@ -468,7 +591,7 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
         if not all(_valid_finding(f) for f in raw_findings):
             # Malformed findings must never upgrade a failed verdict to passed.
             return PedagogicalJudgeResult(
-                passed=False if not data["passed"] else False,
+                passed=False,
                 critique=str(data.get("critique") or ""),
                 issues=("judge_invalid_findings",),
             )

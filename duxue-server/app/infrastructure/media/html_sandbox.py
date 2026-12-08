@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
-    {"katex", "three", "arith", "geom", "physics", "chem"}
+    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem"}
 )
 PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -22,11 +22,11 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     },
     {
         "id": "geom",
-        "use_when": "初中/高中平面直角坐标系、函数图像（一次/二次/反比例/三角函数）、三角形辅助线（高线/中线）与圆/弦/圆周角几何演示",
+        "use_when": "纯静态 2D 几何/函数参考示意图（条件完全固定、无需拖动变形时选用；凡需拖动顶点、割补平移、旋转拼合或滑块实时变形的 2D 动态交互课件，无需选 geom，直接用标准原生 SVG/Canvas 2D + Pointer Events + 原生滑块实现）",
     },
     {
         "id": "physics",
-        "use_when": "初中/高中物理受力分析图（水平/斜面/悬挂与正交分解）、串并联电路图与欧姆定律仪表读数、凸/凹透镜成像光路图",
+        "use_when": "初中/高中物理受力分析图（水平/斜面/悬挂与正交分解）、串并联电路图与欧姆定律仪表读数、凸/凹透镜成像光路图（支持直接拖动物体）",
     },
     {
         "id": "chem",
@@ -42,6 +42,23 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     },
 )
 PRIMITIVE_DOCS: dict[str, str] = {
+    "reactive": (
+        "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动登记至 `window.__MATHSTAGE_CONTROLS__` 供沙箱真实交互验收；严禁手写假 `store` 绕过）：\n"
+        "- 状态读写：`const store = window.MathStageReactive.createStore({ a: 1, showAux: true, step: 0 })`；`store.get('a')`（单项）、`store.snapshot()`（全量快照）、`store.derived('delta', s => ...)`、`store.subscribe(snap => { ... })`、`store.set(k, v)` / `store.patch({...})` / `store.reset()`\n"
+        "- **11 类标准 K12 交互选单（按教学需要选用，禁止发明右键/快捷键等非标交互）**：\n"
+        "  1) `slider`（参数滑块，调底/高/系数/焦距/电阻）：`slider('#el', store, 'a', { id, label, min, max, step, unit, snapPoints, outputSelector })`\n"
+        "  2) `toggle`（图层/辅助线/受力分解开关）：`toggle('#el', store, 'showAux', { id, label })`\n"
+        "  3) `stepper`（分步推导，第 0 步不剧透）：`stepper('#el', store, 'step', { id, min, max, labels })`\n"
+        "  4) `playback`（动画播放/暂停/时间步进，适合剪拼平移/旋转/动点）：`playback('#el', store, 't', { id, min, max, step })`\n"
+        "  5) `drag_point`（平面自由拖点）：`board.point(x, y, { id, name })` 或 `bindDrag(el, { id, kind:'drag_point', ... })`\n"
+        "  6) `drag_on_path`（沿线段/平行线/圆滑动的动点 Glider）：`board.glider(x, y, pathObj, { id, name })`\n"
+        "  7) `drag_handle`（1D 滑片/物体/倾角拖动）：`bindDrag(svgEl, { id, kind:'drag_handle', axis:'x', bounds, snapPoints, toWorld, onDrag, readValue })`\n"
+        "  8) `hotspot_select`（分层结构/仪器点击高亮）：`bindHotspots('#root', '[data-hotspot]', { id, onSelect })`\n"
+        "  9) `predict_verify`（先猜后验课堂微交互，默认只反馈是否一致）：`predictVerify('#el', { id, getPrediction, getTruth, tolerance })`\n"
+        "  10) `preset_state`（典型临界关键帧一键预设）：`presetButtons('#el', store, [{ label, values }], { id })`\n"
+        "  11) `reset_all`（一键整页复位，标配）：`resetButton('#el', store, { id })`\n"
+        "- 若用自定义原生交互元素，调用 `window.MathStageReactive.registerControl({ id, kind, element, label, readValue })`（`kind` 须为上述 11 项之一）即可自动接入真实交互验收与复位。"
+    ),
     "arith": (
         "原语库 `arith`（已在 runtime_libs 声明 `\"arith\"` 后自动挂载为全局 `window.MathStageArith`）：\n"
         "严禁手写竖式除号 SVG 或硬编码中间乘积/余数，请直接调用以下确定性 API（自动计算每步数值并保证标准“厂”除号与数位对齐）：\n"
@@ -61,11 +78,22 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "- `window.MathStageGeom.triangle('#stage', { A: [0,0], B: [6,0], C: [2,4], showAltitude: true, showMedian: true })` 返回 `{ sides, angles, area, centroid }`。\n"
         "- `window.MathStageGeom.circleGeometry('#stage', { radius: 5, centralAngleDeg: 100, showInscribed: true })` 返回 `{ radius, chordLength, centralAngleDeg, inscribedAngleDeg }`。"
     ),
+    "board-v1": (
+        "动态几何与函数引擎 `board-v1`（已内置离线标准 JSXGraph `window.JXG` + 薄封装 `window.MathStageBoard` + 全局 `window.MathStageReactive`）：\n"
+        "**必须通过 `window.MathStageBoard.create('#stage', ...)` 挂载真实 JSXGraph 画板（严禁手写静态 SVG/Canvas 或 mock `board` 冒充）**：\n"
+        "- 标准用法（推荐，完全支持剪拼平移、旋转 180°、轨迹与自由动画）：\n"
+        "  * `const b = window.MathStageBoard.create('#stage', { xRange: [-2, 12], yRange: [-2, 9], keepAspectRatio: true })`\n"
+        "  * 自由拖点（自动注册 `drag_point`）与路径动点（自动注册 `drag_on_path`）：`const A = b.point(1, 1, { name: 'A', fixed: true })`、`const C = b.glider(4, 5, topLine, { id: 'slide_C', name: 'C' })`\n"
+        "  * 派生几何约束（随拖点/滑块自动实时重算）：`b.segment(A, B)`、`b.line(A, B)`、`b.parallel(segAB, pt)`、`b.perpendicular(l, P)`、`b.foot(C, segAB)`、`b.midpoint(A, B)`、`b.intersection(l1, l2)`、`b.circle(O, r)`、`b.polygon([A, B, C])`、`b.angle(A, B, C)`、`b.functionGraph(x => store.get('a')*x*x)`、`b.text(x, y, () => ...)`\n"
+        "  * 底层完整 JSXGraph 实例：`b.raw`（可直接调 `b.raw.create('point', [() => ..., () => ...], { fixed: true })` 实现平滑平移/旋转动画）；读点坐标用 `pt.X()` / `pt.Y()`，移动自由点用 `pt.setPosition(JXG.COORDS_BY_USER, [x, y])`，滑块/状态变动后调 `b.update()` 并用 `b.onUpdate(...)` 同步读数。\n"
+        "- 控件与复位：直接用 `window.MathStageReactive` 的 11 类标准交互控件（`slider`/`toggle`/`stepper`/`playback`/`presetButtons`/`predictVerify`/`resetButton`）构建操作栏，自动支持真实交互验收与一键复位。\n"
+        "- （可选快捷模式）纯参数型常规几何图也可直接调用 `window.MathStageBoard.mountSpec('#stage', spec)` 零胶水挂载。"
+    ),
     "physics": (
-        "原语库 `physics`（在 runtime_libs 声明 `\"physics\"` 后自动挂载为全局 `window.MathStagePhysics`）：\n"
+        "原语库 `physics`（挂载 `window.MathStagePhysics`，配合原生 `<input type='range'>`/`<input type='checkbox'>`/`<button>` 与 Pointer Events 实现实时参数联动与一键重置，无需额外声明 `reactive`）：\n"
         "- `window.MathStagePhysics.forceDiagram('#stage', { surface: 'incline', inclineDeg: 30, showComponents: true, forces: [{ label: 'G', angleDeg: -90, magnitude: 10 }, { label: 'N', angleDeg: 60, magnitude: 8.66 }] })` 返回 `{ netFx, netFy, netMagnitude, netAngleDeg }`。\n"
         "- `window.MathStagePhysics.circuit('#stage', { mode: 'series', voltage: 6, switchClosed: true, resistors: [{ label: 'R1', ohms: 10 }, { label: 'R2', ohms: 20 }] })` 返回 `{ totalResistance, totalCurrent, branches }`。\n"
-        "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4 })` 返回 `{ imageDistance, magnification, nature }`。"
+        "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4, draggableObject: true, onObjectMove: u => updateState(u) })` 支持直接拖动物体改变物距并在 F/2F 处吸附，返回 `{ imageDistance, magnification, nature }`。"
     ),
     "chem": (
         "原语库 `chem`（在 runtime_libs 声明 `\"chem\"` 后自动挂载为全局 `window.MathStageChem`）：\n"
@@ -263,6 +291,7 @@ class SandboxPrerunResult:
     screenshot_data_url: str | None = None
     text_preview: str = ""
     stage: str = "ok"
+    interactions_tested: int = 0
 
 
 @lru_cache(maxsize=8)
@@ -294,9 +323,21 @@ def _offline_three_head_block() -> str:
     return f'<script data-mathstage-lib="three">{js}</script>'
 
 
-def _offline_primitive_head_block(lib: str) -> str:
+def _offline_jsxgraph_head_block() -> str:
+    css = _load_vendor_text("jsxgraph.css")
+    js = _load_vendor_text("jsxgraphcore.js")
+    return "\n".join(
+        [
+            f'<style data-mathstage-lib="jsxgraph">{css}</style>',
+            f'<script data-mathstage-lib="jsxgraph">{js}</script>',
+        ]
+    )
+
+
+def _offline_primitive_head_block(lib: str, *, guardian_view: bool = False) -> str:
     js = _load_vendor_text(f"mathstage-{lib}.js")
-    return f'<script data-mathstage-lib="{lib}">{js}</script>'
+    audience = ' data-guardian-view="true"' if guardian_view else ""
+    return f'<script data-mathstage-lib="{lib}"{audience}>{js}</script>'
 
 
 def normalize_runtime_libs(libs: Sequence[str] | None) -> tuple[str, ...]:
@@ -514,6 +555,28 @@ def _repair_js_code_latex(js: str) -> str:
     return "".join(out)
 
 
+_REDUNDANT_CDN_SRC = re.compile(
+    r"""\s+src\s*=\s*(["'])https://cdn\.jsdelivr\.net/npm/"""
+    r"""(jsxgraph|katex)@\d+\.\d+\.\d+/([a-zA-Z0-9./-]+)\1\s*"""
+)
+_OFFLINE_EQUIVALENTS = {
+    ("jsxgraph", "distrib/jsxgraphcore.js"): "board-v1",
+    ("katex", "dist/katex.min.js"): "katex",
+    ("katex", "dist/contrib/auto-render.min.js"): "katex",
+}
+
+
+def remove_redundant_runtime_scripts(html: str, libs: Sequence[str]) -> str:
+    """Drop only empty CDN script tags whose exact asset is supplied offline."""
+    def replace(match: re.Match[str]) -> str:
+        src = _REDUNDANT_CDN_SRC.fullmatch(match.group(2))
+        if src and not match.group(3).strip() and _OFFLINE_EQUIVALENTS.get(src.groups()[1:]) in libs:
+            return ""
+        return match.group(0)
+
+    return _SCRIPT_BLOCK_RE.sub(replace, html)
+
+
 def repair_script_latex_escapes(html_document: str) -> str:
     """Fix bare single-backslash LaTeX commands inside inline JS string literals.
 
@@ -541,17 +604,28 @@ def repair_script_latex_escapes(html_document: str) -> str:
     return _SCRIPT_BLOCK_RE.sub(_replace, html_document)
 
 
-def assemble_sandbox_html(html_document: str, runtime_libs: Sequence[str] | None = None) -> str:
+def assemble_sandbox_html(
+    html_document: str, runtime_libs: Sequence[str] | None = None, *, guardian_view: bool = False
+) -> str:
     """Inject strict offline CSP, MathStageBridge, and requested local libraries."""
     libs = normalize_runtime_libs(runtime_libs)
     head_parts = [
         f'<meta http-equiv="Content-Security-Policy" content="{_SANDBOX_CSP}">',
         f'<script data-mathstage-lib="bridge">{_MATHSTAGE_BRIDGE_SCRIPT}</script>',
     ]
+    # Early dynamic drafts used the old geom ID and implicit reactive global.
+    uses_board = "board-v1" in libs or ("geom" in libs and "MathStageBoard" in html_document)
+    if uses_board or "reactive" in libs or "MathStageReactive" in html_document or (
+        "physics" in libs and "draggableObject" in html_document
+    ):
+        head_parts.append(_offline_primitive_head_block("reactive", guardian_view=guardian_view))
     if "katex" in libs:
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())
+    if uses_board:
+        head_parts.append(_offline_jsxgraph_head_block())
+        head_parts.append(_offline_primitive_head_block("board-v1"))
     for primitive in ("arith", "geom", "physics", "chem"):
         if primitive in libs:
             head_parts.append(_offline_primitive_head_block(primitive))
@@ -709,12 +783,14 @@ def _prerun_via_socket(
     *,
     timeout_ms: int,
     capture_screenshot: bool,
+    learning_actions: Sequence[dict] = (),
 ) -> SandboxPrerunResult:
     """Dispatch prerun to the dedicated offline warm-Chromium container over Unix Domain Socket."""
     payload = (
         json.dumps(
             {
                 "assembled_html": assembled_html,
+                "learning_actions": list(learning_actions),
                 "timeout_ms": timeout_ms,
                 "capture_screenshot": capture_screenshot,
             },
@@ -738,12 +814,17 @@ def _prerun_via_socket(
                     break
         raw = b"".join(chunks).split(b"\n", 1)[0]
         data = json.loads(raw.decode("utf-8"))
+        if learning_actions and data.get("passed") and data.get("verified_action_ids") != [
+            a["control_id"] for a in learning_actions
+        ]:
+            return SandboxPrerunResult(passed=False, errors=("执行器未确认服务端规划动作",), stage="sandbox_transport")
         return SandboxPrerunResult(
             passed=data.get("passed") is True,
             errors=tuple(str(e) for e in (data.get("errors") or ())),
             screenshot_data_url=data.get("screenshot_data_url"),
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
+            interactions_tested=int(data.get("interactions_tested") or 0),
         )
     except Exception as exc:  # noqa: BLE001
         return SandboxPrerunResult(
@@ -757,6 +838,8 @@ def prerun_html_sandbox(
     html_document: str,
     *,
     runtime_libs: Sequence[str] | None = None,
+    guardian_view: bool = False,
+    learning_actions: Sequence[dict] = (),
     timeout_ms: int = 8000,
     capture_screenshot: bool = True,
     socket_path: str | None = None,
@@ -766,12 +849,34 @@ def prerun_html_sandbox(
     if violations:
         return SandboxPrerunResult(passed=False, errors=tuple(violations), stage="static_safety")
 
-    assembled = assemble_sandbox_html(html_document, runtime_libs)
+    from app.infrastructure.media.scene_spec import (
+        extract_embedded_scene_spec,
+        validate_scene_spec,
+    )
+
+    embedded_spec, spec_parse_err = extract_embedded_scene_spec(html_document)
+    if spec_parse_err:
+        return SandboxPrerunResult(
+            passed=False, errors=(spec_parse_err,), stage="scene_spec_validation"
+        )
+    if embedded_spec is not None:
+        _, spec_errors = validate_scene_spec(
+            embedded_spec, learning_actions=learning_actions
+        )
+        if spec_errors:
+            return SandboxPrerunResult(
+                passed=False,
+                errors=tuple(spec_errors[:6]),
+                stage="scene_spec_validation",
+            )
+
+    assembled = assemble_sandbox_html(html_document, runtime_libs, guardian_view=guardian_view)
     uds = socket_path if socket_path is not None else os.environ.get("HTML_SANDBOX_SOCKET", "").strip()
     if uds:
         return _prerun_via_socket(
             uds,
             assembled,
+            learning_actions=learning_actions,
             timeout_ms=timeout_ms,
             capture_screenshot=capture_screenshot,
         )
@@ -783,6 +888,7 @@ def prerun_html_sandbox(
     try:
         result = worker.evaluate({
             "assembled_html": assembled,
+            "learning_actions": list(learning_actions),
             "timeout_ms": timeout_ms,
             "capture_screenshot": capture_screenshot,
         }, timeout_seconds=max(timeout_ms / 1000.0 + 2.0, 3.0))
@@ -792,6 +898,7 @@ def prerun_html_sandbox(
             screenshot_data_url=result.get("screenshot_data_url"),
             text_preview=result.get("text_preview", ""),
             stage=result.get("stage", "browser_prerun"),
+            interactions_tested=int(result.get("interactions_tested") or 0),
         )
     finally:
         worker.stop()

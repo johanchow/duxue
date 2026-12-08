@@ -33,6 +33,7 @@ REVIEW_WARNING_CODES: frozenset[str] = frozenset(
 
 ProductionFailureReason = Literal[
     "output_safety_blocked",
+    "problem_context_missing",
     "output_length_truncated",
     "model_timeout",
     "model_output_invalid",
@@ -41,6 +42,7 @@ ProductionFailureReason = Literal[
 PRODUCTION_FAILURE_REASONS: frozenset[str] = frozenset(
     {
         "output_safety_blocked",
+        "problem_context_missing",
         "output_length_truncated",
         "model_timeout",
         "model_output_invalid",

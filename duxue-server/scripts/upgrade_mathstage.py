@@ -7,7 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
-from app.agent_specs.configuration import fetch_admin_snapshot
 from app.agent_specs.mathstage import (
     AUTHOR,
     AUTHOR_FAST,
@@ -120,7 +119,7 @@ def upgrade(record):
                 component_id=name,
                 name="qwen3.8-flash",
                 timeout_ms=20000,
-                max_output_tokens=256,
+                max_output_tokens=1024,
                 thinking_effort="off",
             )
             models = [model]
@@ -130,7 +129,7 @@ def upgrade(record):
             primary.update(
                 component_id=name,
                 name="deepseek-v4.1-flash",
-                timeout_ms=90000,
+                timeout_ms=120000,
                 max_output_tokens=24576,
                 thinking_effort="off",
             )
@@ -138,7 +137,7 @@ def upgrade(record):
             backup.update(
                 component_id=f"{name}-backup",
                 name="qwen3.8-flash",
-                timeout_ms=90000,
+                timeout_ms=120000,
                 max_output_tokens=24576,
                 thinking_effort="off",
             )
@@ -149,7 +148,7 @@ def upgrade(record):
             primary.update(
                 component_id=name,
                 name="deepseek-v4-pro",
-                timeout_ms=120000,
+                timeout_ms=200000,
                 max_output_tokens=24576,
                 thinking_effort="off",
             )
@@ -157,7 +156,7 @@ def upgrade(record):
             backup.update(
                 component_id=f"{name}-backup",
                 name="glm-5.2-fast-preview",
-                timeout_ms=120000,
+                timeout_ms=200000,
                 max_output_tokens=24576,
                 thinking_effort="off",
             )
@@ -188,13 +187,18 @@ def upgrade(record):
     }
 
 
+_OFFLINE_RUNTIME_RULE = (
+    "`runtime_libs` 声明的库由宿主离线注入，直接使用对应全局对象，严禁手写 `<script src>` / `<link href>` 重复引入；"
+    "修复重复外链时只删除对应标签，保留现有画板、点线构造和事件绑定。"
+)
+
 _AUTHOR_PROMPT = (
     "你是一位顶级的 K-12 全学科金牌导师兼交互式可视化教学设计师（涵盖数学、物理、化学、生物、地理、语文、英语、历史等各学科）。\n"
     "你要为老师或家长制作一份「打开就能直接讲透、高度聚焦核心教学目标」的**整页自包含交互动态 HTML 课件舞台**。\n\n"
     "核心设计要求：\n"
-    "1. **精准聚焦，克制不堆砌**：\n"
-    "   - 将 **80% 以上的舞台空间与代码精力**集中在用户明确要求的核心原理、规则或过程演示本身。\n"
-    "   - **严禁擅自堆砌用户未要求的周边模块**：不要强行附带无关的辅助模型、大片参数滑块探索区或「试一试」练习区；仅当用户明确要求练习/自测，或该知识点本质上强依赖参数连续变化（如函数动点、实验变量控制）时，才放置紧凑、不抢戏的辅助控件（例如在顶部提供简洁的例题切换或输入修改即可）。\n"
+    "1. **精准聚焦 + 真正可交互（严禁做成只有翻页的静态 PPT）**：\n"
+    "   - 将 **80% 以上的舞台空间与代码精力**集中在核心原理、推导过程与实时互动操作上；不要堆砌与本知识点无关的练习题区或花哨周边。\n"
+    "   - **按标准交互枚举配齐实时交互（类 GeoGebra 体验）**：根据本课知识点特点，从 11 类标准交互枚举（`slider`、`toggle`、`stepper`、`playback`、`drag_point`、`drag_on_path`、`drag_handle`、`hotspot_select`、`predict_verify`、`preset_state`、`reset_all`）中选用恰当组合，优先围绕核心教学规律的「变与不变」设计直接交互（如拖动改变几何形状/顶点/物体位置、调节核心自变量实时观察因变量），避免用网格线显隐等与核心规律无关的纯装饰开关凑数；画布可拖动手柄标注 `data-draggable='true'` 并用 Pointer Events 实现，操作后图形、几何/物理关系与公式读数必须**立刻同步实时生效**，并标配 `reset_all` 一键重置。\n"
     "2. **从头开始逐步演化的真分步演播（严禁初始态剧透）**：\n"
     "   - 提供清晰易用的**分步演播控制栏**（播放/暂停、上一步、下一步、重播、可选倍速）与当前步骤口语化精讲条。\n"
     "   - 凡涉及分步演算、公式推导、规则操作、结构构建或过程演化类课件：\n"
@@ -203,16 +207,16 @@ _AUTHOR_PROMPT = (
     "     * 回退「上一步」或点击「重播」时，必须准确还原到对应步骤的画面与状态。\n"
     "3. **学科 100% 准确，优先复用内置标准原语库**：\n"
     "   - 所有公式、中间步骤、进位、数值与学科结论必须严格服从 `verification_baseline`，严禁编造或违背核验结论。\n"
-    "   - **若输入包含 `available_primitives`，必须优先调用对应标准原语 API**（例如算术竖式/长除法/数轴/分数条直接调用 `window.MathStageArith`，严禁徒手拼写竖式除号 SVG 或硬编码中间乘积/余数）并在 `runtime_libs` 中声明对应 ID。\n"
-    "   - 按需声明 `runtime_libs`：支持 `\"arith\"`（算术竖式/数轴/分数条原语）、`\"katex\"`（数学公式与 `\\ce{...}` 化学方程式，已内置 `mhchem`）、`\"three\"`（立体几何/3D 空间演示，全局 `window.THREE`）；不需要任何库时保持 `runtime_libs: []`。\n"
+    "   - **优先使用 LLM 最擅长的标准 Web 生态**：2D 动态几何/函数/理化交互直接使用标准原生 SVG 或 Canvas 2D + 原生 `<input type='range'>`/`<input type='checkbox'>`/`<button>` + Pointer Events（`pointerdown`/`pointermove`/`pointerup` + `setPointerCapture` + `touch-action:none`），可拖动手柄标注 `data-draggable='true'`；3D 用 `three`，数学/化学公式用 `katex`，确定性算术竖式/数轴/分数条调用 `window.MathStageArith`（`arith`）。\n"
+    "   - 按需声明 `runtime_libs`：仅声明实际调用的内置离线原语 ID（以输入 `available_primitives` 为准，不需要任何库时保持 `runtime_libs: []`）。\n"
     "   - 若包含面积、长度、比例尺等几何/数量比例模型，须忠实保持真实比例与空间分割，不得用等大卡片冒充不同大小；仅作非比例示意时必须明确标注且不伪造尺寸。\n"
     "   - 视觉清爽现代：柔和浅色教学纸张底色、高对比语义色彩编码、响应大屏授课与侧栏预览；课件内仅保留演示与学习交互，提问由宿主对话负责。\n"
     "4. **100% 离线沙箱安全铁律（违反会被拦截）**：\n"
-    "   - 禁止任何外部 CDN `<script src=\"http...\">`、`<link href=\"http...\">`、`@import url(...)`；\n"
+    "   - 禁止任何外部 CDN `<script src=\"http...\">`、`<link href=\"http...\">`、`@import url(...)`；" + _OFFLINE_RUNTIME_RULE + "\n"
     "   - 禁止 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`window.parent`、`window.top`、`document.cookie`、`localStorage`、`sessionStorage`、`<iframe>`；\n"
     "   - 所有样式和脚本全部内联在单个完整的 `<!DOCTYPE html>` 文档中，严禁出现未定义变量或空指针报错；\n"
     "   - **代码结构紧凑**：优先用简洁的数据驱动状态机与精炼 CSS 实现，避免重复 DOM 模板与冗长装饰代码，确保 JSON 完整闭合不截断。\n\n"
-    "严格返回 JSON 对象：\n"
+    "严格返回 JSON 对象（直接在 `html_document` 中返回完整可运行 HTML）：\n"
     "{\n"
     "  \"change_summary\": \"一句话概述本版互动课件\",\n"
     "  \"methodology_key\": \"一句话点破核心教学思路\",\n"
@@ -227,11 +231,13 @@ PROMPTS = {
         "你是互动课件制作的轻量规划器。根据 `prompt_text`、`subject`、`stem_text` 与 `primitive_catalog`，"
         "判断本次课件需要哪些内置视觉原语（允许空数组或跨学科多选）以及制作复杂度。\n"
         "规则：\n"
-        "1. `recommended_primitives` 仅可从 `primitive_catalog` 的 id 中挑选确实用得上的原语（例如竖式加减乘除/数轴/分数条选 `arith`；平面坐标系/函数图像/三角形辅助线/圆周角选 `geom`；受力分析/串并联电路/透镜成像光路选 `physics`；化学发生集气装置/原子离子结构/酸碱滴定曲线选 `chem`；含数学公式或化学方程式选 `katex`；需 3D 立体模型选 `three`）。\n"
+        "1. `recommended_primitives` 仅可从输入 `primitive_catalog` 的 `id` 中挑选，严格依据各项 `use_when` 判断：\n"
+        "   - 2D 动态几何/函数互动（拖顶点、割补平移、旋转拼合、滑块实时变形）直接用标准原生 SVG/Canvas 2D 实现，按需搭配 `katex` 即可，无需强选 `geom`；\n"
+        "   - 确定性算术竖式选 `arith`，纯静态 2D 配图选 `geom`，物理/化学标准图按需选 `physics`/`chem`，3D 立体模型选 `three`，含公式选 `katex`。\n"
         "2. `complexity`：\n"
-        "   - 若命中 `arith`/`geom`/`physics`/`chem` 且无需 `three`，或属于常规单知识点 2D 清晰概念演示，返回 `\"standard\"`（走快路径）；\n"
-        "   - 若需要 `three` 3D 立体模型、高考级多步复杂几何/物理自由仿真，返回 `\"complex\"`（走强路径）。\n"
-        "仅返回严格 JSON 对象：{\"recommended_primitives\": [\"arith\"], \"complexity\": \"standard\"}"
+        "   - 仅当命中 `arith` 且无需复杂自定义动态交互时返回 `\"standard\"`（走快路径）；\n"
+        "   - 凡涉及 2D/3D 动态几何、参数滑块/拖拽实时联动、理化实验模拟或复杂多步演示，一律返回 `\"complex\"`（走强路径）。\n"
+        "仅返回严格 JSON 对象，示例：{\"recommended_primitives\": [\"katex\"], \"complexity\": \"complex\"}"
     ),
     AUTHOR: _AUTHOR_PROMPT,
     AUTHOR_FAST: (
@@ -242,10 +248,10 @@ PROMPTS = {
         "你是 K-12 全学科交互动态 HTML 课件的精准修订工程师。\n"
         "你会收到当前版本的完整 `current_html`、用户的修订要求 `instruction`（或沙箱报错/审稿意见 `critique`）以及不可变核验基线 `verification_baseline`。\n\n"
         "修订铁律：\n"
-        "1. **优先使用精准局部补丁 `patches`**（`[{\"search\": \"原文精确片段\", \"replace\": \"替换后片段\"}]`）：\n"
-        "   - 每条 `search` 必须是 `current_html` 中逐字存在的连续片段，确保**完整保留未修改的步骤、动画与交互控件，绝对不丢原有内容**。\n"
-        "   - 仅当需要大规模重构页面结构或 `current_html` 为空时，才留空 `patches` 并提供完整 `html_document`。\n"
-        "2. 严守离线沙箱安全铁律（禁外链、禁网络请求、禁存储与 `window.parent`、无 JS 运行时错误）。\n"
+        "1. **按改动范围选择局部补丁 `patches` 或完整 `html_document`**：\n"
+        "   - **小范围局部修改（1–4 处独立片段）**：优先使用精准局部补丁 `patches`（`[{\"search\": \"原文精确片段\", \"replace\": \"替换后片段\"}]`）；每条 `search` 必须是 `current_html` 中逐字存在且唯一命中的连续片段，**严禁不同补丁的 `search` 区间重叠**，确保完整保留未修改的步骤、动画与交互控件。\n"
+        "   - **跨多处联动重构**（例如将写死的静态顶点/常量改造成可拖动顶点、新增核心交互状态、大段重写脚本，或 `current_html` 为空）：**直接将 `patches` 置为 `[]`，在 `html_document` 中返回修改后的完整可用 HTML 文档**，并完整保留未修改的步骤、动画与交互，避免多条补丁重叠失效。\n"
+        "2. 严守离线沙箱安全铁律（禁外链、禁网络请求、禁存储与 `window.parent`、无 JS 运行时错误）；" + _OFFLINE_RUNTIME_RULE + "\n"
         "3. 准确标注：\n"
         "   - `requires_reverify`: 若改动了学科结论、题面或核心解法推导则填 `true`，否则 `false`；\n"
         "   - `is_visual_only`: 若仅为配色、字体、布局、动画速度/动效修复且不改教学结论则填 `true`。\n\n"
@@ -260,15 +266,15 @@ PROMPTS = {
         "  \"patches\": [{\"search\": \"...\", \"replace\": \"...\"}],\n"
         "  \"html_document\": \"\"\n"
         "}\n"
-        "补丁 search 必须唯一命中，不可返回无变化补丁。"
+        "补丁 search 必须唯一命中且互不重叠，不可返回无变化补丁。"
     ),
     REVIEW: (
         "你是独立的 K-12 全学科教研审稿人（与生成模型异构）。\n"
-        "若附有截图，它是沙箱第 0 步（初始态）的实际渲染结果。请结合完整 HTML 代码与截图核对：\n"
+        "若提供 learning_actions，对照题意与核验基线复核动作、目标读数和预期值的学科含义。若附有截图，它是沙箱第 0 步（初始态）的实际渲染结果。请结合完整 HTML 代码与截图核对：\n"
         "1. 学科/数学事实、公式、数值、进位、比例与几何关系是否与 `verification_baseline` 及题面一致；\n"
         "2. 核心教学演示是否聚焦用户目标、步骤粒度是否足够清晰（动态后续状态须结合 JS 代码逻辑审查，不能只看首屏截图）；\n"
         "3. 修订请求提供 `revision_instruction` 与 `previous_html` 时，核对变动是否落实要求且保留未修改的内容与交互。\n"
-        "4. **宿主离线注入库说明（严禁误杀）**：payload 中 `injected_runtime_libs` 列出的内置离线库（如 `arith` 提供全局确定性原语 `window.MathStageArith`、`katex` 含 `mhchem`、`three` 提供全局 `window.THREE`）会在沙箱和前端容器加载时由宿主自动离线注入，且候选已通过离线沙箱无报错预运行。候选 HTML 源码中不会出现这些库的 `<script>` 标签，**严禁将调用 `window.MathStageArith.*` / `window.THREE` 误判为“缺少库引用”或要求改写为手绘 SVG/Canvas**。\n\n"
+        "4. **宿主离线注入库说明（严禁误杀）**：payload 中 `injected_runtime_libs` 列出的内置离线库（如 `arith`→`window.MathStageArith`、`board-v1`→`window.MathStageBoard`/`window.JXG`、`reactive`→`window.MathStageReactive`、`geom`→`window.MathStageGeom`、`physics`→`window.MathStagePhysics`、`chem`→`window.MathStageChem`、`katex` 含 `mhchem`、`three`→`window.THREE`）会在沙箱和前端容器加载时由宿主自动离线注入，且候选已通过离线沙箱无报错预运行。候选 HTML 源码中不会出现这些库的 `<script>` 标签，**严禁将调用上述全局对象误判为“缺少库引用”或要求改写为手绘 SVG/Canvas**。\n\n"
         "分级裁决标准（严守，不得因 P1/P2 拒绝通过）：\n"
         "- 仅当存在以下 P0 阻塞性缺陷时才返回 `passed=false`：\n"
         "  1) 学科/数学事实、公式、数值、进位、比例或几何关系与 `verification_baseline` 或题面明显矛盾；\n"
@@ -288,6 +294,7 @@ PROMPTS = {
 
 def _fetch_raw_working_draft():
     import os
+
     import httpx
     from dotenv import load_dotenv
 
@@ -311,28 +318,46 @@ def _fetch_raw_working_draft():
         "digest": bundle_digest(draft["bundle"]),
     }
 
-PROMPTS[REVIEW] += (
-    "\n分级裁决标准（严守，不得因 P1/P2 拒绝通过）：\n"
-    "- 仅当存在 P0 阻塞性缺陷时才返回 passed=false：\n"
-    "  1) 学科/数学事实、公式、数值、比例或几何关系与 `verification_baseline` 或题面明显矛盾；\n"
-    "  2) 严重视觉遮挡导致文字/公式/图形不可读，或核心可视化缺失、空白、错位；\n"
-    "  3) 核心交互控件、分步演示或承诺的动画无法正常触发或状态错乱；\n"
-    "  4) 修订场景下未按 `revision_instruction` 修改，或无依据删改了原有教学步骤与交互。\n"
-    "- 以下属于 P1/P2 非阻塞偏好，只要数学/学科正确、可读且交互正常，必须返回 passed=true（可在 issues 中简短注明优化建议，但不阻断发布）：\n"
-    "  1) 坐标系方向、横纵轴/行列排布或分块顺序等等价教学呈现习惯差异；\n"
-    "  2) 配色、字号、留白、间距、动效速度等轻微视觉或排版偏好；\n"
-    "  3) 极端自定义边界输入下的轻微拥挤，不影响标准例题正常授课。\n"
-    "- 当 passed=false 时：critique 只聚焦最多 2 个最核心的 P0 根因，每条明确指出「定位（函数名/DOM 选择器/代码位置）+ 实测问题 + 期望表现 + 不可破坏的既有功能」，避免泛泛而谈或夹杂 P1 建议。"
-)
+
+def upgrade_learning_actions(record):
+    """Upgrade only the MathStage wire schemas and instructions of an existing Admin export."""
+    bundle = deepcopy(record["bundle"])
+    compile_bundle(bundle)
+    latest = contracts(include_legacy_v3=True)
+    for unit in (PLAN, AUTHOR, AUTHOR_FAST, REVISE):
+        path = f"agents/{unit}.json"
+        doc = bundle["files"][path]
+        doc["output_contract"] = latest[path]["output_contract"]
+        doc["output_schema"] = latest[path]["output_schema"]
+        guidance = (
+            "每课按实际教学目标规划 learning_actions；按执行顺序为每个动作给出唯一 control_id、kind、"
+            "独立可见读数的 output_id，可选 unchanged_ids、expected_text 和拖动终点 destination_id。"
+            "滑块使用距初值较远的边界，固定画板允许仅靠滑块探索。"
+            if unit == PLAN else
+            "实现服务端 learning_actions 中同名控件、类型、预期结果与可见读数，"
+            "按钮或滑块的自身标签不能代替独立教学结果。修复时保留动作。"
+        )
+        if guidance not in doc["prompt"]["template"]:
+            doc["prompt"]["template"] += "\n" + guidance
+        if unit == PLAN:
+            for model in doc["models"]:
+                model["max_output_tokens"] = max(1024, model.get("max_output_tokens", 0))
+    bundle["compatibility"] = contract_compatibility(bundle["files"])
+    return {**record, "kind": "draft", "bundle": bundle, "digest": compile_bundle(bundle).digest}
 
 
 if __name__ == "__main__":
-    record = upgrade(_fetch_raw_working_draft())
-    with Path(sys.argv[1]).open("x") as output:
+    if sys.argv[1:2] == ["--learning-actions"]:
+        _, _, source, destination = sys.argv
+        record = upgrade_learning_actions(json.loads(Path(source).read_text()))
+    else:
+        destination = sys.argv[1]
+        record = upgrade(_fetch_raw_working_draft())
+    with Path(destination).open("x") as output:
         json.dump(record, output, ensure_ascii=False, indent=2)
     print(
         json.dumps(
-            {k: record[k] for k in ("id", "digest", "migration_source")},
+            {k: record[k] for k in ("id", "digest", "migration_source") if k in record},
             ensure_ascii=False,
         )
     )

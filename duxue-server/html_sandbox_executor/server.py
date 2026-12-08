@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import multiprocessing
 import os
 import signal
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-MAX_WIRE_BYTES = 2_400_000
+MAX_WIRE_BYTES = 4_000_000
 MAX_REQUESTS_BEFORE_RECYCLE = 50
 DEFAULT_TIMEOUT_MS = 8000
 MAX_CONCURRENT_REQUESTS = 4
@@ -33,6 +34,483 @@ def _error_response(message: str, stage: str = "sandbox_error") -> dict[str, Any
         "text_preview": "",
         "stage": stage,
     }
+
+
+_READ_CONTROL = "id => window.__MATHSTAGE_CONTROLS__.find(c => c.id === id).readValue()"
+
+
+def _shoelace_area(vertices: list[list[float]]) -> float:
+    n = len(vertices)
+    if n < 3:
+        return 0.0
+    total = 0.0
+    for i in range(n):
+        x1, y1 = vertices[i]
+        x2, y2 = vertices[(i + 1) % n]
+        total += x1 * y2 - x2 * y1
+    return abs(total) * 0.5
+
+
+def _point_to_line_dist(pt: list[float], p1: list[float], p2: list[float]) -> float:
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    denom = math.hypot(dx, dy)
+    if denom < 1e-9:
+        return math.hypot(pt[0] - p1[0], pt[1] - p1[1])
+    return abs(dx * (pt[1] - p1[1]) - dy * (pt[0] - p1[0])) / denom
+
+
+def _read_scene_state(page: Any) -> dict[str, Any] | None:
+    return page.evaluate(
+        "() => typeof window.__MATHSTAGE_SCENE_STATE__ === 'function' ? window.__MATHSTAGE_SCENE_STATE__() : null"
+    )
+
+
+def _verify_scene_geometry_state(state: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    points = state.get("points") or {}
+    lines = state.get("lines") or {}
+    polygons = state.get("polygons") or {}
+    readouts = state.get("readouts") or {}
+
+    for g in state.get("gliders") or ():
+        if not g.get("visible", True):
+            continue
+        line = lines.get(g.get("on"))
+        if line and line.get("p1") and line.get("p2"):
+            dist = _point_to_line_dist([g["x"], g["y"]], line["p1"], line["p2"])
+            if dist > 0.05:
+                issues.append(
+                    f"路径动点 {g['id']} 脱离约束路径 {g['on']}（偏离 {dist:.3f}）"
+                )
+
+    for f in state.get("feet") or ():
+        if not f.get("visible", True):
+            continue
+        src = points.get(f.get("from"))
+        line = lines.get(f.get("to"))
+        if src and line and line.get("p1") and line.get("p2"):
+            h_pt = [f["x"], f["y"]]
+            p1, p2 = line["p1"], line["p2"]
+            on_line_err = _point_to_line_dist(h_pt, p1, p2)
+            dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+            length = math.hypot(dx, dy)
+            dot_err = (
+                abs((src["x"] - h_pt[0]) * dx + (src["y"] - h_pt[1]) * dy) / length
+                if length > 1e-9
+                else 0.0
+            )
+            if on_line_err > 0.05 or dot_err > 0.05:
+                issues.append(
+                    f"垂足 {f['id']} 未满足垂直约束（在线误差 {on_line_err:.3f}，垂直误差 {dot_err:.3f}）"
+                )
+
+    for rid, rd in readouts.items():
+        poly_id = rd.get("areaOf")
+        val = rd.get("value")
+        if not poly_id or val is None:
+            continue
+        poly = polygons.get(poly_id)
+        if not poly or not poly.get("visible", True):
+            continue
+        verts = poly.get("vertices") or []
+        if len(verts) >= 3:
+            rendered_area = _shoelace_area(verts)
+            tol = max(0.15, 0.02 * rendered_area)
+            if abs(rendered_area - float(val)) > tol:
+                issues.append(
+                    f"多边形 {poly_id} 渲染面积 ({rendered_area:.2f}) 与读数 {rid} ({float(val):.2f}) 不一致"
+                )
+    return issues
+
+
+def _verify_scene_transition(
+    initial_state: dict[str, Any],
+    before_state: dict[str, Any],
+    after_state: dict[str, Any],
+    *,
+    kind: str,
+    cid: str,
+) -> list[str]:
+    issues = _verify_scene_geometry_state(after_state)
+    before_pts = before_state.get("points") or {}
+    after_pts = after_state.get("points") or {}
+    if kind in {"slider", "drag_point", "drag_on_path"} and before_pts and not after_state.get("hasFunctions"):
+        max_move = max(
+            (
+                math.hypot(after_pts[pid]["x"] - pt["x"], after_pts[pid]["y"] - pt["y"])
+                for pid, pt in before_pts.items()
+                if pid in after_pts
+            ),
+            default=0.0,
+        )
+        if max_move <= 1e-3:
+            issues.append(f"操作 {cid} 后画板几何对象坐标未同步变化")
+    elif kind == "reset_all":
+        init_pts = initial_state.get("points") or {}
+        for pid, pt in init_pts.items():
+            if pid in after_pts:
+                diff = math.hypot(after_pts[pid]["x"] - pt["x"], after_pts[pid]["y"] - pt["y"])
+                if diff > 0.05:
+                    issues.append(f"复位后几何点 {pid} 坐标未恢复初态（偏差 {diff:.2f}）")
+                    break
+    return issues
+
+
+def _drag_control(
+    page: Any, target: Any, cid: str, before: Any, destination_id: str | None = None
+) -> None:
+    box = target.bounding_box()
+    if not box:
+        target.scroll_into_view_if_needed(timeout=1200)
+        box = target.bounding_box()
+    if not box:
+        raise ValueError("拖动目标不可见")
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    try:
+        double_focus = target.get_attribute("data-double-focus")
+        if destination_id:
+            dest = _visible_element(page, destination_id).bounding_box()
+            page.mouse.move(
+                dest["x"] + dest["width"] / 2, dest["y"] + dest["height"] / 2, steps=8
+            )
+        elif double_focus and float(double_focus) != before:
+            svg = target.locator("xpath=ancestor::*[local-name()='svg'][1]")
+            mark = svg.get_by_text("2F", exact=True).first.bounding_box()
+            if not mark:
+                raise ValueError("缺少 2F 刻度")
+            page.mouse.move(mark["x"] + mark["width"] / 2, y, steps=5)
+            metrics = page.evaluate(
+                "id => window.__MATHSTAGE_CONTROLS__.find(c => c.id === id).readDerivedMetrics()",
+                cid,
+            )
+            if (
+                metrics["objectDistance"] != float(double_focus)
+                or metrics["imageDistance"] != float(double_focus)
+                or not svg.get_by_text("像 (倒立等大实像)", exact=True).is_visible()
+            ):
+                raise ValueError("物体拖至 2F 后，像距或可见成像结果错误")
+        else:
+            page.mouse.move(x + 26, y + 18, steps=5)
+        if not destination_id and page.evaluate(_READ_CONTROL, cid) == before:
+            page.mouse.move(x - 26, y - 18, steps=8)
+    finally:
+        page.mouse.up()
+
+
+def _visible_element(page: Any, element_id: str):
+    escaped = page.evaluate("id => CSS.escape(id)", element_id)
+    element = page.locator(f"#{escaped}")
+    if element.count() != 1 or not element.is_visible():
+        raise ValueError(f"缺少唯一可见的元素 {element_id}")
+    return element
+
+
+def _read_outcome(page: Any, element_id: str, *, optional: bool = False) -> str | None:
+    escaped = page.evaluate("id => CSS.escape(id)", element_id)
+    element = page.locator(f"#{escaped}")
+    if element.count() == 0 or (element.count() == 1 and not element.is_visible()):
+        if optional:
+            return None
+        raise ValueError(f"缺少可见教学读数 {element_id}")
+    if element.count() != 1:
+        raise ValueError(f"教学读数 ID 重复: {element_id}")
+    if element.evaluate(
+        "el => !!(el.closest('.ms-ctrl,[data-ms-control]') || el.querySelector('[data-ms-control]'))"
+    ):
+        raise ValueError(f"{element_id} 必须是独立于操作控件的教学读数")
+    return element.inner_text(timeout=800).strip()
+
+
+def _exercise_native_controls(page: Any, errors: list[str]) -> int:
+    """Smoke-test standard native HTML/SVG/Canvas controls when no private control registry is used."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    tested = 0
+    mask = [page.locator('input[type="range"]')]
+
+    # 1. Native range sliders (up to 3): press End/Home and assert visual or text change.
+    ranges = page.locator('input[type="range"]')
+    range_count = min(ranges.count(), 3)
+    for i in range(range_count):
+        sl = ranges.nth(i)
+        try:
+            if not sl.is_visible() or sl.is_disabled():
+                continue
+            sl.scroll_into_view_if_needed(timeout=800)
+            page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+            before_val = sl.input_value(timeout=800)
+            before_text = page.evaluate("() => (document.body.innerText || '').trim()")
+            before_shot = page.screenshot(mask=mask, timeout=900)
+            direction = sl.evaluate(
+                "el => Number(el.value) < (Number(el.max || 100) + Number(el.min || 0)) / 2"
+            )
+            sl.press("End" if direction else "Home", timeout=800)
+            page.evaluate(
+                "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+            after_val = sl.input_value(timeout=800)
+            after_text = page.evaluate("() => (document.body.innerText || '').trim()")
+            after_shot = page.screenshot(mask=mask, timeout=900)
+            if after_val == before_val or (
+                after_text == before_text and after_shot == before_shot
+            ):
+                label = sl.get_attribute("aria-label") or sl.get_attribute("id") or f"slider#{i + 1}"
+                errors.append(f"交互控件未生效: {label} (native slider): 操作后未观察到变化")
+                return tested
+            tested += 1
+        except PlaywrightError as exc:
+            errors.append(f"交互控件未生效: slider#{i + 1}: {exc}")
+            return tested
+
+    # 2. Native draggable handles (up to 2): real pointer drag with zero JS error.
+    drags = page.locator("[data-draggable], [data-ms-drag]")
+    drag_count = min(drags.count(), 2)
+    for i in range(drag_count):
+        el = drags.nth(i)
+        try:
+            if not el.is_visible():
+                continue
+            box = el.bounding_box()
+            if not box:
+                continue
+            cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+            page.mouse.move(cx, cy)
+            page.mouse.down()
+            try:
+                page.mouse.move(cx + 26, cy + 12, steps=5)
+            finally:
+                page.mouse.up()
+            page.evaluate(
+                "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            tested += 1
+        except PlaywrightError as exc:
+            errors.append(f"交互控件未生效: draggable#{i + 1}: {exc}")
+            return tested
+
+    # 3. Native checkboxes (up to 2)
+    checks = page.locator('input[type="checkbox"]')
+    for i in range(min(checks.count(), 2)):
+        cb = checks.nth(i)
+        try:
+            if not cb.is_visible() or cb.is_disabled():
+                continue
+            cb.click(timeout=800)
+            page.evaluate(
+                "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            tested += 1
+        except PlaywrightError:
+            continue
+
+    # 4. Native step/preset buttons (up to 3) + reset button (1)
+    buttons = page.locator("button:enabled")
+    reset_btn = None
+    clicked_btns = 0
+    for i in range(min(buttons.count(), 12)):
+        btn = buttons.nth(i)
+        try:
+            if not btn.is_visible():
+                continue
+            txt = (btn.inner_text(timeout=400) or "").strip()
+            if any(k in txt for k in ("重置", "复位", "重播", "Reset", "reset")):
+                if reset_btn is None:
+                    reset_btn = btn
+                continue
+            if clicked_btns < 3:
+                btn.click(timeout=800)
+                page.evaluate(
+                    "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                clicked_btns += 1
+                tested += 1
+        except PlaywrightError:
+            continue
+
+    if reset_btn is not None:
+        try:
+            if reset_btn.is_visible() and reset_btn.is_enabled():
+                reset_btn.click(timeout=800)
+                page.evaluate(
+                    "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                tested += 1
+        except PlaywrightError:
+            pass
+
+    return tested
+
+
+def _exercise_controls(
+    page: Any, errors: list[str], learning_actions: list[dict]
+) -> int:
+    from playwright.sync_api import Error as PlaywrightError
+
+    controls = page.evaluate("""() => (window.__MATHSTAGE_CONTROLS__ || [])
+        .map(c => ({id: c.id, kind: c.kind, label: c.label, outputSelector: c.outputSelector, initial: c.readValue()}))""")
+    required = page.evaluate("() => window.MathStageRequiredControls ?? []")
+    if not isinstance(required, list) or not all(
+        isinstance(cid, str) for cid in required
+    ):
+        errors.append("MathStageRequiredControls 须为控件 ID 数组")
+        return 0
+    missing = set(required) - {c["id"] for c in controls}
+    if missing:
+        errors.append("缺少课件声明的交互控件: " + ", ".join(sorted(missing)))
+        return 0
+    has_board_lib = page.locator('script[data-mathstage-lib="board-v1"]').count() > 0
+    if has_board_lib:
+        board_count = int(
+            page.evaluate("() => Number(window.__MATHSTAGE_BOARD_COUNT__ || 0)")
+        )
+        if board_count < 1:
+            errors.append(
+                "声明了 board-v1 但未调用 window.MathStageBoard.create() 挂载动态几何画板，禁止手写静态 canvas/SVG 或 mock board 冒充"
+            )
+            return 0
+    planned = {action["control_id"]: action for action in learning_actions}
+    by_id = {c["id"]: c for c in controls}
+    has_reactive_lib = page.locator('script[data-mathstage-lib="reactive"]').count() > 0
+    if has_reactive_lib and not controls and not planned:
+        errors.append(
+            "声明了 reactive 但未调用 window.MathStageReactive 创建任何标准交互控件，禁止手写假 store 绕过"
+        )
+        return 0
+    if not controls and not planned:
+        return _exercise_native_controls(page, errors)
+    additional = [
+        c for c in controls if c["id"] not in planned and c["kind"] != "reset_all"
+    ]
+    # A later teaching step may mount a control only after an earlier action.
+    primary = [
+        by_id.get(
+            cid,
+            {"id": cid, "label": cid, "kind": action["kind"], "outputSelector": None},
+        )
+        for cid, action in planned.items()
+    ] + [c for c in additional if c["id"] in required]
+    secondary = [c for c in additional if c["id"] not in required]
+    actions = primary + secondary[: max(0, 6 - len(primary))]
+    resets = [c for c in controls if c["kind"] == "reset_all"]
+    resets = [c for c in resets if c["id"] in required] or resets[:1]
+    try:
+        initial_outcomes = {
+            key: _read_outcome(page, key, optional=True)
+            for action in learning_actions
+            for key in [action["output_id"], *action.get("unchanged_ids", [])]
+        }
+    except (ValueError, PlaywrightError) as exc:
+        errors.append(str(exc))
+        return 0
+    initial_scene = _read_scene_state(page)
+    if initial_scene is not None:
+        init_geom_issues = _verify_scene_geometry_state(initial_scene)
+        if init_geom_issues:
+            errors.extend(init_geom_issues[:4])
+            return 0
+    tested = 0
+    for ctrl in actions + resets:
+        cid, kind = ctrl["id"], ctrl["kind"]
+        try:
+            action = planned.get(cid)
+            if action:
+                actual_kind = page.evaluate(
+                    "id => window.__MATHSTAGE_CONTROLS__?.find(c => c.id === id)?.kind",
+                    cid,
+                )
+                if actual_kind != action["kind"]:
+                    raise ValueError(f"缺少服务端规划的 {action['kind']} 控件 {cid}")
+            escaped = page.evaluate("id => CSS.escape(id)", cid)
+            target = page.locator(f"[data-ms-control={escaped}]")
+            if target.count() != 1:
+                raise ValueError("缺少唯一的界面操作目标")
+            if action:
+                output_id = action["output_id"]
+                initial_output = _read_outcome(page, output_id, optional=True)
+                invariants = {
+                    key: _read_outcome(page, key)
+                    for key in action.get("unchanged_ids", [])
+                }
+            before = page.evaluate(_READ_CONTROL, cid)
+            before_scene = _read_scene_state(page) if initial_scene is not None else None
+            is_range = target.evaluate("el => el.type === 'range'")
+            region = (
+                page.locator(ctrl["outputSelector"]) if ctrl["outputSelector"] else page
+            )
+            mask = [page.locator(".ms-slider-wrap")]
+            if is_range:
+                target.scroll_into_view_if_needed(timeout=800)
+            previous_output = (
+                region.screenshot(mask=mask, timeout=900)
+                if is_range and not action
+                else None
+            )
+            if is_range:
+                direction = target.evaluate(
+                    "el => Number(el.value) < (Number(el.max)+Number(el.min))/2"
+                )
+                target.press("End" if direction else "Home", timeout=800)
+            elif kind.startswith("drag_") or kind == "slider":
+                _drag_control(
+                    page,
+                    target,
+                    cid,
+                    before,
+                    action.get("destination_id") if action else None,
+                )
+            elif kind in {"stepper", "preset_state"}:
+                target.locator("button:enabled").first.click(timeout=800)
+            else:
+                target.click(timeout=800)
+            page.evaluate(
+                "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            )
+            if action:
+                observed = _read_outcome(page, output_id)
+                if observed == initial_output or (
+                    action.get("expected_text") is not None
+                    and observed != action["expected_text"]
+                ):
+                    raise ValueError(
+                        f"{output_id} 未达到规划的教学结果，操作前 {initial_output!r}，操作后 {observed!r}"
+                    )
+                for key, initial in invariants.items():
+                    if _read_outcome(page, key) != initial:
+                        raise ValueError(f"操作改变了应保持不变的读数 {key}")
+            if kind == "reset_all":
+                if any(
+                    _read_outcome(page, key, optional=True) != value
+                    for key, value in initial_outcomes.items()
+                ):
+                    raise ValueError("复位后教学读数未恢复")
+                for other in actions:
+                    if (
+                        other["id"] in by_id
+                        and page.evaluate(_READ_CONTROL, other["id"])
+                        != other["initial"]
+                    ):
+                        raise ValueError("复位后仍有已修改的控件")
+            elif page.evaluate(_READ_CONTROL, cid) == before or (
+                previous_output is not None
+                and region.screenshot(mask=mask, timeout=900) == previous_output
+            ):
+                raise ValueError("操作后未观察到变化")
+            if initial_scene is not None and before_scene is not None:
+                after_scene = _read_scene_state(page)
+                if after_scene is not None:
+                    geom_issues = _verify_scene_transition(
+                        initial_scene, before_scene, after_scene, kind=kind, cid=cid
+                    )
+                    if geom_issues:
+                        raise ValueError("；".join(geom_issues[:3]))
+            tested += 1
+        except (ValueError, PlaywrightError) as exc:
+            errors.append(f"交互控件未生效: {ctrl['label']} ({kind}): {exc}")
+            break
+    return tested
 
 
 def _browser_process(connection) -> None:
@@ -178,7 +656,16 @@ class WarmChromiumWorker:
         try:
             context.route("**/*", lambda route: route.abort())
             page = context.new_page()
-            page.on("pageerror", lambda exc: errors.append(f"JS 运行错误: {exc}"))
+            def _format_pageerror(exc: Any) -> str:
+                stack = getattr(exc, "stack", None) or ""
+                if stack:
+                    lines = [ln.strip() for ln in stack.splitlines() if ln.strip()]
+                    if lines and str(exc) in lines[0]:
+                        return "JS 运行错误: " + " | ".join(lines[:4])
+                    return f"JS 运行错误: {exc} | " + " | ".join(lines[:3])
+                return f"JS 运行错误: {exc}"
+
+            page.on("pageerror", lambda exc: errors.append(_format_pageerror(exc)))
             page.on(
                 "console",
                 lambda msg: (
@@ -213,6 +700,11 @@ class WarmChromiumWorker:
                 screenshot_url = "data:image/jpeg;base64," + base64.b64encode(
                     raw_jpg
                 ).decode("ascii")
+            interactions_tested = 0
+            if not errors:
+                interactions_tested = _exercise_controls(
+                    page, errors, req.get("learning_actions", [])
+                )
         finally:
             context.close()
 
@@ -223,6 +715,7 @@ class WarmChromiumWorker:
                 "screenshot_data_url": None,
                 "text_preview": text_preview,
                 "stage": "browser_prerun",
+                "interactions_tested": interactions_tested,
             }
         return {
             "passed": True,
@@ -230,6 +723,10 @@ class WarmChromiumWorker:
             "screenshot_data_url": screenshot_url,
             "text_preview": text_preview,
             "stage": "ok",
+            "verified_action_ids": [
+                a["control_id"] for a in req.get("learning_actions", [])
+            ],
+            "interactions_tested": interactions_tested,
         }
 
 

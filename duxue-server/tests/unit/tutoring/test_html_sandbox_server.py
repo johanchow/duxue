@@ -89,6 +89,18 @@ def test_warm_chromium_uds_server_handles_multiple_requests_and_errors(monkeypat
         assert res2.screenshot_data_url is not None
         assert first_ms > 0 and second_ms > 0
 
+        # The action comes from the server, even if the HTML declares no controls.
+        action = {"control_id": "width", "kind": "slider", "output_id": "area", "expected_text": "35"}
+        missing = prerun_html_sandbox(html_ok, learning_actions=[action], capture_screenshot=False)
+        assert not missing.passed and any("width" in err for err in missing.errors)
+        linked = """<h1>面积演示</h1><div id="sl"></div><output id="area"></output><script>
+        const r = MathStageReactive, s = r.createStore({a:4});
+        r.slider('#sl',s,'a',{id:'width',min:4,max:6});
+        s.subscribe(v => area.textContent=String((v.a+8)*5/2));</script>"""
+        checked = prerun_html_sandbox(linked, runtime_libs=["reactive"], learning_actions=[action],
+                                      capture_screenshot=False)
+        assert checked.passed, checked.errors
+
         # Broken JS should be caught cleanly without crashing the warm browser
         html_broken = "<!DOCTYPE html><html><body><h1>Oops</h1><script>explodeNow();</script></body></html>"
         res3 = prerun_html_sandbox(html_broken, capture_screenshot=False)

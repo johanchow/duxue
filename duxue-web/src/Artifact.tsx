@@ -394,6 +394,8 @@ ${block.stem}`.slice(0, 2400);
                   const basePrompt = String(
                     data.prompt_text || data.title || '制作互动教学课件',
                   ).trim();
+                  const missingContext =
+                    data.failure_reason === 'problem_context_missing';
                   const preferCompact =
                     data.failure_reason === 'output_length_truncated' ||
                     data.failure_reason === 'mathstage_budget_exhausted';
@@ -402,7 +404,7 @@ ${block.stem}`.slice(0, 2400);
                     '（精简版要求：聚焦1个典型例题，采用简洁数据驱动实现，保留核心分步演播与上一步/下一步/重播控制，去掉次要装饰样式与复杂动效）';
                   return (
                     <div className="courseware-failed-actions">
-                      {retryCourseware && (
+                      {retryCourseware && !missingContext && (
                         <button
                           type="button"
                           className="primary"
@@ -421,10 +423,11 @@ ${block.stem}`.slice(0, 2400);
                       )}
                       <button
                         type="button"
+                        className={missingContext ? 'primary' : undefined}
                         disabled={busy}
                         onClick={() => editRetryPrompt(basePrompt)}
                       >
-                        修改要求
+                        {missingContext ? '补充题目重试' : '修改要求'}
                       </button>
                       <button
                         type="button"

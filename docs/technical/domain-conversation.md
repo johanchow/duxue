@@ -1,6 +1,6 @@
 # 读学系统 — Conversation Domain & 教育通用 Agent 编排设计
 
-> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.2 · 2026-12-01  
+> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.3 · 2026-12-07  
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [ArtifactWorkspace 领域](domain-artifact-workspace.md) · [Tutoring 领域](domain-tutoring.md) · [ProblemSolving](domain-problem-solving.md) · [Agent 配置设计](design-agent.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
@@ -31,7 +31,7 @@
 | 双向 | `Study` | `GetWardFocusState` ACL + `HelpOfferReady.v1` / `HelpOfferPresented.v1` | 读取 Ward 当前 Sprint 专注态驱动软守护；接收并回执观察求助邀请 |
 | 下游（只读） | `Memory` & `Evaluation` | `MemoryBundle` / `GetRecentReportSummary` ACL | 仅在成人显式绑定 `context_ward_id` 时**严格只读**读取学生近期卡点与实况摘要，**零隐式写回** |
 
-成人线程按当前历史代次和体验模式读取已交付的问答。规划器接收最近的对话文本，讲解与引导沿用各自的题目窗口，并补入之后的普通回复和产物交付说明。窗口按时间顺序保留最近最多 8 条发言，总计最多 2400 个字符。显式签名转讲解仍使用移交的题目上下文。
+成人线程按当前历史代次和体验模式读取已交付的问答。入口统一构建线程历史投影：文字窗口按时间顺序保留最近最多 8 条发言（总计最多 2400 个字符），同时保留历史轮次带图的脱敏引用编号（`image_refs`，如 `hist_img_1`，不内联图片字节、不暴露原始 OSS key）与请求内受权映射表（`authorized_history_images`），并按需附带前序产物摘要与答疑结构化题面摘要。讲解与引导沿用各自的题目窗口并补入之后的普通回复和产物交付说明；显式签名转讲解仍使用移交的题目上下文。
 
 ### 1.3 统一语言
 
@@ -312,7 +312,35 @@ class PresentHelpOfferInput(BaseModel):
      - `artifact.compile_export`：将结构化 `EduArtifact` 确定性编译导出为 `pdf` / `pptx` / `png` / `mp3` / `mp4`；
      - `media.parse_attachment`：解析上传的 PDF / PPTX / DOCX / 音频（ASR）为结构化文本与页图，支撑二次编辑。
   5. **顶层编排 `edu-skill-runner` 与双 Agent 职责拆分**：成人端顶层编排 Workflow 为 `edu-skill-runner`，显式拆分为 **`edu.skill-planner`**（纯路由/复合规划，传给模型的可见 Skill 目录必须与当前角色在该端实际已接入的执行分支及输出 Schema 枚举严格一致，禁止暴露 Schema 不接受或未接入的 Skill ID）与 **`edu.general-agent`**（独立通用对话 Agent，拥有独立 Prompt 与 Admin 可配只读 `tools[]`，运行时取 `unit.tools ∩ RolePolicy.base_tools` 动态生成 `general_tool_specs` 传入模型，并将检索到的实拍图片/音视频通过统一 `reply.media[]` 内联展示在聊天气泡中）。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
-     `sub_goal` 是执行技能时的可选步骤指令。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
+     `sub_goal` 是执行技能时的自包含步骤指令（上限 2400 字）。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
+
+#### 3. 统一跨轮上下文与 Skill 交接契约（Unified Handoff Context，2026-12-07 演进）
+
+> 解决跨能力切换（如「带图答疑 → 制作互动课件 / 整页批改 / 出变式题 / 原图批注」）时历史题干与历史题图丢失的问题：对话历史投影与附件白名单解析全部收口在 **Application 层 `app/application/agent_entry/`**（不放进 `contexts/conversation/domain/` 纯领域层，也不继续堆在 `api/v1/` 接口层），所有下游 Capability 统一消费解析后的自包含任务包，不再各自重复实现历史回溯。
+
+```mermaid
+flowchart TD
+    U["用户输入 (message + 本轮 attachments + 可选 requested_artifacts / skill_hint)"] --> P["1. 线程历史投影 (agent_entry)"]
+    P -->|"window 文本 + 脱敏 image_refs[] + 上轮摘要\n(请求内保留 authorized_history_images 白名单映射)"| B{"是否跳过自由路由?\n(requested_artifacts / skill_hint)"}
+    B -->|"否: 自由对话"| PL["2a. edu.skill-planner\n路由 skill + 生成自包含 sub_goal + 选择 source_image_refs[]"]
+    B -->|"是: 按钮直达 / 失败重试"| HR{"存在同线程前序对话?"}
+    HR -->|"是"| R["2b. 锁定目标 skill 的 Handoff 解析\n结合前文还原自包含 sub_goal + 选择 source_image_refs[]"]
+    HR -->|"否"| D["直接使用原始 message 与本轮 attachments"]
+    PL --> A["3. 代码级白名单装配 (agent_entry)"]
+    R --> A
+    D --> A
+    A -->|"校验 source_image_refs 均属于当前 thread + owner\neffective_attachments = 本轮新图 或 已校验的历史图"| CAP["4. 统一派发下游 Capability"]
+    CAP --> C1["edu.interactive_courseware\n(自包含题干 + 原题图)"]
+    CAP --> C2["edu.worksheet_grading\n(可复用上轮作业页，不再误报 422)"]
+    CAP --> C3["edu.lesson_pack / edu.creative_studio\n(拿到原图支撑变式出题与原图批注)"]
+    CAP --> C4["edu.general-agent / edu.homework_tutoring\n(按需看图续聊)"]
+```
+
+- **职责切分（语义归模型、授权与边界归代码）**：
+  1. **线程历史投影（代码）**：`previous_context.window` 保留历史消息的脱敏图片编号（`image_refs`，按时间顺序编号，如 `hist_img_1`），服务端仅在当次请求内存持有 `authorized_history_images: dict[str, str]`（`image_ref → oss_key`），严格限定当前 `thread_id` 与 `owner_id` 已验权的附件。
+  2. **指代消解与图片选择（模型，配置归 Admin）**：`SkillChoice` 新增可选字段 `source_image_refs: list[str]`（默认空），`sub_goal` 上限扩至 `2400`。`edu.skill-planner` Prompt 明确约束：当本轮请求包含指代（如“这个题”“刚才那页”“上面第 2 问”）时，必须结合 `previous` 把完整题干、条件、数据、设问与本轮要求写入**自包含的 `sub_goal`**，并在 `source_image_refs` 中仅列出本步真正需要的历史图片编号（**禁止代码用正则/关键词猜指代，也禁止无脑全量灌入历史图污染新话题**）。
+  3. **直达路径收口（`requested_artifacts` / `skill_hint`）**：前端按钮直达或失败重试跳过自由路由时，只要存在同线程前序对话（`previous` 非空），仍须先经过一次锁定目标 `skill` 的轻量 Handoff 解析，还原自包含 `sub_goal` 与 `source_image_refs`，不再将裸 `message`（如“解答这个题”）与空附件直接抛给下游。
+  4. **代码级白名单装配与容错**：`agent_entry` 仅接受存在于 `authorized_history_images` 中的 `source_image_refs`，忽略非法或越权编号；本轮有新上传附件时优先使用新附件（除非模型显式要求合并引用）。下游 `interactive_courseware` 异步缺题面时的 fail-fast 门禁归属 [ArtifactWorkspace §3.2](domain-artifact-workspace.md#32-异步创建与局部修订时序图由-eduagentorchestrator-驱动本域与-problemsolving-零直接依赖)。
 
 ---
 

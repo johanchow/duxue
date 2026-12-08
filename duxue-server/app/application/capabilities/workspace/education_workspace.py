@@ -454,13 +454,14 @@ def choose_skill(
     tool_results=None,
     completed_steps=None,
     remaining_skill_budget=None,
+    locked_skill=None,
 ):
     from app.application.agent_entry.role_policy import evaluate_role_policy
     from app.application.capabilities.shared_tools.core_tools import build_default_registries
 
     units = load_definitions().units
     if "edu.skill-planner" not in units:
-        return SkillChoice(skill="edu.homework_tutoring")
+        return SkillChoice(skill=locked_skill or "edu.homework_tutoring")
     _, skills = build_default_registries()
     executable = planner_allowed_skills(units)
     catalog = [
@@ -487,7 +488,22 @@ def choose_skill(
         payload["completed_steps"] = completed_steps
     if remaining_skill_budget is not None:
         payload["remaining_skill_budget"] = remaining_skill_budget
+    if locked_skill:
+        payload["locked_skill"] = locked_skill
+        payload["handoff_instruction"] = (
+            f"目标技能已由用户显式锁定为 {locked_skill}。请返回 action=run_skill、skill={locked_skill}；"
+            "若当前输入包含指代（如“这个题”“刚才那页”“上面第2问”）或信息不完整，必须结合 previous 还原"
+            "自包含的完整题干、条件、数据、设问与本轮要求写入 sub_goal，并在 source_image_refs 中列出"
+            "需要继承的历史图片编号（仅从 previous.window 的 image_refs 中选择，不要臆造）。"
+        )
     choice = proposal("edu.skill-planner", payload)
+    if locked_skill:
+        return SkillChoice(
+            action="run_skill",
+            skill=locked_skill,
+            sub_goal=choice.sub_goal or content,
+            source_image_refs=list(getattr(choice, "source_image_refs", None) or ()),
+        )
     if choice.action == "finish":
         return choice
     if choice.skill != "general" and choice.skill not in {
