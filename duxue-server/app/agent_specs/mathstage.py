@@ -159,28 +159,32 @@ FILES = {
 }
 
 
-def contracts(files=None):
+def contracts(files=None, *, include_legacy_v3: bool = False):
     base = code_contract()["files"]
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
         action_plan = name == PLAN and (
-            files is None
-            or files.get(f"agents/{PLAN}.json", {}).get("output_contract")
-            == PLAN + ".output.v3"
+            (files is None and include_legacy_v3)
+            or (
+                files is not None
+                and files.get(f"agents/{PLAN}.json", {}).get("output_contract")
+                == PLAN + ".output.v3"
+            )
         )
         scene_contract = name in {AUTHOR, AUTHOR_FAST, REVISE} and (
-            files is None
-            or files.get(f"agents/{name}.json", {}).get("output_contract")
-            == name + ".output.v3"
+            (files is None and include_legacy_v3)
+            or (
+                files is not None
+                and files.get(f"agents/{name}.json", {}).get("output_contract")
+                == name + ".output.v3"
+            )
         )
         versioned_libs = action_plan or scene_contract or (
             not gate
-            and (
-                files is None
-                or files.get(f"agents/{name}.json", {}).get("output_contract")
-                == name + ".output.v2"
-            )
+            and files is not None
+            and files.get(f"agents/{name}.json", {}).get("output_contract")
+            == name + ".output.v2"
         )
         screenshot_review = (
             files is None

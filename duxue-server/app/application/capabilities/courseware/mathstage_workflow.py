@@ -427,18 +427,25 @@ def produce(
             )
         digest = fingerprint(draft, state["learning_actions"])
         if not check.passed:
+            notes = tuple(str(e) for e in check.errors[:3] if str(e).strip())
+            if state["revision"]:
+                detail = (
+                    "修订后的互动演示未通过离线沙箱自检：" + "；".join(notes)
+                    if notes
+                    else "修订后的互动演示未通过离线沙箱自检"
+                )
+                raise CoursewareInvariantViolationError("html_sandbox_failed", detail)
             has_static = bool(draft.steps) or bool((draft.fallback_summary or check.text_preview or "").strip())
             if has_static:
-                notes = tuple(str(e) for e in check.errors[:3] if str(e).strip()) or (
-                    "互动演示沙箱自检未通过，已降级为静态步骤草稿，可直接预览并继续修复。",
-                )
                 return _publish_version(
                     draft=draft,
                     digest=digest,
                     check=check,
                     delivery_grade="fallback_only",
                     review_warnings=("html_sandbox_failed",),
-                    review_notes=notes,
+                    review_notes=notes or (
+                        "互动演示沙箱自检未通过，已降级为静态步骤草稿，可直接预览并继续修复。",
+                    ),
                     html_document="",
                     stage_message="互动演示已降级为静态步骤草稿，可按提示继续修复",
                 )

@@ -572,6 +572,80 @@ def test_sandbox_exhaustion_with_static_summary_publishes_fallback_only():
     assert status.get_status(cid).stage == "ready"
 
 
+def test_revision_sandbox_exhaustion_preserves_ready_version_instead_of_fallback_only():
+    cid, repo, status, commands, director, judge, renderer, _, orch = _setup()
+    orch.run_initial(cid)
+    courseware = repo.get(cid)
+    v1 = courseware.current_version
+    assert v1 is not None and v1.version_no == 1 and v1.html_document
+
+    broken_rev = DirectorDraftResult(
+        change_summary="改为拖顶点",
+        methodology_key="割补法",
+        steps=(),
+        html_document="<h1>broken revision</h1>",
+        fallback_summary="这段文字摘要绝不能覆盖掉可用的 v1 互动课件",
+    )
+    director.draft_revision.return_value = broken_rev
+    renderer.verify_html_stage.return_value = HtmlSandboxCheckResult(
+        False, errors=("TypeError: cannot read property",)
+    )
+    revision = commands.request_revision(
+        RequestCoursewareRevisionInput(
+            guardian_id=courseware.guardian_id,
+            courseware_id=cid,
+            command_id="rev-hard-fail-1",
+            instruction="支持拖动顶点",
+            target_step_id=None,
+            base_version_no=1,
+            expected_state_revision=courseware.state_revision,
+        )
+    )
+    orch.run_revision(
+        courseware_id=cid,
+        revision_id=revision.revision_id,
+        base_version_no=1,
+        started_state_revision=revision.started_state_revision,
+        instruction="支持拖动顶点",
+    )
+
+    cw = repo.get(cid)
+    assert cw.status == "ready"
+    assert cw.current_version is not None
+    assert cw.current_version.version_no == 1
+    assert cw.current_version.html_document == v1.html_document
+    assert cw.current_version.delivery_grade == "verified"
+    assert status.get_status(cid).stage == "failed"
+
+
+def test_revision_explicit_empty_runtime_libs_clears_legacy_libs(monkeypatch):
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="平行四边形面积", summary_answer="S = a × h"
+    )
+    version = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash=baseline.baseline_hash,
+        change_summary="v1",
+        verification_status="verified",
+        html_document="<p>legacy</p>",
+        runtime_libs=("board-v1", "reactive"),
+    )
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        lambda **kw: {
+            "patches": [],
+            "html_document": "<!DOCTYPE html><svg></svg>",
+            "runtime_libs": [],
+            "change_summary": "迁移为原生 SVG",
+        },
+    )
+    res = ModelDirectorAdapter().draft_revision(
+        current_version=version, baseline=baseline, instruction="改为原生 SVG 实现"
+    )
+    assert res.runtime_libs == ()
+
+
 def test_judge_unavailable_publishes_draft_with_review_unavailable_warning():
     cid, repo, status, _, _, judge, _, _, orch = _setup()
     judge.review.return_value = PedagogicalJudgeResult(

@@ -90,10 +90,10 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "- （可选快捷模式）纯参数型常规几何图也可直接调用 `window.MathStageBoard.mountSpec('#stage', spec)` 零胶水挂载。"
     ),
     "physics": (
-        "原语库 `physics`（挂载 `window.MathStagePhysics`，动态拖动需同时声明 runtime_libs 中的 reactive，以启用 `window.MathStageReactive` 滑块/开关/预设/重置/猜测验证控件）：\n"
+        "原语库 `physics`（挂载 `window.MathStagePhysics`，配合原生 `<input type='range'>`/`<input type='checkbox'>`/`<button>` 与 Pointer Events 实现实时参数联动与一键重置，无需额外声明 `reactive`）：\n"
         "- `window.MathStagePhysics.forceDiagram('#stage', { surface: 'incline', inclineDeg: 30, showComponents: true, forces: [{ label: 'G', angleDeg: -90, magnitude: 10 }, { label: 'N', angleDeg: 60, magnitude: 8.66 }] })` 返回 `{ netFx, netFy, netMagnitude, netAngleDeg }`。\n"
         "- `window.MathStagePhysics.circuit('#stage', { mode: 'series', voltage: 6, switchClosed: true, resistors: [{ label: 'R1', ohms: 10 }, { label: 'R2', ohms: 20 }] })` 返回 `{ totalResistance, totalCurrent, branches }`。\n"
-        "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4, draggableObject: true, onObjectMove: u => store.set('u', u) })` 支持直接拖动物体改变物距并在 F/2F 处吸附，返回 `{ imageDistance, magnification, nature }`。"
+        "- `window.MathStagePhysics.optics('#stage', { lensType: 'convex', focalLength: 10, objectDistance: 25, objectHeight: 4, draggableObject: true, onObjectMove: u => updateState(u) })` 支持直接拖动物体改变物距并在 F/2F 处吸附，返回 `{ imageDistance, magnification, nature }`。"
     ),
     "chem": (
         "原语库 `chem`（在 runtime_libs 声明 `\"chem\"` 后自动挂载为全局 `window.MathStageChem`）：\n"

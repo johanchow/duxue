@@ -583,7 +583,7 @@ erDiagram
 
 > 适用于 `interactive_courseware`（成人完整动态课件 + Ward 原理探索演示）及其他需要预定外交互动画的教育产物：采用**「沙箱自包含 HTML/CSS/JS（主路径）+ 既有预置组件兼容 + 容器外已审核静态图文降级」**混合路线，由服务端 LLM 基于确定性核验基线生成交互代码，客户端提供统一隔离 HTML 容器渲染，彻底摆脱按学科题型穷举前端组件白名单的限制。
 >
-> **全学科交互引擎演进专题**：底层双轨离线内核（JSXGraph 动态几何约束内核 + `mathstage-reactive` 全理科通用反应式内核 + 按需 Matter.js/Three.js）、标准交互原语闭集枚举及 Playwright 交互行为自动验收协议，见唯一事实源 [MathStage 全学科交互引擎与协议专题设计](topic-mathstage-interactive.md)。
+> **全学科交互引擎演进专题**：底层单一标准 Web 主路径（原生 SVG / Canvas 2D + 原生 HTML 控件 + Pointer Events + 按需离线扩展库 `katex`/`three`/`arith`/`physics`/`chem`/`geom`）、11 类标准 K12 交互枚举及 Playwright 真实交互自动验收协议，见唯一事实源 [MathStage 全学科交互引擎与协议专题设计](topic-mathstage-interactive.md)。
 
 1. **三层渲染路径**：
    - **`math_stage_script`（预定外任意交互/动画主路径）**：针对乘法竖式、分数拆解、几何动态演示、函数变换、物理实验等任意不预设场景，在先取得 `ProblemSolving` 不可变 `VerificationBaseline`（验证优先）的前提下，由 LLM 生成**单文件自包含 HTML/CSS/JS**（内联样式与原生 JS/SVG/Canvas，零外部 CDN 依赖；或遵守 `mount` / `render` / `dispose` 契约的脚本），按内容哈希绑定 `runtime_version`；

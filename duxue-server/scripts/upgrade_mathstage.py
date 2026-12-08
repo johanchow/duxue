@@ -216,13 +216,12 @@ _AUTHOR_PROMPT = (
     "   - 禁止 `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`window.parent`、`window.top`、`document.cookie`、`localStorage`、`sessionStorage`、`<iframe>`；\n"
     "   - 所有样式和脚本全部内联在单个完整的 `<!DOCTYPE html>` 文档中，严禁出现未定义变量或空指针报错；\n"
     "   - **代码结构紧凑**：优先用简洁的数据驱动状态机与精炼 CSS 实现，避免重复 DOM 模板与冗长装饰代码，确保 JSON 完整闭合不截断。\n\n"
-    "严格返回 JSON 对象（直接在 `html_document` 中返回完整可运行 HTML，保持 `scene_spec` 为 `null`）：\n"
+    "严格返回 JSON 对象（直接在 `html_document` 中返回完整可运行 HTML）：\n"
     "{\n"
     "  \"change_summary\": \"一句话概述本版互动课件\",\n"
     "  \"methodology_key\": \"一句话点破核心教学思路\",\n"
     "  \"runtime_libs\": [],\n"
     "  \"fallback_summary\": \"简明文字摘要（极端降级时展示）\",\n"
-    "  \"scene_spec\": null,\n"
     "  \"html_document\": \"<!DOCTYPE html>...\"\n"
     "}"
 )
@@ -264,7 +263,6 @@ PROMPTS = {
         "  \"is_visual_only\": false,\n"
         "  \"runtime_libs\": [],\n"
         "  \"fallback_summary\": \"简明文字摘要\",\n"
-        "  \"scene_spec\": null,\n"
         "  \"patches\": [{\"search\": \"...\", \"replace\": \"...\"}],\n"
         "  \"html_document\": \"\"\n"
         "}\n"
@@ -325,7 +323,7 @@ def upgrade_learning_actions(record):
     """Upgrade only the MathStage wire schemas and instructions of an existing Admin export."""
     bundle = deepcopy(record["bundle"])
     compile_bundle(bundle)
-    latest = contracts()
+    latest = contracts(include_legacy_v3=True)
     for unit in (PLAN, AUTHOR, AUTHOR_FAST, REVISE):
         path = f"agents/{unit}.json"
         doc = bundle["files"][path]

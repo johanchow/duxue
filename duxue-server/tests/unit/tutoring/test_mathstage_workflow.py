@@ -142,3 +142,60 @@ def test_upgrade_mathstage_prompts_align_with_v2_native_web_and_revise_full_html
     assert "跨多处联动重构" in PROMPTS[REVISE]
     assert "严禁不同补丁的 `search` 区间重叠" in PROMPTS[REVISE]
 
+
+def test_upgrade_mathstage_plan_contract_matches_prompt_and_fast_path_guard(monkeypatch):
+    import json
+    import re
+
+    from jsonschema import validate
+
+    from app.agent_specs.mathstage import AUTHOR, PLAN, REVISE
+    from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+    from app.infrastructure.media.html_sandbox import primitive_docs_for
+    from scripts.upgrade_mathstage import upgrade
+
+    upgraded = upgrade(snapshot())
+    compile_bundle(upgraded["bundle"])
+
+    plan_doc = upgraded["bundle"]["files"][f"agents/{PLAN}.json"]
+    author_doc = upgraded["bundle"]["files"][f"agents/{AUTHOR}.json"]
+    revise_doc = upgraded["bundle"]["files"][f"agents/{REVISE}.json"]
+
+    assert plan_doc["output_contract"] == f"{PLAN}.output.v1"
+    assert "learning_actions" not in plan_doc["output_schema"]["properties"]
+    assert "board-v1" not in plan_doc["output_schema"]["properties"]["recommended_primitives"]["items"]["enum"]
+    assert "scene_spec" not in author_doc["output_schema"]["properties"]
+    assert "scene_spec" not in revise_doc["output_schema"]["properties"]
+
+    # Prompt example JSON must satisfy the upgraded output_schema.
+    match = re.search(r"示例：(\{.*\})", plan_doc["prompt"]["template"])
+    assert match is not None
+    validate(instance=json.loads(match.group(1)), schema=plan_doc["output_schema"])
+
+    # Fast-path guard: only pure arith (optionally with katex) takes standard fast path.
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="23×14", summary_answer="322"
+    )
+    adapter = ModelDirectorAdapter()
+    for resp, expected_complexity in [
+        ({"recommended_primitives": ["arith"], "complexity": "standard"}, "standard"),
+        ({"recommended_primitives": ["arith", "katex"], "complexity": "standard"}, "standard"),
+        ({"recommended_primitives": ["arith", "physics"], "complexity": "standard"}, "complex"),
+        ({"recommended_primitives": ["katex"], "complexity": "standard"}, "complex"),
+    ]:
+        monkeypatch.setattr(
+            "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+            lambda **kw: resp,
+        )
+        monkeypatch.setattr(
+            "app.agent_specs.definitions.load_definitions",
+            lambda: compile_bundle(upgraded["bundle"]).catalog,
+        )
+        _, complexity = adapter.plan_primitives(prompt_text="竖式", baseline=baseline)
+        assert complexity == expected_complexity
+
+    physics_doc = primitive_docs_for(["physics"])[0]["usage"]
+    assert "无需额外声明 `reactive`" in physics_doc
+
+

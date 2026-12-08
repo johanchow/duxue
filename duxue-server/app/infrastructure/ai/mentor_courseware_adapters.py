@@ -291,13 +291,13 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 for lib in normalize_runtime_libs(data.get("recommended_primitives"))
                 if lib in catalog_ids
             )
-            # Deterministic vertical arithmetic can use fast path; dynamic 2D/3D interactive
-            # courseware uses the strong author path for reliable native SVG/Canvas/Three.js output.
+            # Only deterministic vertical arithmetic (optionally with KaTeX) uses the fast path;
+            # any 2D/3D dynamic or physics/chem interactive courseware uses the strong author path.
             complexity = (
                 "standard"
                 if data.get("complexity") == "standard"
                 and "arith" in primitives
-                and "three" not in primitives
+                and set(primitives) <= {"arith", "katex"}
                 else "complex"
             )
             return primitives, complexity
@@ -424,7 +424,10 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         patches = data.get("patches")
         full_html = str(data.get("html_document") or "").strip()
         next_html = current_version.html_document
-        libs = normalize_runtime_libs(data.get("runtime_libs") or current_version.runtime_libs)
+        raw_libs = data.get("runtime_libs")
+        libs = normalize_runtime_libs(
+            raw_libs if isinstance(raw_libs, list) else current_version.runtime_libs
+        )
 
         if isinstance(raw_scene_spec, dict) and raw_scene_spec:
             validated_spec, spec_errors = validate_scene_spec(
@@ -462,7 +465,10 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 )
                 retry_full_html = str(retry_data.get("html_document") or "").strip()
                 retry_patches = retry_data.get("patches")
-                retry_libs = normalize_runtime_libs(retry_data.get("runtime_libs") or libs)
+                retry_raw_libs = retry_data.get("runtime_libs")
+                retry_libs = normalize_runtime_libs(
+                    retry_raw_libs if isinstance(retry_raw_libs, list) else libs
+                )
                 if isinstance(retry_patches, list) and retry_patches:
                     retry_patched, retry_errors = apply_html_patches(
                         current_version.html_document, retry_patches
