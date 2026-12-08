@@ -301,9 +301,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 else "complex"
             )
             return primitives, complexity
-        except Exception as exc:
-            if action_plan:
-                raise
+        except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
             logger.warning("courseware.plan fallback to complex path: %s", exc)
             return (), "complex"
 

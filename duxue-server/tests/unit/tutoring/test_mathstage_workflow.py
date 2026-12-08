@@ -199,3 +199,35 @@ def test_upgrade_mathstage_plan_contract_matches_prompt_and_fast_path_guard(monk
     assert "无需额外声明 `reactive`" in physics_doc
 
 
+def test_plan_primitives_falls_back_to_complex_even_on_legacy_v3_contract_error(
+    monkeypatch,
+):
+    from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+    from scripts.upgrade_mathstage import upgrade_learning_actions
+
+    legacy_v3 = upgrade_learning_actions(snapshot())
+    monkeypatch.setattr(
+        "app.agent_specs.definitions.load_definitions",
+        lambda: compile_bundle(legacy_v3["bundle"]).catalog,
+    )
+
+    def _boom(**kw):
+        raise ModelGatewayError("schema mismatch", outcome="contract_error")
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _boom,
+    )
+    baseline = VerificationBaseline.create(
+        confidence="low", stem_text="平行金属板复合场", summary_answer="物理压轴题"
+    )
+    primitives, complexity = ModelDirectorAdapter().plan_primitives(
+        prompt_text="制作解答该题的课件", baseline=baseline
+    )
+    assert primitives == ()
+    assert complexity == "complex"
+
+
+
