@@ -393,3 +393,4 @@
 - 已声明的离线 JSXGraph/KaTeX 对应的重复 CDN 脚本在生成与修订入口精确移除；修复请求同时携带当前库的 API 卡片，防止修外链时误改垂足或垂线构造。其他外链仍走原静态门禁。
 
 - 2026-12-08，MathStage v2 分支审阅（`7f462f9`）：本地 Chromium 复现无效拖拽、空复位、无控件页面以及受无关动画干扰的死滑块通过烟测。由仓库 Admin 夹具生成的升级包将规划切到 v3，现有 Prompt 示例缺必填动作，合法动作也未从适配器返回。内存版本流程复现作者漏报复核时改题可发布，以及修订沙箱失败后静态降级成为当前版。对应服务端定向回归共 105 项通过。以上为本地审阅证据，未执行真实模型、Admin 发布、容器或真机联调。验收目标见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md)。
+- HTML 沙箱镜像须在调用 Playwright CLI 前安装 Debian 的 `libatomic1`。Playwright 1.65.3 自带的 Node 在 linux/amd64 缺少该库时会在安装 Chromium 依赖前退出（127）。
