@@ -394,3 +394,7 @@
 
 - 2026-12-08，MathStage v2 分支审阅（`7f462f9`）：本地 Chromium 复现无效拖拽、空复位、无控件页面以及受无关动画干扰的死滑块通过烟测。由仓库 Admin 夹具生成的升级包将规划切到 v3，现有 Prompt 示例缺必填动作，合法动作也未从适配器返回。内存版本流程复现作者漏报复核时改题可发布，以及修订沙箱失败后静态降级成为当前版。对应服务端定向回归共 105 项通过。以上为本地审阅证据，未执行真实模型、Admin 发布、容器或真机联调。验收目标见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md)。
 - HTML 沙箱镜像须在调用 Playwright CLI 前安装 Debian 的 `libatomic1`。Playwright 1.65.3 自带的 Node 在 linux/amd64 缺少该库时会在安装 Chromium 依赖前退出（127）。
+
+- 2026-12-08，ProblemSolving 测试 Admin 工作草稿 revision 12（`dddd44108e755a35…`）仅更新 `tutoring.blueprint-backup` 的模型为 `deepseek-v4.1-flash`、输出预算由 16384 增至 32768。原 `medium` 按 DeepSeek `low` 发送。本机 API 已回读同一草稿与完整摘要。原图 T2 主路 45.15 秒、备路 83.79 秒，两路四问均与人工推导对齐，整轮 92.78 秒。备路使用 12590 输出 token，其中推理 12128。核验锚点为 `unknown`，结果为 `low_confidence`。主路完成后约 39 秒用于等待备路。定向回归 35 项通过，测试草稿未发布。
+
+- 2026-12-08，测试 Admin 工作草稿 revision 13（`5cdf9c794f75a06c…`）仅将 `tutoring.blueprint-backup` 思考档位改为 `high`，本地 API 已加载。原图单备路同一输入和档位对照：现有 Prompt 94.57 秒、11441 推理 token，四问终值对齐，核验式缺失；进程内候选 128.40 秒、18482 推理 token，四问终值对齐，四个核验请求均因协议不符得不到核验结果。现有示例含本题前两问的值，不能用这两问证明盲测正确性。上一轮主路第 4 问里程碑写 6.25%，终值写 25%，验收需逐问检查推导与终值的一致性。候选 Prompt 未保存或发布。
