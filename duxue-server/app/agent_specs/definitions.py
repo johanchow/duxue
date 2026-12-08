@@ -72,7 +72,7 @@ class ModelDefinition(BaseModel):
     operation: str | None = None
     temperature: float = Field(ge=0, le=2)
     max_output_tokens: int = Field(gt=0, le=32768)
-    timeout_ms: int = Field(gt=0, le=120000)
+    timeout_ms: int = Field(gt=0, le=240000)
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None
     # Accepted only for loading historical immutable releases.
     enable_thinking: bool = False

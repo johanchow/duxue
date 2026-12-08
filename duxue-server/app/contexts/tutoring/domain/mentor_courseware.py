@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -25,7 +26,11 @@ from app.contexts.artifact_workspace.domain.delivery import (
     DeliveryGrade,
     ReviewWarningCode,
 )
-from app.contexts.artifact_workspace.domain.versions import MAX_VERSIONS, active_prefix, move_cursor
+from app.contexts.artifact_workspace.domain.versions import (
+    MAX_VERSIONS,
+    active_prefix,
+    move_cursor,
+)
 
 MAX_COURSEWARE_VERSIONS = MAX_VERSIONS
 _VALID_VISUAL_KINDS = frozenset({"component_scene", "layered_svg", "math_stage_script"})
@@ -273,6 +278,7 @@ class CoursewareVersion:
     review_warnings: tuple[ReviewWarningCode, ...] = ()
     review_notes: tuple[str, ...] = ()
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    learning_actions: tuple[dict, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -284,6 +290,7 @@ class CoursewareVersion:
             "methodology_key": self.methodology_key,
             "steps": [s.to_dict() for s in self.steps],
             "html_document": self.html_document,
+            "learning_actions": deepcopy(list(self.learning_actions)),
             "runtime_libs": list(self.runtime_libs),
             "fallback_screenshot": self.fallback_screenshot,
             "fallback_summary": self.fallback_summary,
@@ -310,6 +317,7 @@ class CoursewareVersion:
             methodology_key=raw.get("methodology_key"),
             steps=tuple(CoursewareStep.from_dict(s) for s in (raw.get("steps") or ())),
             html_document=str(raw.get("html_document") or ""),
+            learning_actions=deepcopy(tuple(raw.get("learning_actions") or ())),
             runtime_libs=tuple(str(x) for x in (raw.get("runtime_libs") or ())),
             fallback_screenshot=raw.get("fallback_screenshot"),
             fallback_summary=str(raw.get("fallback_summary") or ""),
@@ -471,6 +479,7 @@ class CoursewareVersionPolicy:
             methodology_key=new_version.methodology_key,
             html_document=new_version.html_document,
             runtime_libs=new_version.runtime_libs,
+            learning_actions=new_version.learning_actions,
             fallback_screenshot=new_version.fallback_screenshot,
             fallback_summary=new_version.fallback_summary,
             delivery_grade=new_version.delivery_grade,
@@ -711,6 +720,7 @@ class MentorCourseware:
             methodology_key=candidate.methodology_key,
             html_document=candidate.html_document,
             runtime_libs=candidate.runtime_libs,
+            learning_actions=candidate.learning_actions,
             fallback_screenshot=candidate.fallback_screenshot,
             fallback_summary=candidate.fallback_summary,
             delivery_grade=candidate.delivery_grade,

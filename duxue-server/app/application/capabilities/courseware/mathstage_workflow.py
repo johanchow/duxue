@@ -26,12 +26,13 @@ logger = logging.getLogger(__name__)
 _COMPACT_RETRY_OUTCOMES = frozenset({"length_truncated", "json_parse_error", "contract_error"})
 
 
-def fingerprint(draft):
+def fingerprint(draft, learning_actions=()):
     return sha256(
         json.dumps(
             {
                 "html": draft.html_document,
                 "libs": draft.runtime_libs,
+                **({"learning_actions": learning_actions} if learning_actions else {}),
                 "steps": [s.to_dict() for s in draft.steps],
             },
             sort_keys=True,
@@ -78,6 +79,7 @@ def produce(
         "author_error": None,
         "recommended_primitives": (),
         "complexity": "complex",
+        "learning_actions": (),
     }
     has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
     base_version = next(
@@ -104,6 +106,7 @@ def produce(
                 raise CoursewareInvariantViolationError(
                     "revision_base_missing", "修订基线不存在"
                 )
+            state["learning_actions"] = base_version.learning_actions
             baseline = courseware.baseline_for_version(base_version_no)
             if baseline is None:
                 raise CoursewareInvariantViolationError(
@@ -138,15 +141,18 @@ def produce(
             )
             if (
                 isinstance(planned, tuple)
-                and len(planned) == 2
+                and len(planned) in {2, 3}
                 and isinstance(planned[0], (tuple, list))
                 and planned[1] in {"standard", "complex"}
             ):
                 state["recommended_primitives"] = tuple(planned[0])
                 state["complexity"] = planned[1]
+                if len(planned) == 3:
+                    state["learning_actions"] = planned[2]
         return {
             "recommended_primitives": list(state["recommended_primitives"]),
             "complexity": state["complexity"],
+            "learning_actions": list(state["learning_actions"]),
         }
 
     def _can_compact_retry(exc: Exception) -> bool:
@@ -167,6 +173,8 @@ def produce(
             kwargs["compact_mode"] = True
         if state["recommended_primitives"]:
             kwargs["recommended_primitives"] = state["recommended_primitives"]
+        if state["learning_actions"]:
+            kwargs["learning_actions"] = state["learning_actions"]
         if fast_path:
             kwargs["fast_path"] = True
         return owner._director.draft_initial(**kwargs)
@@ -223,6 +231,7 @@ def produce(
                     steps=previous.steps,
                     html_document=previous.html_document,
                     runtime_libs=previous.runtime_libs,
+                    learning_actions=state["learning_actions"],
                     fallback_summary=previous.fallback_summary,
                     methodology_key=previous.methodology_key,
                 )
@@ -250,7 +259,7 @@ def produce(
             state.pop("sandbox_hash", None)
             state.pop("review_hash", None)
             state.pop("review", None)
-            return {"content_hash": fingerprint(draft)}
+            return {"content_hash": fingerprint(draft, state["learning_actions"])}
 
         return handler
 
@@ -259,8 +268,11 @@ def produce(
         draft = state["draft"]
         if draft.html_document.strip():
             check = owner._renderer.verify_html_stage(
-                draft.html_document, runtime_libs=draft.runtime_libs
+                draft.html_document, runtime_libs=draft.runtime_libs,
+                **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
             )
+        elif state["learning_actions"]:
+            check = HtmlSandboxCheckResult(passed=False, errors=("缺少执行规划动作所需的 HTML 课件",))
         else:
             # Existing structured test Ports still use the deterministic component validator.
             steps = owner._prepare_steps(
@@ -274,7 +286,7 @@ def produce(
             check = HtmlSandboxCheckResult(passed=bool(steps))
         state["sandbox"] = check
         if check.passed:
-            state["sandbox_hash"] = fingerprint(state["draft"])
+            state["sandbox_hash"] = fingerprint(state["draft"], state["learning_actions"])
         return GateDecision(
             "allow" if check.passed else "deny",
             "prerun_passed" if check.passed else "html_sandbox_failed",
@@ -306,10 +318,11 @@ def produce(
             screenshot_data_url=state["sandbox"].screenshot_data_url,
             revision_instruction=instruction if state["revision"] else None,
             previous_html=base_version.html_document if base_version else None,
+            **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
         )
         state["review"] = verdict
         if verdict.passed:
-            state["review_hash"] = fingerprint(state["draft"])
+            state["review_hash"] = fingerprint(state["draft"], state["learning_actions"])
         return GateDecision(
             "allow" if verdict.passed else "deny",
             "passed" if verdict.passed else "pedagogical_review_failed",
@@ -344,6 +357,7 @@ def produce(
             else "low_confidence",
             html_document=effective_html,
             runtime_libs=draft.runtime_libs if effective_html else (),
+            learning_actions=state["learning_actions"],
             fallback_screenshot=check.screenshot_data_url,
             fallback_summary=draft.fallback_summary or check.text_preview,
             delivery_grade=delivery_grade,  # type: ignore[arg-type]
@@ -389,7 +403,7 @@ def produce(
 
     def publish(_):
         draft = state["draft"]
-        digest = fingerprint(draft)
+        digest = fingerprint(draft, state["learning_actions"])
         # Recheck before any write: even a malformed Admin edge cannot publish a failed or superseded candidate as verified.
         if state.get("sandbox_hash") != digest or state.get("review_hash") != digest:
             raise CoursewareInvariantViolationError(
@@ -411,7 +425,7 @@ def produce(
             raise CoursewareInvariantViolationError(
                 "model_output_invalid", "未能生成可用的课件草稿"
             )
-        digest = fingerprint(draft)
+        digest = fingerprint(draft, state["learning_actions"])
         if not check.passed:
             has_static = bool(draft.steps) or bool((draft.fallback_summary or check.text_preview or "").strip())
             if has_static:

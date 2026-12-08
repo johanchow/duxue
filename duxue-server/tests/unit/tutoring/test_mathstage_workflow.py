@@ -93,3 +93,52 @@ def test_v2_visual_judge_cannot_silently_drop_image_input():
     bundle["compatibility"] = contract_compatibility(bundle["files"])
     with pytest.raises(ValueError):
         compile_bundle(bundle)
+
+
+def test_action_plan_upgrade_preserves_legacy_bundle_and_rejects_empty_v3_plan():
+    from pydantic import ValidationError
+
+    from app.agent_specs.mathstage import PLAN, ActionCoursewarePlan
+    from scripts.upgrade_mathstage import upgrade_learning_actions
+
+    original = snapshot()
+    revised = upgrade_learning_actions(original)
+    assert compile_bundle(original["bundle"]).digest == original["digest"]
+    assert compile_bundle(revised["bundle"]).digest == revised["digest"]
+    assert upgrade_learning_actions(revised)["digest"] == revised["digest"]
+    spec = revised["bundle"]["files"]["agents/courseware.plan.json"]
+    assert spec["output_contract"] == PLAN + ".output.v3"
+    with pytest.raises(ValidationError):
+        ActionCoursewarePlan.model_validate({"learning_actions": []})
+
+
+def test_classify_failure_reason_maps_revision_contract_errors_to_model_output_invalid():
+    from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+        _classify_failure_reason,
+    )
+    from app.contexts.tutoring.domain.mentor_courseware import (
+        CoursewareInvariantViolationError,
+    )
+
+    for code in (
+        "html_patch_failed",
+        "html_revision_empty",
+        "html_revision_unchanged",
+        "scene_spec_invalid",
+    ):
+        assert (
+            _classify_failure_reason(CoursewareInvariantViolationError(code, "detail"))
+            == "model_output_invalid"
+        )
+
+
+def test_upgrade_mathstage_prompts_align_with_v2_native_web_and_revise_full_html():
+    from app.agent_specs.mathstage import AUTHOR, PLAN, REVISE
+    from scripts.upgrade_mathstage import PROMPTS
+
+    assert "board-v1" not in PROMPTS[PLAN]
+    assert "优先直接填 `scene_spec`" not in PROMPTS[AUTHOR]
+    assert "网格线显隐" in PROMPTS[AUTHOR]
+    assert "跨多处联动重构" in PROMPTS[REVISE]
+    assert "严禁不同补丁的 `search` 区间重叠" in PROMPTS[REVISE]
+

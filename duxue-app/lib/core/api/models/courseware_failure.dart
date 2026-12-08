@@ -1,4 +1,5 @@
 const coursewareFailures = {
+  'problem_context_missing': '缺少具体题目内容或题图，请补充完整题目或上传题图后重试。',
   'output_length_truncated': '课件超出单次生成长度，建议缩小演示范围。',
   'model_timeout': '生成服务响应超时，请稍后重试。',
   'model_output_invalid': '课件结构不完整，请重新生成。',

@@ -161,6 +161,9 @@
 
     var store = {
       get: function (key) {
+        if (arguments.length === 0 || key === undefined) {
+          return computeAll();
+        }
         if (Object.prototype.hasOwnProperty.call(_derived, key)) {
           return _derived[key](computeAll());
         }

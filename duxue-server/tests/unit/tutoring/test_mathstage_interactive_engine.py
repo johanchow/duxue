@@ -18,7 +18,8 @@ from app.infrastructure.media.html_sandbox import (
 
 def test_reactive_and_jsxgraph_injection_order_and_contracts():
     assert "reactive" in SUPPORTED_RUNTIME_LIBS
-    assert any(item["id"] == "board-v1" for item in PRIMITIVE_CATALOG)
+    assert "board-v1" in SUPPORTED_RUNTIME_LIBS
+    assert all(item["id"] != "board-v1" for item in PRIMITIVE_CATALOG)
     assert [d["id"] for d in primitive_docs_for(["reactive", "board-v1"])] == [
         "reactive",
         "board-v1",
@@ -340,3 +341,186 @@ def test_declared_required_action_must_exist():
     result = prerun_html_sandbox(html, runtime_libs=["reactive"], socket_path="")
     assert not result.passed
     assert any("move-object" in e for e in result.errors)
+
+
+def test_prerun_rejects_mocked_board_v1_and_unused_reactive():
+    pytest.importorskip("playwright.sync_api")
+
+    mocked_board_html = """<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Mocked Board</title></head>
+<body>
+  <h2>梯形面积演示</h2>
+  <canvas id="c" width="400" height="240"></canvas>
+  <script>
+    const ctx = document.getElementById('c').getContext('2d');
+    ctx.fillStyle = '#2563eb';
+    ctx.fillRect(40, 40, 120, 80);
+  </script>
+</body>
+</html>"""
+
+    res_mocked = prerun_html_sandbox(
+        mocked_board_html, runtime_libs=["board-v1", "reactive"], socket_path=""
+    )
+    assert res_mocked.passed is False
+    assert any("MathStageBoard.create" in e for e in res_mocked.errors)
+
+    fixed_only_board_html = """<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Fixed Only Board</title></head>
+<body>
+  <h2>固定顶点画板</h2>
+  <div id="board"></div>
+  <script>
+    const b = window.MathStageBoard.create('#board', { xRange: [-4, 4], yRange: [-4, 4] });
+    b.point(0, 0, { name: 'A', fixed: true });
+    b.point(2, 0, { name: 'B', fixed: true });
+  </script>
+</body>
+</html>"""
+
+    res_fixed = prerun_html_sandbox(
+        fixed_only_board_html,
+        runtime_libs=["board-v1"],
+        socket_path="",
+        learning_actions=[
+            {"control_id": "top", "kind": "drag_point", "output_id": "area"}
+        ],
+    )
+    assert res_fixed.passed is False
+    assert any("控件" in e for e in res_fixed.errors)
+
+    unused_reactive_html = """<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Unused Reactive</title></head>
+<body>
+  <div id="box">手写假 store 演示页面</div>
+  <script>
+    const fakeStore = { a: 1 };
+    document.getElementById('box').textContent = '手写假 store a=' + fakeStore.a;
+  </script>
+</body>
+</html>"""
+
+    res_unused = prerun_html_sandbox(
+        unused_reactive_html, runtime_libs=["reactive"], socket_path=""
+    )
+    assert res_unused.passed is False
+    assert any("MathStageReactive" in e for e in res_unused.errors)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_server_plan_requires_named_drag_to_change_readout(linked):
+    script = (
+        "board.onUpdate(() => area.textContent = point.X().toFixed(2));"
+        if linked
+        else ""
+    )
+    html = (
+        """<h1>拖点观察</h1><div id="stage"></div><output id="area">0</output><script>
+      const board = MathStageBoard.create('#stage');
+      const point = board.point(1, 1, {id:'top', name:'P'});
+    """
+        + script
+        + "</script>"
+    )
+    result = prerun_html_sandbox(
+        html,
+        runtime_libs=["board-v1"],
+        socket_path="",
+        learning_actions=[
+            {"control_id": "top", "kind": "drag_point", "output_id": "area"}
+        ],
+    )
+    assert result.passed is linked, result.errors
+    if not linked:
+        assert any("area" in error for error in result.errors)
+
+
+def test_fixed_board_accepts_planned_slider_and_checks_expected_result():
+    html = """<h1>滑块探索</h1><div id="stage"></div><div id="controls"></div>
+    <output id="area"></output><output id="height">5</output><script>
+    const b = MathStageBoard.create('#stage');
+    b.point(0,0,{fixed:true});
+    const r = MathStageReactive, s = r.createStore({width:4});
+    r.slider('#controls', s, 'width', {id:'width', min:4,max:6});
+    s.subscribe(v => area.textContent = String((v.width+8)*5/2));
+    </script>"""
+    action = {
+        "control_id": "width",
+        "kind": "slider",
+        "output_id": "area",
+        "unchanged_ids": ["height"],
+        "expected_text": "35",
+    }
+    result = prerun_html_sandbox(
+        html, runtime_libs=["board-v1"], socket_path="", learning_actions=[action]
+    )
+    assert result.passed, result.errors
+    wrong = prerun_html_sandbox(
+        html,
+        runtime_libs=["board-v1"],
+        socket_path="",
+        learning_actions=[{**action, "expected_text": "36"}],
+    )
+    assert not wrong.passed
+    assert any("area" in msg for msg in wrong.errors)
+
+
+def test_omitting_library_and_html_control_list_does_not_erase_server_plan():
+    result = prerun_html_sandbox(
+        "<body><h1>只有静态首屏</h1><canvas></canvas></body>",
+        runtime_libs=[],
+        socket_path="",
+        learning_actions=[
+            {"control_id": "a", "kind": "drag_point", "output_id": "area"}
+        ],
+    )
+    assert not result.passed
+    assert any("drag_point" in msg for msg in result.errors)
+
+
+@pytest.mark.parametrize("break_invariant", [False, True])
+def test_planned_drag_to_landmark_checks_exact_value_and_invariant(break_invariant):
+    html = """<h1>拖动改变宽度</h1><svg width="160" height="100" viewBox="0 0 160 100">
+    <circle id="point" cx="40" cy="50" r="7"/><circle id="mark" cx="60" cy="50" r="3"/>
+    </svg><output id="area">30</output><output id="height">5</output><script>
+    MathStageReactive.bindDrag(point,{id:'move',kind:'drag_handle',
+        readValue:()=>Number(point.getAttribute('cx')),
+        onDrag:p=>{
+            point.setAttribute('cx',p.x);
+            area.textContent=String((Math.round(p.x/10)+8)*5/2);
+            HEIGHT_UPDATE
+        }});
+    </script>"""
+    html = html.replace(
+        "HEIGHT_UPDATE", "height.textContent='6';" if break_invariant else ""
+    )
+    action = {
+        "control_id": "move",
+        "kind": "drag_handle",
+        "output_id": "area",
+        "destination_id": "mark",
+        "expected_text": "35",
+        "unchanged_ids": ["height"],
+    }
+    result = prerun_html_sandbox(
+        html, runtime_libs=["reactive"], learning_actions=[action], socket_path=""
+    )
+    assert result.passed is not break_invariant, result.errors
+    if break_invariant:
+        assert any("height" in message for message in result.errors)
+
+
+def test_remove_only_known_redundant_cdn_scripts():
+    from app.infrastructure.media.html_sandbox import remove_redundant_runtime_scripts
+
+    jsx = '<script src="https://cdn.jsdelivr.net/npm/jsxgraph@1.9.2/distrib/jsxgraphcore.js"></script>'
+    katex = '<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>'
+    other = '<script src="https://example.org/katex.min.js"></script>'
+    inline = "<script>const H = board.foot(C, AB);</script>"
+    html = jsx + katex + other + inline
+    assert remove_redundant_runtime_scripts(html, ["board-v1", "katex"]) == other + inline
+    assert remove_redundant_runtime_scripts(html, ["geom"]) == html
+    assert remove_redundant_runtime_scripts(html, ["katex"]) == jsx + other + inline

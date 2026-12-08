@@ -5,6 +5,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+    MentorCoursewareOrchestrator,
+)
 from app.application.commands.mentor_courseware import (
     CreateMentorCoursewareInput,
     MentorCoursewareCommandService,
@@ -14,9 +17,6 @@ from app.application.ports.mentor_courseware import (
     DirectorDraftResult,
     HtmlSandboxCheckResult,
     PedagogicalJudgeResult,
-)
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
-    MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
 from app.contexts.tutoring.domain.mentor_courseware import (
@@ -303,6 +303,45 @@ def test_patch_miss_is_an_explicit_error_without_silent_full_document_replacemen
         )
 
 
+def test_patch_miss_retries_with_full_html_when_model_clears_patches(monkeypatch):
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="平行四边形面积", summary_answer="S = a × h"
+    )
+    version = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash=baseline.baseline_hash,
+        change_summary="v1",
+        verification_status="verified",
+        html_document="<p>原课件</p>",
+    )
+    calls = []
+
+    def fake_call(**kw):
+        calls.append(kw["user"])
+        if len(calls) == 1:
+            return {
+                "patches": [{"search": "不存在", "replace": "改色"}],
+                "html_document": "",
+            }
+        return {
+            "patches": [],
+            "html_document": "<!DOCTYPE html><p>完整重构版</p>",
+            "change_summary": "完整重构为可拖拽顶点",
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        fake_call,
+    )
+    result = ModelDirectorAdapter().draft_revision(
+        current_version=version, baseline=baseline, instruction="支持拖动顶点"
+    )
+    assert len(calls) == 2
+    assert '"force_full_html": true' in calls[1]
+    assert result.html_document == "<!DOCTYPE html><p>完整重构版</p>"
+
+
 def test_ambiguous_patch_rolls_back_all_changes():
     html = "<p>标题</p><span>1</span><span>1</span>"
     updated, errors = apply_html_patches(
@@ -554,3 +593,29 @@ def test_output_safety_block_still_hard_fails_without_publishing_draft():
     assert repo.get(cid).current_version is None
     assert repo.get(cid).status == "failed"
     assert status.get_status(cid).error_code == "output_safety_blocked"
+
+
+def test_server_action_plan_reaches_author_retry_and_saved_revision():
+    cid, repo, _, commands, director, _, renderer, _, orch = _setup()
+    actions = ({"control_id": "top", "kind": "drag_point", "output_id": "area"},)
+    director.plan_primitives.return_value = (("board-v1",), "standard", actions)
+    renderer.verify_html_stage.side_effect = [
+        HtmlSandboxCheckResult(passed=False, errors=("缺少规划控件 top",)),
+        HtmlSandboxCheckResult(passed=True),
+        HtmlSandboxCheckResult(passed=True),
+    ]
+    orch.run_initial(cid)
+    assert director.draft_initial.call_args.kwargs["learning_actions"] == actions
+    assert director.draft_revision.call_args.kwargs["current_version"].learning_actions == actions
+    initial = repo.get(cid)
+    restored = CoursewareVersion.from_dict(initial.current_version.to_dict())
+    assert restored.learning_actions == actions
+    revision = commands.request_revision(RequestCoursewareRevisionInput(
+        guardian_id=initial.guardian_id, courseware_id=cid, command_id="revise",
+        instruction="修改标题", base_version_no=1, expected_state_revision=initial.state_revision,
+    ))
+    orch.run_revision(courseware_id=cid, revision_id=revision.revision_id, base_version_no=1,
+                      started_state_revision=revision.started_state_revision, instruction="修改标题")
+    assert len(renderer.verify_html_stage.call_args_list) == 3
+    assert all(call.kwargs["learning_actions"] == actions for call in renderer.verify_html_stage.call_args_list)
+    assert repo.get(cid).current_version.learning_actions == actions

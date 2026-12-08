@@ -268,6 +268,13 @@ def _classify_failure_reason(error: Exception) -> str:
     code = getattr(error, "code", None)
     if code in PRODUCTION_FAILURE_REASONS:
         return code
+    if code in {
+        "html_patch_failed",
+        "html_revision_empty",
+        "html_revision_unchanged",
+        "scene_spec_invalid",
+    }:
+        return "model_output_invalid"
     if isinstance(error, (TimeoutError, ModelTimeBudgetExceeded)):
         return "model_timeout"
     if isinstance(error, ModelGatewayError):

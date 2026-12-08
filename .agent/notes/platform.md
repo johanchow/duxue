@@ -1,5 +1,9 @@
 # 平台
 
+- 2026-12-08 MathStage v2.0 架构收敛（原生 Web 生态优先 + 原生 DOM 真交互烟测 + 强路径）：
+  - **必读需求与演进复盘**：在 [topic-mathstage-interactive.md](../../docs/technical/topic-mathstage-interactive.md) 顶部置顶【必读 · 核心需求目标】（清晰讲解、分步不剧透、改参/拖动立刻实时联动类 GeoGebra、高首通率、真实交互门禁）；实测确认冷门库 JSXGraph（`board-v1`）与上游 `plan` 预编 `learning_actions` 是拉高失败率的主因。
+  - **代码收敛**：`PRIMITIVE_CATALOG` 移除 `board-v1`/`reactive`（`SUPPORTED_RUNTIME_LIBS` 与既有运行时仍保留兼容历史版本）；`plan_primitives()` 仅对确定性 `arith` 走快路径，其余动态 2D/3D 交互统一路由至强路径 `courseware.author` 且不再向下游强绑上游编造的 `learning_actions`；`ModelDirectorAdapter.draft_initial` 直接注入原生 SVG/Canvas 2D + Pointer Events + 11 类标准 K12 交互指引；`html_sandbox_executor/server.py` 新增 `_exercise_native_controls` 自动探测并真实驱动原生 `<input type="range">`/`checkbox`/`<button>`/`[data-draggable]` 并保留 `pageerror` 调用栈回传。
+
 - 2026-12-07 MathStage 全学科互动双轨离线内核（Phase 1 + Phase 2 核心）落地（63 passed + Playwright 交互烟测通过，零 DB/Admin 快照破坏）：
   - **全理科通用反应式基座**：新增 `vendor/mathstage-reactive.js`（零依赖 MIT，`window.MathStageReactive`），实现 `createStore`/`derived`/11 类标准交互原语（`slider`/`toggle`/`stepper`/`playback`/`presetButtons`/`resetButton`/`predictVerify`/`bindDrag`/`bindHotspots`）与全局注册表 `window.__MATHSTAGE_CONTROLS__`；在 `assemble_sandbox_html` 中作为基础运行时始终前置注入，因此不改动 `mathstage.py` 的 `Literal` Schema（避免破坏现有 Admin 快照 `compatibility` 摘要），且任一学科课件零遗漏可用。
   - **动态几何约束内核（JSXGraph）**：引入离线 `jsxgraph@1.10.1`（MIT，`jsxgraphcore.js` + `jsxgraph.css`），在 `mathstage-geom.js` 新增声明式 `window.MathStageBoard`（自由点 `point`、路径动点 `glider`、交点/垂足 `foot`/中点/函数曲线与 `onUpdate` 联动，自动注册控件并接入 `resetAll`）；`mathstage-physics.js` 的 `optics` 支持 `draggableObject: true` 直接拖动物体并在 $F/2F$ 临界点吸附。
@@ -383,3 +387,7 @@
 - 2026-12-06，正式启动故障的依赖原因与回归见 [observability 笔记](observability.md)。在 ECS 以已下载的 `ef98932` 镜像构建 `duxue-server:ef98932-otel-hotfix`（`7db891461cd1`），补充 logging 包及修正导入，保留本轮业务代码与遥测。镜像内开启 OTLP 的启动与导出探针、R14 配置预检通过后替换 API、worker、solving-worker、beat；API/Web 已健康，公网 API 返回 200。Admin 回读确认三个服务共五个进程加载 R14，证据见 ignored `duxue-server/var/qa/admin-promotion-20261206/verified-final.json`。ECS 修复文件与恢复命令保存在 `/home/duxue/duxue-server/hotfix-otel-20261206/`，下次正常部署须包含本次代码修复。
 
 - MathStage 拖拽回归需要真实 pointer 连续移动；光学图重绘保留捕获节点，滑块验收屏蔽控件自身读数。Admin 旧快照依赖原始输出枚举的契约指纹，新增库用 v2 并保留 v1。见[互动引擎专题](../../docs/technical/topic-mathstage-interactive.md)。
+
+- 课件动作验收由服务端 v3 规划驱动，HTML 自报控件只作补充；独立可见读数、跨进程回执与版本继承见[专题 §5.2](../../docs/technical/topic-mathstage-interactive.md#52-沙箱预运行增量校验步骤-mediascript_sandbox_prerun)。
+
+- 已声明的离线 JSXGraph/KaTeX 对应的重复 CDN 脚本在生成与修订入口精确移除；修复请求同时携带当前库的 API 卡片，防止修外链时误改垂足或垂线构造。其他外链仍走原静态门禁。

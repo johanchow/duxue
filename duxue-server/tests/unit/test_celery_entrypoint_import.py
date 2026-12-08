@@ -22,6 +22,7 @@ def _build_probe_app() -> Celery:
             "data_folder_in": str(base / "out"),
             "data_folder_out": str(base / "out"),
             "data_folder_processed": str(base / "processed"),
+            "control_folder": str(base / "control"),
         }
     app.conf.task_default_queue = _PROBE_QUEUE
     return app
@@ -45,6 +46,7 @@ def _run_probe_worker(cmd: list[str], *, server_dir: Path, tmp_path: Path, label
     broker_dir = tmp_path / label
     (broker_dir / "out").mkdir(parents=True, exist_ok=True)
     (broker_dir / "processed").mkdir(parents=True, exist_ok=True)
+    (broker_dir / "control").mkdir(parents=True, exist_ok=True)
     result_file = broker_dir / "result.txt"
 
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
@@ -64,6 +66,7 @@ def _run_probe_worker(cmd: list[str], *, server_dir: Path, tmp_path: Path, label
             "data_folder_in": str(broker_dir / "out"),
             "data_folder_out": str(broker_dir / "out"),
             "data_folder_processed": str(broker_dir / "processed"),
+            "control_folder": str(broker_dir / "control"),
         }
         producer.send_task(
             "celery_entrypoint_probe.lazy_import_sandbox",
