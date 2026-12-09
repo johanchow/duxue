@@ -599,6 +599,31 @@ def test_revise_retains_referenced_katex_even_when_model_returns_empty_runtime_l
     assert draft.runtime_libs == ("katex",)
 
 
+def test_validate_output_normalizes_int_source_image_refs_for_main_agent():
+    from types import SimpleNamespace
+
+    from app.agent_specs.contracts import validate_output
+    from app.agent_specs.education_workspace import MainAgentStep
+
+    unit = SimpleNamespace(
+        id="edu.main-agent",
+        kind="agent",
+        provider_output_schema=None,
+        output_schema=MainAgentStep.model_json_schema(),
+        verdict_schema=None,
+    )
+    payload = {
+        "action": "run_skill",
+        "skill": "edu.creative_studio",
+        "intermediate_only": False,
+        "sub_goal": "从上传图片中提取全部题目",
+        "source_image_refs": [0, " hist_img_1 "],
+    }
+    validate_output(unit, payload)
+    assert payload["source_image_refs"] == ["hist_img_1"]
+
+
+
 
 
 

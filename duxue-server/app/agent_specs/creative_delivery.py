@@ -40,6 +40,7 @@ AUTHOR_INSTRUCTIONS = (
     '   - 实拍/参考照片（photo）：{"kind": "photo", "query": "检索词", "photo_ref": "本轮检索返回的 photo_ref", "caption": "图注"}，禁止编造 URL。\n'
     '   - 异步插画占位（illustration）：{"kind": "illustration", "prompt": "画面描述", "caption": "图注"}，仅在多图异步生成或无法同步生图时使用。\n'
     '   - 文本说明块（markdown）：{"kind": "markdown", "heading": "小节标题", "text": "要点说明正文"}\n'
+    "   - 从图片提取题目整理成可导出文档（如 PDF/Word）时：严格忠实原题干、题号与条件，按用户要求去除手写作答与批改痕迹；若题目包含无法纯文字表达的几何图/实验图/表格，使用 image_crop 块从原图无损裁出对应插图配在题干旁，合并同大题文字控制总块数不超过 20 块。\n"
     "5. 结构图、分布图、思维导图使用 diagram 块。按用户要求选择 SVG 或 Mermaid；Mermaid 的 format 为 mermaid，source 为图表源码。\n"
     "6. 若 previous 中已有 blocks，按用户的局部修改要求保留未改动部分，仅修改目标元素。\n"
     "修订时只输出有变动的块，每个替换块必须带既有 block_id。新增块指定 operation=add 并省略 ID。"

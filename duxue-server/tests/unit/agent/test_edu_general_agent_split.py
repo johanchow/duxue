@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.agent_specs.education_workspace import (
     GeneralTurnReply,
+    MainAgentStep,
     SearchStep,
     SkillChoice,
     contracts,
@@ -13,13 +14,15 @@ from app.application.agent_entry.selected_skill import run_adult_composite_turn
 from app.application.capabilities.workspace import education_workspace as ws
 
 
-def test_edu_skill_runner_workflow_and_general_agent_contracts_present():
+def test_edu_skill_runner_workflow_and_main_agent_contracts_present():
     from app.agent_specs.education_workspace import GENERAL_AGENT_ALLOWED_TOOLS
 
     all_contracts = contracts()
-    assert "agents/edu.general-agent.json" in all_contracts
-    gen_doc = all_contracts["agents/edu.general-agent.json"]
-    assert gen_doc["accepts_images"] is True
+    assert "agents/edu.main-agent.json" in all_contracts
+    assert "agents/edu.skill-planner.json" not in all_contracts
+    assert "agents/edu.general-agent.json" not in all_contracts
+    main_doc = all_contracts["agents/edu.main-agent.json"]
+    assert main_doc["accepts_images"] is True
     assert set(GENERAL_AGENT_ALLOWED_TOOLS) == {
         "tutoring.web_search",
         "tutoring.inspect_image",
@@ -29,14 +32,28 @@ def test_edu_skill_runner_workflow_and_general_agent_contracts_present():
     flows = multi_node_workflows()
     assert "workflows/edu-skill-runner.json" in flows
     runner = flows["workflows/edu-skill-runner.json"]
+    assert runner["entry"] == "edu-skill-runner.main"
+    node_ids = [n["id"] for n in runner["nodes"]]
+    assert node_ids == [
+        "edu-skill-runner.main",
+        "edu-skill-runner.read_tool",
+        "edu-skill-runner.dispatch_skill",
+    ]
     node_refs = {n.get("ref") for n in runner["nodes"] if n.get("kind") == "agent"}
-    assert node_refs == {"edu.skill-planner", "edu.general-agent"}
+    assert node_refs == {"edu.main-agent"}
 
-    # Historical snapshots lacking agents/edu.general-agent.json keep original contracts.
+    # Historical snapshots lacking agents/edu.main-agent.json keep original contracts.
     legacy_files = {
-        k: v for k, v in all_contracts.items() if k != "agents/edu.general-agent.json"
+        k: v
+        for k, v in all_contracts.items()
+        if k != "agents/edu.main-agent.json"
+    }
+    legacy_files["agents/edu.skill-planner.json"] = {
+        "output_schema": SkillChoice.model_json_schema()
     }
     legacy_contracts = contracts(legacy_files)
+    assert "agents/edu.main-agent.json" not in legacy_contracts
+    assert "agents/edu.skill-planner.json" in legacy_contracts
     assert "agents/edu.general-agent.json" not in legacy_contracts
 
 
@@ -65,6 +82,7 @@ def test_general_tool_specs_enforces_role_policy_base_tools_ceiling():
 
 
 def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch):
+    monkeypatch.setattr(ws, "has_main_agent", lambda: False)
     monkeypatch.setattr(ws, "has_general_agent", lambda: True)
     monkeypatch.setattr(
         ws,
@@ -132,6 +150,7 @@ def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch)
 
 
 def test_legacy_snapshot_without_general_agent_falls_back_to_invoke_domain(monkeypatch):
+    monkeypatch.setattr(ws, "has_main_agent", lambda: False)
     monkeypatch.setattr(ws, "has_general_agent", lambda: False)
     monkeypatch.setattr(
         ws,
@@ -161,4 +180,113 @@ def test_superseded_workflows_only_hide_skill_planner_when_skill_runner_present(
     assert "edu-lesson-author" in old_multi
 
     with_runner = superseded_single_node_workflows({"edu-skill-runner"})
-    assert with_runner == frozenset({"edu-skill-planner", "edu-general-agent"})
+    assert with_runner == frozenset(
+        {"edu-main-agent", "edu-skill-planner", "edu-general-agent"}
+    )
+
+
+def test_run_main_step_and_general_step_pass_uploaded_images(monkeypatch):
+    from types import SimpleNamespace
+
+    captured: list[tuple[str, dict, list[str] | None]] = []
+
+    fake_unit = SimpleNamespace(
+        tools=["tutoring.web_search", "tutoring.inspect_image", "tutoring.math"],
+        output_schema=MainAgentStep.model_json_schema(),
+    )
+    monkeypatch.setattr(
+        ws,
+        "load_definitions",
+        lambda: SimpleNamespace(
+            units={"edu.main-agent": fake_unit, "edu.general-agent": fake_unit}
+        ),
+    )
+    monkeypatch.setattr(
+        ws,
+        "_image",
+        lambda owner, key: f"data:image/jpeg;base64,fake-{owner}-{key}",
+    )
+
+    def fake_proposal(unit, payload, images=None):
+        captured.append((unit, payload, images))
+        if unit == "edu.main-agent":
+            return MainAgentStep(action="respond", answer="看到了题目图片")
+        return GeneralTurnReply(action="respond", answer="旧快照也看到了图片")
+
+    monkeypatch.setattr(ws, "proposal", fake_proposal)
+
+    main_res = ws.run_main_step(
+        content="提取图里的题目",
+        keys=["guardian/u1/img1.jpg"],
+        owner="u1",
+        role="guardian",
+    )
+    assert main_res.action == "respond"
+    assert captured[0][0] == "edu.main-agent"
+    assert captured[0][2] == ["data:image/jpeg;base64,fake-u1-guardian/u1/img1.jpg"]
+
+    gen_res = ws.run_general_step(
+        content="看看这张图",
+        keys=["guardian/u1/img2.jpg"],
+        owner="u1",
+        role="guardian",
+    )
+    assert gen_res.action == "respond"
+    assert captured[1][0] == "edu.general-agent"
+    assert captured[1][2] == ["data:image/jpeg;base64,fake-u1-guardian/u1/img2.jpg"]
+
+
+def test_edu_main_agent_runs_read_tool_and_dispatches_creative_studio(monkeypatch):
+    monkeypatch.setattr(ws, "has_main_agent", lambda: True)
+
+    calls: list[dict] = []
+
+    def fake_main_step(**kwargs):
+        calls.append(kwargs)
+        if not kwargs.get("completed_steps"):
+            return MainAgentStep(
+                action="run_skill",
+                skill="edu.creative_studio",
+                sub_goal="提取图片里的题目（去除作答）整理成可导出 PDF 文档",
+            )
+        return MainAgentStep(
+            action="respond",
+            finish_reason="all_done",
+            answer="已为你整理题目文档，可直接点击导出 PDF。",
+        )
+
+    monkeypatch.setattr(ws, "run_main_step", fake_main_step)
+    fake_blocks = [{"kind": "markdown", "heading": "第1题", "text": "计算 1+1"}]
+    fake_doc = ws.Document(
+        kind="creative_work",
+        title="图片题目整理",
+        blocks=fake_blocks,
+        verified_items=(
+            ws.evidence_digest(
+                {
+                    "title": "图片题目整理",
+                    "blocks": fake_blocks,
+                    "instruction": "提取图片里的题目（去除作答）整理成可导出 PDF 文档",
+                }
+            ),
+        ),
+        instruction="提取图片里的题目（去除作答）整理成可导出 PDF 文档",
+    )
+    monkeypatch.setattr(ws, "build_document", lambda **_kw: fake_doc)
+    monkeypatch.setattr(ws, "delivery_summary", lambda doc: f"已生成《{doc.title}》")
+
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner="adult-1",
+        thread_id="thread-1",
+        message="帮我把这个图片的题目提取到1个pdf里面，只要题目不要作答",
+        attachments=["guardian/adult-1/q.jpg"],
+        previous={},
+        invoke_domain=lambda: {"content": "unused", "act": "answer"},
+    )
+    assert len(calls) == 2
+    assert calls[0]["owner"] == "adult-1"
+    assert calls[0]["keys"] == ["guardian/adult-1/q.jpg"]
+    assert len(outcome.documents) == 1
+    assert outcome.documents[0].title == "图片题目整理"
+    assert outcome.completed_skills == ("edu.creative_studio",)

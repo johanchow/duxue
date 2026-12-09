@@ -201,6 +201,53 @@ class GeneralTurnReply(Proposal):
     answer: str | None = Field(default=None, max_length=4000)
 
 
+class MainAgentStep(Proposal):
+    """Unified entry Agent output replacing edu.skill-planner + edu.general-agent."""
+
+    action: Literal["run_skill", "call_read_tool", "respond"] = "respond"
+    skill: (
+        Literal[
+            "edu.homework_tutoring",
+            "edu.worksheet_grading",
+            "edu.lesson_pack",
+            "edu.interactive_courseware",
+            "edu.creative_studio",
+        ]
+        | None
+    ) = None
+    intermediate_only: bool = Field(
+        default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
+    )
+    sub_goal: str | None = Field(default=None, max_length=2400)
+    source_image_refs: list[str] = Field(
+        default_factory=list,
+        max_length=8,
+        description="按需从 previous.window 引用的历史图片脱敏编号（如 hist_img_1）",
+    )
+    search: SearchStep | None = None
+    inspect_crop: InspectCropStep | None = None
+    finish_reason: (
+        Literal["all_done", "precondition_unmet", "needs_clarification"] | None
+    ) = None
+    answer: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("sub_goal", "answer", mode="before")
+    @classmethod
+    def _normalize_empty_text(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("source_image_refs", mode="before")
+    @classmethod
+    def _normalize_refs(cls, value):
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+        return value
+
+
 GENERAL_AGENT_ALLOWED_TOOLS: tuple[str, ...] = (
     "tutoring.web_search",
     "tutoring.inspect_image",
@@ -213,16 +260,26 @@ CREATIVE_UNITS = {
 }
 OPTIONAL_UNITS = {
     **CREATIVE_UNITS,
+    "edu.main-agent": MainAgentStep,
+    "edu.skill-planner": SkillChoice,
     "edu.general-agent": GeneralTurnReply,
 }
 UNITS = {
-    "edu.skill-planner": SkillChoice,
     "edu.worksheet-page": Page,
     "edu.lesson-author": Lesson,
     "edu.answer-compare": Comparison,
     **OPTIONAL_UNITS,
 }
-FILES = {f"agents/{name}.json" for name in UNITS if name not in OPTIONAL_UNITS}
+CORE_FILES = {f"agents/{name}.json" for name in UNITS if name not in OPTIONAL_UNITS}
+FILES = CORE_FILES | {"agents/edu.skill-planner.json"}
+
+
+def has_workspace_files(files) -> bool:
+    names = set(files)
+    return CORE_FILES <= names and (
+        "agents/edu.main-agent.json" in names
+        or "agents/edu.skill-planner.json" in names
+    )
 
 
 GATE_SPECS: dict[str, tuple[str, str]] = {
@@ -259,9 +316,9 @@ MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
         },
     },
     "edu-skill-runner": {
-        "handlers": {"runner.dispatch_skill"},
+        "handlers": {"runner.dispatch_skill", "runner.call_read_tool"},
         "conditions": {
-            "route_general",
+            "route_read_tool",
             "route_skill",
             "route_finish",
             "continue_composite",
@@ -283,13 +340,30 @@ MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
 }
 
 
+_LEGACY_SKILL_RUNNER_BINDINGS: dict[str, set[str]] = {
+    "handlers": {"runner.dispatch_skill"},
+    "conditions": {
+        "route_general",
+        "route_skill",
+        "route_finish",
+        "continue_composite",
+        "finish_composite",
+    },
+}
+
+
 def multi_node_bindings(files: dict | set) -> dict[str, dict[str, set[str]]]:
     names = set(files)
-    return {
-        flow_id: bindings
-        for flow_id, bindings in MULTI_NODE_BINDINGS.items()
-        if f"workflows/{flow_id}.json" in names
-    }
+    use_legacy_runner = "agents/edu.main-agent.json" not in names
+    result: dict[str, dict[str, set[str]]] = {}
+    for flow_id, bindings in MULTI_NODE_BINDINGS.items():
+        if f"workflows/{flow_id}.json" not in names:
+            continue
+        if flow_id == "edu-skill-runner" and use_legacy_runner:
+            result[flow_id] = _LEGACY_SKILL_RUNNER_BINDINGS
+        else:
+            result[flow_id] = bindings
+    return result
 
 
 SUPERSEDED_SINGLE_NODE_WORKFLOWS: frozenset[str] = frozenset(
@@ -299,6 +373,7 @@ SUPERSEDED_SINGLE_NODE_WORKFLOWS: frozenset[str] = frozenset(
         "edu-lesson-author",
         "edu-worksheet-page",
         "edu-answer-compare",
+        "edu-main-agent",
         "edu-skill-planner",
         "edu-general-agent",
     }
@@ -308,7 +383,7 @@ _SUPERSEDED_BY_MULTI_NODE: dict[str, frozenset[str]] = {
     "edu-creative-studio": frozenset({"edu-creative-author", "edu-creative-review"}),
     "edu-lesson-pack": frozenset({"edu-lesson-author"}),
     "edu-worksheet-grading": frozenset({"edu-worksheet-page", "edu-answer-compare"}),
-    "edu-skill-runner": frozenset({"edu-skill-planner", "edu-general-agent"}),
+    "edu-skill-runner": frozenset({"edu-main-agent", "edu-skill-planner", "edu-general-agent"}),
 }
 
 
@@ -424,19 +499,19 @@ def multi_node_workflows() -> dict[str, dict]:
             "id": "edu-skill-runner",
             "kind": "workflow",
             "handler": "edu-skill-runner",
-            "entry": "edu-skill-runner.plan",
+            "entry": "edu-skill-runner.main",
             "nodes": [
-                {"id": "edu-skill-runner.plan", "kind": "agent", "ref": "edu.skill-planner", "trace": "skill_planner"},
-                {"id": "edu-skill-runner.general", "kind": "agent", "ref": "edu.general-agent", "trace": "general_agent"},
+                {"id": "edu-skill-runner.main", "kind": "agent", "ref": "edu.main-agent", "trace": "main_agent"},
+                {"id": "edu-skill-runner.read_tool", "kind": "action", "handler_id": "runner.call_read_tool", "trace": "call_read_tool"},
                 {"id": "edu-skill-runner.dispatch_skill", "kind": "action", "handler_id": "runner.dispatch_skill", "trace": "dispatch_skill"},
             ],
             "edges": [
-                {"from": "START", "to": "edu-skill-runner.plan"},
-                {"from": "edu-skill-runner.plan", "to": "edu-skill-runner.general", "condition_id": "route_general"},
-                {"from": "edu-skill-runner.plan", "to": "edu-skill-runner.dispatch_skill", "condition_id": "route_skill"},
-                {"from": "edu-skill-runner.plan", "to": "END", "condition_id": "route_finish"},
-                {"from": "edu-skill-runner.general", "to": "END"},
-                {"from": "edu-skill-runner.dispatch_skill", "to": "edu-skill-runner.plan", "condition_id": "continue_composite"},
+                {"from": "START", "to": "edu-skill-runner.main"},
+                {"from": "edu-skill-runner.main", "to": "edu-skill-runner.read_tool", "condition_id": "route_read_tool"},
+                {"from": "edu-skill-runner.main", "to": "edu-skill-runner.dispatch_skill", "condition_id": "route_skill"},
+                {"from": "edu-skill-runner.main", "to": "END", "condition_id": "route_finish"},
+                {"from": "edu-skill-runner.read_tool", "to": "edu-skill-runner.main"},
+                {"from": "edu-skill-runner.dispatch_skill", "to": "edu-skill-runner.main", "condition_id": "continue_composite"},
                 {"from": "edu-skill-runner.dispatch_skill", "to": "END", "condition_id": "finish_composite"},
             ],
         },
@@ -450,6 +525,8 @@ def contracts(files=None, *, include_audio=True):
     result = {}
     for name, model in UNITS.items():
         path = f"agents/{name}.json"
+        if files is None and name in {"edu.skill-planner", "edu.general-agent"}:
+            continue
         if files and name in OPTIONAL_UNITS and path not in files:
             continue
         existing_models = (
@@ -474,6 +551,7 @@ def contracts(files=None, *, include_audio=True):
             accepts_images=name
             in {
                 "edu.worksheet-page",
+                "edu.main-agent",
                 "edu.skill-planner",
                 "edu.general-agent",
                 "edu.lesson-author",
@@ -542,7 +620,7 @@ def contracts(files=None, *, include_audio=True):
             if isinstance(req, list) and "variants" not in req:
                 req.append("variants")
     planner = "agents/edu.skill-planner.json"
-    if files:
+    if files and planner in files:
         planner_props = files[planner]["output_schema"]["properties"]
         # Immutable historical snapshots retain their original wire contract.
         if any(
@@ -621,4 +699,4 @@ RETIRED_FILES = {f"workflows/{name}.json" for name in RETIRED_WORKFLOWS} | {
 
 
 def retired_configuration(files):
-    return FILES <= set(files) and not RETIRED_FILES.intersection(files)
+    return has_workspace_files(files) and not RETIRED_FILES.intersection(files)

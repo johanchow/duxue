@@ -311,7 +311,7 @@ class PresentHelpOfferInput(BaseModel):
      - `media.generate_video_clip`：按需生成短时长视觉概念片段（受角色权限与配额约束）；
      - `artifact.compile_export`：将结构化 `EduArtifact` 确定性编译导出为 `pdf` / `pptx` / `png` / `mp3` / `mp4`；
      - `media.parse_attachment`：解析上传的 PDF / PPTX / DOCX / 音频（ASR）为结构化文本与页图，支撑二次编辑。
-  5. **顶层编排 `edu-skill-runner` 与双 Agent 职责拆分**：成人端顶层编排 Workflow 为 `edu-skill-runner`，显式拆分为 **`edu.skill-planner`**（纯路由/复合规划，传给模型的可见 Skill 目录必须与当前角色在该端实际已接入的执行分支及输出 Schema 枚举严格一致，禁止暴露 Schema 不接受或未接入的 Skill ID）与 **`edu.general-agent`**（独立通用对话 Agent，拥有独立 Prompt 与 Admin 可配只读 `tools[]`，运行时取 `unit.tools ∩ RolePolicy.base_tools` 动态生成 `general_tool_specs` 传入模型，并将检索到的实拍图片/音视频通过统一 `reply.media[]` 内联展示在聊天气泡中）。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
+  5. **顶层编排 `edu-skill-runner` 与统一主 Agent `edu.main-agent`（2026-12-09 收敛）**：成人端顶层编排 Workflow 为 `edu-skill-runner`，收敛为单一多模态主 Agent **`edu.main-agent`**（取代原拆分的 `edu.skill-planner` 与 `edu.general-agent`；历史快照仍保持兼容回退）。`edu.main-agent` 直接接收用户文字与本轮受权图片（最多 4 张），依据可见 Skill 目录（与当前角色及 Schema 枚举严格一致）与只读工具白名单（`unit.tools ∩ RolePolicy.base_tools`）统一裁决 `respond`（直接回答）、`call_read_tool`（联网查资料/实拍图或局部放大看图，结果通过 `reply.media[]` 内联展示并回流主 Agent）或 `run_skill`（派发 L2/L3 领域技能并支持多步复合循环）。Admin DAG 拓扑为 `edu-skill-runner.main (edu.main-agent)` → `edu-skill-runner.read_tool (runner.call_read_tool)` / `edu-skill-runner.dispatch_skill (runner.dispatch_skill)`。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
      `sub_goal` 是执行技能时的自包含步骤指令（上限 2400 字）。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
 
 #### 3. 统一跨轮上下文与 Skill 交接契约（Unified Handoff Context，2026-12-07 演进）

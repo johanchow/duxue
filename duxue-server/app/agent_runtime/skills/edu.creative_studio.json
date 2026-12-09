@@ -1,8 +1,8 @@
 {
   "id": "edu.creative_studio",
   "kind": "skill",
-  "display_name": "画图故事与知识卡片共创",
-  "description": "孩子或成人发起画图、共创绘本故事、做思维导图或知识卡片、创作朗读或跟读音频时触发。",
+  "display_name": "多模态文档整理与创意共创",
+  "description": "整理可导出 PDF/DOCX/PPTX/PNG 的文档或图文材料（如从图片提取题目、去除手写作答、原图无损裁切配图并排版成练习卷/资料），或发起画图、思维导图、知识卡片、绘本故事及朗读音频创作时触发。",
   "allowed_roles": [
     "teacher",
     "coach",
