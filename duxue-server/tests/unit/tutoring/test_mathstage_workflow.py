@@ -484,6 +484,75 @@ def test_director_initial_and_revision_attach_source_images(monkeypatch):
     assert "source_images_note" in json.loads(rev_user[0]["text"])
 
 
+def test_revise_retries_on_noop_patch_and_preserves_source_images(monkeypatch):
+    import json
+
+    from app.contexts.tutoring.domain.mentor_courseware import (
+        CoursewareVersion,
+        VerificationBaseline,
+    )
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+
+    calls: list[dict] = []
+
+    def _fake_revise(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            return {
+                "change_summary": "noop",
+                "methodology_key": "k",
+                "requires_reverify": False,
+                "is_visual_only": False,
+                "runtime_libs": ["katex"],
+                "fallback_summary": "summary",
+                "patches": [{"search": "<div>old</div>", "replace": "<div>old</div>"}],
+                "html_document": "",
+            }
+        return {
+            "change_summary": "real fix",
+            "methodology_key": "k",
+            "requires_reverify": False,
+            "is_visual_only": False,
+            "runtime_libs": ["katex"],
+            "fallback_summary": "summary",
+            "patches": [],
+            "html_document": "<!doctype html><html><body><div>fixed</div></body></html>",
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_revise,
+    )
+    current = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash="h",
+        change_summary="init",
+        verification_status="verified",
+        steps=(),
+        html_document="<!doctype html><html><body><div>old</div></body></html>",
+        runtime_libs=("katex",),
+        fallback_summary="summary",
+        methodology_key="k",
+    )
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="题干", summary_answer="答案"
+    )
+    draft = ModelDirectorAdapter().draft_revision(
+        current_version=current,
+        baseline=baseline,
+        instruction="修复语法错误",
+        source_image_urls=("data:image/png;base64,IMG1",),
+    )
+    assert len(calls) == 2
+    assert "<div>fixed</div>" in draft.html_document
+    retry_user = calls[1]["user"]
+    assert isinstance(retry_user, list)
+    assert retry_user[1]["image_url"]["url"] == "data:image/png;base64,IMG1"
+    assert "search 与 replace 相同" in json.loads(retry_user[0]["text"])["patch_fallback_note"]
+
+
+
 
 
 

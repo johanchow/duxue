@@ -1,7 +1,8 @@
 # 平台
 
-- 2026-12-09 互动课件多模态原图透传、双区解析规范与模型升档（Admin `working-draft` `rev=16`，digest `0ede9cd90b89fe6e7bbd76e9fced058cf471c9faeafcf3497f0fba2ece832a0c`，`preflight` 通过）：
-  - **模型与超时收敛**：`thinking_policy.supports_json_object_with_thinking` 放开 `qwen4-max` 与 `glm-5.3`/`glm-5.4`；`parallel_routes.collect_solve_routes` 预算上限升至 `150s`；Admin 中 `tutoring.blueprint-planner` 用 `qwen4-max`（`thinking_effort=medium`, `120s`）、`tutoring.blueprint-backup` 用 `deepseek-v4.1-flash`（`thinking_effort=high`, `32768`, `120s`，精简 3 字段 Prompt）；`courseware.author` 切为多模态 **`qwen4-max`（`thinking_effort=medium`）**、`courseware.revise` 保持 `deepseek-v4-pro`（`thinking_effort=off`）（实测 `deepseek-v4.1-flash-1017` 开 `high` 写大 HTML 会把 24K 输出全耗在思考中导致截断）。
+- 2026-12-09 互动课件多模态原图透传、双区解析规范与模型升档（Admin `working-draft` `rev=17`，digest `f06785b0695ea855a86881e9ba8f7eba5ce1f637a5bc23076b432ed90e33e22e`，`preflight` 通过）：
+  - **模型与超时收敛**：`thinking_policy.supports_json_object_with_thinking` 放开 `qwen4-max` 与 `glm-5.3`/`glm-5.4`；`parallel_routes.collect_solve_routes` 预算上限升至 `150s`；Admin 中 `tutoring.blueprint-planner` 用 `qwen4-max`（`thinking_effort=medium`, `120s`）、`tutoring.blueprint-backup` 用 `deepseek-v4.1-flash`（`thinking_effort=high`, `32768`, `120s`，精简 3 字段 Prompt）；`courseware.author` 与 `courseware.revise` 均切为多模态 **`qwen4-max`（`thinking_effort=medium`）**（实测 `deepseek-v4.1-flash-1017` 开 `high` 写大 HTML 会把 24K 输出全耗在思考中导致截断）。
+  - **修订空补丁自愈与修复容错**：`ModelDirectorAdapter.draft_revision` 将 `search == replace` 空补丁与空返回纳入自动重试并保留原题图片 `image_parts`；`mathstage_workflow.py` 在 `review_repair` / `sandbox_repair` 异常时不直接中断整条任务，回流循环或保底交付已过沙箱草稿 / `fallback_only`。
   - **原图透传与双区布局**：`mathstage_workflow.py` 与 `ModelDirectorAdapter.draft_initial`/`draft_revision` 全链路透传原题图片（`source_image_urls`），并保留修订空 `runtime_libs` 时继承上一版运行库；Prompt 与 `courseware.review` 固化“具体习题采用动态舞台 + 默认可见分问完整解析与答案区、内置过程时间轴与图层开关且禁改原题已知数值；仅概念理论课开放参数修改”。
 
 - 2026-12-08 互动课件根因修复与 Admin 模型升档（Phase 1 + Phase 2）：

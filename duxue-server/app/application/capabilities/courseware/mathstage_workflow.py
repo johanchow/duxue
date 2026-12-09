@@ -279,13 +279,28 @@ def produce(
                     "critique": critique,
                 }
                 source_imgs = state.get("source_image_urls") or ()
-                if source_imgs:
-                    try:
-                        draft = owner._director.draft_revision(**repair_kwargs, source_image_urls=source_imgs)
-                    except TypeError:
+                try:
+                    if source_imgs:
+                        try:
+                            draft = owner._director.draft_revision(**repair_kwargs, source_image_urls=source_imgs)
+                        except TypeError:
+                            draft = owner._director.draft_revision(**repair_kwargs)
+                    else:
                         draft = owner._director.draft_revision(**repair_kwargs)
-                else:
-                    draft = owner._director.draft_revision(**repair_kwargs)
+                except (CoursewareInvariantViolationError, ModelGatewayError) as exc:
+                    if kind == "review" and state.get("sandbox") and state["sandbox"].passed:
+                        logger.warning(
+                            "courseware review_repair failed (%s); preserving sandbox-passed draft for graceful delivery",
+                            exc,
+                        )
+                        return {"content_hash": fingerprint(previous, state["learning_actions"]), "repair_error": str(exc)}
+                    if kind == "sandbox" and not state["revision"]:
+                        logger.warning(
+                            "courseware sandbox_repair failed (%s); returning to workflow loop for retry or fallback_only",
+                            exc,
+                        )
+                        return {"content_hash": fingerprint(previous, state["learning_actions"]), "repair_error": str(exc)}
+                    raise
                 draft = replace(
                     draft,
                     requires_reverify=previous.requires_reverify

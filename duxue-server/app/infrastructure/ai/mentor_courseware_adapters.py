@@ -484,6 +484,64 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             raw_libs if isinstance(raw_libs, list) and raw_libs else current_version.runtime_libs
         )
 
+        def _retry_revision(reason_detail: str) -> tuple[dict[str, Any], tuple[str, ...], str]:
+            logger.warning(
+                "courseware.revise retry triggered (%s), requesting concrete change or full html_document",
+                reason_detail,
+            )
+            retry_payload = {
+                **payload_dict,
+                "force_full_html": True,
+                "patch_fallback_note": (
+                    f"上一次修订未生效（{reason_detail}）。"
+                    "请确保真正修改了出错代码（严禁返回 search 与 replace 相同的空补丁），"
+                    "或将 patches 置为 [] 直接在 html_document 中返回修改后的完整可用 HTML 文档，"
+                    "并完整保留未修改的内容与交互。"
+                ),
+            }
+            retry_user: str | list[dict[str, Any]] = json.dumps(retry_payload, ensure_ascii=False)
+            if image_parts:
+                retry_user = [{"type": "text", "text": retry_user}, *image_parts]
+            retry_data = _call_chat_json(
+                component="courseware.revise",
+                model=self._model,
+                user=retry_user,
+            )
+            retry_full_html = str(retry_data.get("html_document") or "").strip()
+            retry_patches = retry_data.get("patches")
+            retry_raw_libs = retry_data.get("runtime_libs")
+            retry_libs = normalize_runtime_libs(
+                retry_raw_libs if isinstance(retry_raw_libs, list) and retry_raw_libs else libs
+            )
+            if isinstance(retry_patches, list) and retry_patches:
+                retry_patched, retry_errors = apply_html_patches(
+                    current_version.html_document, retry_patches
+                )
+                if not retry_errors and (
+                    retry_patched != current_version.html_document
+                    or retry_libs != current_version.runtime_libs
+                ):
+                    return retry_data, retry_libs, retry_patched
+                if retry_full_html and (
+                    retry_full_html != current_version.html_document
+                    or retry_libs != current_version.runtime_libs
+                ):
+                    return retry_data, retry_libs, retry_full_html
+                err_msg = "；".join(retry_errors) if retry_errors else "补丁未产生实际改动"
+                raise CoursewareInvariantViolationError(
+                    "html_patch_failed",
+                    f"重试修订仍未生效：{err_msg}",
+                )
+            if retry_full_html and (
+                retry_full_html != current_version.html_document
+                or retry_libs != current_version.runtime_libs
+            ):
+                return retry_data, retry_libs, retry_full_html
+            raise CoursewareInvariantViolationError(
+                "html_patch_failed",
+                f"重试修订仍未生效：{reason_detail}",
+            )
+
         if isinstance(raw_scene_spec, dict) and raw_scene_spec:
             validated_spec, spec_errors = validate_scene_spec(
                 raw_scene_spec, learning_actions=current_version.learning_actions
@@ -496,60 +554,24 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             libs = normalize_runtime_libs((*compiled_libs, *libs))
         elif isinstance(patches, list) and patches and current_version.html_document.strip():
             patched, patch_errors = apply_html_patches(current_version.html_document, patches)
-            if not patch_errors:
+            if not patch_errors and (
+                patched != current_version.html_document or libs != current_version.runtime_libs
+            ):
                 next_html = patched
             else:
-                logger.warning(
-                    "courseware.revise patch mismatch, retrying with full html_document: %s",
-                    "；".join(patch_errors[:3]),
+                reason = (
+                    "局部补丁未能精确命中原文：" + "；".join(patch_errors[:3])
+                    if patch_errors
+                    else "局部补丁 search 与 replace 相同，未产生内容变化"
                 )
-                retry_payload = {
-                    **payload_dict,
-                    "force_full_html": True,
-                    "patch_fallback_note": (
-                        "上一次局部补丁未能精确命中原文（"
-                        + "；".join(patch_errors[:3])
-                        + "）。请将 patches 置为 []，直接在 html_document 中返回修改后的完整可用 HTML 文档，"
-                        "并完整保留未修改的内容与交互。"
-                    ),
-                }
-                retry_data = _call_chat_json(
-                    component="courseware.revise",
-                    model=self._model,
-                    user=json.dumps(retry_payload, ensure_ascii=False),
-                )
-                retry_full_html = str(retry_data.get("html_document") or "").strip()
-                retry_patches = retry_data.get("patches")
-                retry_raw_libs = retry_data.get("runtime_libs")
-                retry_libs = normalize_runtime_libs(
-                    retry_raw_libs if isinstance(retry_raw_libs, list) and retry_raw_libs else libs
-                )
-                if isinstance(retry_patches, list) and retry_patches:
-                    retry_patched, retry_errors = apply_html_patches(
-                        current_version.html_document, retry_patches
-                    )
-                    if not retry_errors:
-                        data = retry_data
-                        libs = retry_libs
-                        next_html = retry_patched
-                    else:
-                        raise CoursewareInvariantViolationError(
-                            "html_patch_failed",
-                            "补丁未能精确应用：" + "；".join(retry_errors),
-                        )
-                elif retry_full_html:
-                    data = retry_data
-                    libs = retry_libs
-                    next_html = retry_full_html
-                else:
-                    raise CoursewareInvariantViolationError(
-                        "html_patch_failed",
-                        "补丁未能精确应用：" + "；".join(patch_errors),
-                    )
+                data, libs, next_html = _retry_revision(reason)
         elif full_html:
-            next_html = full_html
+            if full_html == current_version.html_document and libs == current_version.runtime_libs:
+                data, libs, next_html = _retry_revision("返回的 html_document 与原文完全相同")
+            else:
+                next_html = full_html
         elif libs == current_version.runtime_libs:
-            raise CoursewareInvariantViolationError("html_revision_empty", "修订未提供有效补丁或完整课件")
+            data, libs, next_html = _retry_revision("未提供有效补丁或完整 html_document")
         next_html = remove_redundant_runtime_scripts(next_html, libs)
         if next_html == current_version.html_document and libs == current_version.runtime_libs:
             raise CoursewareInvariantViolationError("html_revision_unchanged", "修订未产生内容变化")
