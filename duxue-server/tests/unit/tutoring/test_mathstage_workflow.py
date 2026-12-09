@@ -364,7 +364,7 @@ def test_problem_solving_invoke_once_records_failure_audit(monkeypatch):
     assert audits[0]["outcome"] == "timeout"
 
 
-def test_revise_preserves_runtime_libs_when_model_returns_empty_list(monkeypatch):
+def test_revise_preserves_runtime_libs_when_model_omits_field(monkeypatch):
     from app.contexts.tutoring.domain.mentor_courseware import (
         CoursewareVersion,
         VerificationBaseline,
@@ -377,7 +377,6 @@ def test_revise_preserves_runtime_libs_when_model_returns_empty_list(monkeypatch
             "methodology_key": "k",
             "requires_reverify": False,
             "is_visual_only": True,
-            "runtime_libs": [],
             "fallback_summary": "summary",
             "patches": [],
             "html_document": "<!doctype html><html><body><div>updated svg</div></body></html>",
@@ -550,6 +549,55 @@ def test_revise_retries_on_noop_patch_and_preserves_source_images(monkeypatch):
     assert isinstance(retry_user, list)
     assert retry_user[1]["image_url"]["url"] == "data:image/png;base64,IMG1"
     assert "search 与 replace 相同" in json.loads(retry_user[0]["text"])["patch_fallback_note"]
+
+
+def test_revise_retains_referenced_katex_even_when_model_returns_empty_runtime_libs(
+    monkeypatch,
+):
+    from app.contexts.tutoring.domain.mentor_courseware import (
+        CoursewareVersion,
+        VerificationBaseline,
+    )
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+
+    def _fake_revise(**kw):
+        return {
+            "change_summary": "fix formula",
+            "methodology_key": "k",
+            "requires_reverify": False,
+            "is_visual_only": True,
+            "runtime_libs": [],
+            "fallback_summary": "summary",
+            "patches": [],
+            "html_document": "<!doctype html><html><body><div id='f'></div><script>renderMathInElement(document.body);</script></body></html>",
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_revise,
+    )
+    current = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash="h",
+        change_summary="init",
+        verification_status="verified",
+        steps=(),
+        html_document="<!doctype html><html><body><div>old</div></body></html>",
+        runtime_libs=("katex",),
+        fallback_summary="summary",
+        methodology_key="k",
+    )
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="题干", summary_answer="答案"
+    )
+    draft = ModelDirectorAdapter().draft_revision(
+        current_version=current,
+        baseline=baseline,
+        instruction="修复公式",
+    )
+    assert draft.runtime_libs == ("katex",)
+
 
 
 

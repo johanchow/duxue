@@ -48,6 +48,34 @@ _FORBIDDEN_SVG_RE = re.compile(
     r"<\s*(script|iframe|object|embed|foreignObject)\b|on[a-z]+\s*=|javascript:",
     re.IGNORECASE,
 )
+_RUNTIME_LIB_GLOBAL_MARKERS: dict[str, tuple[str, ...]] = {
+    "katex": ("katex.", "renderMathInElement", "katex-display"),
+    "three": ("THREE.",),
+    "arith": ("MathStageArith",),
+    "geom": ("MathStageGeom",),
+    "physics": ("MathStagePhysics",),
+    "chem": ("MathStageChem",),
+    "board-v1": ("MathStageBoard",),
+    "reactive": ("MathStageReactive",),
+}
+
+
+def _preserve_referenced_runtime_libs(
+    html: str,
+    current_libs: tuple[str, ...],
+    next_libs: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Retain previously injected runtime libs still referenced by deterministic JS/DOM markers."""
+    if not html or not current_libs:
+        return next_libs
+    kept = list(next_libs)
+    for lib in current_libs:
+        if lib in kept:
+            continue
+        markers = _RUNTIME_LIB_GLOBAL_MARKERS.get(lib, ())
+        if any(marker in html for marker in markers):
+            kept.append(lib)
+    return normalize_runtime_libs(kept)
 
 
 class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
@@ -481,7 +509,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         next_html = current_version.html_document
         raw_libs = data.get("runtime_libs")
         libs = normalize_runtime_libs(
-            raw_libs if isinstance(raw_libs, list) and raw_libs else current_version.runtime_libs
+            raw_libs if isinstance(raw_libs, list) else current_version.runtime_libs
         )
 
         def _retry_revision(reason_detail: str) -> tuple[dict[str, Any], tuple[str, ...], str]:
@@ -511,7 +539,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             retry_patches = retry_data.get("patches")
             retry_raw_libs = retry_data.get("runtime_libs")
             retry_libs = normalize_runtime_libs(
-                retry_raw_libs if isinstance(retry_raw_libs, list) and retry_raw_libs else libs
+                retry_raw_libs if isinstance(retry_raw_libs, list) else current_version.runtime_libs
             )
             if isinstance(retry_patches, list) and retry_patches:
                 retry_patched, retry_errors = apply_html_patches(
@@ -522,11 +550,6 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                     or retry_libs != current_version.runtime_libs
                 ):
                     return retry_data, retry_libs, retry_patched
-                if retry_full_html and (
-                    retry_full_html != current_version.html_document
-                    or retry_libs != current_version.runtime_libs
-                ):
-                    return retry_data, retry_libs, retry_full_html
                 err_msg = "；".join(retry_errors) if retry_errors else "补丁未产生实际改动"
                 raise CoursewareInvariantViolationError(
                     "html_patch_failed",
@@ -572,6 +595,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 next_html = full_html
         elif libs == current_version.runtime_libs:
             data, libs, next_html = _retry_revision("未提供有效补丁或完整 html_document")
+        libs = _preserve_referenced_runtime_libs(
+            next_html, current_version.runtime_libs, libs
+        )
         next_html = remove_redundant_runtime_scripts(next_html, libs)
         if next_html == current_version.html_document and libs == current_version.runtime_libs:
             raise CoursewareInvariantViolationError("html_revision_unchanged", "修订未产生内容变化")
