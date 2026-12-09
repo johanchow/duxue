@@ -60,6 +60,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
         runtime_libs: tuple[str, ...] = (),
         learning_actions: tuple[dict, ...] = (),
     ) -> HtmlSandboxCheckResult:
+        is_arith_only = "arith" in runtime_libs and set(runtime_libs) <= {"arith", "katex"}
         res = prerun_html_sandbox(
             html_document,
             runtime_libs=runtime_libs,
@@ -67,6 +68,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
             learning_actions=learning_actions,
             timeout_ms=8000,
             capture_screenshot=True,
+            require_direct_interaction=not is_arith_only,
         )
         return HtmlSandboxCheckResult(
             passed=res.passed,
@@ -154,7 +156,16 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
                 put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
             return baseline
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
-            logger.warning("ProblemSolving ACL fallback to low-confidence baseline: %s", exc)
+            from app.infrastructure.observability.telemetry import (
+                record_llm_failure_audit,
+            )
+
+            record_llm_failure_audit(
+                operation="courseware.solve_and_verify",
+                outcome=type(exc).__name__,
+                error=str(exc),
+            )
+            logger.warning("ProblemSolving ACL fallback to low-confidence baseline: %s", exc, exc_info=True)
             return VerificationBaseline.create(
                 confidence="low",
                 summary_answer="核验引擎暂未完成精确验算，请结合原题核对推导步骤。",
@@ -302,6 +313,15 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             )
             return primitives, complexity
         except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
+            from app.infrastructure.observability.telemetry import (
+                record_llm_failure_audit,
+            )
+
+            record_llm_failure_audit(
+                operation="courseware.plan",
+                outcome=str(getattr(exc, "outcome", None) or type(exc).__name__),
+                error=str(exc),
+            )
             logger.warning("courseware.plan fallback to complex path: %s", exc)
             return (), "complex"
 
@@ -315,6 +335,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         recommended_primitives: tuple[str, ...] = (),
         fast_path: bool = False,
         learning_actions: tuple[dict, ...] = (),
+        source_image_urls: tuple[str, ...] = (),
     ) -> DirectorDraftResult:
         payload: dict[str, Any] = {
             "task": "draft_initial_html_courseware",
@@ -338,9 +359,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "   - hotspot_select（分层结构点击高亮与说明）\n"
                 "   - predict_verify（先猜后验微交互）\n"
                 "   - preset_state（典型临界关键帧一键预设）\n"
-                "   - reset_all（一键状态重置，标配）"
+                "   - reset_all（一键状态重置，标配）\n"
+                "3. 【具体题目 vs 理论讲解交互与布局边界】：\n"
+                "   - 若为「具体习题解答课件」（有固定题干、已知条件与小题设问）：\n"
+                "     (a) 采用清晰的「动态演示舞台区 + 分问完整解析与最终答案区」布局：按 (1)(2)(3)... 小问直接可见地展示每问的「思路 → 关键公式推导（KaTeX）→ 最终答案高亮」（严禁把各问推导与答案藏在多层翻页里导致首屏看不清）；点击任意小问，舞台同步切换该问对应的轨迹、受力或临界边界。\n"
+                "     (b) 交互仅用于观察过程与构图，初稿即内置与题目强绑定的过程时间轴滑块（<input type='range'> 驱动运动/变换进度）和图层开关（<input type='checkbox'> 控制辅助线/受力矢量/电场磁场等），**严禁提供修改原题已知数值或参数的滑块**，确保画布与原题文字解答严格一致。\n"
+                "   - 若为「概念/理论原理讲解课件」（如面积公式、函数图像、成像规律）：才采用第 0 步不剧透并开放修改参数或拖拽改变几何形状的交互，实时联动公式与结论变化。"
             ),
         }
+        if baseline.confidence == "low" and not baseline.approaches and not baseline.final_answers:
+            payload["baseline_honesty_notice"] = (
+                "【核验基线缺失红线】当前题目尚未完成独立求解核验（approaches 与 final_answers 均为空）。"
+                "严禁在课件中凭空编造具体小题的最终数值或表达式结论，也严禁在解答中写空洞敷衍的“需自行严格推导”；"
+                "请聚焦构建可调参数、实时联动画面的物理/数学情境交互探究模型，并在待核验小题处诚实标注「待核验」。"
+            )
         if learning_actions:
             payload["learning_actions"] = list(learning_actions)
         docs = primitive_docs_for(recommended_primitives)
@@ -353,7 +385,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "使用数据驱动的简洁结构、压缩 CSS 与次要装饰动效、聚焦单一典型例题与核心分步演播及基础控制栏，"
                 "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
             )
-        user_msg = json.dumps(payload, ensure_ascii=False)
+        if source_image_urls:
+            payload["source_images_note"] = (
+                f"已附带 {len(source_image_urls)} 张原题图片：请严格对照原图还原装置拓扑、顶点上下左右位置、"
+                "角度（注意 SVG y 轴向下为正）与坐标系/波形图像，确保课件图示与原题一致。"
+            )
+        user_msg: str | list[dict[str, Any]] = json.dumps(payload, ensure_ascii=False)
+        if source_image_urls:
+            image_parts = [
+                {"type": "image_url", "image_url": {"url": url}}
+                for url in source_image_urls
+                if isinstance(url, str) and url
+            ]
+            if image_parts:
+                user_msg = [{"type": "text", "text": user_msg}, *image_parts]
         component = "courseware.author-fast" if fast_path else "courseware.author"
         data = _call_chat_json(
             component=component,
@@ -393,6 +438,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         instruction: str,
         target_step_id: str | None = None,
         critique: str | None = None,
+        source_image_urls: tuple[str, ...] = (),
     ) -> DirectorDraftResult:
         focus_hints = extract_focus_hints(
             current_version.html_document,
@@ -412,7 +458,18 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         }
         if focus_hints:
             payload_dict["focus_hints"] = focus_hints
-        user_msg = json.dumps(payload_dict, ensure_ascii=False)
+        if source_image_urls:
+            payload_dict["source_images_note"] = (
+                f"已附带 {len(source_image_urls)} 张原题图片：请严格对照原图修复几何拓扑、角度方向与波形图像。"
+            )
+        user_msg: str | list[dict[str, Any]] = json.dumps(payload_dict, ensure_ascii=False)
+        image_parts = [
+            {"type": "image_url", "image_url": {"url": url}}
+            for url in source_image_urls
+            if isinstance(url, str) and url
+        ]
+        if image_parts:
+            user_msg = [{"type": "text", "text": user_msg}, *image_parts]
         data = _call_chat_json(
             component="courseware.revise",
             model=self._model,
@@ -424,7 +481,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         next_html = current_version.html_document
         raw_libs = data.get("runtime_libs")
         libs = normalize_runtime_libs(
-            raw_libs if isinstance(raw_libs, list) else current_version.runtime_libs
+            raw_libs if isinstance(raw_libs, list) and raw_libs else current_version.runtime_libs
         )
 
         if isinstance(raw_scene_spec, dict) and raw_scene_spec:
@@ -465,7 +522,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 retry_patches = retry_data.get("patches")
                 retry_raw_libs = retry_data.get("runtime_libs")
                 retry_libs = normalize_runtime_libs(
-                    retry_raw_libs if isinstance(retry_raw_libs, list) else libs
+                    retry_raw_libs if isinstance(retry_raw_libs, list) and retry_raw_libs else libs
                 )
                 if isinstance(retry_patches, list) and retry_patches:
                     retry_patched, retry_errors = apply_html_patches(
@@ -529,6 +586,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         revision_instruction: str | None = None,
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
+        source_image_urls: tuple[str, ...] = (),
     ) -> PedagogicalJudgeResult:
         try:
             payload: dict[str, Any] = {
@@ -550,10 +608,21 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
             if revision_instruction:
                 payload["revision_instruction"] = revision_instruction
                 payload["previous_html"] = previous_html
-            user_msg = json.dumps(payload, ensure_ascii=False)
+            if source_image_urls and screenshot_data_url:
+                payload["attached_images_note"] = (
+                    f"共附带 {len(source_image_urls) + 1} 张图：前 {len(source_image_urls)} 张为原题图片"
+                    "（几何拓扑、角度与波形唯一参考），最后 1 张为课件沙箱渲染截图。"
+                )
+            user_msg: str | list[dict[str, Any]] = json.dumps(payload, ensure_ascii=False)
+            image_parts = [
+                {"type": "image_url", "image_url": {"url": url}}
+                for url in source_image_urls
+                if isinstance(url, str) and url
+            ]
             if screenshot_data_url:
-                user_msg = [{"type": "text", "text": user_msg},
-                            {"type": "image_url", "image_url": {"url": screenshot_data_url}}]
+                image_parts.append({"type": "image_url", "image_url": {"url": screenshot_data_url}})
+            if image_parts:
+                user_msg = [{"type": "text", "text": user_msg}, *image_parts]
             data = _call_chat_json(
                 component="courseware.review",
                 model=self._model,

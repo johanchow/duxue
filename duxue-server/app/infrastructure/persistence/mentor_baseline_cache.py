@@ -84,14 +84,16 @@ def build_baseline_from_solution(*, prompt_text: str, verified: Any) -> Verifica
         else (verified.stem.raw_text[:200] if verified.stem else prompt_text[:200])
     )
     stem = getattr(verified, "stem", None)
+    confidence = verified.confidence if verified.confidence in {"high", "medium", "low"} else "low"
+    scoring_points = getattr(verified, "scoring_points", None) or []
     missing_problem_context = bool(
         stem is not None
         and getattr(stem, "needs_student_confirmation", False)
         and not getattr(stem, "subproblems", None)
-        and not final_answers
+        and (not final_answers or (confidence == "low" and not scoring_points))
     )
     return VerificationBaseline.create(
-        confidence=verified.confidence if verified.confidence in {"high", "medium", "low"} else "low",
+        confidence=confidence,
         summary_answer=summary,
         stem_text=stem.raw_text if stem else prompt_text,
         subject=stem.subject if stem else "general",

@@ -784,6 +784,7 @@ def _prerun_via_socket(
     timeout_ms: int,
     capture_screenshot: bool,
     learning_actions: Sequence[dict] = (),
+    require_direct_interaction: bool = False,
 ) -> SandboxPrerunResult:
     """Dispatch prerun to the dedicated offline warm-Chromium container over Unix Domain Socket."""
     payload = (
@@ -793,6 +794,7 @@ def _prerun_via_socket(
                 "learning_actions": list(learning_actions),
                 "timeout_ms": timeout_ms,
                 "capture_screenshot": capture_screenshot,
+                "require_direct_interaction": require_direct_interaction,
             },
             ensure_ascii=False,
         ).encode("utf-8")
@@ -843,6 +845,7 @@ def prerun_html_sandbox(
     timeout_ms: int = 8000,
     capture_screenshot: bool = True,
     socket_path: str | None = None,
+    require_direct_interaction: bool = False,
 ) -> SandboxPrerunResult:
     """Run static safety checks and offline headless Chromium verification (UDS container or local)."""
     violations = check_html_static_safety(html_document)
@@ -879,6 +882,7 @@ def prerun_html_sandbox(
             learning_actions=learning_actions,
             timeout_ms=timeout_ms,
             capture_screenshot=capture_screenshot,
+            require_direct_interaction=require_direct_interaction,
         )
 
     # Local development uses the same process watchdog as the dedicated UDS container.
@@ -891,6 +895,7 @@ def prerun_html_sandbox(
             "learning_actions": list(learning_actions),
             "timeout_ms": timeout_ms,
             "capture_screenshot": capture_screenshot,
+            "require_direct_interaction": require_direct_interaction,
         }, timeout_seconds=max(timeout_ms / 1000.0 + 2.0, 3.0))
         return SandboxPrerunResult(
             passed=result.get("passed") is True,

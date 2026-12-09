@@ -230,4 +230,261 @@ def test_plan_primitives_falls_back_to_complex_even_on_legacy_v3_contract_error(
     assert complexity == "complex"
 
 
+def test_missing_problem_context_not_bypassed_by_apology_final_answer():
+    from types import SimpleNamespace
+    from app.infrastructure.persistence.mentor_baseline_cache import build_baseline_from_solution
+
+    verified = SimpleNamespace(
+        confidence="low",
+        approaches=[],
+        scoring_points=[],
+        final_answers={"main": "无法作答：题面缺失，请补充完整试题"},
+        stem=SimpleNamespace(
+            raw_text="制作解答该题的课件",
+            subject="待确认",
+            needs_student_confirmation=True,
+            subproblems=[],
+        ),
+    )
+    baseline = build_baseline_from_solution(prompt_text="制作解答该题的课件", verified=verified)
+    assert baseline.missing_problem_context is True
+
+
+def test_director_honesty_notice_and_judge_attaches_source_images(monkeypatch):
+    import json
+    from app.application.ports.mentor_courseware import DirectorDraftResult
+    from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
+    from app.infrastructure.ai.mentor_courseware_adapters import (
+        ModelDirectorAdapter,
+        ModelPedagogicalJudgeAdapter,
+    )
+
+    captured: list[dict] = []
+
+    def _fake_call(**kw):
+        captured.append(kw)
+        if kw["component"] == "courseware.author":
+            return {
+                "change_summary": "demo",
+                "methodology_key": "k",
+                "runtime_libs": [],
+                "fallback_summary": "summary",
+                "html_document": "<!doctype html><html><body>demo</body></html>",
+            }
+        return {"passed": True, "critique": "", "issues": []}
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_call,
+    )
+    baseline = VerificationBaseline.create(
+        confidence="low", stem_text="复合场物理题", summary_answer="待核验"
+    )
+    ModelDirectorAdapter().draft_initial(prompt_text="做课件", baseline=baseline)
+    author_payload = json.loads(captured[0]["user"])
+    assert "baseline_honesty_notice" in author_payload
+
+    draft = DirectorDraftResult(
+        change_summary="demo",
+        methodology_key="k",
+        steps=(),
+        html_document="<!doctype html><html><body>demo</body></html>",
+    )
+    ModelPedagogicalJudgeAdapter().review(
+        prompt_text="做课件",
+        baseline=baseline,
+        draft=draft,
+        screenshot_data_url="data:image/jpeg;base64,SCREENSHOT",
+        source_image_urls=("data:image/png;base64,ORIGIN",),
+    )
+    review_user = captured[1]["user"]
+    assert isinstance(review_user, list)
+    assert len(review_user) == 3
+    assert review_user[1]["image_url"]["url"] == "data:image/png;base64,ORIGIN"
+    assert review_user[2]["image_url"]["url"] == "data:image/jpeg;base64,SCREENSHOT"
+    assert "attached_images_note" in json.loads(review_user[0]["text"])
+
+
+def test_sandbox_rejects_stepper_only_ppt_when_direct_interaction_required():
+    from app.infrastructure.media.html_sandbox import prerun_html_sandbox
+
+    stepper_only_html = """<!doctype html><html><body>
+      <div id="step">第 0 / 2 步</div>
+      <button id="prev">上一步</button>
+      <button id="next" onclick="document.getElementById('step').textContent='第 1 / 2 步'">下一步</button>
+      <button id="reset">重置</button>
+    </body></html>"""
+    res_fail = prerun_html_sandbox(
+        stepper_only_html,
+        guardian_view=True,
+        capture_screenshot=False,
+        require_direct_interaction=True,
+    )
+    assert res_fail.passed is False
+    assert any("缺少直接操纵交互控件" in err for err in res_fail.errors)
+
+    interactive_html = """<!doctype html><html><body>
+      <input id="sl" type="range" min="1" max="10" value="2"
+             oninput="document.getElementById('out').textContent='当前数值：' + this.value" />
+      <div id="out">当前数值：2</div>
+    </body></html>"""
+    res_ok = prerun_html_sandbox(
+        interactive_html,
+        guardian_view=True,
+        capture_screenshot=False,
+        require_direct_interaction=True,
+    )
+    assert res_ok.passed is True
+
+
+def test_problem_solving_invoke_once_records_failure_audit(monkeypatch):
+    from types import SimpleNamespace
+    from app.application.ports.problem_solving import QwenProblemSolverGateway
+
+    audits: list[dict] = []
+    monkeypatch.setattr(
+        "app.infrastructure.observability.telemetry.record_llm_failure_audit",
+        lambda **kw: audits.append(kw),
+    )
+
+    def _timeout(**kw):
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.components.invoke_agent_component",
+        _timeout,
+    )
+    spec = SimpleNamespace(component_id="tutoring.blueprint-planner")
+    res = QwenProblemSolverGateway()._invoke_once(
+        spec=spec, user="hi", retry_on_timeout=False
+    )
+    assert res is None
+    assert len(audits) == 1
+    assert audits[0]["operation"] == "tutoring.blueprint-planner"
+    assert audits[0]["outcome"] == "timeout"
+
+
+def test_revise_preserves_runtime_libs_when_model_returns_empty_list(monkeypatch):
+    from app.contexts.tutoring.domain.mentor_courseware import (
+        CoursewareVersion,
+        VerificationBaseline,
+    )
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+
+    def _fake_revise(**kw):
+        return {
+            "change_summary": "fix svg",
+            "methodology_key": "k",
+            "requires_reverify": False,
+            "is_visual_only": True,
+            "runtime_libs": [],
+            "fallback_summary": "summary",
+            "patches": [],
+            "html_document": "<!doctype html><html><body><div>updated svg</div></body></html>",
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_revise,
+    )
+    current = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash="h",
+        change_summary="init",
+        verification_status="verified",
+        steps=(),
+        html_document="<!doctype html><html><body><div>old</div></body></html>",
+        runtime_libs=("katex",),
+        fallback_summary="summary",
+        methodology_key="k",
+    )
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="题干", summary_answer="答案"
+    )
+    draft = ModelDirectorAdapter().draft_revision(
+        current_version=current,
+        baseline=baseline,
+        instruction="修复图形",
+    )
+    assert draft.runtime_libs == ("katex",)
+
+
+def test_director_initial_and_revision_attach_source_images(monkeypatch):
+    import json
+
+    from app.contexts.tutoring.domain.mentor_courseware import (
+        CoursewareVersion,
+        VerificationBaseline,
+    )
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+
+    captured: list[dict] = []
+
+    def _fake_call(**kw):
+        captured.append(kw)
+        if kw["component"] == "courseware.author":
+            return {
+                "change_summary": "init",
+                "methodology_key": "k",
+                "runtime_libs": ["katex"],
+                "fallback_summary": "summary",
+                "html_document": "<!doctype html><html><body><div>init</div></body></html>",
+            }
+        return {
+            "change_summary": "fix",
+            "methodology_key": "k",
+            "requires_reverify": False,
+            "is_visual_only": True,
+            "runtime_libs": ["katex"],
+            "fallback_summary": "summary",
+            "patches": [],
+            "html_document": "<!doctype html><html><body><div>fixed</div></body></html>",
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_call,
+    )
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="题干", summary_answer="(1) L=4h"
+    )
+    adapter = ModelDirectorAdapter()
+    adapter.draft_initial(
+        prompt_text="做课件",
+        baseline=baseline,
+        source_image_urls=("data:image/png;base64,ORIGIN1",),
+    )
+    init_user = captured[0]["user"]
+    assert isinstance(init_user, list)
+    assert init_user[1]["image_url"]["url"] == "data:image/png;base64,ORIGIN1"
+    assert "source_images_note" in json.loads(init_user[0]["text"])
+
+    current = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash=baseline.baseline_hash,
+        change_summary="init",
+        verification_status="verified",
+        steps=(),
+        html_document="<!doctype html><html><body><div>init</div></body></html>",
+        runtime_libs=("katex",),
+        fallback_summary="summary",
+        methodology_key="k",
+    )
+    adapter.draft_revision(
+        current_version=current,
+        baseline=baseline,
+        instruction="修正几何角度",
+        source_image_urls=("data:image/png;base64,ORIGIN1",),
+    )
+    rev_user = captured[1]["user"]
+    assert isinstance(rev_user, list)
+    assert rev_user[1]["image_url"]["url"] == "data:image/png;base64,ORIGIN1"
+    assert "source_images_note" in json.loads(rev_user[0]["text"])
+
+
+
+
+
 
