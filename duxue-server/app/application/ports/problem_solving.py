@@ -192,37 +192,79 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
             return result
 
     def _invoke_once(self, *, spec, user, retry_on_timeout: bool) -> dict | None:
+        import time
+
         from app.infrastructure.ai import components
         from app.infrastructure.ai.errors import ModelGatewayError
+        from app.infrastructure.observability.telemetry import record_llm_failure_audit
 
+        component_id = str(getattr(spec, "component_id", None) or "problem_solving.unknown")
         max_attempts = 2 if retry_on_timeout else 1
         for attempt in range(max_attempts):
+            started = time.monotonic()
             try:
                 return components.invoke_agent_component(
                     spec=spec, user=user, settings_obj=self._settings
                 ).unwrap()
-            except ModelTimeBudgetExceeded:
+            except ModelTimeBudgetExceeded as exc:
+                record_llm_failure_audit(
+                    operation=component_id,
+                    outcome="budget_exceeded",
+                    error=f"{type(exc).__name__}: {exc}",
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                    attempt=attempt + 1,
+                )
                 raise
             except (TimeoutError, ModelGatewayError) as exc:
+                dur_ms = int((time.monotonic() - started) * 1000)
+                outcome = (
+                    "timeout"
+                    if isinstance(exc, TimeoutError)
+                    else str(getattr(exc, "outcome", None) or exc)
+                )
                 is_retryable = isinstance(exc, TimeoutError) or (
                     isinstance(exc, ModelGatewayError)
                     and str(exc) in {"model_transport_error", "invalid_model_candidate"}
                 )
                 if is_retryable and attempt + 1 < max_attempts:
+                    record_llm_failure_audit(
+                        operation=component_id,
+                        outcome=f"{outcome}_retrying",
+                        error=f"{type(exc).__name__}: {exc}",
+                        duration_ms=dur_ms,
+                        attempt=attempt + 1,
+                    )
                     continue
+                record_llm_failure_audit(
+                    operation=component_id,
+                    outcome=outcome,
+                    error=f"{type(exc).__name__}: {exc}",
+                    duration_ms=dur_ms,
+                    attempt=attempt + 1,
+                )
                 logger.warning(
-                    "problem_solving.invoke_failed component=%s attempt=%d err=%s: %s",
-                    getattr(spec, "component_id", None),
+                    "problem_solving.invoke_failed component=%s attempt=%d dur_ms=%d err=%s: %s",
+                    component_id,
                     attempt + 1,
+                    dur_ms,
                     type(exc).__name__,
                     exc,
                 )
                 return None
             except Exception as exc:  # noqa: BLE001
+                dur_ms = int((time.monotonic() - started) * 1000)
+                record_llm_failure_audit(
+                    operation=component_id,
+                    outcome="error",
+                    error=f"{type(exc).__name__}: {exc}",
+                    duration_ms=dur_ms,
+                    attempt=attempt + 1,
+                )
                 logger.warning(
-                    "problem_solving.invoke_error component=%s attempt=%d err=%s: %s",
-                    getattr(spec, "component_id", None),
+                    "problem_solving.invoke_error component=%s attempt=%d dur_ms=%d err=%s: %s",
+                    component_id,
                     attempt + 1,
+                    dur_ms,
                     type(exc).__name__,
                     exc,
                 )

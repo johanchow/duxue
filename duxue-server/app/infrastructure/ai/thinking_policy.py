@@ -75,13 +75,17 @@ def supports_json_object_with_thinking(model: str | None) -> bool:
     """Whether ``model`` supports ``response_format={"type": "json_object"}`` when thinking is enabled.
 
     Verified on DashScope OpenAI-compatible API:
-    - DeepSeek family (``deepseek-*``): supports ``enable_thinking=True`` + ``reasoning_effort``
-      together with ``response_format={"type": "json_object"}`` (including streaming, straight
-      quotes, LaTeX, and multimodal inputs).
-    - Qwen hybrid-thinking family (default): kept ``False`` to avoid historical constrained-decoding
-      whitespace-gap truncation and HTTP 400 ``InternalError.Algo.InvalidParameter`` aborts.
+    - DeepSeek family (``deepseek-*``), ``qwen4-max``, and ``glm-5.3``: support
+      ``enable_thinking=True`` together with ``response_format={"type": "json_object"}``.
+    - Legacy Qwen 3.x hybrid-thinking models: kept ``False`` to avoid historical
+      constrained-decoding whitespace-gap truncation and HTTP 400 aborts.
     """
-    return is_deepseek_model(model)
+    normalized = (model or "").strip().lower()
+    return (
+        is_deepseek_model(normalized)
+        or normalized.startswith("qwen4-max")
+        or normalized.startswith(("glm-5.3", "glm-5.4"))
+    )
 
 
 def _min_positive(*values: int | None) -> int | None:

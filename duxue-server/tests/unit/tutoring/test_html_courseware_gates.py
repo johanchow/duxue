@@ -303,7 +303,13 @@ def test_patch_miss_is_an_explicit_error_without_silent_full_document_replacemen
         )
 
 
-def test_patch_miss_retries_with_full_html_when_model_clears_patches(monkeypatch):
+@pytest.mark.parametrize(
+    ("retry_runtime_libs", "expected_runtime_libs"),
+    [({}, ("katex",)), ({"runtime_libs": []}, ())],
+)
+def test_patch_miss_retries_with_full_html_when_model_clears_patches(
+    monkeypatch, retry_runtime_libs, expected_runtime_libs
+):
     baseline = VerificationBaseline.create(
         confidence="high", stem_text="平行四边形面积", summary_answer="S = a × h"
     )
@@ -314,6 +320,7 @@ def test_patch_miss_retries_with_full_html_when_model_clears_patches(monkeypatch
         change_summary="v1",
         verification_status="verified",
         html_document="<p>原课件</p>",
+        runtime_libs=("katex",),
     )
     calls = []
 
@@ -323,11 +330,13 @@ def test_patch_miss_retries_with_full_html_when_model_clears_patches(monkeypatch
             return {
                 "patches": [{"search": "不存在", "replace": "改色"}],
                 "html_document": "",
+                "runtime_libs": ["board-v1"],
             }
         return {
             "patches": [],
             "html_document": "<!DOCTYPE html><p>完整重构版</p>",
             "change_summary": "完整重构为可拖拽顶点",
+            **retry_runtime_libs,
         }
 
     monkeypatch.setattr(
@@ -338,6 +347,7 @@ def test_patch_miss_retries_with_full_html_when_model_clears_patches(monkeypatch
         current_version=version, baseline=baseline, instruction="支持拖动顶点"
     )
     assert len(calls) == 2
+    assert result.runtime_libs == expected_runtime_libs
     assert '"force_full_html": true' in calls[1]
     assert result.html_document == "<!DOCTYPE html><p>完整重构版</p>"
 

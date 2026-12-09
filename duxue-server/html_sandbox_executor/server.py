@@ -223,11 +223,14 @@ def _read_outcome(page: Any, element_id: str, *, optional: bool = False) -> str 
     return element.inner_text(timeout=800).strip()
 
 
-def _exercise_native_controls(page: Any, errors: list[str]) -> int:
+def _exercise_native_controls(
+    page: Any, errors: list[str], *, require_direct_interaction: bool = False
+) -> int:
     """Smoke-test standard native HTML/SVG/Canvas controls when no private control registry is used."""
     from playwright.sync_api import Error as PlaywrightError
 
     tested = 0
+    direct_tested = 0
     mask = [page.locator('input[type="range"]')]
 
     # 1. Native range sliders (up to 3): press End/Home and assert visual or text change.
@@ -261,6 +264,7 @@ def _exercise_native_controls(page: Any, errors: list[str]) -> int:
                 errors.append(f"交互控件未生效: {label} (native slider): 操作后未观察到变化")
                 return tested
             tested += 1
+            direct_tested += 1
         except PlaywrightError as exc:
             errors.append(f"交互控件未生效: slider#{i + 1}: {exc}")
             return tested
@@ -287,6 +291,7 @@ def _exercise_native_controls(page: Any, errors: list[str]) -> int:
                 "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
             )
             tested += 1
+            direct_tested += 1
         except PlaywrightError as exc:
             errors.append(f"交互控件未生效: draggable#{i + 1}: {exc}")
             return tested
@@ -303,6 +308,25 @@ def _exercise_native_controls(page: Any, errors: list[str]) -> int:
                 "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
             )
             tested += 1
+            direct_tested += 1
+        except PlaywrightError:
+            continue
+
+    # 3b. Native selects (up to 2)
+    selects = page.locator("select")
+    for i in range(min(selects.count(), 2)):
+        sel = selects.nth(i)
+        try:
+            if not sel.is_visible() or sel.is_disabled():
+                continue
+            opt_count = sel.locator("option").count()
+            if opt_count >= 2:
+                sel.select_option(index=1, timeout=800)
+                page.evaluate(
+                    "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                tested += 1
+                direct_tested += 1
         except PlaywrightError:
             continue
 
@@ -341,11 +365,21 @@ def _exercise_native_controls(page: Any, errors: list[str]) -> int:
         except PlaywrightError:
             pass
 
+    if require_direct_interaction and direct_tested == 0 and not errors:
+        errors.append(
+            "缺少直接操纵交互控件: 页面仅含静态内容或翻页按钮，请至少提供 1 个可实时联动画面的"
+            "滑块（input[type=range]）、拖拽点（data-draggable）、开关（checkbox）或下拉选择（select）"
+        )
+
     return tested
 
 
 def _exercise_controls(
-    page: Any, errors: list[str], learning_actions: list[dict]
+    page: Any,
+    errors: list[str],
+    learning_actions: list[dict],
+    *,
+    require_direct_interaction: bool = False,
 ) -> int:
     from playwright.sync_api import Error as PlaywrightError
 
@@ -380,7 +414,9 @@ def _exercise_controls(
         )
         return 0
     if not controls and not planned:
-        return _exercise_native_controls(page, errors)
+        return _exercise_native_controls(
+            page, errors, require_direct_interaction=require_direct_interaction
+        )
     additional = [
         c for c in controls if c["id"] not in planned and c["kind"] != "reset_all"
     ]
@@ -703,7 +739,10 @@ class WarmChromiumWorker:
             interactions_tested = 0
             if not errors:
                 interactions_tested = _exercise_controls(
-                    page, errors, req.get("learning_actions", [])
+                    page,
+                    errors,
+                    req.get("learning_actions", []),
+                    require_direct_interaction=bool(req.get("require_direct_interaction", False)),
                 )
         finally:
             context.close()

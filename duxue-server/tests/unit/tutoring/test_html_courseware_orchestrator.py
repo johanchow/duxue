@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+    MentorCoursewareOrchestrator,
+)
 from app.application.commands.mentor_courseware import (
     CreateMentorCoursewareInput,
     MentorCoursewareCommandService,
@@ -13,9 +16,6 @@ from app.application.commands.mentor_courseware import (
 from app.application.ports.mentor_courseware import (
     DirectorDraftResult,
     PedagogicalJudgeResult,
-)
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
-    MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
 from app.contexts.tutoring.domain.mentor_courseware import (
@@ -29,6 +29,16 @@ from app.infrastructure.ai.mentor_courseware_adapters import (
 from app.infrastructure.persistence.mentor_courseware_store import (
     InMemoryCoursewareRepository,
     InMemoryProductionStatusStore,
+)
+
+_INTERACTIVE_PROGRESS_CONTROL = (
+    "<input id='step-control' type='range' min='0' max='2' value='0' aria-label='演示进度'>"
+    "<output for='step-control' id='step-progress'>演示进度 0</output>"
+    "<script>"
+    "document.getElementById('step-control').addEventListener('input', (event) => {"
+    "  document.getElementById('step-progress').textContent = '演示进度 ' + event.target.value;"
+    "});"
+    "</script>"
 )
 
 
@@ -88,6 +98,7 @@ class _RepairingHtmlDirector:
                     "<span class='carry'>进位1</span>"
                     "<canvas id='c' width='320' height='160'></canvas>"
                     "<script>const c=document.getElementById('c').getContext('2d');c.fillStyle='#2563eb';c.fillRect(10,10,120,60);</script>"
+                    f"{_INTERACTIVE_PROGRESS_CONTROL}"
                     "</body></html>"
                 ),
                 runtime_libs=("katex",),
@@ -218,6 +229,7 @@ def test_model_director_adapter_applies_patches_without_dropping_sections(monkey
 def test_courseware_background_task_inherits_parent_traceparent():
     from opentelemetry import trace
     from starlette.requests import Request
+
     from app.api.v1.guardian_courseware import _capture_trace_context, _run_with_trace
 
     parent_trace_id = "10248324def9324f8cb9cbb103bfa975"
@@ -288,7 +300,9 @@ def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
 
 
 def test_run_initial_records_failure_if_span_wrapper_raises(monkeypatch):
-    from app.application.capabilities.courseware import mentor_courseware_orchestrator as mod
+    from app.application.capabilities.courseware import (
+        mentor_courseware_orchestrator as mod,
+    )
 
     repo = InMemoryCoursewareRepository()
     status = InMemoryProductionStatusStore()
@@ -343,6 +357,7 @@ def test_initial_length_truncated_auto_retries_compact_mode_and_publishes():
                     "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head>"
                     "<body><h1>74 ÷ 3 竖式演示</h1><div id='stage'>第0步：看十位 7</div>"
                     "<script>document.getElementById('stage').dataset.ready='1';</script>"
+                    f"{_INTERACTIVE_PROGRESS_CONTROL}"
                     "</body></html>"
                 ),
                 runtime_libs=(),
@@ -459,7 +474,9 @@ def test_initial_length_truncated_twice_fails_honestly_without_fake_degraded_sum
 
 def test_run_initial_records_failure_if_admin_config_unavailable(monkeypatch):
     from app.agent_specs.release_runtime import AgentConfigurationUnavailable
-    from app.application.capabilities.courseware import mentor_courseware_orchestrator as mod
+    from app.application.capabilities.courseware import (
+        mentor_courseware_orchestrator as mod,
+    )
 
     repo = InMemoryCoursewareRepository()
     status = InMemoryProductionStatusStore()
@@ -513,7 +530,9 @@ def test_mathstage_workflow_emits_node_and_check_spans_and_marks_denied_check_er
                 methodology_key="竖式演示",
                 html_document=(
                     "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='UTF-8'></head>"
-                    "<body><h1>85 ÷ 3</h1><div id='ok'>ready</div></body></html>"
+                    "<body><h1>85 ÷ 3</h1><div id='ok'>ready</div>"
+                    f"{_INTERACTIVE_PROGRESS_CONTROL}"
+                    "</body></html>"
                 ),
                 runtime_libs=(),
                 fallback_summary="85 ÷ 3",

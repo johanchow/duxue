@@ -131,6 +131,20 @@ def produce(
             state["expected_revision"] = attached.state_revision
         state["baseline"] = baseline
         state["original_baseline"] = baseline
+        source_images: list[str] = []
+        if courseware.attachment_keys:
+            from app.application.capabilities.workspace.guardian_experience import (
+                _image,
+            )
+
+            for key in courseware.attachment_keys[:2]:
+                try:
+                    img = _image(str(courseware.guardian_id), key)
+                    if img:
+                        source_images.append(img)
+                except Exception:  # noqa: BLE001 - best-effort visual context
+                    logger.debug("Skipping unavailable courseware source image key=%s", key)
+        state["source_image_urls"] = tuple(source_images)
         return {}
 
     def plan_step(_):
@@ -177,6 +191,12 @@ def produce(
             kwargs["learning_actions"] = state["learning_actions"]
         if fast_path:
             kwargs["fast_path"] = True
+        source_imgs = state.get("source_image_urls") or ()
+        if source_imgs:
+            try:
+                return owner._director.draft_initial(**kwargs, source_image_urls=source_imgs)
+            except TypeError:
+                return owner._director.draft_initial(**kwargs)
         return owner._director.draft_initial(**kwargs)
 
     def direct(kind):
@@ -213,12 +233,20 @@ def produce(
                     return {"author_error": getattr(exc, "outcome", None) or str(exc)}
             elif kind == "revision":
                 stage("directing", "正在精准修订互动课件…")
-                draft = owner._director.draft_revision(
-                    current_version=base_version,
-                    baseline=state["baseline"],
-                    instruction=instruction,
-                    target_step_id=target_step_id,
-                )
+                rev_kwargs = {
+                    "current_version": base_version,
+                    "baseline": state["baseline"],
+                    "instruction": instruction,
+                    "target_step_id": target_step_id,
+                }
+                source_imgs = state.get("source_image_urls") or ()
+                if source_imgs:
+                    try:
+                        draft = owner._director.draft_revision(**rev_kwargs, source_image_urls=source_imgs)
+                    except TypeError:
+                        draft = owner._director.draft_revision(**rev_kwargs)
+                else:
+                    draft = owner._director.draft_revision(**rev_kwargs)
             else:
                 stage("directing", "正在自动修复互动课件…")
                 previous = state["draft"]
@@ -243,13 +271,36 @@ def produce(
                 else:
                     state["review_repairs"] += 1
                     critique = state["review"].critique
-                draft = owner._director.draft_revision(
-                    current_version=current,
-                    baseline=state["baseline"],
-                    instruction=instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
-                    target_step_id=target_step_id,
-                    critique=critique,
-                )
+                repair_kwargs = {
+                    "current_version": current,
+                    "baseline": state["baseline"],
+                    "instruction": instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
+                    "target_step_id": target_step_id,
+                    "critique": critique,
+                }
+                source_imgs = state.get("source_image_urls") or ()
+                try:
+                    if source_imgs:
+                        try:
+                            draft = owner._director.draft_revision(**repair_kwargs, source_image_urls=source_imgs)
+                        except TypeError:
+                            draft = owner._director.draft_revision(**repair_kwargs)
+                    else:
+                        draft = owner._director.draft_revision(**repair_kwargs)
+                except (CoursewareInvariantViolationError, ModelGatewayError) as exc:
+                    if kind == "review" and state.get("sandbox") and state["sandbox"].passed:
+                        logger.warning(
+                            "courseware review_repair failed (%s); preserving sandbox-passed draft for graceful delivery",
+                            exc,
+                        )
+                        return {"content_hash": fingerprint(previous, state["learning_actions"]), "repair_error": str(exc)}
+                    if kind == "sandbox" and not state["revision"]:
+                        logger.warning(
+                            "courseware sandbox_repair failed (%s); returning to workflow loop for retry or fallback_only",
+                            exc,
+                        )
+                        return {"content_hash": fingerprint(previous, state["learning_actions"]), "repair_error": str(exc)}
+                    raise
                 draft = replace(
                     draft,
                     requires_reverify=previous.requires_reverify
@@ -311,15 +362,23 @@ def produce(
     def review(_):
         count_call()
         stage("judging", "正在独立审核完整课件…")
-        verdict = owner._judge.review(
-            prompt_text=courseware.prompt_text,
-            baseline=state["baseline"],
-            draft=state["draft"],
-            screenshot_data_url=state["sandbox"].screenshot_data_url,
-            revision_instruction=instruction if state["revision"] else None,
-            previous_html=base_version.html_document if base_version else None,
+        review_kwargs = {
+            "prompt_text": courseware.prompt_text,
+            "baseline": state["baseline"],
+            "draft": state["draft"],
+            "screenshot_data_url": state["sandbox"].screenshot_data_url,
+            "revision_instruction": instruction if state["revision"] else None,
+            "previous_html": base_version.html_document if base_version else None,
             **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
-        )
+        }
+        source_imgs = state.get("source_image_urls") or ()
+        if source_imgs:
+            try:
+                verdict = owner._judge.review(**review_kwargs, source_image_urls=source_imgs)
+            except TypeError:
+                verdict = owner._judge.review(**review_kwargs)
+        else:
+            verdict = owner._judge.review(**review_kwargs)
         state["review"] = verdict
         if verdict.passed:
             state["review_hash"] = fingerprint(state["draft"], state["learning_actions"])

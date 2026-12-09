@@ -1254,3 +1254,23 @@ def _write_debug_audit(kind: str, metadata: dict[str, Any], value: str) -> None:
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError:
         _audit_logger.exception("agent.debug_audit.write_failed", extra={"telemetry": {"audit.kind": kind}})
+
+
+def record_llm_failure_audit(
+    *,
+    operation: str,
+    outcome: str,
+    error: str,
+    duration_ms: int | None = None,
+    attempt: int | None = None,
+) -> None:
+    """Record model invocation failures (e.g. timeouts/transport errors) in the local debug audit log."""
+    metadata: dict[str, Any] = {
+        "llm.operation": operation,
+        "llm.outcome": outcome,
+    }
+    if duration_ms is not None:
+        metadata["llm.duration_ms"] = duration_ms
+    if attempt is not None:
+        metadata["llm.attempt"] = attempt
+    _write_debug_audit("invoke_failed", metadata, error)

@@ -13,7 +13,7 @@ def collect_solve_routes(targets, run):
     remaining = remaining_model_time()
     # Leave one third of the remaining turn for verification, explanation and review.
     # Standalone workers have no outer turn deadline.
-    budget = min(60.0, remaining * 2 / 3) if remaining is not None else 60.0
+    budget = min(150.0, remaining * 2 / 3) if remaining is not None else 150.0
     deadline = monotonic() + budget
     parent = recorder()
     children = {target: Recorder() for target in targets} if parent else {}

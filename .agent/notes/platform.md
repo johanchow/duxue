@@ -1,5 +1,14 @@
 # 平台
 
+- 2026-12-09 互动课件多模态原图透传、双区解析规范与模型升档（Admin `working-draft` `rev=17`，digest `f06785b0695ea855a86881e9ba8f7eba5ce1f637a5bc23076b432ed90e33e22e`，`preflight` 通过）：
+  - **模型与超时收敛**：`thinking_policy.supports_json_object_with_thinking` 放开 `qwen4-max` 与 `glm-5.3`/`glm-5.4`；`parallel_routes.collect_solve_routes` 预算上限升至 `150s`；Admin 中 `tutoring.blueprint-planner` 用 `qwen4-max`（`thinking_effort=medium`, `120s`）、`tutoring.blueprint-backup` 用 `deepseek-v4.1-flash`（`thinking_effort=high`, `32768`, `120s`，精简 3 字段 Prompt）；`courseware.author` 与 `courseware.revise` 均切为多模态 **`qwen4-max`（`thinking_effort=medium`）**（实测 `deepseek-v4.1-flash-1017` 开 `high` 写大 HTML 会把 24K 输出全耗在思考中导致截断）。
+  - **修订空补丁自愈与修复容错**：`ModelDirectorAdapter.draft_revision` 将 `search == replace` 空补丁与空返回纳入自动重试并保留原题图片 `image_parts`，同时新增 `_preserve_referenced_runtime_libs` 按确定性 JS/DOM 符号自动保留仍在使用的运行库（不改 Prompt，且不影响显式 `[]` 移除未使用库）；`mathstage_workflow.py` 在 `review_repair` / `sandbox_repair` 异常时不直接中断整条任务，回流循环或保底交付已过沙箱草稿 / `fallback_only`。
+  - **原图透传与双区布局**：`mathstage_workflow.py` 与 `ModelDirectorAdapter.draft_initial`/`draft_revision` 全链路透传原题图片（`source_image_urls`）。Prompt 与 `courseware.review` 固化“具体习题采用动态舞台 + 默认可见分问完整解析与答案区、内置过程时间轴与图层开关且禁改原题已知数值；仅概念理论课开放参数修改”。
+
+- 2026-12-08 互动课件根因修复与 Admin 模型升档（Phase 1 + Phase 2）：
+  - **Admin 运行配置同步（`working-draft` rev=6, digest `a9333bf283218248ac32f9bf9fb0e2e4345f8da01d36fc2721b63692e1131e96`，`preflight` 通过）**：`tutoring.blueprint-planner` 主模型升档为 `deepseek-v4-pro`（`timeout_ms=120000`），`tutoring.blueprint-backup` 升档为 `qwen4-max`（`timeout_ms=90000`）；`courseware.plan` 同步至 v2 契约（消除 `contract_error` 与 `runtime_libs` 丢失）；`edu.skill-planner` 同步补齐 `source_image_refs`；`courseware.author`/`courseware.review` 增补原图几何拓扑对照与参数方程采样绘图约束。
+  - **代码门禁与可观测性**：`telemetry.record_llm_failure_audit` + `QwenProblemSolverGateway._invoke_once` 与 `plan_primitives` 补齐 `invoke_failed` 审计落盘消除超时黑盒；`mentor_baseline_cache.build_baseline_from_solution` 修复 `missing_problem_context` 被“无法作答”解释性 `final_answers` 绕过的漏洞；`html_sandbox_executor/server.py` 与 `html_sandbox.py` 新增 `require_direct_interaction` 确定性门禁（非纯 `arith` 课件拦截仅含翻页/重置按钮的静态 PPT，同时支持 `<select>` 探活）；`mathstage_workflow.py` 与 `ModelPedagogicalJudgeAdapter.review` 透传原题图片给审稿裁判，`ModelDirectorAdapter.draft_initial` 对无解法基线的 `low_confidence` 注入诚实红线提示。
+
 - 2026-12-08 MathStage v2.0 架构收敛（原生 Web 生态优先 + 原生 DOM 真交互烟测 + 强路径）：
   - **必读需求与演进复盘**：在 [topic-mathstage-interactive.md](../../docs/technical/topic-mathstage-interactive.md) 顶部置顶【必读 · 核心需求目标】（清晰讲解、分步不剧透、改参/拖动立刻实时联动类 GeoGebra、高首通率、真实交互门禁）；实测确认冷门库 JSXGraph（`board-v1`）与上游 `plan` 预编 `learning_actions` 是拉高失败率的主因。
   - **代码收敛**：`PRIMITIVE_CATALOG` 移除 `board-v1`/`reactive`（`SUPPORTED_RUNTIME_LIBS` 与既有运行时仍保留兼容历史版本）；`plan_primitives()` 仅对确定性 `arith` 走快路径，其余动态 2D/3D 交互统一路由至强路径 `courseware.author` 且不再向下游强绑上游编造的 `learning_actions`；`ModelDirectorAdapter.draft_initial` 直接注入原生 SVG/Canvas 2D + Pointer Events + 11 类标准 K12 交互指引；`html_sandbox_executor/server.py` 新增 `_exercise_native_controls` 自动探测并真实驱动原生 `<input type="range">`/`checkbox`/`<button>`/`[data-draggable]` 并保留 `pageerror` 调用栈回传。
@@ -394,3 +403,9 @@
 
 - 2026-12-08，MathStage v2 分支审阅（`7f462f9`）：本地 Chromium 复现无效拖拽、空复位、无控件页面以及受无关动画干扰的死滑块通过烟测。由仓库 Admin 夹具生成的升级包将规划切到 v3，现有 Prompt 示例缺必填动作，合法动作也未从适配器返回。内存版本流程复现作者漏报复核时改题可发布，以及修订沙箱失败后静态降级成为当前版。对应服务端定向回归共 105 项通过。以上为本地审阅证据，未执行真实模型、Admin 发布、容器或真机联调。验收目标见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md)。
 - HTML 沙箱镜像须在调用 Playwright CLI 前安装 Debian 的 `libatomic1`。Playwright 1.65.3 自带的 Node 在 linux/amd64 缺少该库时会在安装 Chromium 依赖前退出（127）。
+
+- 2026-12-08，ProblemSolving 测试 Admin 工作草稿 revision 12（`dddd44108e755a35…`）仅更新 `tutoring.blueprint-backup` 的模型为 `deepseek-v4.1-flash`、输出预算由 16384 增至 32768。原 `medium` 按 DeepSeek `low` 发送。本机 API 已回读同一草稿与完整摘要。原图 T2 主路 45.15 秒、备路 83.79 秒，两路四问均与人工推导对齐，整轮 92.78 秒。备路使用 12590 输出 token，其中推理 12128。核验锚点为 `unknown`，结果为 `low_confidence`。主路完成后约 39 秒用于等待备路。定向回归 35 项通过，测试草稿未发布。
+
+- 2026-12-08，测试 Admin 工作草稿 revision 13（`5cdf9c794f75a06c…`）仅将 `tutoring.blueprint-backup` 思考档位改为 `high`，本地 API 已加载。原图单备路同一输入和档位对照：现有 Prompt 94.57 秒、11441 推理 token，四问终值对齐，核验式缺失；进程内候选 128.40 秒、18482 推理 token，四问终值对齐，四个核验请求均因协议不符得不到核验结果。现有示例含本题前两问的值，不能用这两问证明盲测正确性。上一轮主路第 4 问里程碑写 6.25%，终值写 25%，验收需逐问检查推导与终值的一致性。候选 Prompt 未保存或发布。
+
+- 2026-12-09，复现并修复课件 Server CI 的五项失败。局部补丁重试仍未命中或未生效时，不能采用同一候选里的全文。重试可以显式清空补丁并提交全文。`runtime_libs: []` 表示卸载运行库，省略字段则继承基准版本的依赖，不能继承已拒候选的依赖。三项面向其他工作流门禁的测试样例补齐能联动可见读数的滑块，保留直接交互检查。定向 80 项通过；Linux、Python 3.12、PostgreSQL 17、Chromium 和 Go 网关的全量复跑 1825 通过、4 跳过、3 个子测试通过。GitHub 的 PostgreSQL 16 环境仍待远端运行验证。
