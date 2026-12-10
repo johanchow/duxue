@@ -762,7 +762,13 @@ class _TutoringTurn:
             judge_images=self.all_authorized_images,
         )
         self.candidate = self.verdict = self.visual = None
-        self.failure = "photo_unavailable" if tools.web_search.image_requested else "no_candidate"
+        call_failure = result.call.failure if result and result.call else None
+        if tools.web_search.image_requested:
+            self.failure = "photo_unavailable"
+        elif call_failure in {"model_time_budget_exhausted", "image_review_protocol_error"}:
+            self.failure = call_failure
+        else:
+            self.failure = "no_candidate"
         self.vetting = result.vetting if result else None
         self.leak_retried = bool(result and result.leak_retried)
         if self.vetting is not None:

@@ -416,3 +416,57 @@ def test_validate_output_edu_main_agent_accepts_teaching_policy_on_legacy_schema
     assert parsed.teaching_policy == "homework"
     assert parsed.source_image_refs == []
 
+
+def test_image_review_allows_multiple_subitems_under_same_section_label_and_rejects_true_duplicates():
+    import json
+    import pytest
+
+    from app.application.capabilities.tutoring.image_review import (
+        ImageReview,
+        ImageReviewProtocolError,
+        reconcile_calculations,
+    )
+    from app.application.capabilities.tutoring.tutor_turn import fallback_text
+
+    ref = "img_34da53a0d24a425cb2ccc0f8"
+    report = ImageReview.model_validate({
+        "conclusion": "some_incorrect",
+        "scope": "all_visible",
+        "coverage": "complete",
+        "expected_count": 3,
+        "arithmetic_rows": {
+            ref: [
+                ["1(1)", "96÷3", "32"],
+                ["1(1)", "48÷3", "36"],
+                ["1(1)", "2400÷8", "25"],
+            ],
+        },
+        "questions": [],
+    })
+    reconciled = reconcile_calculations(report)
+    assert reconciled.supported_conclusion() is reconciled
+    assert [q.verdict for q in reconciled.questions] == ["correct", "incorrect", "incorrect"]
+
+    dup = ImageReview.model_validate({
+        "conclusion": "all_correct",
+        "scope": "all_visible",
+        "coverage": "complete",
+        "arithmetic_rows": {
+            ref: [
+                ["1(1)", "96÷3", "32"],
+                ["1(1)", "96÷3", "32"],
+            ],
+        },
+        "questions": [],
+    })
+    with pytest.raises(ImageReviewProtocolError) as exc_info:
+        dup.supported_conclusion()
+    fb = json.loads(exc_info.value.feedback())
+    assert fb["error_code"] == "duplicate_image_review_question"
+    assert fb["location"] == "1(1)"
+    assert fb.get("hint")
+
+    proto_msg = fallback_text("image_review_protocol_error")
+    assert "完整性检查" in proto_msg
+    assert "哪几道题" in proto_msg
+

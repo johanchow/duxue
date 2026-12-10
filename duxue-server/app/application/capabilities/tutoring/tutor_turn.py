@@ -67,6 +67,8 @@ def fallback_text(failure: str | None, leak_reason: str | None = None) -> str:
     """
     if failure == "model_time_budget_exhausted":
         return "这次检查花的时间有点长、超时了。如果图片里题目比较多，可以每次拍 3～5 道题发给我，我马上帮你逐题检查！"
+    if failure == "image_review_protocol_error":
+        return "这次整页题目的逐题核对没能通过完整性检查，为了避免看漏或误判，暂时没法直接给你结论。你可以告诉我最想先看哪几道题，或者把这一页分两部分拍给我，我帮你仔细核对！"
     if failure == "worksheet_unavailable":
         return "这次没能完成算式复核，暂时无法判断这些题是否做对。请稍后再试。"
     if failure == "photo_unavailable":

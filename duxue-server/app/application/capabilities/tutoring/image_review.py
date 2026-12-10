@@ -9,14 +9,36 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from app.agent_specs.image_refs import image_ref
 
 
+_PROTOCOL_HINTS: dict[str, str] = {
+    'unreadable_requires_uncertainty': 'kind=unreadable 的条目必须将 verdict 设为 uncertain。',
+    'arithmetic_requires_transcribed_calculation': 'kind=arithmetic 的条目必须附带完整转写的 calculation（expression 与 submitted）。',
+    'calculation_verdict_mismatch': 'verdict 必须与 calculation 复算结果一致，无法确认时设为 uncertain。',
+    'not_checking_cannot_include_grading_claims': 'conclusion=not_checking 时 questions 必须为空列表。',
+    'image_review_questions_required': 'conclusion 不是 not_checking 时 questions 至少包含一条题目记录。',
+    'duplicate_image_review_question': '同一 (image_ref, location, task) 不得重复出现，请去重或区分各小题。',
+    'all_correct_requires_complete_correct_evidence': 'conclusion=all_correct 要求 coverage=complete 且所有条目 verdict 均为 correct。',
+    'incorrect_claim_requires_question_evidence': 'conclusion=some_incorrect 至少需要一条 verdict=incorrect 的题目记录。',
+    'image_review_required_for_image_work': '含图片的作业回复必须提供结构化 image_review。',
+    'image_review_references_unselected_image': '每条记录的 image_ref 必须来自本轮已授权的图片引用列表。',
+    'all_correct_requires_every_selected_image': 'conclusion=all_correct 必须覆盖本轮所有已选图片。',
+}
+
+
 class ImageReviewProtocolError(ValueError):
-    def __init__(self, code: str, location: str | None = None):
+    def __init__(self, code: str, location: str | None = None, *, hint: str | None = None):
         self.code, self.location = code, location
+        self.hint = hint if hint is not None else _PROTOCOL_HINTS.get(code)
         super().__init__(code + (':' + location if location else ''))
 
     def feedback(self) -> str:
-        return json.dumps({'kind': 'image_review_protocol_error', 'error_code': self.code,
-                           'location': self.location}, ensure_ascii=False)
+        payload = {
+            'kind': 'image_review_protocol_error',
+            'error_code': self.code,
+            'location': self.location,
+        }
+        if self.hint:
+            payload['hint'] = self.hint
+        return json.dumps(payload, ensure_ascii=False)
 
 
 class Calculation(BaseModel):
@@ -90,8 +112,12 @@ class ImageReview(BaseModel):
             raise ImageReviewProtocolError('not_checking_cannot_include_grading_claims')
         if self.conclusion != 'not_checking' and not self.questions:
             raise ImageReviewProtocolError('image_review_questions_required')
-        if len({(q.image_ref, q.location) for q in self.questions}) != len(self.questions):
-            raise ImageReviewProtocolError('duplicate_image_review_question')
+        seen: set[tuple[str, str, str]] = set()
+        for q in self.questions:
+            key = (q.image_ref, q.location, q.task.strip())
+            if key in seen:
+                raise ImageReviewProtocolError('duplicate_image_review_question', q.location)
+            seen.add(key)
         if self.conclusion == 'all_correct' and (
             self.coverage != 'complete' or any(q.verdict != 'correct' for q in self.questions)
         ):
