@@ -507,7 +507,7 @@ class CompanionCoordinator:
                         message=turn["content"], attachments=attachment_keys, skill=skill,
                         tool=tool, arguments=arguments, invoke=invoke,
                         gates={"tutoring.answer_protection":authorized, "ward.anti_ghostwriting":creative_review},
-                        summarize=lambda result: str((result.response or {}).get("content") or result.run_status))
+                        summarize=lambda result: str((result.response or {}).get("content") or (result.next_interaction or {}).get("content") or result.run_status))
                 else:
                     outcome = self.dispatcher.invoke(invocation)
                 workflow_span.set_attribute("agent.run_status", outcome.run_status)

@@ -290,3 +290,25 @@ def test_edu_main_agent_runs_read_tool_and_dispatches_creative_studio(monkeypatc
     assert len(outcome.documents) == 1
     assert outcome.documents[0].title == "图片题目整理"
     assert outcome.completed_skills == ("edu.creative_studio",)
+
+
+def test_homework_turn_tool_timeout_and_friendly_fallback():
+    import json
+    from pathlib import Path
+
+    from app.application.capabilities.tutoring.tutor_turn import fallback_text
+
+    tool_path = (
+        Path(__file__).resolve().parents[3]
+        / "app"
+        / "agent_runtime"
+        / "tools"
+        / "tutoring.run_homework_turn.json"
+    )
+    tool_doc = json.loads(tool_path.read_text(encoding="utf-8"))
+    assert tool_doc["timeout_ms"] == 90000
+
+    msg = fallback_text("model_time_budget_exhausted")
+    assert "超时" in msg
+    assert "3～5 道题" in msg
+

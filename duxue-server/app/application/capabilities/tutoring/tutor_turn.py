@@ -65,6 +65,8 @@ def fallback_text(failure: str | None, leak_reason: str | None = None) -> str:
     A judge outage must use the technical fallback even if an earlier attempt
     carried a teaching-boundary reason.
     """
+    if failure == "model_time_budget_exhausted":
+        return "这次检查花的时间有点长、超时了。如果图片里题目比较多，可以每次拍 3～5 道题发给我，我马上帮你逐题检查！"
     if failure == "worksheet_unavailable":
         return "这次没能完成算式复核，暂时无法判断这些题是否做对。请稍后再试。"
     if failure == "photo_unavailable":

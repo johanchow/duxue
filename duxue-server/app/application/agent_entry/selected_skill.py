@@ -59,6 +59,8 @@ def execute_selected_skill(
             # or restart progress after the caller's deadline has expired.
             if failure is not None:
                 raise failure
+            if result is not None:
+                return OrchestratorStep(action="respond", content=summarize(result))
             raise RuntimeError("selected skill command failed")
         if not state["active_skill"]:
             return OrchestratorStep(action="load_skill", skill_id=skill)
