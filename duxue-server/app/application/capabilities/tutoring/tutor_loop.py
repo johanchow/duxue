@@ -43,7 +43,7 @@ from app.application.capabilities.tutoring.tutor_visual import (
     describe,
 )
 from app.contexts.tutoring.domain.tutor_permit import TutorPermit
-from app.infrastructure.ai.errors import ModelGatewayError
+from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 from app.infrastructure.ai.prompts import render_fragment
 from app.infrastructure.observability.telemetry import (
     agent_step_span,
@@ -219,6 +219,7 @@ def call_tutor_model(
     tool_calls = 0
     partial_candidate: TutorTurnCandidate | None = None
     best_candidate: TutorTurnCandidate | None = None
+    last_protocol_error: str | None = None
     limits = load_catalog().spec("tutoring").limits
     max_model_calls, max_tool_calls = limits["model_calls"], limits["tool_calls"]
     call_limit = min(max_model_calls, call_budget) if call_budget is not None else max_model_calls
@@ -252,6 +253,10 @@ def call_tutor_model(
             if best_candidate is not None:
                 return result(best_candidate)
             return result(partial_candidate, None if partial_candidate else str(error))
+        except ModelTimeBudgetExceeded:
+            if best_candidate is not None:
+                return result(best_candidate)
+            return result(partial_candidate, None if partial_candidate else "model_time_budget_exhausted")
         except Exception as error:  # noqa: BLE001 - provider boundary uses the safe fallback
             if best_candidate is not None:
                 return result(best_candidate)
@@ -317,6 +322,7 @@ def call_tutor_model(
                 retrying=used_calls < call_limit and (repair is None or isinstance(error, ImageReviewProtocolError)),
             )
             if isinstance(error, ImageReviewProtocolError):
+                last_protocol_error = "image_review_protocol_error"
                 repair = error.feedback()
                 continue  # Still consumes the configured model-call budget.
             if repair is not None:  # Other structural errors retain one retry.
@@ -385,7 +391,7 @@ def call_tutor_model(
         return result(candidate)
     if best_candidate is not None:
         return result(best_candidate)
-    return result(partial_candidate, None if partial_candidate else INVALID_CANDIDATE)
+    return result(partial_candidate, None if partial_candidate else (last_protocol_error or INVALID_CANDIDATE))
 
 
 def _check_visual_leak(leak_judge: LeakJudgePort, text: str, task_title, problem_summary, *, photo=None) -> bool | None:

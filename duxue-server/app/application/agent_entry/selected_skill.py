@@ -59,6 +59,8 @@ def execute_selected_skill(
             # or restart progress after the caller's deadline has expired.
             if failure is not None:
                 raise failure
+            if result is not None:
+                return OrchestratorStep(action="respond", content=summarize(result))
             raise RuntimeError("selected skill command failed")
         if not state["active_skill"]:
             return OrchestratorStep(action="load_skill", skill_id=skill)
@@ -357,14 +359,25 @@ def run_adult_composite_turn(
             resolved_handoffs[target_skill] = (message, [])
             return message, []
         try:
-            resolved = ws.choose_skill(
-                content=message,
-                keys=attachments,
-                previous=previous,
-                role=role,
-                locked_skill=target_skill,
-                completed_steps=list(completed_steps) if completed_steps else None,
-            )
+            if ws.has_main_agent():
+                resolved = ws.run_main_step(
+                    content=message,
+                    keys=attachments,
+                    previous=previous,
+                    role=role,
+                    owner=owner,
+                    locked_skill=target_skill,
+                    completed_steps=list(completed_steps) if completed_steps else None,
+                )
+            else:
+                resolved = ws.choose_skill(
+                    content=message,
+                    keys=attachments,
+                    previous=previous,
+                    role=role,
+                    locked_skill=target_skill,
+                    completed_steps=list(completed_steps) if completed_steps else None,
+                )
             goal = resolved.sub_goal or message
             refs = list(getattr(resolved, "source_image_refs", None) or ())
         except Exception:  # noqa: BLE001 - never block explicit button/retry if planner fails
@@ -528,6 +541,7 @@ def run_adult_composite_turn(
                 keys=attachments,
                 previous=previous,
                 role=role,
+                owner=owner,
                 tool_results=state["tool_results"],
             )
             if gen_step.action == "call_read_tool" and search_count < 2:
@@ -597,113 +611,186 @@ def run_adult_composite_turn(
             sub_goal, step_image_refs = _resolve_locked_handoff(target)
             action = "run_skill"
         else:
-            if pending_choice is None:
+            if ws.has_main_agent() and pending_choice is None:
                 if len(executed_skills) >= max_skills:
                     summary_content = _default_summary()
                     return _respond()
-                planner_kwargs: dict[str, Any] = {
+                main_kwargs: dict[str, Any] = {
                     "content": message,
                     "keys": attachments,
                     "previous": previous,
                     "role": role,
+                    "owner": owner,
                     "tool_results": state["tool_results"] if not completed_steps else None,
                 }
                 if completed_steps:
-                    planner_kwargs["completed_steps"] = list(completed_steps)
-                    planner_kwargs["remaining_skill_budget"] = max_skills - len(executed_skills)
-                pending_choice = ws.choose_skill(**planner_kwargs)
+                    main_kwargs["completed_steps"] = list(completed_steps)
+                    main_kwargs["remaining_skill_budget"] = max_skills - len(executed_skills)
+                main_step = ws.run_main_step(**main_kwargs)
 
-            action = _effective_action(pending_choice)
-            target = pending_choice.skill
-            sub_goal = pending_choice.sub_goal or message
-            step_image_refs = list(getattr(pending_choice, "source_image_refs", None) or ())
-
-            if action == "finish":
-                media_items = _collect_inline_media(
-                    state["tool_results"], composite_extras.get("web_search")
-                )
-                if pending_choice.answer or media_items:
-                    answer_text = pending_choice.answer or "已为你找到以下相关媒体资料，供参考："
-                    summary_content = answer_text
-                    if not documents and not recommend_courseware and not courseware_id and domain_reply is None:
-                        domain_reply = {"content": answer_text, "act": "answer"}
-                        if media_items:
-                            domain_reply["media"] = media_items
-                else:
-                    summary_content = (
-                        ws.delivery_summary(documents[0])
-                        if len(documents) == 1 and not recommend_courseware and not courseware_id
-                        else _default_summary()
-                    )
-                return _respond()
-
-            if action == "call_read_tool" and pending_choice.inspect_crop and search_count < 2:
-                crop_args = pending_choice.inspect_crop.model_dump()
-                search_count += 1
-                pending_choice = None
-                return OrchestratorStep(
-                    action="call_tool",
-                    tool_id="image.inspect_crop",
-                    tool_args=crop_args,
-                )
-
-            if action == "call_read_tool" and pending_choice.search and search_count < 2:
-                search_args = pending_choice.search.model_dump()
-                search_count += 1
-                pending_choice = None
-                return OrchestratorStep(
-                    action="call_tool",
-                    tool_id="web.search",
-                    tool_args=search_args,
-                )
-
-            if action == "general_reply" or target == "general":
-                if not completed_steps:
-                    if ws.has_general_agent():
-                        in_general_mode = True
-                        gen_step = ws.run_general_step(
-                            content=message,
-                            keys=attachments,
-                            previous=previous,
-                            role=role,
-                            tool_results=state["tool_results"],
+                if main_step.action == "call_read_tool" and search_count < 2:
+                    if main_step.inspect_crop:
+                        search_count += 1
+                        return OrchestratorStep(
+                            action="call_tool",
+                            tool_id="image.inspect_crop",
+                            tool_args=main_step.inspect_crop.model_dump(),
                         )
-                        if gen_step.action == "call_read_tool" and search_count < 2:
-                            if gen_step.inspect_crop:
-                                search_count += 1
-                                return OrchestratorStep(
-                                    action="call_tool",
-                                    tool_id="image.inspect_crop",
-                                    tool_args=gen_step.inspect_crop.model_dump(),
-                                )
-                            if gen_step.search:
-                                search_count += 1
-                                return OrchestratorStep(
-                                    action="call_tool",
-                                    tool_id="web.search",
-                                    tool_args=gen_step.search.model_dump(),
-                                )
-                        media_items = _collect_inline_media(
-                            state["tool_results"], composite_extras.get("web_search")
+                    if main_step.search:
+                        search_count += 1
+                        return OrchestratorStep(
+                            action="call_tool",
+                            tool_id="web.search",
+                            tool_args=main_step.search.model_dump(),
                         )
-                        if gen_step.answer or media_items:
-                            raw_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
-                            answer_text = _strip_internal_photo_refs(raw_text) if media_items else raw_text
-                            domain_reply = {"content": answer_text or "已为你找到以下相关图片，供参考：", "act": "answer"}
-                            if media_items:
-                                domain_reply["media"] = media_items
-                            summary_content = domain_reply["content"]
-                            return _respond()
-                    domain_reply = invoke_domain()
+
+                if main_step.action == "respond" or not main_step.skill:
                     media_items = _collect_inline_media(
                         state["tool_results"], composite_extras.get("web_search")
                     )
-                    if media_items and isinstance(domain_reply, dict) and not domain_reply.get("media"):
-                        domain_reply = {**domain_reply, "media": media_items}
-                    summary_content = domain_reply["content"]
-                else:
-                    summary_content = _default_summary()
-                return _respond()
+                    if main_step.answer or media_items:
+                        raw_text = main_step.answer or "已为你找到以下相关媒体资料，供参考："
+                        answer_text = (
+                            _strip_internal_photo_refs(raw_text) if media_items else raw_text
+                        )
+                        summary_content = answer_text or "已为你找到以下相关图片，供参考："
+                        if (
+                            not documents
+                            and not recommend_courseware
+                            and not courseware_id
+                            and domain_reply is None
+                        ):
+                            domain_reply = {"content": summary_content, "act": "answer"}
+                            if media_items:
+                                domain_reply["media"] = media_items
+                    elif documents or recommend_courseware or courseware_id:
+                        summary_content = (
+                            ws.delivery_summary(documents[0])
+                            if len(documents) == 1 and not recommend_courseware and not courseware_id
+                            else _default_summary()
+                        )
+                    else:
+                        domain_reply = invoke_domain()
+                        summary_content = domain_reply["content"]
+                    return _respond()
+
+                pending_choice = main_step
+                action = "run_skill"
+                target = main_step.skill
+                sub_goal = main_step.sub_goal or message
+                step_image_refs = list(main_step.source_image_refs or ())
+            else:
+                if pending_choice is None:
+                    if len(executed_skills) >= max_skills:
+                        summary_content = _default_summary()
+                        return _respond()
+                    planner_kwargs: dict[str, Any] = {
+                        "content": message,
+                        "keys": attachments,
+                        "previous": previous,
+                        "role": role,
+                        "tool_results": state["tool_results"] if not completed_steps else None,
+                    }
+                    if completed_steps:
+                        planner_kwargs["completed_steps"] = list(completed_steps)
+                        planner_kwargs["remaining_skill_budget"] = max_skills - len(executed_skills)
+                    pending_choice = ws.choose_skill(**planner_kwargs)
+
+                action = _effective_action(pending_choice)
+                target = pending_choice.skill
+                sub_goal = pending_choice.sub_goal or message
+                step_image_refs = list(getattr(pending_choice, "source_image_refs", None) or ())
+
+                if action == "finish" or action == "respond":
+                    media_items = _collect_inline_media(
+                        state["tool_results"], composite_extras.get("web_search")
+                    )
+                    if pending_choice.answer or media_items:
+                        raw_text = pending_choice.answer or "已为你找到以下相关媒体资料，供参考："
+                        answer_text = (
+                            _strip_internal_photo_refs(raw_text) if media_items else raw_text
+                        )
+                        summary_content = answer_text or "已为你找到以下相关图片，供参考："
+                        if not documents and not recommend_courseware and not courseware_id and domain_reply is None:
+                            domain_reply = {"content": summary_content, "act": "answer"}
+                            if media_items:
+                                domain_reply["media"] = media_items
+                    else:
+                        summary_content = (
+                            ws.delivery_summary(documents[0])
+                            if len(documents) == 1 and not recommend_courseware and not courseware_id
+                            else _default_summary()
+                        )
+                    return _respond()
+
+                if action == "call_read_tool" and pending_choice.inspect_crop and search_count < 2:
+                    crop_args = pending_choice.inspect_crop.model_dump()
+                    search_count += 1
+                    pending_choice = None
+                    return OrchestratorStep(
+                        action="call_tool",
+                        tool_id="image.inspect_crop",
+                        tool_args=crop_args,
+                    )
+
+                if action == "call_read_tool" and pending_choice.search and search_count < 2:
+                    search_args = pending_choice.search.model_dump()
+                    search_count += 1
+                    pending_choice = None
+                    return OrchestratorStep(
+                        action="call_tool",
+                        tool_id="web.search",
+                        tool_args=search_args,
+                    )
+
+                if action == "general_reply" or target == "general":
+                    if not completed_steps:
+                        if ws.has_general_agent():
+                            in_general_mode = True
+                            gen_step = ws.run_general_step(
+                                content=message,
+                                keys=attachments,
+                                previous=previous,
+                                role=role,
+                                owner=owner,
+                                tool_results=state["tool_results"],
+                            )
+                            if gen_step.action == "call_read_tool" and search_count < 2:
+                                if gen_step.inspect_crop:
+                                    search_count += 1
+                                    return OrchestratorStep(
+                                        action="call_tool",
+                                        tool_id="image.inspect_crop",
+                                        tool_args=gen_step.inspect_crop.model_dump(),
+                                    )
+                                if gen_step.search:
+                                    search_count += 1
+                                    return OrchestratorStep(
+                                        action="call_tool",
+                                        tool_id="web.search",
+                                        tool_args=gen_step.search.model_dump(),
+                                    )
+                            media_items = _collect_inline_media(
+                                state["tool_results"], composite_extras.get("web_search")
+                            )
+                            if gen_step.answer or media_items:
+                                raw_text = gen_step.answer or "已为你找到以下相关媒体资料，供参考："
+                                answer_text = _strip_internal_photo_refs(raw_text) if media_items else raw_text
+                                domain_reply = {"content": answer_text or "已为你找到以下相关图片，供参考：", "act": "answer"}
+                                if media_items:
+                                    domain_reply["media"] = media_items
+                                summary_content = domain_reply["content"]
+                                return _respond()
+                        domain_reply = invoke_domain()
+                        media_items = _collect_inline_media(
+                            state["tool_results"], composite_extras.get("web_search")
+                        )
+                        if media_items and isinstance(domain_reply, dict) and not domain_reply.get("media"):
+                            domain_reply = {**domain_reply, "media": media_items}
+                        summary_content = domain_reply["content"]
+                    else:
+                        summary_content = _default_summary()
+                    return _respond()
 
         # action == "run_skill": code-enforced deduplication & preconditions.
         if target in executed_skills or len(executed_skills) >= max_skills:

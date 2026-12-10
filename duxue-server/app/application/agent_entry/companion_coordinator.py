@@ -16,6 +16,7 @@ from app.application.commands.companion_history import history_is_visible, lock_
 from app.application.ports.companion import (
     CoordinatorResult,
     IntentClassifier,
+    IntentProposal,
     RouteDecision,
     RunInvocation,
     SceneSwitchVerifier,
@@ -296,6 +297,44 @@ class CompanionCoordinator:
                 self.db, ward_id=ward_id, thread_id=thread.id, exclude_turn_id=None,
             )
             state["images"] = current_turn_images(ward_id, attachment_keys)
+            use_unified_main_agent = (
+                "edu.main-agent" in load_definitions().units
+                and type(self.classifier) is ModelIntentClassifier
+            )
+            if use_unified_main_agent:
+                from app.application.capabilities.workspace.education_workspace import run_main_step
+
+                window = [
+                    {
+                        "role": "assistant" if item.get("author_type") in {"assistant", "companion", "tutor"} else "user",
+                        "content": str(item.get("content") or "")[:400],
+                    }
+                    for item in (state["recent_utterances"] or [])[-8:]
+                ]
+                try:
+                    main_step = run_main_step(
+                        content=content,
+                        keys=attachment_keys,
+                        previous={"window": window},
+                        role="ward",
+                        owner=ward_id,
+                        preloaded_images=state["images"],
+                    )
+                    state["main_agent_step"] = main_step
+                    state["sprint_id"] = None
+                    state["proposal"] = IntentProposal(
+                        intent="unclear" if main_step.finish_reason == "needs_clarification" else "tutoring",
+                        teaching_policy=main_step.teaching_policy or "homework",
+                        history_image_ref="needed" if main_step.source_image_refs else "none",
+                        thinking_effort="low",
+                        creative_work=(
+                            main_step.teaching_policy == "standard"
+                            and main_step.skill == "edu.creative_studio"
+                        ),
+                    )
+                    return
+                except Exception:  # noqa: BLE001 - fall back cleanly to legacy companion.intent
+                    pass
             sprint = None
             if "off_sprint_topic" in intent_schema["properties"]:
                 sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
@@ -352,6 +391,7 @@ class CompanionCoordinator:
             )
             decision = routing["results"]["companion.final_route"]
             proposal = routing["proposal"]
+            main_agent_step = routing.get("main_agent_step")
             if proposal is not None:
                 route_span.set_attribute("agent.initial_intent", proposal.intent)
                 if proposal.teaching_policy:
@@ -473,6 +513,29 @@ class CompanionCoordinator:
                         context = study._current_sprint_context(ward_id)
                         outcome = study.handle_action(run, invocation, study_action,
                             expected_quiet_version=context.get("camera_hints_version"))
+                elif (
+                    run.agent_type == "tutoring"
+                    and main_agent_step is not None
+                    and main_agent_step.action == "respond"
+                    and main_agent_step.answer
+                    and proposal is not None
+                    and proposal.teaching_policy == "standard"
+                    and not structured_command
+                    and not attachment_keys
+                ):
+                    answer_text = main_agent_step.answer.strip()
+                    outcome = WorkflowOutcome(
+                        run_status="waiting_for_ward" if focus_run is not None else "closed",
+                        outcome_type="response",
+                        response={
+                            "protocol": "companion-interaction.v1",
+                            "kind": "text",
+                            "content": answer_text,
+                            "parts": [{"type": "text", "text": answer_text}],
+                            "actions": [],
+                        },
+                        context_refs=decision.context_refs,
+                    )
                 elif run.agent_type == "tutoring" and proposal and proposal.teaching_policy:
                     from app.application.agent_entry.selected_skill import execute_selected_skill
                     from app.application.commands.creative_works import create_candidate
@@ -507,7 +570,7 @@ class CompanionCoordinator:
                         message=turn["content"], attachments=attachment_keys, skill=skill,
                         tool=tool, arguments=arguments, invoke=invoke,
                         gates={"tutoring.answer_protection":authorized, "ward.anti_ghostwriting":creative_review},
-                        summarize=lambda result: str((result.response or {}).get("content") or result.run_status))
+                        summarize=lambda result: str((result.response or {}).get("content") or (result.next_interaction or {}).get("content") or result.run_status))
                 else:
                     outcome = self.dispatcher.invoke(invocation)
                 workflow_span.set_attribute("agent.run_status", outcome.run_status)

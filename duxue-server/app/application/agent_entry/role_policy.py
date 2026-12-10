@@ -82,6 +82,26 @@ def normalize_role(role: str) -> AgentRole:
     return role  # type: ignore[return-value]
 
 
+WardTeachingPolicy = Literal["homework", "pronunciation", "standard"]
+_VALID_TEACHING_POLICIES: frozenset[str] = frozenset({"homework", "pronunciation", "standard"})
+
+
+def resolve_effective_teaching_policy(
+    role: str,
+    proposed_policy: str | None,
+) -> WardTeachingPolicy | None:
+    """Code-deterministic role isolation: only ward role can activate teaching_policy.
+
+    Adult roles (guardian/teacher/coach) ALWAYS resolve to None regardless of LLM output.
+    Ward role defaults safely to 'homework' when omitted or invalid.
+    """
+    if normalize_role(role) != "ward":
+        return None
+    if isinstance(proposed_policy, str) and proposed_policy in _VALID_TEACHING_POLICIES:
+        return proposed_policy  # type: ignore[return-value]
+    return "homework"
+
+
 def verify_skill_role_ceiling(skill_id: str, configured_roles: set[str]) -> None:
     ceiling = SKILL_ROLE_CEILINGS.get(skill_id)
     if ceiling is not None and not configured_roles.issubset(ceiling):

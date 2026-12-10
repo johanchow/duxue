@@ -48,7 +48,7 @@ def _bindings_for_files(files):
     result = workflow_bindings(legacy=f"workflows/{LEGACY_LOOP}.json" in files,
                              legacy_review=f"workflows/{LEGACY_REVIEW}.json" in files)
 
-    if education_workspace.FILES <= set(files):
+    if education_workspace.has_workspace_files(files):
         mn_bindings = education_workspace.multi_node_bindings(files)
         superseded = education_workspace.superseded_single_node_workflows(mn_bindings)
         result = {
@@ -204,7 +204,7 @@ def contract_compatibility(files: dict) -> str:
         **code_contract()["files"],
         **(mathstage.contracts(files) if mathstage.FILES <= set(files) else {}),
         **({**creative_work.contracts(), creative_work.WORKFLOW_FILE: creative_work.workflow()} if creative_work.FILES <= set(files) else {}),
-        **(education_workspace.contracts(files) if education_workspace.FILES <= set(files) else {}),
+        **(education_workspace.contracts(files) if education_workspace.has_workspace_files(files) else {}),
         **_intent_hints_contracts(files, code_contract()["files"]),
         **(web_search.upgraded_contracts(code_contract()["files"]) if web_search.FILE in files else {}),
     }
@@ -247,7 +247,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         workflow_files.add(creative_work.WORKFLOW_FILE)
         if bundle["files"][creative_work.WORKFLOW_FILE] != creative_work.workflow():
             raise ValueError("mandatory Ward authorship gate changed")
-    workspace = education_workspace.contracts(bundle["files"]) if education_workspace.FILES <= file_names else {}
+    workspace = education_workspace.contracts(bundle["files"]) if education_workspace.has_workspace_files(file_names) else {}
     stage = mathstage.contracts(bundle["files"]) if mathstage.FILES <= file_names else {}
     contracts["files"].update(stage)
     contracts["tool_authority"].update({name: [] for name in mathstage.MODELS} if stage else {})
@@ -256,7 +256,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         {
             doc["id"]: (
                 list(education_workspace.GENERAL_AGENT_ALLOWED_TOOLS)
-                if doc["id"] == "edu.general-agent"
+                if doc["id"] in {"edu.main-agent", "edu.general-agent"}
                 else []
             )
             for doc in workspace.values()

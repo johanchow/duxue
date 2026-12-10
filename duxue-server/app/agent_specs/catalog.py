@@ -299,7 +299,20 @@ class AgentCatalog:
                 if spec.id in OBSERVATION_WORKFLOWS or spec.id in GAOKAO_WORKFLOWS or spec.id in GUARDIAN_MENTOR_WORKFLOWS
                 else {"conditions": {"permitted", "denied"}, "handlers": set()} if spec.id == "ward-creative"
                 else {"conditions": set(), "handlers": set()} if spec.id in {u.replace(".", "-") for u in WORKSPACE_UNITS}
-                else MULTI_NODE_BINDINGS[spec.id] if spec.id in MULTI_NODE_BINDINGS
+                else (
+                    MULTI_NODE_BINDINGS[spec.id]
+                    if spec.id != "edu-skill-runner" or "edu.main-agent" in load_definitions().units
+                    else {
+                        "handlers": {"runner.dispatch_skill"},
+                        "conditions": {
+                            "route_general",
+                            "route_skill",
+                            "route_finish",
+                            "continue_composite",
+                            "finish_composite",
+                        },
+                    }
+                ) if spec.id in MULTI_NODE_BINDINGS
                 else mathstage.BINDINGS if spec.id == mathstage.FLOW
                 else bindings_for_release[spec.id]
             )
@@ -468,7 +481,10 @@ class AgentCatalog:
             UNITS,
             superseded_single_node_workflows,
         )
-        if "edu.skill-planner" in load_definitions().units and "planning.intake" not in load_definitions().units:
+        if (
+            {"edu.main-agent", "edu.skill-planner"} & load_definitions().units.keys()
+            and "planning.intake" not in load_definitions().units
+        ):
             from app.agent_specs.education_workspace import RETIRED_WORKFLOWS
             expected -= RETIRED_WORKFLOWS
         if mathstage.AUTHOR in load_definitions().units:

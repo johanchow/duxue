@@ -21,6 +21,6 @@
   "output_schema": {
     "type": "object"
   },
-  "timeout_ms": 45000,
+  "timeout_ms": 90000,
   "handler_id": "tutoring.run_homework_turn"
 }

@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.contexts import build_context
 from app.agent_specs.definitions import load_definitions
-from app.agent_specs.education_workspace import SkillChoice, UNITS
+from app.agent_specs.education_workspace import MainAgentStep, SkillChoice, UNITS
 from app.agent_specs.release_runtime import configured_call
 from app.agent_specs.runtime import GateDecision, execute_workflow
 from app.application.ports.problem_solving import QwenProblemSolverGateway
@@ -340,21 +340,60 @@ def delivery_summary(doc):
     return f"已整理 {counts['block_count']} 个内容段落，可在资源中审阅。"
 
 
+def _extract_skill_enum(schema: dict | None) -> list[str] | None:
+    if not isinstance(schema, dict):
+        return None
+    skill_prop = (schema.get("properties") or {}).get("skill") or {}
+    if isinstance(skill_prop.get("enum"), list):
+        return [v for v in skill_prop["enum"] if isinstance(v, str)]
+    for branch in skill_prop.get("anyOf") or ():
+        if isinstance(branch, dict) and isinstance(branch.get("enum"), list):
+            return [v for v in branch["enum"] if isinstance(v, str)]
+    return None
+
+
+def _load_turn_images(
+    owner: str | None,
+    keys: tuple[str, ...] | list[str] = (),
+    *,
+    limit: int = 4,
+) -> list[str]:
+    if not owner or not keys:
+        return []
+    loaded: list[str] = []
+    for key in keys:
+        if not isinstance(key, str) or not key:
+            continue
+        try:
+            url = _image(owner, key)
+        except Exception:  # noqa: BLE001 - unreadable attachment should not crash turn
+            url = None
+        if url:
+            loaded.append(url)
+            if len(loaded) >= limit:
+                break
+    return loaded
+
+
 def planner_allowed_skills(units: dict | None = None) -> frozenset[str]:
-    """Return adult skills supported by both code execution and active planner schema."""
+    """Return adult skills supported by both code execution and active planner/main schema."""
     from app.agent_specs.education_workspace import ADULT_PLANNER_SKILLS
 
     allowed = set(ADULT_PLANNER_SKILLS)
     active_units = units if units is not None else load_definitions().units
-    planner = active_units.get("edu.skill-planner")
+    planner = active_units.get("edu.main-agent") or active_units.get("edu.skill-planner")
     schema = getattr(planner, "output_schema", None) if planner is not None else None
-    if isinstance(schema, dict):
-        enum_values = (
-            (schema.get("properties") or {}).get("skill") or {}
-        ).get("enum")
-        if isinstance(enum_values, list):
-            allowed &= {value for value in enum_values if isinstance(value, str) and value != "general"}
+    enum_values = _extract_skill_enum(schema)
+    if enum_values is not None:
+        allowed &= {value for value in enum_values if value != "general"}
     return frozenset(allowed)
+
+
+def has_main_agent() -> bool:
+    try:
+        return "edu.main-agent" in load_definitions().units
+    except Exception:  # noqa: BLE001 - safe fallback when definitions not loaded
+        return False
 
 
 def has_general_agent() -> bool:
@@ -417,12 +456,111 @@ def general_tool_specs_for(
 
 
 @configured_call
+def run_main_step(
+    *,
+    content: str,
+    keys: tuple[str, ...] | list[str] = (),
+    previous: dict | None = None,
+    role: str = "guardian",
+    owner: str | None = None,
+    tool_results: list[dict] | None = None,
+    completed_steps: list[dict] | None = None,
+    remaining_skill_budget: int | None = None,
+    locked_skill: str | None = None,
+    preloaded_images: list[str] | None = None,
+) -> MainAgentStep:
+    from app.application.agent_entry.role_policy import (
+        evaluate_role_policy,
+        normalize_role,
+        resolve_effective_teaching_policy,
+    )
+    from app.application.capabilities.shared_tools.core_tools import build_default_registries
+
+    normalized_role = normalize_role(role)
+    units = load_definitions().units
+    unit = units["edu.main-agent"]
+    _, skills = build_default_registries()
+    executable = planner_allowed_skills(units)
+    catalog = [
+        item
+        for item in skills.visible_catalog(evaluate_role_policy(role=normalized_role))
+        if item["id"] in executable
+    ]
+    general_tools, general_tool_specs = general_tool_specs_for(
+        normalized_role,
+        keys=keys,
+        configured_tools=unit.tools,
+        allow_tools=len(tool_results or []) < 2,
+    )
+    payload: dict[str, Any] = {
+        "actor_role": normalized_role,
+        "message": content,
+        "page_count": len(keys),
+        "previous": previous or {},
+        "skills": catalog,
+        "tool_results": tool_results or [],
+        "general_tools": general_tools,
+        "general_tool_specs": general_tool_specs,
+    }
+    if normalized_role == "ward":
+        payload["ward_policy_instruction"] = (
+            "当前用户为学生（ward），必须填写 teaching_policy："
+            "1) homework：面对具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
+            "2) pronunciation：只想听单词或句子读法，选 action=run_skill 且 skill=edu.homework_tutoring；"
+            "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或选 edu.creative_studio / edu.interactive_courseware）。"
+        )
+    if completed_steps is not None:
+        payload["completed_steps"] = completed_steps
+    if remaining_skill_budget is not None:
+        payload["remaining_skill_budget"] = remaining_skill_budget
+    if locked_skill:
+        payload["locked_skill"] = locked_skill
+        payload["handoff_instruction"] = (
+            f"目标技能已由用户显式锁定为 {locked_skill}。请返回 action=run_skill、skill={locked_skill}；"
+            "若当前输入包含指代（如“这个题”“刚才那页”“上面第2问”）或信息不完整，必须结合 previous 还原"
+            "自包含的完整题干、条件、数据、设问与本轮要求写入 sub_goal，并在 source_image_refs 中列出"
+            "需要继承的历史图片编号（仅从 previous.window 的 image_refs 中选择，不要臆造）。"
+        )
+    images = list(preloaded_images) if preloaded_images is not None else _load_turn_images(owner, keys)
+    step = proposal("edu.main-agent", payload, images=images or None)
+    effective_policy = resolve_effective_teaching_policy(normalized_role, step.teaching_policy)
+    if locked_skill:
+        return MainAgentStep(
+            action="run_skill",
+            skill=locked_skill,
+            sub_goal=step.sub_goal or content,
+            source_image_refs=list(step.source_image_refs or ()),
+            teaching_policy=effective_policy,
+        )
+    if normalized_role == "ward" and effective_policy in {"homework", "pronunciation"}:
+        # Code-locked Ward guardrail: homework/pronunciation can never bypass tutoring via direct respond.
+        return MainAgentStep(
+            action="run_skill",
+            skill="edu.homework_tutoring",
+            sub_goal=step.sub_goal or content,
+            source_image_refs=list(step.source_image_refs or ()),
+            teaching_policy=effective_policy,
+            finish_reason=step.finish_reason if step.finish_reason == "needs_clarification" else None,
+        )
+    if step.action == "run_skill" and step.skill not in {item["id"] for item in catalog}:
+        return MainAgentStep(
+            action="respond",
+            answer=step.answer,
+            teaching_policy=effective_policy,
+        )
+    if step.teaching_policy != effective_policy:
+        return step.model_copy(update={"teaching_policy": effective_policy})
+    return step
+
+
+@configured_call
 def run_general_step(
     *,
     content: str,
     keys: tuple[str, ...] | list[str] = (),
     previous: dict | None = None,
     role: str = "guardian",
+    owner: str | None = None,
     tool_results: list[dict] | None = None,
 ):
     units = load_definitions().units
@@ -441,7 +579,8 @@ def run_general_step(
         "general_tools": general_tools,
         "general_tool_specs": general_tool_specs,
     }
-    return proposal("edu.general-agent", payload)
+    images = _load_turn_images(owner, keys)
+    return proposal("edu.general-agent", payload, images=images or None)
 
 
 @configured_call
