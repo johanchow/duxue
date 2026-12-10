@@ -51,6 +51,11 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             for item in payload["source_image_refs"]
             if isinstance(item, str) and item.strip()
         ]
+    if unit.id == "edu.main-agent":
+        # MainAgentStep Pydantic contract is a backward-compatible superset of historical
+        # Admin snapshots (accepts optional Ward teaching_policy while keeping extra="forbid").
+        WORKSPACE_UNITS[unit.id].model_validate(payload)
+        return
     schema = unit.provider_output_schema or (unit.verdict_schema if unit.kind == "gate" else unit.output_schema)
     assert schema is not None
     Draft202012Validator(schema).validate(payload)

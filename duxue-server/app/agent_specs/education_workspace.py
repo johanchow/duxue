@@ -229,6 +229,10 @@ class MainAgentStep(Proposal):
     finish_reason: (
         Literal["all_done", "precondition_unmet", "needs_clarification"] | None
     ) = None
+    teaching_policy: Literal["homework", "pronunciation", "standard"] | None = Field(
+        default=None,
+        description="仅 Ward 角色生效：homework（具体习题/作业/待交创作启发引导）、pronunciation（单词/句子发音）、standard（独立科普/概念/自由探索）",
+    )
     answer: str | None = Field(default=None, max_length=4000)
 
     @field_validator("sub_goal", "answer", mode="before")
@@ -564,6 +568,9 @@ def contracts(files=None, *, include_audio=True):
             definitions = doc["output_schema"]["$defs"]
             definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")
             definitions["CreativeToolCall"]["properties"]["tool_id"]["enum"].remove("media.generate_audio")
+        if name == "edu.main-agent" and files and "teaching_policy" not in files[path]["output_schema"]["properties"]:
+            # Preserve compilation of historical snapshots before unified Ward teaching_policy.
+            doc["output_schema"]["properties"].pop("teaching_policy", None)
         if name == "edu.creative-author" and files and "action" not in files[path]["output_schema"]["properties"]:
             # Preserve compilation of historical snapshots before the tool-calling loop upgrade.
             doc["output_schema"]["properties"].pop("action", None)

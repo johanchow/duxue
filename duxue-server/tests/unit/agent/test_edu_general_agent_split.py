@@ -312,3 +312,107 @@ def test_homework_turn_tool_timeout_and_friendly_fallback():
     assert "超时" in msg
     assert "3～5 道题" in msg
 
+
+def test_resolve_effective_teaching_policy_is_code_deterministic():
+    from app.application.agent_entry.role_policy import resolve_effective_teaching_policy
+
+    for adult_role in ("guardian", "teacher", "coach", "admin"):
+        assert resolve_effective_teaching_policy(adult_role, "homework") is None
+        assert resolve_effective_teaching_policy(adult_role, "pronunciation") is None
+        assert resolve_effective_teaching_policy(adult_role, "standard") is None
+        assert resolve_effective_teaching_policy(adult_role, None) is None
+
+    assert resolve_effective_teaching_policy("ward", "homework") == "homework"
+    assert resolve_effective_teaching_policy("ward", "pronunciation") == "pronunciation"
+    assert resolve_effective_teaching_policy("ward", "standard") == "standard"
+    # Ward missing or unknown policy fails closed to homework.
+    assert resolve_effective_teaching_policy("ward", None) == "homework"
+    assert resolve_effective_teaching_policy("ward", "unknown") == "homework"
+
+
+def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
+    from types import SimpleNamespace
+
+    captured: list[tuple[dict, list[str] | None]] = []
+    fake_unit = SimpleNamespace(
+        tools=["tutoring.web_search", "tutoring.inspect_image", "tutoring.math"],
+        output_schema=MainAgentStep.model_json_schema(),
+    )
+    monkeypatch.setattr(
+        ws,
+        "load_definitions",
+        lambda: SimpleNamespace(units={"edu.main-agent": fake_unit}),
+    )
+    monkeypatch.setattr(
+        ws,
+        "_image",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not call guardian _image")),
+    )
+
+    queued: list[MainAgentStep] = [
+        # 1. Guardian: LLM mistakenly outputs teaching_policy="homework" -> stripped to None.
+        MainAgentStep(action="respond", answer="这道题答案是 42", teaching_policy="homework"),
+        # 2. Ward homework: LLM tries to respond directly -> hard-locked to edu.homework_tutoring.
+        MainAgentStep(action="respond", answer="答案是 42", teaching_policy="homework"),
+        # 3. Ward standard: pure concept question -> allowed to respond directly.
+        MainAgentStep(action="respond", answer="天空呈蓝色是因为瑞利散射。", teaching_policy="standard"),
+    ]
+
+    def fake_proposal(unit, payload, images=None):
+        assert unit == "edu.main-agent"
+        captured.append((payload, images))
+        return queued.pop(0)
+
+    monkeypatch.setattr(ws, "proposal", fake_proposal)
+
+    g_res = ws.run_main_step(content="这道题怎么做", keys=[], owner="g1", role="guardian")
+    assert g_res.action == "respond"
+    assert g_res.teaching_policy is None
+    assert g_res.answer == "这道题答案是 42"
+    assert captured[0][0]["actor_role"] == "guardian"
+    assert "ward_policy_instruction" not in captured[0][0]
+
+    w_hw = ws.run_main_step(
+        content="这道数学题选什么",
+        keys=["ward/w1/hw.jpg"],
+        owner="w1",
+        role="ward",
+        preloaded_images=["data:image/jpeg;base64,ward-img"],
+    )
+    assert w_hw.action == "run_skill"
+    assert w_hw.skill == "edu.homework_tutoring"
+    assert w_hw.teaching_policy == "homework"
+    assert w_hw.answer is None
+    assert captured[1][0]["actor_role"] == "ward"
+    assert "ward_policy_instruction" in captured[1][0]
+    assert captured[1][1] == ["data:image/jpeg;base64,ward-img"]
+
+    w_std = ws.run_main_step(content="天空为什么是蓝色的？", keys=[], owner="w1", role="ward")
+    assert w_std.action == "respond"
+    assert w_std.teaching_policy == "standard"
+    assert "瑞利散射" in w_std.answer
+
+
+def test_validate_output_edu_main_agent_accepts_teaching_policy_on_legacy_schema():
+    from types import SimpleNamespace
+
+    from app.agent_specs.contracts import validate_output
+
+    legacy_schema = MainAgentStep.model_json_schema()
+    legacy_schema["properties"].pop("teaching_policy", None)
+    unit = SimpleNamespace(
+        id="edu.main-agent",
+        output_schema=legacy_schema,
+    )
+    payload = {
+        "action": "run_skill",
+        "skill": "edu.homework_tutoring",
+        "source_image_refs": [0],
+        "teaching_policy": "homework",
+    }
+    validate_output(unit, payload)
+    assert payload["source_image_refs"] == []
+    parsed = MainAgentStep.model_validate(payload)
+    assert parsed.teaching_policy == "homework"
+    assert parsed.source_image_refs == []
+
