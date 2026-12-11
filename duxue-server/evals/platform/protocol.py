@@ -72,10 +72,12 @@ def hydrate(item):
     if payload.get("schema_version") != VERSION:
         raise ValueError("unsupported remote dataset schema")
     target = payload.get("execution_target", "tutoring")
-    if target not in {"solve", "tutoring"}:
+    if target not in {"solve", "tutoring", "courseware"}:
         raise ValueError("unsupported execution target")
     if target == "solve" and payload["record"]["type"] != "single_turn":
         raise ValueError("internal solve requires a single turn")
+    if target == "courseware" and payload["record"].get("type") != "artifact_session":
+        raise ValueError("courseware target requires artifact_session record")
     record = copy.deepcopy(payload["record"])
     expected = item.expected_output
     if set(expected["checks"]) != {c["id"] for c in record["checks"]}:
@@ -100,15 +102,24 @@ def hydrate(item):
                 )
             ):
                 raise ValueError(f"invalid remote evaluator threshold: {name}")
-        required = {"eval.teaching_correctness"}
-        if target != "solve":
-            required.add("eval.guidance_logic")
-        if check["component"] == "tutoring.turn" and not required <= set(spec["evaluators"]):
-            raise ValueError("teaching responses require native semantic evaluators")
-        if target == "solve" and set(spec["evaluators"]) != {
-            "eval.deterministic_pass", "eval.teaching_correctness", "eval.case_requirements"
-        }:
-            raise ValueError("internal solve evaluator dimensions mismatch")
+        if target == "courseware":
+            action = check.get("action", "create")
+            if action not in {"create", "revise", "undo", "redo"}:
+                raise ValueError(f"unsupported courseware action: {action}")
+            if action == "create" and not str(check.get("prompt") or "").strip():
+                raise ValueError("courseware create check requires prompt")
+            if action == "revise" and not str(check.get("instruction") or "").strip():
+                raise ValueError("courseware revise check requires instruction")
+        else:
+            required = {"eval.teaching_correctness"}
+            if target != "solve":
+                required.add("eval.guidance_logic")
+            if check["component"] == "tutoring.turn" and not required <= set(spec["evaluators"]):
+                raise ValueError("teaching responses require native semantic evaluators")
+            if target == "solve" and set(spec["evaluators"]) != {
+                "eval.deterministic_pass", "eval.teaching_correctness", "eval.case_requirements"
+            }:
+                raise ValueError("internal solve evaluator dimensions mismatch")
         # Projection schema only: legacy grade_result is never executed by this runner.
         check["grading"] = {
             "deterministic": spec["deterministic"],
@@ -116,6 +127,10 @@ def hydrate(item):
             "native_evaluators": list(spec["evaluators"]),
             "reference_response": spec.get("reference_response"),
         }
+    if target == "courseware":
+        if record.get("courseware_kind") not in {"problem_solution", "concept_exploration"}:
+            raise ValueError("courseware record requires valid courseware_kind")
+        return record
     if record["type"] == "judge":
         record["reference_problem"] = expected.get("reference_problem")
     from evals.migrate import validate_record
@@ -142,11 +157,28 @@ def asset_names(record):
 
 def summarize_scores(required, scores):
     """Apply remotely stored thresholds; missing/duplicate scores are errors."""
+    from evals.platform.courseware import BRIDGE_EVALUATORS
+
     if not required:
         return {"status": "error", "grades": [], "error": "missing_required_evaluators"}
     results = []
     for name, threshold in required.items():
-        found = [s for s in scores if s["name"] == name and s.get("source") == "EVAL"]
+        if name in BRIDGE_EVALUATORS:
+            found = [
+                s
+                for s in scores
+                if s["name"] == name
+                and (
+                    s.get("source") == "EVAL"
+                    or (
+                        s.get("source") == "API"
+                        and (s.get("metadata") or {}).get("scorer_mode")
+                        == "local_vlm_bridge"
+                    )
+                )
+            ]
+        else:
+            found = [s for s in scores if s["name"] == name and s.get("source") == "EVAL"]
         if len(found) != 1:
             results.append(
                 {

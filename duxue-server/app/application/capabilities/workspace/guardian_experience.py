@@ -47,7 +47,29 @@ def owns_image(guardian_id: str, key: str) -> bool:
             and Path(key).suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"})
 
 
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_LOCAL_IMAGE_RESOLVER: ContextVar[Callable[[str, str], str | None] | None] = ContextVar(
+    "guardian_experience_local_image_resolver", default=None
+)
+
+
+@contextmanager
+def local_image_resolver(resolver: Callable[[str, str], str | None]):
+    """Bind a request-local image resolver (used by offline eval runners)."""
+    token = _LOCAL_IMAGE_RESOLVER.set(resolver)
+    try:
+        yield
+    finally:
+        _LOCAL_IMAGE_RESOLVER.reset(token)
+
+
 def _image(guardian_id: str, key: str) -> str | None:
+    resolver = _LOCAL_IMAGE_RESOLVER.get()
+    if resolver is not None:
+        return resolver(guardian_id, key)
     if not owns_image(guardian_id, key):
         return None
     try:

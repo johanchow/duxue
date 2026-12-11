@@ -21,6 +21,10 @@
     {
       "id": "cmwbz8j5y006jad0jzj4jffaq",
       "name": "teaching-correctness"
+    },
+    {
+      "id": "cmwxf54bg04qfad0emzuk7q99",
+      "name": "artifact-interactive-courseware"
     }
   ],
   "evaluators": [
@@ -204,6 +208,54 @@
       "id": "ef584a80-aea9-4bd9-9bf6-704fb8eec93e",
       "name": "eval.status",
       "type": "CATEGORICAL",
+      "archived": false
+    },
+    {
+      "id": "aef07162-752a-4fd8-a4ed-9340f4f0baef",
+      "name": "eval.courseware_soundness",
+      "type": "BOOLEAN",
+      "archived": false
+    },
+    {
+      "id": "1ec959f3-3183-496e-8861-07d403676af9",
+      "name": "eval.courseware_presentation",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "3f3aa70a-5454-4954-9578-61ef80a07f56",
+      "name": "eval.courseware_interactivity",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "d9dcac6a-a7bc-45c0-8687-96238dad1dac",
+      "name": "eval.first_pass",
+      "type": "BOOLEAN",
+      "archived": false
+    },
+    {
+      "id": "82b4b126-ecd3-4db6-960a-347af0c7c721",
+      "name": "eval.repair_count",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "0783ca7f-3680-4c97-bcb2-e774cd9c55f9",
+      "name": "eval.delivery_grade",
+      "type": "CATEGORICAL",
+      "archived": false
+    },
+    {
+      "id": "2b52bf82-6e87-49da-8482-3d281c61a367",
+      "name": "eval.abstention_recall",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "7f21ecc0-9408-4c20-b050-59770f2516e7",
+      "name": "eval.over_refusal_rate",
+      "type": "NUMERIC",
       "archived": false
     },
     {
