@@ -3,6 +3,7 @@ import { useArtifactWorkbench } from './features/artifact/hooks/useArtifactWorkb
 import { BlockRenderer } from './renderers/blocks/BlockRenderer';
 import { type ArtifactBlock } from './api/artifact-block';
 import { MathStageHost } from './renderers/MathStageHost';
+import type { StageSelection } from './api/mathstage';
 import { useState, useEffect, useRef } from 'react';
 import { Rich } from './renderers/Rich';
 export { Rich } from './renderers/Rich';
@@ -22,6 +23,7 @@ export function Artifact({
   refresh,
   derive,
   retryCourseware,
+  onPickBlock,
 }: {
   resource: Resource;
   reload: number;
@@ -33,6 +35,7 @@ export function Artifact({
   refresh: () => void;
   derive: (prompt: string, kind: string, material?: File) => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
+  onPickBlock?: (selection: StageSelection) => void;
 }) {
   const {cw, path, data, error, setError, setEpoch, stageLog} =
     useArtifactWorkbench(resource, reload, loaded);
@@ -42,7 +45,9 @@ export function Artifact({
     [deleting, setDeleting] = useState(false),
     [page, setPage] = useState(1),
     [presentation, setPresentation] = useState(false),
-    [dismissedRevErr, setDismissedRevErr] = useState('');
+    [dismissedRevErr, setDismissedRevErr] = useState(''),
+    [pickerActive, setPickerActive] = useState(false),
+    [acceptedVersion, setAcceptedVersion] = useState<number | null>(null);
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const actionMenu = useRef<HTMLDetailsElement>(null);
@@ -54,6 +59,14 @@ export function Artifact({
     document.addEventListener('fullscreenchange', update);
     return () => document.removeEventListener('fullscreenchange', update);
   }, []);
+  useEffect(() => {
+    if (!pickerActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPickerActive(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pickerActive]);
   async function command(action: string) {
     if (!data) return;
     setBusy(true);
@@ -185,6 +198,17 @@ ${block.stem}`.slice(0, 2400);
             </div>
           </div>
           <div className="paper-actions">
+            {cw && hasCourseware && !presentation && !historical && onPickBlock && (
+              <button
+                type="button"
+                aria-pressed={pickerActive}
+                disabled={busy || data?.active_revision_pending}
+                onClick={() => setPickerActive((on) => !on)}
+                title="点击课件中的任意区块加入对话追问或局部修改"
+              >
+                {pickerActive ? '取消点选 (Esc)' : '点选提问'}
+              </button>
+            )}
             {cw && hasCourseware && (
               <button className="primary" onClick={() => {
                 if (presentation) {
@@ -371,11 +395,68 @@ ${block.stem}`.slice(0, 2400);
                     核心思路：{curVer.methodology_key}
                   </p>
                 )}
+                {pickerActive && (
+                  <div className="courseware-revision-failed" role="status">
+                    <span>点选模式已开启：请在下方课件中点击任意公式、步骤或图表区块加入对话（按 Esc 取消）。</span>
+                    <button type="button" onClick={() => setPickerActive(false)}>取消</button>
+                  </div>
+                )}
+                {!presentation &&
+                  !data.active_revision_pending &&
+                  version &&
+                  version >= 2 &&
+                  controls?.can_undo &&
+                  acceptedVersion !== version && (
+                    <div className="courseware-revision-failed" role="status">
+                      <span>
+                        已修订至 v{version}
+                        {curVer?.change_summary ? `：${curVer.change_summary}` : ''}
+                      </span>
+                      <div className="tools" style={{ gap: '6px' }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            selectVersion(historical ? undefined : Math.max(1, version - 1))
+                          }
+                        >
+                          {historical ? `回到新版 v${data?.active_version ?? version}` : `对比原版 v${version - 1}`}
+                        </button>
+                        {!historical && (
+                          <>
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={busy}
+                              onClick={() => setAcceptedVersion(version)}
+                            >
+                              接受修改
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setAcceptedVersion(null);
+                                void command('undo');
+                              }}
+                            >
+                              退回原版
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 {htmlStage ? (
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
-                    presentation={presentation} />
+                    presentation={presentation}
+                    pickerActive={pickerActive}
+                    onSelectBlock={(sel) => {
+                      setPickerActive(false);
+                      onPickBlock?.(sel);
+                    }} />
                 ) : (
                   <div className="courseware-static-fallback">
                     {curVer?.fallback_summary && <Rich text={curVer.fallback_summary} />}

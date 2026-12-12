@@ -6,5 +6,5 @@
   "courseware_failure_reasons": ["problem_context_missing", "output_length_truncated", "model_timeout", "model_output_invalid", "output_safety_blocked", "production_failed"],
   "legacy_courseware_failure_reasons": ["html_sandbox_failed", "pedagogical_review_failed", "mathstage_budget_exhausted"],
   "visual_kinds": ["steps", "compare", "segment", "number_line", "svg", "web_photo"],
-  "mathstage_bridge_events": ["mathstage:ready", "mathstage:size", "mathstage:heartbeat", "mathstage:error"]
+  "mathstage_bridge_events": ["mathstage:ready", "mathstage:size", "mathstage:heartbeat", "mathstage:error", "mathstage:selected"]
 }

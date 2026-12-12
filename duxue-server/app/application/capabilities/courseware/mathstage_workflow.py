@@ -305,7 +305,10 @@ def produce(
                     draft,
                     requires_reverify=previous.requires_reverify
                     or draft.requires_reverify,
+                    short_title=draft.short_title or previous.short_title,
                 )
+            if kind == "initial" and getattr(draft, "short_title", ""):
+                state["initial_short_title"] = draft.short_title
             state["draft"] = draft
             state.pop("sandbox_hash", None)
             state.pop("review_hash", None)
@@ -433,6 +436,7 @@ def produce(
             reverify_passed=state["reverify_passed"],
             allow_unverified_override=allow_unverified_override,
             new_baseline=state["new_baseline"],
+            short_title=getattr(draft, "short_title", "") or state.get("initial_short_title") or None,
         )
         state["published"] = True
         if delivery_grade == "verified":

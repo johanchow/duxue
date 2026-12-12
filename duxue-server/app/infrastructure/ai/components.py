@@ -366,6 +366,7 @@ def complete_json_chat(
     if not enable_thinking or resolved_thinking.supports_json_object_with_thinking:
         request_kwargs["response_format"] = {"type": "json_object"}
     started = perf_counter()
+    deadline = started + timeout if timeout is not None and timeout > 0 else None
     response = client.chat.completions.create(**request_kwargs)
     if hasattr(response, "choices"):
         result = _extract_choice_result(response, unwrap_fence=enable_thinking)
@@ -388,6 +389,11 @@ def complete_json_chat(
     try:
         for chunk in response:
             remaining_model_time()
+            if deadline is not None and perf_counter() > deadline:
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+                raise TimeoutError(f"stream_total_timeout_exceeded ({timeout:g}s)")
             request_id = getattr(chunk, "id", None) or request_id
             chunk_usage = getattr(chunk, "usage", None)
             if chunk_usage is not None:

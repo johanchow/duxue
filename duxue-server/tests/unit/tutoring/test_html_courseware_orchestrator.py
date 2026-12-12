@@ -704,3 +704,100 @@ def test_mode_a_primitive_plan_routes_to_fast_path_and_injects_arith():
 
 
 
+
+
+def test_stream_total_wall_clock_timeout_aborts_slow_stream():
+    import time
+    from types import SimpleNamespace
+    from app.infrastructure.ai.components import complete_json_chat
+
+    closed = {"flag": False}
+
+    class _SlowStream:
+        def __iter__(self):
+            yield SimpleNamespace(
+                id="req-1",
+                usage=None,
+                choices=[SimpleNamespace(finish_reason=None, delta=SimpleNamespace(content="{", reasoning_content=None))],
+            )
+            time.sleep(0.08)
+            yield SimpleNamespace(
+                id="req-1",
+                usage=None,
+                choices=[SimpleNamespace(finish_reason=None, delta=SimpleNamespace(content='"a":1}', reasoning_content=None))],
+            )
+
+        def close(self):
+            closed["flag"] = True
+
+    class _FakeClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**_kwargs):
+                    return _SlowStream()
+
+    try:
+        complete_json_chat(
+            client=_FakeClient(),
+            timeout=0.04,
+            model="qwen4-max",
+            messages=[{"role": "user", "content": "hi"}],
+            temperature=0.0,
+            max_tokens=128,
+            enable_thinking=True,
+        )
+        assert False, "expected TimeoutError"
+    except TimeoutError as exc:
+        assert "stream_total_timeout_exceeded" in str(exc)
+        assert closed["flag"] is True
+
+
+def test_publish_v1_applies_short_title_and_bridge_includes_picker():
+    from app.infrastructure.media.html_sandbox import assemble_sandbox_html
+
+    repo = InMemoryCoursewareRepository()
+    commands = MentorCoursewareCommandService(repo)
+    gid = uuid4()
+    prompt = "第16题（15分）：设数列{a_n}满足很长的OCR原始题干文字……"
+    cw = commands.create(
+        CreateMentorCoursewareInput(
+            guardian_id=gid,
+            command_id="cmd-short-title",
+            prompt_text=prompt,
+        )
+    )
+    baseline = VerificationBaseline.create(
+        confidence="high",
+        summary_answer="证明略",
+        stem_text=prompt,
+        subject="math",
+    )
+    attached = commands.attach_baseline(courseware_id=cw.courseware_id, baseline=baseline)
+    v1 = CoursewareVersion(
+        version_no=0,
+        parent_version_no=None,
+        baseline_hash=baseline.baseline_hash,
+        change_summary="初版",
+        methodology_key="递推化等差",
+        verification_status="verified",
+        html_document="<!doctype html><html><body><div>ok</div></body></html>",
+        fallback_summary="ok",
+    )
+    commands.publish_version(
+        courseware_id=cw.courseware_id,
+        revision_id=None,
+        base_version_no=None,
+        expected_state_revision=attached.state_revision,
+        candidate_version=v1,
+        requires_reverify=False,
+        reverify_passed=None,
+        short_title="第16题 · 递推化等差与错位相减",
+    )
+    updated = repo.get(cw.courseware_id)
+    assert updated is not None
+    assert updated.title == "第16题 · 递推化等差与错位相减"
+
+    assembled = assemble_sandbox_html("<!doctype html><html><body><p>hi</p></body></html>", guardian_view=True)
+    assert "mathstage:picker" in assembled
+    assert "mathstage:selected" in assembled

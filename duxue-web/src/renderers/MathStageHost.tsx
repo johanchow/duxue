@@ -1,4 +1,4 @@
-import { stageEvent } from '../api/mathstage';
+import { stageEvent, type StageSelection } from '../api/mathstage';
 import { useEffect, useRef, useState } from 'react';
 
 export function MathStageHost({
@@ -7,18 +7,30 @@ export function MathStageHost({
   screenshot,
   summary,
   presentation,
+  pickerActive = false,
+  onSelectBlock,
 }: {
   htmlStage: string;
   title: string;
   screenshot?: string;
   summary?: string;
   presentation: boolean;
+  pickerActive?: boolean;
+  onSelectBlock?: (selection: StageSelection) => void;
 }) {
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [stageError, setStageError] = useState('');
   const frameRef = useRef<HTMLIFrameElement>(null);
   const stageSeenAt = useRef(0);
   const stageReady = useRef(false);
+  const onSelectRef = useRef(onSelectBlock);
+  onSelectRef.current = onSelectBlock;
+  useEffect(() => {
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'mathstage:picker', enabled: !!pickerActive },
+      '*',
+    );
+  }, [pickerActive]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
@@ -31,6 +43,12 @@ export function MathStageHost({
       ) {
         stageReady.current = true;
         stageSeenAt.current = Date.now();
+        if (msg.type === 'mathstage:ready' && pickerActive) {
+          frameRef.current?.contentWindow?.postMessage(
+            { type: 'mathstage:picker', enabled: true },
+            '*',
+          );
+        }
       } else if (msg.type === 'mathstage:size' && msg.height !== undefined) {
         const clamped = Math.max(
           480,
@@ -39,11 +57,18 @@ export function MathStageHost({
         setStageHeight(clamped);
       } else if (msg.type === 'mathstage:error') {
         setStageError(String(msg.message || '互动舞台运行异常'));
+      } else if (msg.type === 'mathstage:selected' && msg.selector) {
+        onSelectRef.current?.({
+          selector: msg.selector,
+          tag: msg.tag || 'div',
+          textExcerpt: msg.textExcerpt || '',
+          htmlExcerpt: msg.htmlExcerpt || '',
+        });
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [pickerActive]);
   useEffect(() => {
     if (stageError) return;
     stageReady.current = false;

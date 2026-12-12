@@ -262,6 +262,83 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
       if (labels.includes(label)) control.style.setProperty('display', 'none', 'important');
     }
   }
+  var pickerOn = false;
+  var pickerBox = null;
+  function ensurePickerBox(){
+    if (pickerBox) return pickerBox;
+    pickerBox = document.createElement('div');
+    pickerBox.setAttribute('data-mathstage-picker-box', '1');
+    pickerBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;background:rgba(37,99,235,0.10);border-radius:6px;display:none;transition:all 60ms ease;';
+    document.body && document.body.appendChild(pickerBox);
+    return pickerBox;
+  }
+  function pickTarget(el){
+    var cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.getAttribute && cur.getAttribute('data-mathstage-picker-box')) return null;
+      var tag = (cur.tagName || '').toLowerCase();
+      if (['section','article','figure','table','svg','canvas','form','pre','blockquote','li'].includes(tag)
+          || cur.id
+          || (cur.className && typeof cur.className === 'string' && /step|card|stage|panel|solution|question|control|formula|block/i.test(cur.className))) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return el && el !== document.body && el !== document.documentElement ? el : null;
+  }
+  function cssPath(el){
+    if (el.id) return '#' + el.id;
+    var parts = [];
+    var cur = el;
+    while (cur && cur.nodeType === 1 && parts.length < 4 && cur !== document.body) {
+      var seg = cur.tagName.toLowerCase();
+      if (cur.id) { parts.unshift('#' + cur.id); break; }
+      var cls = typeof cur.className === 'string' ? cur.className.trim().split(/\\s+/).filter(Boolean)[0] : '';
+      if (cls) seg += '.' + cls;
+      parts.unshift(seg);
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  function onPickerMove(e){
+    if (!pickerOn) return;
+    var t = pickTarget(e.target);
+    var box = ensurePickerBox();
+    if (!t) { box.style.display = 'none'; return; }
+    var r = t.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.left = r.left + 'px';
+    box.style.top = r.top + 'px';
+    box.style.width = r.width + 'px';
+    box.style.height = r.height + 'px';
+  }
+  function onPickerClick(e){
+    if (!pickerOn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var t = pickTarget(e.target);
+    setPicker(false);
+    if (!t) return;
+    var text = (t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim();
+    var html = (t.outerHTML || '').slice(0, 600);
+    post({
+      type: 'mathstage:selected',
+      selector: cssPath(t),
+      tag: (t.tagName || '').toLowerCase(),
+      textExcerpt: text.slice(0, 160),
+      htmlExcerpt: html
+    });
+  }
+  function setPicker(enabled){
+    pickerOn = !!enabled;
+    if (document.body) document.body.style.cursor = pickerOn ? 'crosshair' : '';
+    if (!pickerOn && pickerBox) pickerBox.style.display = 'none';
+  }
+  window.addEventListener('message', function(e){
+    if (e.data && e.data.type === 'mathstage:picker') setPicker(e.data.enabled);
+  });
+  document.addEventListener('mousemove', onPickerMove, true);
+  document.addEventListener('click', onPickerClick, true);
   function boot(){
     hideLegacyQuestionActions();
     if (typeof MutationObserver === 'function' && document.body) {
