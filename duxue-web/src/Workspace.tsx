@@ -460,12 +460,18 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     inFlight.current.add(initialId);
     const rawContent = text.trim() || '请处理上传的教学材料';
     const picked = derived ? null : pickedBlock;
+    const effectiveRevision =
+      revision && revision.courseware && picked?.anchorId
+        ? { ...revision, targetStepId: picked.anchorId }
+        : revision;
     const content = picked
-      ? (
-          `【选中课件区块 ${picked.selector}】\n` +
-          (picked.textExcerpt ? `原内容：${picked.textExcerpt.slice(0, 120)}\n` : '') +
-          `要求：${rawContent}`
-        ).slice(0, revision?.courseware ? 1200 : 4000)
+      ? effectiveRevision?.targetStepId
+        ? rawContent.slice(0, 1200)
+        : (
+            `【选中课件区块 ${picked.selector}】\n` +
+            (picked.textExcerpt ? `原内容：${picked.textExcerpt.slice(0, 120)}\n` : '') +
+            `要求：${rawContent}`
+          ).slice(0, revision?.courseware ? 1200 : 4000)
       : rawContent;
     if (picked) setPickedBlock(null);
     setOutgoing((old) => ({ ...old, [initialId]: { text: content, files: materials } }));
@@ -510,10 +516,11 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
       setCreating(false);
       status('准备材料');
       const signature = JSON.stringify([
-        id, text, derived?.kind, revision?.id, revision?.stateRevision,
+        id, text, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
+        effectiveRevision?.targetStepId,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      const result = await submit({ id, signature, materials, content, revision, kind: derived?.kind,
+      const result = await submit({ id, signature, materials, content, revision: effectiveRevision, kind: derived?.kind,
         status, isAlive: () => alive.current });
       if (!result) return;
       const { keys, answer } = result;
@@ -1212,7 +1219,19 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
                   {pickedBlock && (
                     <div className="row" role="status" style={{ padding: '6px 10px', marginBottom: '6px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <small style={{ color: '#1d4ed8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        <strong>@{pickedBlock.selector}</strong>
+                        <strong>
+                          @{pickedBlock.anchorKind === 'formula'
+                            ? '公式'
+                            : pickedBlock.anchorKind === 'svg'
+                              ? 'SVG标注'
+                              : pickedBlock.anchorKind === 'stage'
+                                ? '互动舞台'
+                                : pickedBlock.anchorKind === 'text'
+                                  ? '文字'
+                                  : '区块'}
+                          {' '}
+                          {pickedBlock.anchorId || pickedBlock.selector}
+                        </strong>
                         {pickedBlock.textExcerpt ? ` · ${pickedBlock.textExcerpt.slice(0, 60)}` : ''}
                       </small>
                       <button

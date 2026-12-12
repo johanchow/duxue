@@ -264,18 +264,45 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
   }
   var pickerOn = false;
   var pickerBox = null;
+  var pickerBadge = null;
   function ensurePickerBox(){
     if (pickerBox) return pickerBox;
     pickerBox = document.createElement('div');
     pickerBox.setAttribute('data-mathstage-picker-box', '1');
     pickerBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;background:rgba(37,99,235,0.10);border-radius:6px;display:none;transition:all 60ms ease;';
+    pickerBadge = document.createElement('span');
+    pickerBadge.style.cssText = 'position:absolute;top:-22px;left:0;background:#2563eb;color:#fff;font-size:11px;line-height:18px;padding:0 6px;border-radius:4px;white-space:nowrap;font-family:system-ui,sans-serif;';
+    pickerBox.appendChild(pickerBadge);
     document.body && document.body.appendChild(pickerBox);
     return pickerBox;
+  }
+  function classifyAnchor(el){
+    var tag = (el.tagName || '').toLowerCase();
+    var cls = typeof el.className === 'string' ? el.className : '';
+    if (tag === 'canvas' || (tag === 'svg' && !el.closest('svg text'))) return 'stage';
+    if (tag === 'text' && el.closest('svg')) return 'svg';
+    if (el.hasAttribute('data-formula') || /formula|math|katex|equation|\\beq\\b/i.test(cls)) return 'formula';
+    if (el.getAttribute('data-duxue-node-id')) return 'text';
+    return 'block';
+  }
+  function anchorKindLabel(kind){
+    if (kind === 'formula') return '公式';
+    if (kind === 'svg') return 'SVG标注';
+    if (kind === 'stage') return '互动舞台';
+    if (kind === 'text') return '文字';
+    return '区块';
   }
   function pickTarget(el){
     var cur = el;
     while (cur && cur !== document.body && cur !== document.documentElement) {
       if (cur.getAttribute && cur.getAttribute('data-mathstage-picker-box')) return null;
+      if (cur.getAttribute && cur.getAttribute('data-duxue-node-id')) return cur;
+      cur = cur.parentElement;
+    }
+    cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.getAttribute && cur.getAttribute('data-mathstage-picker-box')) return null;
+      if (cur.getAttribute && cur.getAttribute('data-duxue-block-id')) return cur;
       var tag = (cur.tagName || '').toLowerCase();
       if (['section','article','figure','table','svg','canvas','form','pre','blockquote','li'].includes(tag)
           || cur.id
@@ -287,6 +314,8 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     return el && el !== document.body && el !== document.documentElement ? el : null;
   }
   function cssPath(el){
+    var aid = el.getAttribute && (el.getAttribute('data-duxue-node-id') || el.getAttribute('data-duxue-block-id'));
+    if (aid) return '#' + aid;
     if (el.id) return '#' + el.id;
     var parts = [];
     var cur = el;
@@ -311,6 +340,11 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     box.style.top = r.top + 'px';
     box.style.width = r.width + 'px';
     box.style.height = r.height + 'px';
+    if (pickerBadge) {
+      var aid = (t.getAttribute('data-duxue-node-id') || t.getAttribute('data-duxue-block-id') || '');
+      var kind = classifyAnchor(t);
+      pickerBadge.textContent = anchorKindLabel(kind) + (aid ? ' · ' + aid : '');
+    }
   }
   function onPickerClick(e){
     if (!pickerOn) return;
@@ -321,12 +355,19 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     if (!t) return;
     var text = (t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim();
     var html = (t.outerHTML || '').slice(0, 600);
+    var anchorId = t.getAttribute('data-duxue-node-id') || t.getAttribute('data-duxue-block-id') || '';
+    var blkEl = t.closest && t.closest('[data-duxue-block-id]');
+    var blockId = (blkEl && blkEl.getAttribute('data-duxue-block-id')) || '';
+    var anchorKind = classifyAnchor(t);
     post({
       type: 'mathstage:selected',
       selector: cssPath(t),
       tag: (t.tagName || '').toLowerCase(),
       textExcerpt: text.slice(0, 160),
-      htmlExcerpt: html
+      htmlExcerpt: html,
+      anchorId: anchorId,
+      blockId: blockId,
+      anchorKind: anchorKind
     });
   }
   function setPicker(enabled){
@@ -334,8 +375,95 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     if (document.body) document.body.style.cursor = pickerOn ? 'crosshair' : '';
     if (!pickerOn && pickerBox) pickerBox.style.display = 'none';
   }
+  var activeDiffEl = null;
+  function escHtml(s){
+    return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function inlineTextDiffHtml(oldStr, newStr){
+    var a = Array.from(String(oldStr || ''));
+    var b = Array.from(String(newStr || ''));
+    if (a.length * b.length > 90000) {
+      return '<del style="background:#fee2e2;color:#991b1b;text-decoration:line-through;padding:0 2px;border-radius:3px;">' + escHtml(oldStr) + '</del> <ins style="background:#dcfce7;color:#166534;text-decoration:none;padding:0 2px;border-radius:3px;">' + escHtml(newStr) + '</ins>';
+    }
+    var m = a.length, n = b.length;
+    var dp = new Array(m + 1);
+    for (var i = 0; i <= m; i++) dp[i] = new Int32Array(n + 1);
+    for (var i = m - 1; i >= 0; i--) {
+      for (var j = n - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    var out = '', i = 0, j = 0, delBuf = '', insBuf = '';
+    function flush(){
+      if (delBuf) { out += '<del style="background:#fee2e2;color:#991b1b;text-decoration:line-through;padding:0 2px;border-radius:3px;">' + escHtml(delBuf) + '</del>'; delBuf = ''; }
+      if (insBuf) { out += '<ins style="background:#dcfce7;color:#166534;text-decoration:none;padding:0 2px;border-radius:3px;">' + escHtml(insBuf) + '</ins>'; insBuf = ''; }
+    }
+    while (i < m && j < n) {
+      if (a[i] === b[j]) { flush(); out += escHtml(a[i]); i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) { delBuf += a[i++]; }
+      else { insBuf += b[j++]; }
+    }
+    while (i < m) delBuf += a[i++];
+    while (j < n) insBuf += b[j++];
+    flush();
+    return out;
+  }
+  function clearDiffOverlay(){
+    if (!activeDiffEl) return;
+    if (activeDiffEl.dataset && activeDiffEl.dataset.duxueOrigHtml !== undefined) {
+      activeDiffEl.innerHTML = activeDiffEl.dataset.duxueOrigHtml;
+      delete activeDiffEl.dataset.duxueOrigHtml;
+    }
+    activeDiffEl.style.outline = '';
+    activeDiffEl.style.outlineOffset = '';
+    activeDiffEl.style.backgroundColor = '';
+    activeDiffEl.style.borderRadius = '';
+    activeDiffEl = null;
+  }
+  function applyDiffOverlay(active, diff){
+    clearDiffOverlay();
+    if (!active || !diff || !diff.anchor_id) return;
+    var aid = String(diff.anchor_id).replace(/"/g, '');
+    var el = document.querySelector('[data-duxue-node-id="' + aid + '"]') || document.querySelector('[data-duxue-block-id="' + aid + '"]');
+    if (!el) return;
+    activeDiffEl = el;
+    el.style.outline = '2px solid #16a34a';
+    el.style.outlineOffset = '3px';
+    el.style.backgroundColor = 'rgba(22,163,74,0.06)';
+    el.style.borderRadius = '6px';
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+    if (diff.op === 'replace_text' && typeof diff.old_text === 'string' && typeof diff.new_text === 'string') {
+      el.dataset.duxueOrigHtml = el.innerHTML;
+      el.innerHTML = inlineTextDiffHtml(diff.old_text, diff.new_text);
+    } else if (diff.op === 'replace_formula' && typeof diff.old_formula === 'string' && typeof diff.new_formula === 'string') {
+      el.dataset.duxueOrigHtml = el.innerHTML;
+      var wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:4px 0;';
+      var oldRow = document.createElement('div');
+      oldRow.style.cssText = 'background:#fef2f2;border-left:3px solid #dc2626;padding:4px 8px;border-radius:4px;';
+      oldRow.innerHTML = '<span style="font-size:11px;color:#991b1b;margin-right:6px;">原公式</span><span class="duxue-f-old"></span>';
+      var newRow = document.createElement('div');
+      newRow.style.cssText = 'background:#f0fdf4;border-left:3px solid #16a34a;padding:4px 8px;border-radius:4px;';
+      newRow.innerHTML = '<span style="font-size:11px;color:#166534;margin-right:6px;">新公式</span><span class="duxue-f-new"></span>';
+      wrap.appendChild(oldRow);
+      wrap.appendChild(newRow);
+      el.innerHTML = '';
+      el.appendChild(wrap);
+      var fOld = oldRow.querySelector('.duxue-f-old');
+      var fNew = newRow.querySelector('.duxue-f-new');
+      var cleanF = function(s){ return String(s || '').replace(/^\\$\\$|\\$\\$$|^\\$|\\$$|^\\\\\\(|\\\\\\)$|^\\\\\\[|\\\\\\]$/g, '').trim(); };
+      if (window.katex && typeof window.katex.render === 'function') {
+        try { window.katex.render(cleanF(diff.old_formula), fOld, { throwOnError: false }); } catch(_) { fOld.textContent = diff.old_formula; }
+        try { window.katex.render(cleanF(diff.new_formula), fNew, { throwOnError: false }); } catch(_) { fNew.textContent = diff.new_formula; }
+      } else {
+        fOld.textContent = diff.old_formula;
+        fNew.textContent = diff.new_formula;
+      }
+    }
+  }
   window.addEventListener('message', function(e){
     if (e.data && e.data.type === 'mathstage:picker') setPicker(e.data.enabled);
+    if (e.data && e.data.type === 'mathstage:diff-overlay') applyDiffOverlay(!!e.data.active, e.data.diff || null);
   });
   document.addEventListener('mousemove', onPickerMove, true);
   document.addEventListener('click', onPickerClick, true);

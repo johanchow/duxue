@@ -96,6 +96,7 @@ class MentorCoursewareQueryService:
                     for s in cur.steps
                 ],
                 "steps": [s.to_dict() for s in cur.steps],
+                "localized_diff": cur.localized_diff,
                 "created_at": cur.created_at,
             }
             if cur is not None

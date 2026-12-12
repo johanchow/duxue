@@ -1,4 +1,8 @@
-import { stageEvent, type StageSelection } from '../api/mathstage';
+import {
+  stageEvent,
+  type LocalizedDiffMeta,
+  type StageSelection,
+} from '../api/mathstage';
 import { useEffect, useRef, useState } from 'react';
 
 export function MathStageHost({
@@ -8,6 +12,7 @@ export function MathStageHost({
   summary,
   presentation,
   pickerActive = false,
+  diffOverlay,
   onSelectBlock,
 }: {
   htmlStage: string;
@@ -16,6 +21,7 @@ export function MathStageHost({
   summary?: string;
   presentation: boolean;
   pickerActive?: boolean;
+  diffOverlay?: { active: boolean; diff: LocalizedDiffMeta | null };
   onSelectBlock?: (selection: StageSelection) => void;
 }) {
   const [stageHeight, setStageHeight] = useState<number | null>(null);
@@ -32,6 +38,17 @@ export function MathStageHost({
     );
   }, [pickerActive]);
   useEffect(() => {
+    if (!stageReady.current) return;
+    frameRef.current?.contentWindow?.postMessage(
+      {
+        type: 'mathstage:diff-overlay',
+        active: Boolean(diffOverlay?.active && diffOverlay?.diff),
+        diff: diffOverlay?.diff || null,
+      },
+      '*',
+    );
+  }, [diffOverlay?.active, diffOverlay?.diff]);
+  useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
         return;
@@ -43,11 +60,23 @@ export function MathStageHost({
       ) {
         stageReady.current = true;
         stageSeenAt.current = Date.now();
-        if (msg.type === 'mathstage:ready' && pickerActive) {
-          frameRef.current?.contentWindow?.postMessage(
-            { type: 'mathstage:picker', enabled: true },
-            '*',
-          );
+        if (msg.type === 'mathstage:ready') {
+          if (pickerActive) {
+            frameRef.current?.contentWindow?.postMessage(
+              { type: 'mathstage:picker', enabled: true },
+              '*',
+            );
+          }
+          if (diffOverlay?.active && diffOverlay?.diff) {
+            frameRef.current?.contentWindow?.postMessage(
+              {
+                type: 'mathstage:diff-overlay',
+                active: true,
+                diff: diffOverlay.diff,
+              },
+              '*',
+            );
+          }
         }
       } else if (msg.type === 'mathstage:size' && msg.height !== undefined) {
         const clamped = Math.max(
@@ -63,12 +92,15 @@ export function MathStageHost({
           tag: msg.tag || 'div',
           textExcerpt: msg.textExcerpt || '',
           htmlExcerpt: msg.htmlExcerpt || '',
+          anchorId: msg.anchorId,
+          blockId: msg.blockId,
+          anchorKind: msg.anchorKind,
         });
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [pickerActive]);
+  }, [pickerActive, diffOverlay?.active, diffOverlay?.diff]);
   useEffect(() => {
     if (stageError) return;
     stageReady.current = false;

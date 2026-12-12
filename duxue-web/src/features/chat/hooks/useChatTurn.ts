@@ -49,6 +49,9 @@ export function useChatTurn() {
                 conversation_id: id,
                 base_version_no: revision.number,
                 expected_state_revision: revision.stateRevision,
+                ...(revision.targetStepId
+                  ? { target_step_id: revision.targetStepId }
+                  : {}),
               }
             : {
                 command_id: pending.command,

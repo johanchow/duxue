@@ -28,6 +28,11 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     VerificationBaseline,
     VisualSpec,
 )
+from app.infrastructure.media.html_anchors import (
+    apply_localized_anchor_edit,
+    build_courseware_outline,
+    find_anchor_span,
+)
 from app.infrastructure.media.html_sandbox import (
     apply_html_patches,
     extract_focus_hints,
@@ -465,6 +470,110 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             short_title=str(data.get("short_title") or data.get("change_summary") or "").strip()[:40],
         )
 
+    def _try_anchor_localized_revision(
+        self,
+        *,
+        current_version: CoursewareVersion,
+        baseline: VerificationBaseline,
+        instruction: str,
+        anchor_id: str,
+    ) -> DirectorDraftResult | None:
+        """Fast Path for anchor-targeted edits: slice ONLY the target anchor, forbid silent full rewrite."""
+        span = find_anchor_span(current_version.html_document, anchor_id=anchor_id)
+        if span is None:
+            raise CoursewareInvariantViolationError(
+                "localized_anchor_not_found",
+                f"未找到圈选区域 {anchor_id}，已保留原版课件，请刷新后重新圈选。",
+            )
+        outline = build_courseware_outline(current_version.html_document)
+        localized_payload = {
+            "task": "draft_anchor_localized_op",
+            "mode_rule": (
+                "本次为【圈选局部精准修订】，严禁重写整份 HTML（必须保持 html_document 为空字符串 \"\"）。"
+                "请严格按既有 JSON 字段返回（change_summary, fallback_summary, patches, html_document=\"\", runtime_libs=[], requires_reverify, is_visual_only）：\n"
+                f"1) 若仅改文字或单条公式：patches 仅返回 1 条 {{\"search\": \"{span.anchor_id}\", \"replace\": \"替换后的新纯文本或新公式（不要包含外层标签）\"}}；\n"
+                f"2) 若需微调该块局部 HTML 结构（禁 script/style/on*，必须保留原属性 {span.anchor_id}）：patches 仅返回 1 条 {{\"search\": \"{span.anchor_id}\", \"replace\": \"替换后的完整目标块 HTML\"}}；\n"
+                "3) 仅当要求必须联动修改其他块或 <script> 交互逻辑时，patches 仅返回 1 条 {\"search\": \"ESCALATE_LINKED\", \"replace\": \"简述必须联动的原因\"}。"
+            ),
+            "instruction": instruction,
+            "target_anchor_id": span.anchor_id,
+            "target_block_id": span.block_id,
+            "target_kind": span.kind,
+            "target_tag": span.tag,
+            "target_text": span.text_content,
+            "target_outer_html": span.outer_html,
+            "page_outline": outline,
+            "verification_baseline_summary": baseline.summary_answer[:600],
+        }
+        data = _call_chat_json(
+            component="courseware.revise",
+            model=self._model,
+            user=json.dumps(localized_payload, ensure_ascii=False),
+        )
+        op = str(data.get("op") or "").strip()
+        new_text = data.get("new_text")
+        new_formula = data.get("new_formula")
+        new_html = data.get("new_html")
+
+        # Compatible with existing courseware.revise.output.v1 schema (patches[0])
+        if not op:
+            patches = data.get("patches")
+            if isinstance(patches, list) and len(patches) == 1 and isinstance(patches[0], dict):
+                p_search = str(patches[0].get("search") or "").strip()
+                p_replace = str(patches[0].get("replace") or "").strip()
+                if p_search.upper() == "ESCALATE_LINKED":
+                    op = "escalate_linked"
+                    data["escalate_reason"] = p_replace
+                elif p_replace:
+                    if p_replace.startswith("<") and (f'"{anchor_id}"' in p_replace or f"'{anchor_id}'" in p_replace):
+                        op = "replace_block_html"
+                        new_html = p_replace
+                    elif span.kind == "formula":
+                        op = "replace_formula"
+                        new_formula = p_replace
+                    else:
+                        op = "replace_text"
+                        new_text = p_replace
+
+        if op == "escalate_linked":
+            logger.info(
+                "courseware.revise anchor=%s escalated to linked path: %s",
+                anchor_id,
+                str(data.get("escalate_reason") or "")[:160],
+            )
+            return None
+        if op in {"replace_text", "replace_formula", "replace_block_html"}:
+            try:
+                updated_html, diff_meta = apply_localized_anchor_edit(
+                    current_version.html_document,
+                    anchor_id=anchor_id,
+                    op=op,
+                    new_text=new_text,
+                    new_formula=new_formula,
+                    new_html=new_html,
+                )
+            except ValueError as exc:
+                raise CoursewareInvariantViolationError(
+                    "localized_patch_failed",
+                    f"局部修订未生效（已保留原版）：{exc}",
+                ) from exc
+            return DirectorDraftResult(
+                change_summary=str(data.get("change_summary") or "局部精准修订"),
+                methodology_key=data.get("methodology_key") or current_version.methodology_key,
+                steps=(),
+                requires_reverify=bool(data.get("requires_reverify", False)),
+                target_step_ids=(anchor_id,),
+                html_document=updated_html,
+                runtime_libs=current_version.runtime_libs,
+                fallback_summary=str(data.get("fallback_summary") or current_version.fallback_summary or baseline.summary_answer[:240]),
+                is_visual_only=bool(data.get("is_visual_only", False)),
+                localized_diff=diff_meta,
+            )
+        raise CoursewareInvariantViolationError(
+            "localized_patch_failed",
+            f"局部修订未返回有效类型化补丁（op={op or 'missing'}），已保留原版课件。",
+        )
+
     def draft_revision(
         self,
         *,
@@ -475,6 +584,21 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         critique: str | None = None,
         source_image_urls: tuple[str, ...] = (),
     ) -> DirectorDraftResult:
+        if (
+            target_step_id
+            and critique is None
+            and (target_step_id.startswith("node-") or target_step_id.startswith("blk-"))
+            and current_version.html_document.strip()
+        ):
+            localized = self._try_anchor_localized_revision(
+                current_version=current_version,
+                baseline=baseline,
+                instruction=instruction,
+                anchor_id=target_step_id,
+            )
+            if localized is not None:
+                return localized
+
         focus_hints = extract_focus_hints(
             current_version.html_document,
             critique or instruction,

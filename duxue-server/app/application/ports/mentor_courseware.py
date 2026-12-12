@@ -49,6 +49,7 @@ class DirectorDraftResult:
     fallback_summary: str = ""
     is_visual_only: bool = False
     short_title: str = ""
+    localized_diff: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
