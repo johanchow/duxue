@@ -16,7 +16,15 @@ export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig; de
   },
 });
 
-export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig; demoVideoUrl: string }) {
+export default function Home({
+  captcha,
+  demoVideoUrl,
+  initialThreadId = '',
+}: {
+  captcha: CaptchaConfig;
+  demoVideoUrl: string;
+  initialThreadId?: string;
+}) {
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
     [email, setEmail] = useState(''),
@@ -114,9 +122,11 @@ export default function Home({ captcha, demoVideoUrl }: { captcha: CaptchaConfig
     return (
       <Workspace
         initialPrompt={initialPrompt}
+        initialThreadId={initialThreadId}
         bind={() => { setBinding(true); setRegister(false); setEmail(''); setCode(''); setWait(0); setMsg(''); }}
         logout={async () => {
           await api('logout', 'POST');
+          if (window.location.pathname !== '/') window.history.replaceState(null, '', '/');
           window.dispatchEvent(new Event('session-ended'));
           notifyTabs();
         }}

@@ -43,3 +43,20 @@ test('media progress can be subscribed to with GET', () => {
   assert.equal(allowed('GET', path), true);
   assert.equal(allowed('POST', path), false);
 });
+test('courseware revision accept is allowed only via POST', () => {
+  const path = 'guardian/courseware/' + id + '/accept';
+  assert.equal(allowed('POST', path), true);
+  assert.equal(allowed('GET', path), false);
+});
+
+import { chatPathFor, parseChatThreadId } from '../src/chat-route.ts';
+test('chat route helper builds and parses /chat/<threadId> paths cleanly', () => {
+  assert.equal(chatPathFor(id), '/chat/' + id);
+  assert.equal(chatPathFor(''), '/');
+  assert.equal(chatPathFor('   '), '/');
+  assert.equal(parseChatThreadId('/chat/' + id), id);
+  assert.equal(parseChatThreadId('/chat/' + id + '/'), id);
+  assert.equal(parseChatThreadId('/'), '');
+  assert.equal(parseChatThreadId('/chat/'), '');
+  assert.equal(parseChatThreadId('/chat/' + id + '/extra'), '');
+});

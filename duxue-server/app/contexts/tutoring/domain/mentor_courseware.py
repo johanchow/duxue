@@ -537,6 +537,7 @@ class MentorCourseware:
         retention_status: str = "temporary",
         title: str = "",
         saved_at: str | None = None,
+        accepted_version_no: int | None = None,
     ) -> None:
         self.courseware_id = courseware_id
         self.guardian_id = guardian_id
@@ -558,6 +559,7 @@ class MentorCourseware:
         self.title = title
         self.thumbnail = None
         self.saved_at = saved_at
+        self.accepted_version_no: int | None = accepted_version_no
         self.created_at = created_at or datetime.now(timezone.utc).isoformat()
         self.domain_events: list[DomainEvent] = []
 
@@ -812,6 +814,30 @@ class MentorCourseware:
         )
         return self.versions[self.cursor]
 
+    def accept_current_version(self, *, expected_state_revision: int) -> CoursewareVersion:
+        if expected_state_revision != self.state_revision:
+            raise CoursewareConflictError("stale_state_revision", "课件状态已变更，请刷新后再确认")
+        cur = self.current_version
+        if self.status != "ready" or cur is None:
+            raise CoursewareConflictError("courseware_not_ready", "课件尚未就绪，暂不能确认当前版本")
+        if self.active_revision is not None:
+            raise CoursewareConflictError("revision_in_progress", "请等待当前修订完成后再确认")
+        if self.accepted_version_no == cur.version_no:
+            return cur
+        self.accepted_version_no = cur.version_no
+        self.state_revision += 1
+        self.domain_events.append(
+            DomainEvent(
+                event_type="CoursewareVersionAccepted",
+                courseware_id=str(self.courseware_id),
+                payload={
+                    "version_no": cur.version_no,
+                    "state_revision": self.state_revision,
+                },
+            )
+        )
+        return cur
+
     def mark_failed(
         self,
         *,
@@ -884,6 +910,7 @@ class MentorCourseware:
             "subject": self.current_baseline.subject if self.current_baseline else None,
             "retention_status": self.retention_status,
             "saved_at": self.saved_at,
+            "accepted_version_no": self.accepted_version_no,
         }
 
     @classmethod
@@ -912,6 +939,11 @@ class MentorCourseware:
             processed_command_ids=dict(raw.get("processed_command_ids") or {}),
             created_at=raw.get("created_at"), title=raw.get("title", ""),
             saved_at=raw.get("saved_at"), retention_status=raw.get("retention_status", "temporary"),
+            accepted_version_no=(
+                int(raw["accepted_version_no"])
+                if raw.get("accepted_version_no") is not None
+                else None
+            ),
         )
         result.thumbnail = raw.get("thumbnail")
         return result

@@ -1638,6 +1638,7 @@ small {
   padding: 2px 9px;
 }
 .status-badge[data-status='verified'],
+.status-badge[data-status='human_confirmed'],
 [data-status='correct'] {
   --badge-ink: #145c4b;
   --badge-paper: #d9f3e7;
@@ -2239,6 +2240,10 @@ dialog::backdrop {
 
 /* ---------- Print Styles ---------- */
 @media print {
+  @page {
+    size: A4;
+    margin: 13mm 14mm;
+  }
   body,
   .shell,
   .desk,
@@ -2250,6 +2255,8 @@ dialog::backdrop {
     max-width: none;
     border: 0;
     box-shadow: none;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .shell > aside,
   .sidebar-slot,
@@ -2262,6 +2269,8 @@ dialog::backdrop {
   .mathstage-wrap,
   .review-summary,
   .paperhead .paper-actions,
+  .paper:has(.courseware-print) .paperhead,
+  .paper:has(.courseware-print) .version-note,
   .review select,
   dialog,
   button {
@@ -2285,6 +2294,220 @@ dialog::backdrop {
   }
   .printonly {
     display: block;
+  }
+  .courseware-print {
+    color: #1d2630;
+    font-size: 13.5px;
+    line-height: 1.65;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .courseware-print > article {
+    break-inside: auto;
+  }
+  .courseware-print-header {
+    background: #f4f9f7;
+    border: 1px solid #d5e7e0;
+    border-top: 3px solid #145c4b;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    break-inside: avoid;
+  }
+  .courseware-print-kicker {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #145c4b;
+    margin-bottom: 4px;
+  }
+  .courseware-print-header h3 {
+    margin: 0 0 8px;
+    font-size: 19px;
+    line-height: 1.35;
+    color: #122029;
+  }
+  .courseware-print-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .courseware-print .print-pill {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    background: #e9eff2;
+    color: #364756;
+  }
+  .courseware-print .print-pill.status[data-status='verified'],
+  .courseware-print .print-pill.status[data-status='human_confirmed'] {
+    background: #d9f3e7;
+    color: #145c4b;
+  }
+  .courseware-print .print-pill.status[data-status='low_confidence'],
+  .courseware-print .print-pill.status[data-status='needs_manual_review'],
+  .courseware-print .print-pill.status[data-status='partial_needs_review'] {
+    background: #fef1d6;
+    color: #7a4f12;
+  }
+  .courseware-print .print-card {
+    border: 1px solid #e2e8ee;
+    border-radius: 10px;
+    padding: 12px 15px;
+    margin: 12px 0;
+    background: #ffffff;
+    break-inside: avoid;
+  }
+  .courseware-print .print-stem-card {
+    background: #f8fafc;
+    border-color: #dce5ee;
+    border-left: 3.5px solid #2b6cb0;
+    break-inside: auto;
+  }
+  .courseware-print .print-idea-card {
+    background: #fdf9f0;
+    border-color: #f0dfb8;
+    border-left: 3.5px solid #c98a2e;
+  }
+  .courseware-print .print-card-title,
+  .courseware-print .print-section-heading {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #173042;
+    break-after: avoid;
+  }
+  .courseware-print .print-section-heading {
+    margin-top: 16px;
+    padding-left: 8px;
+    border-left: 3px solid #145c4b;
+  }
+  .courseware-print .print-source-photos {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .courseware-print .print-source-photos img {
+    display: block;
+    max-width: 100%;
+    max-height: 320px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    margin: 0 auto;
+    border: 1px solid #dbe2e8;
+    border-radius: 8px;
+    background: #ffffff;
+    padding: 4px;
+    break-inside: avoid;
+  }
+  .courseware-print .print-approach-card {
+    border: 1px solid #e2e8ee;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin: 10px 0 12px;
+    background: #ffffff;
+    break-inside: auto;
+  }
+  .courseware-print .print-approach-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px dashed #dde4ea;
+    break-after: avoid;
+  }
+  .courseware-print .print-approach-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #e6f4ef;
+    color: #145c4b;
+    flex-shrink: 0;
+  }
+  .courseware-print .print-approach-head h5 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #172733;
+  }
+  .courseware-print .print-step-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .courseware-print .print-step-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-bottom: 10px;
+    break-inside: avoid;
+  }
+  .courseware-print .print-step-item:last-child {
+    margin-bottom: 0;
+  }
+  .courseware-print .print-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #145c4b;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .courseware-print .print-step-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .courseware-print .print-step-body p {
+    margin: 0 0 4px;
+  }
+  .courseware-print .print-step-title {
+    display: block;
+    margin-bottom: 3px;
+    color: #122029;
+  }
+  .courseware-print .print-step-target {
+    margin: 5px 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #f3f7fa;
+    border-left: 2.5px solid #2b6cb0;
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    color: #163047;
+  }
+  .courseware-print .print-step-target p {
+    margin: 0;
+  }
+  .courseware-print .print-step-pitfall {
+    margin: 5px 0 0;
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: #fff8eb;
+    border: 1px solid #f4dfb6;
+    font-size: 12px;
+    color: #7a4f12;
+  }
+  .courseware-print .print-final-answer {
+    border: 1px solid #bfe3d5;
+    border-left: 4px solid #145c4b;
+    background: #eff9f4;
+    break-inside: avoid;
+  }
+  .courseware-print .print-final-answer .print-card-title {
+    color: #145c4b;
   }
   .paper:has(.printonly article) > h3,
   .paper:has(.printonly article) > .rich,

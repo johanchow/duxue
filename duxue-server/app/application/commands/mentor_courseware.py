@@ -251,6 +251,25 @@ class MentorCoursewareCommandService:
         self._repo.save_cas(cw, expected_state_revision=prev_rev)
         return cw
 
+    def accept(self, cmd: MoveCoursewareCursorInput) -> MentorCourseware:
+        cw = self._load_owned(cmd.courseware_id, cmd.guardian_id)
+        if cmd.command_id in cw.processed_command_ids:
+            receipt = cw.processed_command_ids[cmd.command_id]
+            if receipt.get("op") != "accept" or receipt.get("expected", cmd.expected_state_revision) != cmd.expected_state_revision:
+                raise CoursewareConflictError("idempotency_payload_mismatch", "请求编号已用于其他操作")
+            return cw
+        prev_rev = cw.state_revision
+        cur = cw.accept_current_version(expected_state_revision=cmd.expected_state_revision)
+        cw.processed_command_ids[cmd.command_id] = {
+            "op": "accept",
+            "expected": cmd.expected_state_revision,
+            "version_no": cur.version_no,
+            "state_revision": cw.state_revision,
+        }
+        if cw.state_revision != prev_rev:
+            self._repo.save_cas(cw, expected_state_revision=prev_rev)
+        return cw
+
     def fail_production(
         self,
         *,

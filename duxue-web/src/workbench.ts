@@ -15,6 +15,7 @@ export function artifactReferences(message: Data): Resource[] {
 
 export const verificationLabels: Record<string, string> = {
   verified: '已核验',
+  human_confirmed: '人工已确认',
   correct: '正确',
   partial: '部分正确',
   not_applicable: '开放题免自验',
