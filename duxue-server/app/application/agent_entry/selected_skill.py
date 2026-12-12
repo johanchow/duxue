@@ -13,6 +13,7 @@ from app.application.capabilities.shared_tools.core_tools import build_default_r
 MAX_SKILLS_PER_TURN = 3
 _COURSEWARE_ACTION_TEXT = "打开课件编辑器，生成并核验这份交互课件。"
 _COURSEWARE_STARTED_TEXT = "已开始制作交互课件，完成后会自动展示。"
+_COURSEWARE_REVISED_TEXT = "已开始修订当前交互课件，完成后会自动更新版本。"
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class CompositeTurnOutcome:
     recommend_courseware: bool = False
     courseware_prompt: str | None = None
     courseware_id: str | None = None
+    courseware_revision_id: str | None = None
     summary_content: str | None = None
     completed_skills: tuple[str, ...] = ()
     partial_failure_note: str | None = None
@@ -320,6 +322,8 @@ def run_adult_composite_turn(
     previous,
     invoke_domain,
     create_courseware=None,
+    revise_courseware=None,
+    active_artifact=None,
     skill_hint=None,
     initial_choice=None,
     requested_skills=(),
@@ -343,6 +347,7 @@ def run_adult_composite_turn(
     recommend_courseware = False
     courseware_prompt: str | None = None
     courseware_id: str | None = None
+    courseware_revision_id: str | None = None
     domain_reply: dict[str, Any] | None = None
     summary_content: str | None = None
     partial_failure_note: str | None = None
@@ -428,8 +433,8 @@ def run_adult_composite_turn(
         return merged
 
     def _artifact_command(args, _context):
-        nonlocal first_failure, partial_failure_note, courseware_id, courseware_prompt
-        nonlocal domain_reply
+        nonlocal first_failure, partial_failure_note, courseware_id, courseware_revision_id, courseware_prompt
+        nonlocal domain_reply, summary_content
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
         step_attachments = (
@@ -437,35 +442,92 @@ def run_adult_composite_turn(
             if "attachment_keys" in args
             else list(attachments)
         )
-        if target_skill == "edu.interactive_courseware" and create_courseware is not None:
-            try:
-                cid = create_courseware(
-                    prompt_text=sub_goal, attachment_keys=step_attachments
-                )
-            except Exception as exc:
-                if completed_steps:
-                    partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
-                    return {"completed": False, "partial_failure": True}
-                first_failure = exc
-                raise
-            courseware_id = cid
-            courseware_prompt = sub_goal
-            executed_skills.append(target_skill)
-            summary = {
-                "kind": "interactive_courseware",
-                "courseware_id": cid,
-                "generation_status": "drafting",
-                "prompt": sub_goal[:240],
-            }
-            completed_steps.append(
-                {
-                    "step": len(completed_steps) + 1,
-                    "skill_id": target_skill,
-                    "status": "completed",
-                    "summary": summary,
-                }
+        if target_skill == "edu.interactive_courseware" and (
+            create_courseware is not None or revise_courseware is not None
+        ):
+            can_revise_active = (
+                revise_courseware is not None
+                and isinstance(active_artifact, dict)
+                and active_artifact.get("artifact_type") == "interactive_courseware"
+                and bool(active_artifact.get("artifact_id"))
+                and isinstance(active_artifact.get("base_version_no"), int)
+                and isinstance(active_artifact.get("expected_state_revision"), int)
+                and not step_attachments
+                and "edu.interactive_courseware" not in requested_skills
+                and args.get("action") != "create"
             )
-            return {"completed": True, "summary": summary}
+            if can_revise_active:
+                from app.contexts.tutoring.domain.mentor_courseware import CoursewareDomainError
+
+                try:
+                    rev = revise_courseware(
+                        courseware_id=str(active_artifact["artifact_id"]),
+                        instruction=(message or sub_goal).strip()[:1200],
+                        base_version_no=int(active_artifact["base_version_no"]),
+                        expected_state_revision=int(active_artifact["expected_state_revision"]),
+                        target_step_id=active_artifact.get("target_anchor_id"),
+                    )
+                except CoursewareDomainError as exc:
+                    domain_reply = {"content": exc.message, "mode": "guardian_explain"}
+                    summary_content = exc.message
+                    return {"completed": False, "error": exc.code, "message": exc.message}
+                except Exception as exc:
+                    if completed_steps:
+                        partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
+                        return {"completed": False, "partial_failure": True}
+                    first_failure = exc
+                    raise
+                courseware_id = str(rev["courseware_id"])
+                courseware_revision_id = str(rev["revision_id"])
+                courseware_prompt = (message or sub_goal).strip()[:240]
+                summary_content = _COURSEWARE_REVISED_TEXT
+                executed_skills.append(target_skill)
+                summary = {
+                    "kind": "interactive_courseware",
+                    "courseware_id": courseware_id,
+                    "revision_id": courseware_revision_id,
+                    "generation_status": "revising",
+                    "prompt": courseware_prompt,
+                }
+                completed_steps.append(
+                    {
+                        "step": len(completed_steps) + 1,
+                        "skill_id": target_skill,
+                        "status": "completed",
+                        "summary": summary,
+                    }
+                )
+                return {"completed": True, "summary": summary}
+
+            if create_courseware is not None:
+                try:
+                    cid = create_courseware(
+                        prompt_text=sub_goal, attachment_keys=step_attachments
+                    )
+                except Exception as exc:
+                    if completed_steps:
+                        partial_failure_note = "已完成前置产物，后续步骤暂不可用，可稍后重试。"
+                        return {"completed": False, "partial_failure": True}
+                    first_failure = exc
+                    raise
+                courseware_id = cid
+                courseware_prompt = sub_goal
+                executed_skills.append(target_skill)
+                summary = {
+                    "kind": "interactive_courseware",
+                    "courseware_id": cid,
+                    "generation_status": "drafting",
+                    "prompt": sub_goal[:240],
+                }
+                completed_steps.append(
+                    {
+                        "step": len(completed_steps) + 1,
+                        "skill_id": target_skill,
+                        "status": "completed",
+                        "summary": summary,
+                    }
+                )
+                return {"completed": True, "summary": summary}
         try:
             merged_prev = {**_merged_previous(), "original_request": message}
             if args.get("tool_results"):
@@ -839,7 +901,7 @@ def run_adult_composite_turn(
             )
 
         if target == "edu.interactive_courseware":
-            if create_courseware is not None:
+            if create_courseware is not None or revise_courseware is not None:
                 return OrchestratorStep(
                     action="call_tool",
                     tool_id="artifact.create_or_revise",
@@ -973,6 +1035,7 @@ def run_adult_composite_turn(
         recommend_courseware=recommend_courseware,
         courseware_prompt=courseware_prompt,
         courseware_id=courseware_id,
+        courseware_revision_id=courseware_revision_id,
         summary_content=summary_content or run.content,
         completed_skills=tuple(executed_skills),
         partial_failure_note=partial_failure_note,

@@ -492,3 +492,87 @@ def test_natural_language_target_x_operation_plan_and_clarification_gates():
     assert exc_amb.value.code == "localized_target_ambiguous"
 
 
+def test_submit_and_dispatch_revision_idempotency_and_dispatch_failure_recovery():
+    from app.api.v1.guardian_courseware import submit_and_dispatch_revision
+    from app.application.commands.mentor_courseware import (
+        MentorCoursewareCommandService,
+        RequestRevisionResult,
+    )
+
+    calls: list[str] = []
+    failed_locks: list[tuple] = []
+
+    class _FakeCommands:
+        def __init__(self) -> None:
+            self._seen: dict[str, RequestRevisionResult] = {}
+
+        def request_revision(self, cmd):
+            if cmd.command_id in self._seen:
+                prev = self._seen[cmd.command_id]
+                return RequestRevisionResult(
+                    courseware_id=prev.courseware_id,
+                    revision_id=prev.revision_id,
+                    base_version_no=prev.base_version_no,
+                    started_state_revision=prev.started_state_revision,
+                    idempotent_replay=True,
+                )
+            res = RequestRevisionResult(
+                courseware_id=cmd.courseware_id,
+                revision_id="rev-fixed-1",
+                base_version_no=cmd.base_version_no,
+                started_state_revision=cmd.expected_state_revision + 1,
+                idempotent_replay=False,
+            )
+            self._seen[cmd.command_id] = res
+            return res
+
+        def fail_production(self, *, courseware_id, reason_code, revision_id=None, degraded_text=None):
+            failed_locks.append((courseware_id, reason_code, revision_id))
+
+    cmds = _FakeCommands()
+    cid = uuid4()
+    gid = uuid4()
+
+    with patch("app.api.v1.guardian_courseware._dispatch_revision", side_effect=lambda **kw: calls.append(kw["revision_id"])):
+        r1 = submit_and_dispatch_revision(
+            commands=cmds,  # type: ignore[arg-type]
+            orchestrator=object(),  # type: ignore[arg-type]
+            guardian_id=gid,
+            courseware_id=cid,
+            command_id="cmd-retry-1",
+            instruction="修复播放按钮",
+            base_version_no=1,
+            expected_state_revision=3,
+        )
+        r2 = submit_and_dispatch_revision(
+            commands=cmds,  # type: ignore[arg-type]
+            orchestrator=object(),  # type: ignore[arg-type]
+            guardian_id=gid,
+            courseware_id=cid,
+            command_id="cmd-retry-1",
+            instruction="修复播放按钮",
+            base_version_no=1,
+            expected_state_revision=3,
+        )
+    assert r1.revision_id == r2.revision_id == "rev-fixed-1"
+    assert r2.idempotent_replay is True
+    assert calls == ["rev-fixed-1"]  # dispatched only once!
+
+    # Dispatch failure must automatically release the active revision lock
+    with patch("app.api.v1.guardian_courseware._dispatch_revision", side_effect=RuntimeError("broker down")):
+        with pytest.raises(RuntimeError, match="broker down"):
+            submit_and_dispatch_revision(
+                commands=cmds,  # type: ignore[arg-type]
+                orchestrator=object(),  # type: ignore[arg-type]
+                guardian_id=gid,
+                courseware_id=cid,
+                command_id="cmd-fail-2",
+                instruction="修复播放按钮",
+                base_version_no=1,
+                expected_state_revision=4,
+            )
+    assert len(failed_locks) == 1
+    assert failed_locks[0][1] == "revision_dispatch_failed"
+
+
+

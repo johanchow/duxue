@@ -105,6 +105,7 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
     [pickedBlock, setPickedBlock] = useState<StageSelection | null>(null),
+    [pickedRevise, setPickedRevise] = useState(true),
     [messages, setMessages] = useState<Data[]>([]),
     [initializing, setInitializing] = useState(true),
     [loadingThread, setLoadingThread] = useState(''),
@@ -448,7 +449,13 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
   async function send(derived?: { prompt: string; files: File[]; kind: string }) {
     const text = derived?.prompt ?? draft;
     const materials = derived?.files ?? files;
-    const revision = derived ? undefined : revisionTarget;
+    const picked = derived ? null : pickedBlock;
+    const revision = derived
+      ? undefined
+      : revisionTarget ||
+        (picked && pickedRevise && target?.courseware && target?.editable && !materials.length
+          ? target
+          : undefined);
     if (busy || inFlight.current.has(tid) || (!text.trim() && !materials.length)) return;
     if (revision?.courseware && text.trim().length > 1200) {
       setError('课件修订要求最多 1200 字。');
@@ -459,11 +466,27 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     const initialId = tid;
     inFlight.current.add(initialId);
     const rawContent = text.trim() || '请处理上传的教学材料';
-    const picked = derived ? null : pickedBlock;
     const effectiveRevision =
       revision && revision.courseware && picked?.anchorId
         ? { ...revision, targetStepId: picked.anchorId }
         : revision;
+    const activeArtifact =
+      !derived &&
+      !effectiveRevision &&
+      resource?.artifact_type === 'interactive_courseware' &&
+      artifactData?.id === resource.artifact_id
+        ? {
+            artifact_id: resource.artifact_id,
+            artifact_type: resource.artifact_type,
+            ...(typeof (artifactData.current_version?.version_no ?? artifactData.version) === 'number'
+              ? { base_version_no: artifactData.current_version?.version_no ?? artifactData.version }
+              : {}),
+            ...(typeof artifactData.state_revision === 'number'
+              ? { expected_state_revision: artifactData.state_revision }
+              : {}),
+            ...(picked?.anchorId ? { target_anchor_id: picked.anchorId } : {}),
+          }
+        : undefined;
     const content = picked
       ? effectiveRevision?.targetStepId
         ? rawContent.slice(0, 1200)
@@ -520,7 +543,7 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
         effectiveRevision?.targetStepId,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      const result = await submit({ id, signature, materials, content, revision: effectiveRevision, kind: derived?.kind,
+      const result = await submit({ id, signature, materials, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
         status, isAlive: () => alive.current });
       if (!result) return;
       const { keys, answer } = result;
@@ -547,12 +570,26 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
         }
         return;
       }
-      if (answer.courseware_id && visible())
-        showResource({
-          artifact_type: 'interactive_courseware',
-          artifact_id: answer.courseware_id,
-          title: '互动课件',
-        });
+      if (answer.courseware_id && visible()) {
+        if (answer.revision_id) {
+          setResource((current) =>
+            current?.artifact_id === answer.courseware_id
+              ? ({ ...current, version: undefined } as Resource)
+              : ({
+                  artifact_type: 'interactive_courseware',
+                  artifact_id: answer.courseware_id,
+                  title: '互动课件',
+                } as Resource),
+          );
+          setArtifactEpoch((n) => n + 1);
+        } else {
+          showResource({
+            artifact_type: 'interactive_courseware',
+            artifact_id: answer.courseware_id,
+            title: '互动课件',
+          });
+        }
+      }
       else if (answer.recommend_courseware)
         await course(
           { ...answer, thread_id: id },
@@ -1234,13 +1271,24 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
                         </strong>
                         {pickedBlock.textExcerpt ? ` · ${pickedBlock.textExcerpt.slice(0, 60)}` : ''}
                       </small>
-                      <button
-                        type="button"
-                        aria-label="移除选中区块"
-                        onClick={() => setPickedBlock(null)}
-                      >
-                        ×
-                      </button>
+                      <div className="row" style={{ gap: '6px', alignItems: 'center', flexShrink: 0 }}>
+                        {target?.courseware && target?.editable && (
+                          <button
+                            type="button"
+                            onClick={() => setPickedRevise((v) => !v)}
+                            title="切换直接修订当前课件，或仅在对话中追问"
+                          >
+                            {pickedRevise ? '模式：修订当前课件' : '模式：仅追问'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label="移除选中区块"
+                          onClick={() => setPickedBlock(null)}
+                        >
+                          ×
+                        </button>
+                      </div>
                     </div>
                   )}
                   <textarea
@@ -1356,6 +1404,7 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
             }}
             onPickBlock={(sel) => {
               setPickedBlock(sel);
+              setPickedRevise(true);
               setEditing(false);
               sectionSet('工作台');
               setMobilePaper(false);

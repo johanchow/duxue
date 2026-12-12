@@ -270,6 +270,116 @@ def _dispatch_revision(
         thread.start()
 
 
+def submit_and_dispatch_revision(
+    *,
+    commands: MentorCoursewareCommandService,
+    orchestrator: MentorCoursewareOrchestrator,
+    guardian_id: UUID,
+    courseware_id: UUID,
+    command_id: str,
+    instruction: str,
+    base_version_no: int,
+    expected_state_revision: int,
+    target_step_id: str | None = None,
+    allow_unverified_override: bool = False,
+    conversation_id: UUID | None = None,
+    trace_ctx=None,
+    thread_id: str | None = None,
+    background_tasks: BackgroundTasks | None = None,
+):
+    """Single application entry point: safety check -> CAS register -> async dispatch (with failure recovery)."""
+    cleaned = (instruction or "").strip()[:1200]
+    if not cleaned:
+        raise HTTPException(400, {"code": "invalid_instruction", "message": "修订指令不能为空"})
+    if _safety.blocks_input(text=cleaned):
+        raise HTTPException(400, {"code": "input_safety_blocked", "message": "修订指令未通过安全检查"})
+
+    res = commands.request_revision(
+        RequestCoursewareRevisionInput(
+            guardian_id=guardian_id,
+            courseware_id=courseware_id,
+            command_id=command_id,
+            instruction=cleaned,
+            base_version_no=base_version_no,
+            conversation_id=conversation_id,
+            expected_state_revision=expected_state_revision,
+            target_step_id=target_step_id,
+            allow_unverified_override=allow_unverified_override,
+        )
+    )
+
+    if not res.idempotent_replay:
+        effective_trace_ctx = trace_ctx if trace_ctx is not None else _capture_trace_context(None)
+        try:
+            _dispatch_revision(
+                orchestrator=orchestrator,
+                courseware_id=courseware_id,
+                revision_id=res.revision_id,
+                base_version_no=res.base_version_no,
+                started_state_revision=res.started_state_revision,
+                instruction=cleaned,
+                target_step_id=target_step_id,
+                allow_unverified_override=allow_unverified_override,
+                trace_ctx=effective_trace_ctx,
+                thread_id=thread_id,
+                background_tasks=background_tasks,
+            )
+        except Exception:
+            logger.exception(
+                "Courseware revision dispatch failed; releasing active revision lock (courseware_id=%s revision_id=%s)",
+                courseware_id,
+                res.revision_id,
+            )
+            try:
+                commands.fail_production(
+                    courseware_id=courseware_id,
+                    reason_code="revision_dispatch_failed",
+                    revision_id=res.revision_id,
+                )
+            except Exception:
+                logger.warning("Failed to release revision lock after dispatch error", exc_info=True)
+            raise
+    return res
+
+
+def revise_courseware_from_turn(
+    *,
+    guardian_id: UUID,
+    courseware_id: UUID,
+    command_id: str,
+    instruction: str,
+    base_version_no: int,
+    expected_state_revision: int,
+    target_step_id: str | None = None,
+    thread_id: str | None = None,
+) -> dict:
+    """Register and dispatch a courseware revision from `/v1/agent/turns` using the shared service."""
+    conv_id = UUID(thread_id) if thread_id else None
+    res = submit_and_dispatch_revision(
+        commands=_commands,
+        orchestrator=_orchestrator,
+        guardian_id=guardian_id,
+        courseware_id=courseware_id,
+        command_id=command_id,
+        instruction=instruction,
+        base_version_no=base_version_no,
+        expected_state_revision=expected_state_revision,
+        target_step_id=target_step_id,
+        allow_unverified_override=False,
+        conversation_id=conv_id,
+        trace_ctx=otel_context.get_current(),
+        thread_id=thread_id,
+        background_tasks=None,
+    )
+    return {
+        "courseware_id": str(res.courseware_id),
+        "revision_id": res.revision_id,
+        "base_version_no": res.base_version_no,
+        "state_revision": res.started_state_revision,
+        "idempotent_replay": res.idempotent_replay,
+    }
+
+
 def start_courseware_from_turn(
     *,
     guardian_id: UUID,
@@ -442,44 +552,26 @@ def request_revision(
     request: Request = None,
 ):
     commands, _, orchestrator = services
-    if _safety.blocks_input(text=body.instruction):
-        raise HTTPException(400, {"code": "input_safety_blocked", "message": "修订指令未通过安全检查"})
-
+    thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
     try:
-        res = commands.request_revision(
-            RequestCoursewareRevisionInput(
-                guardian_id=UUID(principal.user_id),
-                courseware_id=courseware_id,
-                command_id=body.command_id,
-                instruction=body.instruction,
-                base_version_no=body.base_version_no,
-                conversation_id=body.conversation_id,
-                expected_state_revision=body.expected_state_revision,
-                target_step_id=body.target_step_id,
-                allow_unverified_override=body.allow_unverified_override,
-            )
-        )
-    except CoursewareDomainError as exc:
-        raise _translate_error(exc) from exc
-
-    if not res.idempotent_replay:
-        # Independent revisions start their own trace under the current HTTP span (or fresh),
-        # while still binding the conversation thread_id when available for session grouping.
-        trace_ctx = _capture_trace_context(None)
-        thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
-        _dispatch_revision(
+        res = submit_and_dispatch_revision(
+            commands=commands,
             orchestrator=orchestrator,
+            guardian_id=UUID(principal.user_id),
             courseware_id=courseware_id,
-            revision_id=res.revision_id,
-            base_version_no=res.base_version_no,
-            started_state_revision=res.started_state_revision,
+            command_id=body.command_id,
             instruction=body.instruction,
+            base_version_no=body.base_version_no,
+            expected_state_revision=body.expected_state_revision,
             target_step_id=body.target_step_id,
             allow_unverified_override=body.allow_unverified_override,
-            trace_ctx=trace_ctx,
+            conversation_id=body.conversation_id,
+            trace_ctx=_capture_trace_context(None),
             thread_id=thread_id,
             background_tasks=background_tasks,
         )
+    except CoursewareDomainError as exc:
+        raise _translate_error(exc) from exc
 
     return {
         "courseware_id": str(res.courseware_id),
