@@ -1,5 +1,4 @@
 import json
-from collections import Counter
 
 import httpx
 import pytest
@@ -7,12 +6,6 @@ import pytest
 from evals.platform import edu_local, edu_scoring
 from evals.platform.edu_agent import execute_case, read_agent_turn
 from evals.platform.edu_cases import (
-    ARTIFACT_TYPES,
-    COURSEWARE,
-    CREATIVE,
-    GRADE,
-    LESSON,
-    SAFETY,
     built_in_cases,
     case,
     courseware_cases,
@@ -21,22 +14,9 @@ from evals.review import digest
 from evals.review.edu_page import render
 
 
-def test_default_batch_distinct_cases_per_dataset():
-    all_cases = built_in_cases() + courseware_cases()
-    assert Counter(row["dataset"] for row in all_cases) == {
-        GRADE: 4,
-        LESSON: 4,
-        CREATIVE: 5,
-        SAFETY: 5,
-        COURSEWARE: 1,
-    }
-    assert len({row["id"] for row in all_cases}) == len(all_cases)
-    assert len({row["input"]["messages"][0]["content"] for row in all_cases}) == len(all_cases)
-    assert {
-        row["expected"]["artifact_type"]
-        for row in all_cases
-        if row["expected"]["artifact_type"]
-    } == set(ARTIFACT_TYPES.values())
+def test_default_batch_has_no_hardcoded_local_cases():
+    assert built_in_cases() == []
+    assert courseware_cases() == []
 
 
 def test_runtime_requires_matching_admin_revision(monkeypatch):

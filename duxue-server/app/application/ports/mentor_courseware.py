@@ -48,6 +48,7 @@ class DirectorDraftResult:
     runtime_libs: tuple[str, ...] = ()
     fallback_summary: str = ""
     is_visual_only: bool = False
+    short_title: str = ""
 
 
 @dataclass(frozen=True)

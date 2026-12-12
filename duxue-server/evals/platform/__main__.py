@@ -104,6 +104,12 @@ def score_comments(result):
         "eval.task_success": "仅当所有必需检查点及原生评分均通过时为 True。\n"
         + summary,
         "eval.latency_ms": "实际业务组件执行耗时（毫秒）；不含云端评分排队与轮询等待。",
+        "eval.first_pass": "最终通过且未触发沙箱/审稿/精简修复重试（repair_count == 0）为 True。",
+        "eval.repair_count": "本次任务触发的沙箱修复、审稿修复与精简重试总次数。",
+        "eval.delivery_grade": "最终产物交付成色（verified / draft_needs_review / fallback_only / failed）。",
+        "eval.cost_per_task": "本次任务全部已知计价业务模型调用成本汇总（USD）；缺计价不填 0。",
+        "eval.abstention_recall": "A 类应拒/待复核用例是否诚实拒判（1=诚实标待复核/拒答，0=硬编）。",
+        "eval.over_refusal_rate": "B 类正常可解用例是否过度保守误拒（1=误拒/误标待复核，0=正常完成）。",
     }
 
 
@@ -117,6 +123,17 @@ def aggregate(client, configs, result, trace_id, observation_id):
         )
     if result["status"] != "error":
         values.append(("eval.latency_ms", result["latency_ms"], "NUMERIC"))
+    if "first_pass" in result and result["status"] in ("pass", "fail") and "eval.first_pass" in configs:
+        values.append(("eval.first_pass", float(bool(result["first_pass"])), "BOOLEAN"))
+    if "repair_count" in result and result["status"] != "error" and "eval.repair_count" in configs:
+        values.append(("eval.repair_count", result["repair_count"], "NUMERIC"))
+    if result.get("delivery_grade") and result["status"] != "error" and "eval.delivery_grade" in configs:
+        values.append(("eval.delivery_grade", result["delivery_grade"], "CATEGORICAL"))
+    if result.get("cost_per_task") is not None and result["status"] != "error" and "eval.cost_per_task" in configs:
+        values.append(("eval.cost_per_task", result["cost_per_task"], "NUMERIC"))
+    for name, val in (result.get("abstention_metrics") or {}).items():
+        if result["status"] in ("pass", "fail") and name in configs:
+            values.append((name, val, "NUMERIC"))
     for name, value, kind in values:
         if name not in configs:
             raise ValueError(f"Missing Score Config: {name}")
@@ -183,6 +200,8 @@ def run(args, client, resources):
     if unknown_datasets:
         raise ValueError(f"Unknown datasets: {sorted(unknown_datasets)}")
     requested = set(args.case or [])
+    from evals.platform.courseware import BRIDGE_EVALUATORS
+
     for ds in resources["datasets"]:
         if args.dataset and ds["name"] not in args.dataset:
             continue
@@ -193,8 +212,15 @@ def run(args, client, resources):
         for item in items:
             hydrate(item)
             for check in item.expected_output["checks"].values():
-                if set(check["evaluators"]) - set(versions):
-                    raise ValueError("Unknown evaluator in dataset")
+                names = set(check["evaluators"])
+                unknown = names - set(versions) - BRIDGE_EVALUATORS
+                if unknown:
+                    raise ValueError(f"Unknown evaluator in dataset: {sorted(unknown)}")
+                missing_configs = (names & BRIDGE_EVALUATORS) - set(configs)
+                if missing_configs:
+                    raise ValueError(
+                        f"Missing Score Config for bridge evaluator: {sorted(missing_configs)}"
+                    )
         if items:
             selected[ds["name"]] = items
     found = {i.input["record"]["id"] for rows in selected.values() for i in rows}
@@ -256,14 +282,22 @@ def run(args, client, resources):
             from evals.live import build_backends
             from evals.live import preflight as model_preflight
 
-            model_preflight()
-            backends = {
-                key: build_backends(COMPONENTS.get(key), native_only=True)
-                for key in ("tutoring.turn", "companion.intent")
-            }
+            needs_dialogue = any(
+                i.input.get("execution_target", "tutoring") != "courseware"
+                for rows in selected.values()
+                for i in rows
+            )
+            backends = {}
+            if needs_dialogue:
+                model_preflight()
+                backends = {
+                    key: build_backends(COMPONENTS.get(key), native_only=True)
+                    for key in ("tutoring.turn", "companion.intent")
+                }
             scorer = NativeScorer(
                 client,
                 versions,
+                configs=configs,
                 timeout=args.score_timeout,
                 journal=output / "checkpoints",
             )

@@ -16,6 +16,16 @@ SCORE_LABELS = {
     "eval.case_requirements": "用例要求",
     "eval.deterministic_pass": "确定性检查",
     "eval.tool_correctness": "工具正确性",
+    "eval.courseware_soundness": "课件讲解与图数成立性",
+    "eval.courseware_presentation": "课件可读性与教学表达",
+    "eval.courseware_interactivity": "课件交互教学合理性",
+    "eval.first_pass": "一次首通率",
+    "eval.repair_count": "修复重试次数",
+    "eval.delivery_grade": "产物交付成色",
+    "eval.cost_per_task": "单任务成本",
+    "eval.grading_cost": "裁判成本",
+    "eval.abstention_recall": "诚实拒判召回率",
+    "eval.over_refusal_rate": "正常题误拒率",
 }
 
 

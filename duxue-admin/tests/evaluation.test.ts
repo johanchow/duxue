@@ -302,3 +302,41 @@ test('parallel reads limit upstream concurrency until each body has finished', a
   assert.ok(peak <= 4, `upstream concurrency was ${peak}`);
   assert.equal(active, 0);
 });
+
+test('aggregates courseware dimensions, efficiency guardrails, and abstention metrics', () => {
+  const q = experimentQueries(
+    'exp-cw',
+    '2026-12-10T00:00:00Z',
+    '2026-12-11T00:00:00Z',
+  );
+  assert.ok(JSON.stringify(q.boolean).includes('eval.courseware_soundness'));
+  assert.ok(JSON.stringify(q.boolean).includes('eval.first_pass'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.courseware_presentation'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.abstention_recall'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.over_refusal_rate'));
+
+  const s = periodSummary({
+    taskCount: 5,
+    offline: true,
+    root: [],
+    numeric: [
+      { name: 'eval.courseware_presentation', avg_value: 4.5, count_count: 4, min_value: 4, max_value: 5 },
+      { name: 'eval.courseware_interactivity', avg_value: 4, count_count: 4, min_value: 3, max_value: 5 },
+      { name: 'eval.repair_count', avg_value: 0.5, count_count: 4, min_value: 0, max_value: 2 },
+      { name: 'eval.abstention_recall', avg_value: 1, count_count: 2, min_value: 1, max_value: 1 },
+      { name: 'eval.over_refusal_rate', avg_value: 0.25, count_count: 4, min_value: 0, max_value: 1 },
+    ],
+    boolean: [
+      { name: 'eval.courseware_soundness', avg_value: 0.75, count_count: 4, min_value: 0, max_value: 1 },
+      { name: 'eval.first_pass', avg_value: 0.5, count_count: 4, min_value: 0, max_value: 1 },
+    ],
+    status: [],
+  });
+  assert.equal(s.metrics.find((m) => m.id === 'courseware_soundness')?.value, 75);
+  assert.equal(s.metrics.find((m) => m.id === 'courseware_presentation')?.value, 90);
+  assert.equal(s.metrics.find((m) => m.id === 'courseware_interactivity')?.value, 80);
+  assert.equal(s.metrics.find((m) => m.id === 'first_pass')?.value, 50);
+  assert.equal(s.metrics.find((m) => m.id === 'repair_count')?.value, 0.5);
+  assert.equal(s.metrics.find((m) => m.id === 'abstention_recall')?.value, 100);
+  assert.equal(s.metrics.find((m) => m.id === 'over_refusal_rate')?.value, 25);
+});

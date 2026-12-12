@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('all contract events pass the host filter and reach the stage',
+  testWidgets('app forwards stage lifecycle events and excludes the web picker',
       (tester) async {
     final contract = jsonDecode(
         File('../contracts/render/contract.json').readAsStringSync());
@@ -21,17 +21,19 @@ void main() {
         return const SizedBox(key: surface);
       },
     ))));
-    expect(
-        wire,
-        unorderedEquals([
-          'mathstage:ready',
-          'mathstage:size',
-          'mathstage:heartbeat',
-          'mathstage:error'
-        ]));
-    for (final type in wire) {
-      expect(stageDocument('<p/>'), contains("'$type'"));
+    const lifecycleEvents = [
+      'mathstage:ready',
+      'mathstage:size',
+      'mathstage:heartbeat',
+      'mathstage:error',
+    ];
+    const webPickerEvent = 'mathstage:selected';
+    expect(wire, unorderedEquals([...lifecycleEvents, webPickerEvent]));
+    final document = stageDocument('<p/>');
+    for (final type in lifecycleEvents) {
+      expect(document, contains("'$type'"));
     }
+    expect(document, isNot(contains("'$webPickerEvent'")));
     event(jsonEncode({'type': 'mathstage:size', 'height': 365}));
     await tester.pump();
     expect(tester.getSize(find.byKey(surface)).height, 365);

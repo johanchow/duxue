@@ -7,6 +7,7 @@ import { api } from './api';
 import { Artifact, COURSEWARE_FAILURE_MESSAGES } from './Artifact';
 import { Rich } from './renderers/Rich';
 import type { Data, Resource } from './api/resources';
+import type { StageSelection } from './api/mathstage';
 import { ProgressBanner } from './ProgressBanner';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
@@ -103,6 +104,7 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
+    [pickedBlock, setPickedBlock] = useState<StageSelection | null>(null),
     [messages, setMessages] = useState<Data[]>([]),
     [initializing, setInitializing] = useState(true),
     [loadingThread, setLoadingThread] = useState(''),
@@ -456,7 +458,16 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     if (revision && (materials.length || !text.trim())) return;
     const initialId = tid;
     inFlight.current.add(initialId);
-    const content = text.trim() || '请处理上传的教学材料';
+    const rawContent = text.trim() || '请处理上传的教学材料';
+    const picked = derived ? null : pickedBlock;
+    const content = picked
+      ? (
+          `【选中课件区块 ${picked.selector}】\n` +
+          (picked.textExcerpt ? `原内容：${picked.textExcerpt.slice(0, 120)}\n` : '') +
+          `要求：${rawContent}`
+        ).slice(0, revision?.courseware ? 1200 : 4000)
+      : rawContent;
+    if (picked) setPickedBlock(null);
     setOutgoing((old) => ({ ...old, [initialId]: { text: content, files: materials } }));
     setError('');
     let id = tid;
@@ -1198,6 +1209,21 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
                       </p>
                     </div>
                   )}
+                  {pickedBlock && (
+                    <div className="row" role="status" style={{ padding: '6px 10px', marginBottom: '6px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                      <small style={{ color: '#1d4ed8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <strong>@{pickedBlock.selector}</strong>
+                        {pickedBlock.textExcerpt ? ` · ${pickedBlock.textExcerpt.slice(0, 60)}` : ''}
+                      </small>
+                      <button
+                        type="button"
+                        aria-label="移除选中区块"
+                        onClick={() => setPickedBlock(null)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
                   <textarea
                     ref={promptInput}
                     aria-label="教学任务"
@@ -1286,7 +1312,36 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
             key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}
             reload={artifactEpoch}
-            loaded={setArtifactData}
+            loaded={(snapshot) => {
+              setArtifactData(snapshot);
+              const shortTitle = typeof snapshot?.title === 'string' ? snapshot.title.trim() : '';
+              if (
+                tid &&
+                resource?.artifact_type === 'interactive_courseware' &&
+                snapshot?.status === 'ready' &&
+                shortTitle &&
+                shortTitle.length <= 40
+              ) {
+                const currentThread = threads.find((t) => t.thread_id === tid);
+                const curTitle = String(currentThread?.title || '').trim();
+                if (!curTitle || curTitle === '新对话' || curTitle.length > 28) {
+                  void api('v1/conversations/' + tid, 'PATCH', { title: shortTitle })
+                    .then(() =>
+                      setThreads((list) =>
+                        list.map((t) => (t.thread_id === tid ? { ...t, title: shortTitle } : t)),
+                      ),
+                    )
+                    .catch(() => {});
+                }
+              }
+            }}
+            onPickBlock={(sel) => {
+              setPickedBlock(sel);
+              setEditing(false);
+              sectionSet('工作台');
+              setMobilePaper(false);
+              requestAnimationFrame(() => promptInput.current?.focus());
+            }}
             close={() => showResource()}
             selectVersion={(version) => showResource({ ...resource, version })}
             refresh={() => refresh().catch(fail)}

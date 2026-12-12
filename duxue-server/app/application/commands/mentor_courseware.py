@@ -202,6 +202,7 @@ class MentorCoursewareCommandService:
         reverify_passed: bool | None,
         allow_unverified_override: bool = False,
         new_baseline: VerificationBaseline | None = None,
+        short_title: str | None = None,
     ) -> CoursewareVersion:
         cw = self._repo.get(courseware_id)
         if cw is None:
@@ -218,6 +219,9 @@ class MentorCoursewareCommandService:
             new_baseline=new_baseline,
             allow_generated_js=False,
         )
+        cleaned_title = (short_title or "").strip()[:40]
+        if revision_id is None and cleaned_title:
+            cw.title = cleaned_title
         self._repo.save_cas(cw, expected_state_revision=prev_rev)
         return published
 

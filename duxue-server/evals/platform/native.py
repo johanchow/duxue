@@ -8,8 +8,18 @@ from evals.platform.protocol import summarize_scores
 
 
 class NativeScorer:
-    def __init__(self, client, versions, *, timeout=300, interval=20, journal=None):
+    def __init__(
+        self,
+        client,
+        versions,
+        *,
+        configs=None,
+        timeout=300,
+        interval=20,
+        journal=None,
+    ):
         self.client, self.versions = client, versions
+        self.configs = configs or {}
         self.timeout, self.interval = timeout, interval
         self.journal = journal
         if journal:
@@ -39,9 +49,18 @@ class NativeScorer:
         observed,
         latency_ms,
         execution_error=None,
+        bridge_judgment=None,
     ):
+        from evals.platform.courseware import BRIDGE_EVALUATORS, report_bridge_scores
+
         required = spec["evaluators"]
-        unknown = set(required) - set(self.versions)
+        native_required = {k: v for k, v in required.items() if k in self.versions}
+        bridge_required = {
+            k: v
+            for k, v in required.items()
+            if k not in self.versions and k in BRIDGE_EVALUATORS
+        }
+        unknown = set(required) - set(native_required) - set(bridge_required)
         if unknown:
             raise ValueError(f"Unknown remote evaluators: {sorted(unknown)}")
         payload = {
@@ -59,14 +78,18 @@ class NativeScorer:
             "execution_latency_ms": latency_ms,
             **{
                 name.replace(".", "_"): "yes"
-                for name in required
+                for name in native_required
                 if not execution_error
             },
         }
         response = evidence.get("response", observed)
         with self.client.start_as_current_observation(
             name="eval.checkpoint",
-            input={k: v for k, v in evidence.items() if k != "response"},
+            input={
+                k: v
+                for k, v in evidence.items()
+                if k != "response" and not k.startswith("_")
+            },
             output={"response": response, "evaluation": payload},
             metadata=meta,
         ) as span:
@@ -76,6 +99,16 @@ class NativeScorer:
             # environment; update this observation after that SDK initialization.
             call_offline_task(lambda: None)
             trace_id, observation_id = span.trace_id, span.id
+        bridge_written = []
+        if bridge_required and not execution_error and bridge_judgment is not None:
+            bridge_written = report_bridge_scores(
+                self.client,
+                self.configs,
+                trace_id=trace_id,
+                observation_id=observation_id,
+                required=bridge_required,
+                judgment=bridge_judgment,
+            )
         self.client.flush()
         identity = {
             "case_id": case_id,
@@ -99,13 +132,33 @@ class NativeScorer:
                 "error": execution_error,
                 "grades": [],
             }
-        return {**identity, **self.collect(required, trace_id, observation_id)}
+        collected = (
+            self.collect(
+                required,
+                trace_id,
+                observation_id,
+                native_required=native_required,
+                extra_scores=bridge_written,
+            )
+            if bridge_required
+            else self.collect(required, trace_id, observation_id)
+        )
+        return {**identity, **collected}
 
-    def collect(self, required, trace_id, observation_id):
+    def collect(
+        self,
+        required,
+        trace_id,
+        observation_id,
+        *,
+        native_required=None,
+        extra_scores=(),
+    ):
+        poll_for = native_required if native_required is not None else required
         deadline = time.monotonic() + self.timeout
         scores = []
         last_error = None
-        while time.monotonic() < deadline:
+        while poll_for and time.monotonic() < deadline:
             try:
                 page = self.client.api.scores.get_many(
                     observation_id=observation_id,
@@ -125,7 +178,7 @@ class NativeScorer:
                     }
                 if all(
                     any(s["name"] == name and s.get("source") == "EVAL" for s in scores)
-                    for name in required
+                    for name in poll_for
                 ):
                     break
             except Exception as exc:
@@ -138,15 +191,25 @@ class NativeScorer:
                         "raw_scores": scores,
                     }
             time.sleep(self.interval)
-        wrong_versions = [
+        present_bridge = {
             s["name"]
             for s in scores
-            if s["name"] in required
+            if s.get("source") == "API"
+            and (s.get("metadata") or {}).get("scorer_mode") == "local_vlm_bridge"
+        }
+        merged_scores = list(scores) + [
+            s for s in extra_scores if s["name"] not in present_bridge
+        ]
+        wrong_versions = [
+            s["name"]
+            for s in merged_scores
+            if s["name"] in self.versions
+            and s["name"] in required
             and s.get("source") == "EVAL"
             and (s.get("metadata") or {}).get("evaluator_version_id")
             != self.versions[s["name"]]["versionId"]
         ]
-        result = summarize_scores(required, scores)
+        result = summarize_scores(required, merged_scores)
         if wrong_versions:
             result.update(
                 status="error",
@@ -157,4 +220,4 @@ class NativeScorer:
             result.setdefault(
                 "error", last_error or "native_evaluation_missing_or_ambiguous"
             )
-        return {**result, "raw_scores": scores}
+        return {**result, "raw_scores": merged_scores}

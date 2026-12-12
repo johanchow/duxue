@@ -138,7 +138,158 @@ def solve_turn(case, assets):
     return observations(obs, latency), evidence, latency, None
 
 
+def execute_courseware_item(
+    client,
+    item,
+    scorer,
+    *,
+    session_runner_factory=None,
+    judge_fn=None,
+):
+    from evals.platform.courseware import (
+        BRIDGE_EVALUATORS,
+        CoursewareSessionRunner,
+        count_repairs_from_events,
+        judge_courseware_vlm,
+    )
+
+    record = hydrate(item)
+    checks, total_latency, total_repairs = [], 0, 0
+    last_delivery_grade = "failed"
+    with tempfile.TemporaryDirectory(prefix="duxue-eval-assets-") as tmp:
+        assets = Path(tmp)
+        try:
+            materialize_assets(client, item, assets)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "case_id": record["id"],
+                "error": str(exc),
+                "checks": [],
+                "latency_ms": 0,
+            }
+        runner = (
+            session_runner_factory()
+            if session_runner_factory is not None
+            else CoursewareSessionRunner()
+        )
+        vlm_judge = judge_fn or judge_courseware_vlm
+        stopped = False
+        for check in record["checks"]:
+            if stopped:
+                checks.append(
+                    {
+                        "case_id": record["id"],
+                        "check_id": check["id"],
+                        "status": "not_run",
+                        "error": "prior_checkpoint_failed",
+                    }
+                )
+                continue
+            spec = item.expected_output["checks"][check["id"]]
+            capture = getattr(scorer, "capture_execution", lambda **kw: nullcontext())
+            probe = None
+            with capture(case_id=record["id"], check_id=check["id"]) as execution_recording:
+                try:
+                    observed, evidence, latency, error, probe = runner.execute_check(
+                        check,
+                        target_grade_hint=record.get("target_grade_hint"),
+                        assets_dir=assets,
+                    )
+                except Exception as exc:
+                    observed, evidence, latency, error = (
+                        {},
+                        {},
+                        0,
+                        f"{type(exc).__name__}: {exc}",
+                    )
+            total_latency += latency
+            if observed.get("delivery_grade"):
+                last_delivery_grade = observed["delivery_grade"]
+            if execution_recording is not None:
+                total_repairs += count_repairs_from_events(execution_recording.events)
+            bridge_judgment = None
+            needs_bridge = bool(set(spec["evaluators"]) & BRIDGE_EVALUATORS)
+            if needs_bridge and not error:
+                source_images = [
+                    (assets / name).read_bytes()
+                    for name in check.get("images", [])
+                    if (assets / name).is_file()
+                ]
+                try:
+                    bridge_judgment = vlm_judge(
+                        courseware_kind=record["courseware_kind"],
+                        prompt_text=str(check.get("prompt") or check.get("instruction") or ""),
+                        baseline=evidence.get("baseline"),
+                        reference_problem=item.expected_output.get("reference_problem"),
+                        case_criteria=spec.get("case_criteria", []),
+                        html_document=evidence.get("_html_document", ""),
+                        probe_observed=observed,
+                        screenshots=probe.screenshots if probe is not None else [],
+                        source_images=source_images,
+                    )
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+            result = scorer.evaluate(
+                case_id=record["id"],
+                check_id=check["id"],
+                spec=spec,
+                evidence=evidence,
+                observed=observed,
+                latency_ms=latency,
+                execution_error=error,
+                bridge_judgment=bridge_judgment,
+            )
+            if execution_recording is not None:
+                result["timings"] = execution_recording.timings()
+                result["execution_summary"] = [
+                    {
+                        k: event[k]
+                        for k in (
+                            "kind",
+                            "unit_id",
+                            "component_id",
+                            "node_id",
+                            "workflow_id",
+                            "model",
+                            "status",
+                            "duration_ms",
+                            "tokens_in",
+                            "tokens_out",
+                            "definition_digest",
+                        )
+                        if k in event
+                    }
+                    for event in execution_recording.events
+                    if event["kind"] == "model"
+                ]
+            result["observed"] = observed
+            checks.append(result)
+            print(f"{record['id']}/{check['id']}: {result['status']}", flush=True)
+            if check.get("action", "create") == "create" and observed.get("artifact_status") != "ready":
+                stopped = True
+    from evals.platform.metrics import compute_abstention_metrics, compute_task_cost_usd
+
+    states = {c["status"] for c in checks}
+    status = next((s for s in ("error", "fail", "not_run") if s in states), "pass")
+    cost = compute_task_cost_usd(checks)
+    abstention = compute_abstention_metrics(getattr(item, "metadata", None), checks)
+    return {
+        "case_id": record["id"],
+        "status": status,
+        "checks": checks,
+        "latency_ms": total_latency,
+        "repair_count": total_repairs,
+        "first_pass": status == "pass" and total_repairs == 0,
+        "delivery_grade": last_delivery_grade,
+        **({"cost_per_task": cost} if cost is not None else {}),
+        **({"abstention_metrics": abstention} if abstention else {}),
+    }
+
+
 def execute_item(client, item, scorer, backends):
+    if item.input.get("execution_target") == "courseware":
+        return execute_courseware_item(client, item, scorer)
     refs = {name: ref for name, ref in item.input.get("assets", {}).items()
             if ref.get("provider") == "oss"}
     with external_assets(refs):
@@ -274,6 +425,7 @@ def _execute_item(client, item, scorer, backends):
                     ) if k in event}
                     for event in execution_recording.events if event["kind"] == "model"
                 ]
+            result["observed"] = observed
             checks.append(result)
             print(f"{record['id']}/{check['id']}: {result['status']}", flush=True)
             if episode:
@@ -292,11 +444,17 @@ def _execute_item(client, item, scorer, backends):
                         ]
                     )
                     prior_outcome = observed.get("outcome")
+    from evals.platform.metrics import compute_abstention_metrics, compute_task_cost_usd
+
     states = {c["status"] for c in checks}
     status = next((s for s in ("error", "fail", "not_run") if s in states), "pass")
+    cost = compute_task_cost_usd(checks)
+    abstention = compute_abstention_metrics(getattr(item, "metadata", None), checks)
     return {
         "case_id": record["id"],
         "status": status,
         "checks": checks,
         "latency_ms": total_latency,
+        **({"cost_per_task": cost} if cost is not None else {}),
+        **({"abstention_metrics": abstention} if abstention else {}),
     }
