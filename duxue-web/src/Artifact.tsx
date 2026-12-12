@@ -48,7 +48,8 @@ export function Artifact({
     [dismissedRevErr, setDismissedRevErr] = useState(''),
     [pickerActive, setPickerActive] = useState(false),
     [acceptedVersion, setAcceptedVersion] = useState<number | null>(null),
-    [showDiffOverlay, setShowDiffOverlay] = useState(true);
+    [showDiffOverlay, setShowDiffOverlay] = useState(true),
+    [holdingCssCompare, setHoldingCssCompare] = useState(false);
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const actionMenu = useRef<HTMLDetailsElement>(null);
@@ -439,7 +440,19 @@ ${block.stem}`.slice(0, 2400);
                           : ''}
                       </span>
                       <div className="tools" style={{ gap: '6px' }}>
-                        {!historical && locDiff && (
+                        {!historical && locDiff && locDiff.op === 'update_css' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onPointerDown={() => setHoldingCssCompare(true)}
+                            onPointerUp={() => setHoldingCssCompare(false)}
+                            onPointerLeave={() => setHoldingCssCompare(false)}
+                            onPointerCancel={() => setHoldingCssCompare(false)}
+                          >
+                            {holdingCssCompare ? '正在预览原样式' : '按住对比原样式'}
+                          </button>
+                        )}
+                        {!historical && locDiff && locDiff.op !== 'update_css' && (
                           <button
                             type="button"
                             disabled={busy}
@@ -498,6 +511,7 @@ ${block.stem}`.slice(0, 2400);
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
                     presentation={presentation}
                     pickerActive={pickerActive}
+                    holdCompareCss={holdingCssCompare}
                     diffOverlay={
                       !presentation &&
                       !historical &&

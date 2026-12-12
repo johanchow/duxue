@@ -29,8 +29,11 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     VisualSpec,
 )
 from app.infrastructure.media.html_anchors import (
+    RevisionPlan,
     apply_localized_anchor_edit,
     build_courseware_outline,
+    build_node_index,
+    extract_css_summary,
     find_anchor_span,
 )
 from app.infrastructure.media.html_sandbox import (
@@ -470,6 +473,75 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             short_title=str(data.get("short_title") or data.get("change_summary") or "").strip()[:40],
         )
 
+    def _resolve_revision_plan(
+        self,
+        *,
+        html_document: str,
+        instruction: str,
+    ) -> RevisionPlan | None:
+        """Stage-1 orthogonal planner for natural-language revisions (no picker selection).
+
+        Separates Target (where) from Operation (what) so ambiguous targets or underspecified
+        instructions stop safely before editing instead of guessing or rewriting the whole page.
+        """
+        node_index = build_node_index(html_document)
+        if not node_index:
+            return None
+        plan_payload = {
+            "task": "resolve_courseware_revision_plan",
+            "mode_rule": (
+                "你是课件修订计划解析器，只做【定位 target】与【操作 operation】两维正交判定，严禁生成完整 HTML（html_document 必须为空字符串 \"\"）。\n"
+                "请严格按既有 JSON 外壳返回（change_summary=\"plan\", fallback_summary=\"plan\", html_document=\"\", runtime_libs=[]），"
+                "并在 patches 中仅返回 1 条 {\"search\": \"REVISION_PLAN\", \"replace\": \"<紧凑JSON字符串>\"}。\n"
+                "其中 replace 内的 JSON 必须包含：\n"
+                "- target_scope: \"node\" | \"block\" | \"multi_block\" | \"global\"\n"
+                "- target_anchor_ids: 从 node_index 中选出的精确 ID 数组（global 可为空数组 []）\n"
+                "- target_status: \"resolved\" | \"ambiguous\" | \"not_found\"\n"
+                "- operation: \"replace_text\" | \"replace_formula\" | \"update_css\" | \"insert_after_block\" | \"replace_block_html\" | \"update_block_and_script\"\n"
+                "- intent_status: \"clear\" | \"needs_clarification\"\n"
+                "- clarification_question: 当 target_status != \"resolved\" 或 intent_status == \"needs_clarification\" 时给出简短友好的中文反问，否则 \"\"。\n"
+                "重要区分：\n"
+                "1) 「把某块/某步改成深色/放大/浮动」属于 target_scope=\"block\" + operation=\"update_css\"（不是 global）；「把整个课件改成深色」才是 target_scope=\"global\" + operation=\"update_css\"。\n"
+                "2) 「把某步的公式改一下 / 优化一下这里」即使 target_status=\"resolved\"，只要没说清具体要改成什么，intent_status 必须填 \"needs_clarification\"，不要猜测改法。"
+            ),
+            "instruction": instruction,
+            "node_index": node_index,
+        }
+        data = _call_chat_json(
+            component="courseware.revise",
+            model=self._model,
+            user=json.dumps(plan_payload, ensure_ascii=False),
+        )
+        raw_plan: dict[str, Any] | None = None
+        if isinstance(data.get("target_status"), str) and isinstance(data.get("operation"), str):
+            raw_plan = data
+        else:
+            patches = data.get("patches")
+            if isinstance(patches, list) and len(patches) == 1 and isinstance(patches[0], dict):
+                if str(patches[0].get("search") or "").strip().upper() == "REVISION_PLAN":
+                    try:
+                        parsed = json.loads(str(patches[0].get("replace") or ""))
+                        if isinstance(parsed, dict):
+                            raw_plan = parsed
+                    except json.JSONDecodeError:
+                        raw_plan = None
+        if not raw_plan:
+            return None
+        raw_ids = raw_plan.get("target_anchor_ids")
+        anchor_ids = tuple(
+            str(x).strip()
+            for x in (raw_ids if isinstance(raw_ids, list) else [])
+            if isinstance(x, str) and str(x).strip()
+        )
+        return RevisionPlan(
+            target_scope=str(raw_plan.get("target_scope") or "block").strip(),
+            target_anchor_ids=anchor_ids,
+            target_status=str(raw_plan.get("target_status") or "not_found").strip(),
+            operation=str(raw_plan.get("operation") or "replace_block_html").strip(),
+            intent_status=str(raw_plan.get("intent_status") or "needs_clarification").strip(),
+            clarification_question=str(raw_plan.get("clarification_question") or "").strip(),
+        )
+
     def _try_anchor_localized_revision(
         self,
         *,
@@ -477,32 +549,50 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         baseline: VerificationBaseline,
         instruction: str,
         anchor_id: str,
+        planned_op: str | None = None,
+        planned_scope: str | None = None,
     ) -> DirectorDraftResult | None:
         """Fast Path for anchor-targeted edits: slice ONLY the target anchor, forbid silent full rewrite."""
-        span = find_anchor_span(current_version.html_document, anchor_id=anchor_id)
-        if span is None:
+        is_global_css = planned_op == "update_css" and planned_scope == "global"
+        span = None if is_global_css else find_anchor_span(current_version.html_document, anchor_id=anchor_id)
+        if not is_global_css and span is None:
             raise CoursewareInvariantViolationError(
                 "localized_anchor_not_found",
                 f"未找到圈选区域 {anchor_id}，已保留原版课件，请刷新后重新圈选。",
             )
         outline = build_courseware_outline(current_version.html_document)
+        css_summary = extract_css_summary(current_version.html_document)
+        anchor_label = span.anchor_id if span is not None else "global"
+        scope_hint = ""
+        if planned_op == "update_css" and planned_scope in {"block", "node"} and span is not None:
+            attr = "data-duxue-node-id" if span.anchor_id.startswith("node-") else "data-duxue-block-id"
+            scope_hint = f"\n注意：本次仅修改局部区域样式，CSS 选择器必须严格限定在 [{attr}=\"{span.anchor_id}\"] 内，不得改动其他区域或全局 :root。"
         localized_payload = {
             "task": "draft_anchor_localized_op",
             "mode_rule": (
                 "本次为【圈选局部精准修订】，严禁重写整份 HTML（必须保持 html_document 为空字符串 \"\"）。"
                 "请严格按既有 JSON 字段返回（change_summary, fallback_summary, patches, html_document=\"\", runtime_libs=[], requires_reverify, is_visual_only）：\n"
-                f"1) 若仅改文字或单条公式：patches 仅返回 1 条 {{\"search\": \"{span.anchor_id}\", \"replace\": \"替换后的新纯文本或新公式（不要包含外层标签）\"}}；\n"
-                f"2) 若需微调该块局部 HTML 结构（禁 script/style/on*，必须保留原属性 {span.anchor_id}）：patches 仅返回 1 条 {{\"search\": \"{span.anchor_id}\", \"replace\": \"替换后的完整目标块 HTML\"}}；\n"
-                "3) 仅当要求必须联动修改其他块或 <script> 交互逻辑时，patches 仅返回 1 条 {\"search\": \"ESCALATE_LINKED\", \"replace\": \"简述必须联动的原因\"}。"
+                f"1) 仅改文字或单条公式：patches 仅返回 1 条 {{\"search\": \"{anchor_label}\", \"replace\": \"替换后的新纯文本或新公式（不要包含外层标签）\"}}；\n"
+                "2) 改浅色/深色主题、配色或局部浮动样式：patches 仅返回 1 条 {\"search\": \"UPDATE_CSS\", \"replace\": \"纯 CSS 规则或 :root 变量覆盖（不要写 <style> 标签，局部样式用 [data-duxue-block-id=...] 精准限定范围）\"}；\n"
+                f"3) 在选中区域后补充一问/新讲解块：patches 仅返回 1 条 {{\"search\": \"INSERT_AFTER:{anchor_label}\", \"replace\": \"新增的单个 <section>...</section> HTML 片段（禁 script/style/on*）\"}}；\n"
+                f"4) 微调目标块局部 HTML 结构（禁 script/style/on*，必须保留原属性 {anchor_label}）：patches 仅返回 1 条 {{\"search\": \"{anchor_label}\", \"replace\": \"替换后的完整目标块 HTML\"}}；\n"
+                "5) 若修改要求不完整/未说明具体改法：patches 仅返回 1 条 {\"search\": \"NEEDS_CLARIFICATION\", \"replace\": \"简短友好的中文反问，请用户补充具体改法\"}；\n"
+                "6) 仅当要求必须联动修改其他块或 <script> 交互逻辑（如新增点击事件/滑块联动）时，patches 仅返回 1 条 {\"search\": \"ESCALATE_LINKED\", \"replace\": \"简述必须联动的原因\"}。"
+                + scope_hint
             ),
             "instruction": instruction,
-            "target_anchor_id": span.anchor_id,
-            "target_block_id": span.block_id,
-            "target_kind": span.kind,
-            "target_tag": span.tag,
-            "target_text": span.text_content,
-            "target_outer_html": span.outer_html,
+            "target_anchor_id": anchor_label,
+            "target_scope": planned_scope or (span.kind if span is not None else "global"),
+            **({"planned_operation": planned_op} if planned_op else {}),
+            **({
+                "target_block_id": span.block_id,
+                "target_kind": span.kind,
+                "target_tag": span.tag,
+                "target_text": span.text_content,
+                "target_outer_html": span.outer_html,
+            } if span is not None else {}),
             "page_outline": outline,
+            **({"css_vars_summary": css_summary} if css_summary else {}),
             "verification_baseline_summary": baseline.summary_answer[:600],
         }
         data = _call_chat_json(
@@ -514,6 +604,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         new_text = data.get("new_text")
         new_formula = data.get("new_formula")
         new_html = data.get("new_html")
+        new_css = data.get("new_css")
 
         # Compatible with existing courseware.revise.output.v1 schema (patches[0])
         if not op:
@@ -521,14 +612,26 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             if isinstance(patches, list) and len(patches) == 1 and isinstance(patches[0], dict):
                 p_search = str(patches[0].get("search") or "").strip()
                 p_replace = str(patches[0].get("replace") or "").strip()
-                if p_search.upper() == "ESCALATE_LINKED":
+                p_upper = p_search.upper()
+                if p_upper == "NEEDS_CLARIFICATION":
+                    raise CoursewareInvariantViolationError(
+                        "revision_needs_clarification",
+                        p_replace or "已定位到目标区域，但修改要求不够明确，请补充具体改法（已保留原版课件）。",
+                    )
+                if p_upper == "ESCALATE_LINKED":
                     op = "escalate_linked"
                     data["escalate_reason"] = p_replace
+                elif p_upper == "UPDATE_CSS":
+                    op = "update_css"
+                    new_css = p_replace
+                elif p_upper.startswith("INSERT_AFTER"):
+                    op = "insert_after_block"
+                    new_html = p_replace
                 elif p_replace:
-                    if p_replace.startswith("<") and (f'"{anchor_id}"' in p_replace or f"'{anchor_id}'" in p_replace):
+                    if p_replace.startswith("<") and (f'"{anchor_label}"' in p_replace or f"'{anchor_label}'" in p_replace):
                         op = "replace_block_html"
                         new_html = p_replace
-                    elif span.kind == "formula":
+                    elif span is not None and span.kind == "formula":
                         op = "replace_formula"
                         new_formula = p_replace
                     else:
@@ -538,19 +641,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         if op == "escalate_linked":
             logger.info(
                 "courseware.revise anchor=%s escalated to linked path: %s",
-                anchor_id,
+                anchor_label,
                 str(data.get("escalate_reason") or "")[:160],
             )
             return None
-        if op in {"replace_text", "replace_formula", "replace_block_html"}:
+        if op in {"replace_text", "replace_formula", "replace_block_html", "update_css", "insert_after_block"}:
             try:
                 updated_html, diff_meta = apply_localized_anchor_edit(
                     current_version.html_document,
-                    anchor_id=anchor_id,
+                    anchor_id=anchor_label,
                     op=op,
                     new_text=new_text,
                     new_formula=new_formula,
                     new_html=new_html,
+                    new_css=new_css,
                 )
             except ValueError as exc:
                 raise CoursewareInvariantViolationError(
@@ -562,11 +666,11 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 methodology_key=data.get("methodology_key") or current_version.methodology_key,
                 steps=(),
                 requires_reverify=bool(data.get("requires_reverify", False)),
-                target_step_ids=(anchor_id,),
+                target_step_ids=(anchor_label,) if anchor_label != "global" else (),
                 html_document=updated_html,
                 runtime_libs=current_version.runtime_libs,
                 fallback_summary=str(data.get("fallback_summary") or current_version.fallback_summary or baseline.summary_answer[:240]),
-                is_visual_only=bool(data.get("is_visual_only", False)),
+                is_visual_only=bool(data.get("is_visual_only", op == "update_css")),
                 localized_diff=diff_meta,
             )
         raise CoursewareInvariantViolationError(
@@ -584,20 +688,61 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         critique: str | None = None,
         source_image_urls: tuple[str, ...] = (),
     ) -> DirectorDraftResult:
-        if (
-            target_step_id
-            and critique is None
-            and (target_step_id.startswith("node-") or target_step_id.startswith("blk-"))
-            and current_version.html_document.strip()
-        ):
-            localized = self._try_anchor_localized_revision(
-                current_version=current_version,
-                baseline=baseline,
-                instruction=instruction,
-                anchor_id=target_step_id,
-            )
-            if localized is not None:
-                return localized
+        if critique is None and current_version.html_document.strip():
+            if target_step_id and (target_step_id.startswith("node-") or target_step_id.startswith("blk-")):
+                localized = self._try_anchor_localized_revision(
+                    current_version=current_version,
+                    baseline=baseline,
+                    instruction=instruction,
+                    anchor_id=target_step_id,
+                )
+                if localized is not None:
+                    return localized
+            elif not target_step_id and ("data-duxue-block-id=" in current_version.html_document or "data-duxue-node-id=" in current_version.html_document):
+                plan = self._resolve_revision_plan(
+                    html_document=current_version.html_document,
+                    instruction=instruction,
+                )
+                if plan is not None:
+                    if plan.target_status != "resolved":
+                        raise CoursewareInvariantViolationError(
+                            "localized_target_ambiguous",
+                            plan.clarification_question
+                            or "无法唯一确定要修改的区域，请指明具体步骤或点击「点选提问」选中目标区域（已保留原版课件）。",
+                        )
+                    if plan.intent_status == "needs_clarification":
+                        raise CoursewareInvariantViolationError(
+                            "revision_needs_clarification",
+                            plan.clarification_question
+                            or "已定位到目标区域，但修改要求还不够明确，请补充具体要改成什么（已保留原版课件）。",
+                        )
+                    if plan.operation == "update_css" and plan.target_scope == "global":
+                        localized = self._try_anchor_localized_revision(
+                            current_version=current_version,
+                            baseline=baseline,
+                            instruction=instruction,
+                            anchor_id="global",
+                            planned_op="update_css",
+                            planned_scope="global",
+                        )
+                        if localized is not None:
+                            return localized
+                    elif (
+                        plan.operation in {"replace_text", "replace_formula", "update_css", "insert_after_block", "replace_block_html"}
+                        and plan.target_scope in {"node", "block"}
+                        and len(plan.target_anchor_ids) == 1
+                    ):
+                        localized = self._try_anchor_localized_revision(
+                            current_version=current_version,
+                            baseline=baseline,
+                            instruction=instruction,
+                            anchor_id=plan.target_anchor_ids[0],
+                            planned_op=plan.operation,
+                            planned_scope=plan.target_scope,
+                        )
+                        if localized is not None:
+                            return localized
+                    # multi_block or update_block_and_script falls through cleanly to linked path
 
         focus_hints = extract_focus_hints(
             current_version.html_document,

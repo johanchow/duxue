@@ -408,7 +408,12 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     flush();
     return out;
   }
+  var activeDiffBadge = null;
   function clearDiffOverlay(){
+    if (activeDiffBadge && activeDiffBadge.parentNode) {
+      activeDiffBadge.parentNode.removeChild(activeDiffBadge);
+    }
+    activeDiffBadge = null;
     if (!activeDiffEl) return;
     if (activeDiffEl.dataset && activeDiffEl.dataset.duxueOrigHtml !== undefined) {
       activeDiffEl.innerHTML = activeDiffEl.dataset.duxueOrigHtml;
@@ -420,9 +425,29 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     activeDiffEl.style.borderRadius = '';
     activeDiffEl = null;
   }
+  function attachDiffBadge(targetEl, labelText){
+    var badge = document.createElement('div');
+    badge.setAttribute('data-duxue-diff-badge', '1');
+    badge.textContent = labelText;
+    badge.style.cssText = 'display:inline-block;background:#16a34a;color:#fff;font-size:11px;line-height:18px;padding:1px 8px;border-radius:999px;margin-bottom:6px;font-family:system-ui,sans-serif;font-weight:600;';
+    targetEl.insertBefore(badge, targetEl.firstChild);
+    activeDiffBadge = badge;
+  }
   function applyDiffOverlay(active, diff){
     clearDiffOverlay();
-    if (!active || !diff || !diff.anchor_id) return;
+    if (!active || !diff) return;
+    if (diff.op === 'update_css') {
+      if (document.body) {
+        var b = document.createElement('div');
+        b.setAttribute('data-duxue-diff-badge', '1');
+        b.textContent = '已应用样式修订 · 可按住对比原样式';
+        b.style.cssText = 'position:fixed;top:10px;right:10px;z-index:2147483646;background:#16a34a;color:#fff;font-size:12px;padding:4px 10px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,0.18);font-family:system-ui,sans-serif;';
+        document.body.appendChild(b);
+        activeDiffBadge = b;
+      }
+      return;
+    }
+    if (!diff.anchor_id) return;
     var aid = String(diff.anchor_id).replace(/"/g, '');
     var el = document.querySelector('[data-duxue-node-id="' + aid + '"]') || document.querySelector('[data-duxue-block-id="' + aid + '"]');
     if (!el) return;
@@ -432,6 +457,10 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     el.style.backgroundColor = 'rgba(22,163,74,0.06)';
     el.style.borderRadius = '6px';
     try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+    if (diff.op === 'insert_after_block') {
+      attachDiffBadge(el, '本轮新增区域');
+      return;
+    }
     if (diff.op === 'replace_text' && typeof diff.old_text === 'string' && typeof diff.new_text === 'string') {
       el.dataset.duxueOrigHtml = el.innerHTML;
       el.innerHTML = inlineTextDiffHtml(diff.old_text, diff.new_text);
@@ -461,9 +490,14 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
       }
     }
   }
+  function setHoldCompareCss(holding){
+    var overrideStyle = document.querySelector('style[data-duxue-theme-override="1"]');
+    if (overrideStyle) overrideStyle.disabled = !!holding;
+  }
   window.addEventListener('message', function(e){
     if (e.data && e.data.type === 'mathstage:picker') setPicker(e.data.enabled);
     if (e.data && e.data.type === 'mathstage:diff-overlay') applyDiffOverlay(!!e.data.active, e.data.diff || null);
+    if (e.data && e.data.type === 'mathstage:hold-compare-css') setHoldCompareCss(!!e.data.holding);
   });
   document.addEventListener('mousemove', onPickerMove, true);
   document.addEventListener('click', onPickerClick, true);

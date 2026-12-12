@@ -320,3 +320,175 @@ def test_version_tree_a_b_c_undo_to_b_and_reject_stale_write_from_a():
     assert cw.current_version.version_no == 2
     assert cw.current_version.parent_version_no == 1
     assert "已知数列满足线性递推关系。" in cw.current_version.html_document
+
+
+def test_update_css_and_insert_after_block_preserve_existing_body_and_scripts():
+    anchored = inject_courseware_anchors(SAMPLE_HTML)
+    body_start = anchored.index("<body>")
+
+    # 1. update_css: injects override style before </head>, body & script are byte-for-byte untouched
+    styled, css_diff = apply_localized_anchor_edit(
+        anchored,
+        anchor_id="blk-1",
+        op="update_css",
+        new_css=":root { --bg: #0f172a; } body { background: #0f172a; color: #e2e8f0; }",
+    )
+    assert 'data-duxue-theme-override="1"' in styled
+    assert styled[styled.index("<body>"):] == anchored[body_start:]
+    assert css_diff["op"] == "update_css"
+
+    # Security rejection on malicious CSS
+    with pytest.raises(ValueError, match="禁止"):
+        apply_localized_anchor_edit(
+            anchored,
+            anchor_id="blk-1",
+            op="update_css",
+            new_css="@import url(https://evil.test/x.css);",
+        )
+
+    # 2. insert_after_block: inserts fresh anchored <section> right after blk-2 without touching blk-1/blk-2/script
+    span_blk2 = find_anchor_span(styled, anchor_id="blk-2")
+    assert span_blk2 is not None
+    inserted, ins_diff = apply_localized_anchor_edit(
+        styled,
+        anchor_id="blk-2",
+        op="insert_after_block",
+        new_html='<section class="step"><h3>变式思考</h3><p>若 n=6 则结果为 63。</p></section>',
+    )
+    assert ins_diff["op"] == "insert_after_block"
+    assert ins_diff["anchor_id"] == "blk-3"
+    assert 'data-duxue-block-id="blk-3"' in inserted
+    assert inserted[:span_blk2.outer_end] == styled[:span_blk2.outer_end]
+    assert inserted.endswith(styled[span_blk2.outer_end:])
+
+
+def test_natural_language_target_x_operation_plan_and_clarification_gates():
+    anchored = inject_courseware_anchors(SAMPLE_HTML)
+    baseline = VerificationBaseline.create(
+        confidence="high",
+        summary_answer="S_n = 1/(n+1)",
+        stem_text="已知数列满足递推关系",
+        subject="math",
+    )
+    cur_ver = CoursewareVersion(
+        version_no=1,
+        parent_version_no=None,
+        baseline_hash=baseline.baseline_hash,
+        change_summary="初版",
+        verification_status="verified",
+        html_document=anchored,
+        runtime_libs=("katex",),
+    )
+    adapter = ModelDirectorAdapter(model="qwen4-max")
+
+    # Case 1: "把步骤 2 改成深色" (no picker selection!) -> target=blk-2 x op=update_css (localized CSS!)
+    calls_1: list[dict] = []
+
+    def _fake_local_dark(*, component, model, user):
+        payload = json.loads(user)
+        calls_1.append(payload)
+        if payload["task"] == "resolve_courseware_revision_plan":
+            return {
+                "change_summary": "plan",
+                "fallback_summary": "plan",
+                "html_document": "",
+                "patches": [{
+                    "search": "REVISION_PLAN",
+                    "replace": json.dumps({
+                        "target_scope": "block",
+                        "target_anchor_ids": ["blk-2"],
+                        "target_status": "resolved",
+                        "operation": "update_css",
+                        "intent_status": "clear",
+                        "clarification_question": "",
+                    }),
+                }],
+            }
+        return {
+            "change_summary": "将步骤 2 改为深色卡片",
+            "fallback_summary": "步骤 2 深色样式",
+            "html_document": "",
+            "is_visual_only": True,
+            "patches": [{
+                "search": "UPDATE_CSS",
+                "replace": '[data-duxue-block-id="blk-2"] { background: #0f172a; color: #f8fafc; }',
+            }],
+        }
+
+    with patch("app.infrastructure.ai.mentor_courseware_adapters._call_chat_json", side_effect=_fake_local_dark):
+        res = adapter.draft_revision(
+            current_version=cur_ver,
+            baseline=baseline,
+            instruction="把步骤 2 改成深色",
+            target_step_id=None,
+        )
+    assert len(calls_1) == 2
+    assert all("current_html" not in c for c in calls_1)
+    assert res.localized_diff is not None and res.localized_diff["op"] == "update_css"
+    assert '[data-duxue-block-id="blk-2"]' in res.html_document
+    assert res.html_document[res.html_document.index("<body>"):] == anchored[anchored.index("<body>"):]
+
+    # Case 2: "把步骤 2 那个公式改一下" -> target resolved, but intent_status=needs_clarification -> stops safely!
+    calls_2: list[dict] = []
+
+    def _fake_needs_clarification(*, component, model, user):
+        calls_2.append(json.loads(user))
+        return {
+            "change_summary": "plan",
+            "fallback_summary": "plan",
+            "html_document": "",
+            "patches": [{
+                "search": "REVISION_PLAN",
+                "replace": json.dumps({
+                    "target_scope": "node",
+                    "target_anchor_ids": ["node-5"],
+                    "target_status": "resolved",
+                    "operation": "replace_formula",
+                    "intent_status": "needs_clarification",
+                    "clarification_question": "已定位到步骤 2 的公式 S_n = 1/n，请问您希望改成什么公式？",
+                }),
+            }],
+        }
+
+    with patch("app.infrastructure.ai.mentor_courseware_adapters._call_chat_json", side_effect=_fake_needs_clarification):
+        with pytest.raises(CoursewareInvariantViolationError) as exc_clarify:
+            adapter.draft_revision(
+                current_version=cur_ver,
+                baseline=baseline,
+                instruction="把步骤 2 那个公式改一下",
+                target_step_id=None,
+            )
+    assert exc_clarify.value.code == "revision_needs_clarification"
+    assert "请问您希望改成什么公式" in exc_clarify.value.message
+    assert len(calls_2) == 1
+
+    # Case 3: ambiguous target -> stops safely after 1 call!
+    def _fake_ambiguous(*, component, model, user):
+        return {
+            "change_summary": "plan",
+            "fallback_summary": "plan",
+            "html_document": "",
+            "patches": [{
+                "search": "REVISION_PLAN",
+                "replace": json.dumps({
+                    "target_scope": "node",
+                    "target_anchor_ids": [],
+                    "target_status": "ambiguous",
+                    "operation": "replace_text",
+                    "intent_status": "clear",
+                    "clarification_question": "页面中有多处类似表述，请使用「点选提问」或指明具体步骤。",
+                }),
+            }],
+        }
+
+    with patch("app.infrastructure.ai.mentor_courseware_adapters._call_chat_json", side_effect=_fake_ambiguous):
+        with pytest.raises(CoursewareInvariantViolationError) as exc_amb:
+            adapter.draft_revision(
+                current_version=cur_ver,
+                baseline=baseline,
+                instruction="把那句话改短一点",
+                target_step_id=None,
+            )
+    assert exc_amb.value.code == "localized_target_ambiguous"
+
+

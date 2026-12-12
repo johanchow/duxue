@@ -1,6 +1,6 @@
 # 读学系统 — MathStage 全学科交互引擎与协议专题设计
 
-> 状态：演进收敛设计（v2.2 · 2026-12-12）  
+> 状态：演进收敛设计（v2.3 · 2026-12-12）  
 > 归属域：`ArtifactWorkspace` 渲染与沙箱基础设施子域（`Duxue MathStage Runtime`）  
 > 关联：[ArtifactWorkspace Domain 设计](domain-artifact-workspace.md) · [前端统一架构设计](ARCHITECTURE-frontend.md) · [Agent 与 Workflow 配置](design-agent.md) · [沙箱与原语注入实现](../../duxue-server/app/infrastructure/media/html_sandbox.py)
 
@@ -11,7 +11,7 @@
 > 3. **可假设变换（通过 LLM 进行改题与迭代修订）**：教师/家长可通过自然语言对话要求 LLM 改题、改条件、改数字或变换图形假设，经 `ProblemSolving` 独立复核与局部修订后生成可追溯的新版本课件继续演示。
 > 4. **高首通率与工程简洁（标准 Web 生态唯一主路径）**：优先使用 LLM 预训练最熟练的**标准 Web 生态（原生 SVG / Canvas 2D + 原生 HTML 控件 + Pointer Events + Three.js + KaTeX）**，不再维护双套实现路径，**严禁为了小众场景强迫模型编写冷门库（如 JSXGraph）或重型私有 DSL** 导致生成失败率飙升；动态交互课件默认走强模型路径。
 > 5. **真实交互可用性门禁**：沙箱不仅验“首屏不报错 + 非白屏 + 零外网 CSP”，还须**直接驱动真实 DOM 控件**（原生滑块/开关/按钮/`[data-draggable]` 拖点等）验证“零 JS 运行时错误（报错带函数堆栈）+ 操作后画面或读数确有变化 + 复位无异常”。
-> 6. **精准局部修订、防冲突与阅读态可视化对比（类 Cursor 迭代体验）**：支持用户在渲染态直接圈选课件区域（所见即所写，高亮真实可写粒度）加入对话继续追问或修改；后端按**锚点源码区间切片 + 类型化补丁（Typed Ops）**限制写入面并执行原始源码区间 `[start, end)` 替换（严禁局部失败静默降级整页重写），保证区外字节零改动；通过 `parent_version_id` 版本树、写时事务基线复核与非全屏布局可见性门禁，支持 `A → B → C` 连续迭代与精确撤销；并在阅读态提供文字内联修订、公式完整新旧对照与图形/动画同状态暂停对比。
+> 6. **精准局部修订、防冲突与阅读态可视化对比（类 Cursor 迭代体验）**：**圈选元素与纯自然语言描述共用同一套修订协议**——系统先正交确定「目标 `target`」「操作 `operation`」与「写入范围 `write_boundary`」，再基于当前版本应用类型化补丁（Typed Ops）并执行原始源码区间 `[start, end)` 替换（严禁局部失败静默降级整页重写），保证区外字节零改动；定位不明或意图不完整时保留原版并澄清；通过 `parent_version_id` 版本树、写时事务基线复核与非全屏布局可见性门禁，支持 `A → B → C` 连续迭代与精确撤销；并在阅读态提供文字内联修订、公式完整新旧对照与图形/动画同状态暂停对比。
 > 7. **视图清晰与结构去冗余**：课件主体不再重复堆砌对话侧已有的概括标题，直接从完整题面与演示开始；同时提供“分步动画演示”与“完整解析直铺”两种形态时，必须通过显式模式切换栏切换（而非易误解为先后关系的双栏并排），且未全屏态下保持默认动画视图与播放控制栏清晰可达。
 
 > **命名说明**：沿用历史代码与容器标识 `MathStage`（`MathStageHost`、`mathstage-*.js`、`runtime_libs`）保持兼容，但本专题面向 **K12 全学科（数学、物理、化学、生物等）** 互动课件与原理探索演示。
@@ -146,29 +146,29 @@ flowchart TB
 2. **缺少版本树与布局可见性门禁**：现有 `acceptedVersion` + `version - 1` 无法表达 `A → B → C` 连续迭代与迟到写入防护；且两次修改后页面变乱既可能是版本错位，也可能是串行整页重写破坏布局——仅验“标签闭合 + 零 JS 报错”拦不住“解析盖住动画、播放键被挤出视口”；
 3. **缺少阅读态可视化 Diff**：纯版本切换难以直接看出文字、公式、图形或动画的具体变化。
 
-### 6.2 选区表达、源码区间替换与类型化补丁（Typed Ops）
+### 6.2 统一修订协议：`Target × Operation × WriteBoundary` 与类型化补丁（Typed Ops）
 
-底层资产依然保持**标准自包含 HTML / CSS / JS**（不造重型私有 DSL），在圈选与落盘之间引入**「双视图定位包 + 类型化补丁」**：
+底层资产依然保持**标准自包含 HTML / CSS / JS**（不造重型私有 DSL）。无论用户通过**圈选元素**还是**纯自然语言描述**发起修订，均进入同一套两阶段协议：**先定计划（定位到哪里 × 要做什么 × 允许写哪里），再打补丁**。
 
 1. **所见即所写（持久锚点与粒度透明）**：
    - 课件首次生成入库前，由服务端 HTML 解析器（而非模型手写）为语义块及细粒度可编辑节点注入持久锚点：`data-duxue-block-id="blk-*"`（顶层块）与 `data-duxue-node-id="node-*"`（文字段落、单条 KaTeX 公式、独立 SVG 标注元素）；锚点在插入、重排与后续修订中继承；
-   - 圈选时前端**立刻高亮真实可编辑范围**。Canvas 位图舞台或历史未标注课件若只能定位到整座舞台，提交前即明确高亮并提示该粒度；
-   - 前端提交修订时传结构化定位包：`target_block_id`、`target_node_id`（可选）、`base_version_id`（当前眼前的预览版本）。
-2. **最小上下文切片（双视图传给 LLM）**：
-   - **选区自身**：目标节点/块的原始 HTML 片段 + 纯文本预览；
-   - **整页大纲（目录树）**：仅传各块 ID 与标题/控件摘要（不传整页 HTML）；
-   - **按需依赖**：涉及样式传 `<style>` 的 `:root` CSS 变量表；涉及交互逻辑传关联 `<script>` 片段；涉及补充一问/改题先走 `ProblemSolving` 独立求解生成新 `VerificationBaseline`。
-3. **5 类类型化补丁（Typed Ops）与最小写入授权**：
+   - 圈选时前端**立刻高亮真实可编辑范围**（Canvas 位图舞台或历史未标注课件若只能定位到整座舞台，提交前即明示该粒度），提交时携带 `target_block_id`/`target_node_id` 与 `base_version_id`。
+2. **Stage 1 · 修订计划解析（正交拆分 `target` 与 `operation`，严禁混成单一路由枚举）**：
+   - **`target`（改哪里）**：`{ scope: "node" | "block" | "multi_block" | "global", anchor_ids: [...], status: "resolved" | "ambiguous" | "not_found" }`。圈选请求直接 `resolved`（0 定位耗时）；纯描述请求由模型读取 1–2KB 的块/节点索引表做语义定位（不靠关键词正则）；
+   - **`operation`（做什么）**：`{ op: "replace_text" | "replace_formula" | "update_css" | "insert_after_block" | "replace_block_html" | "update_block_and_script", intent_status: "clear" | "needs_clarification", clarification_question?: string }`。例如：「把步骤 2 改成深色」解析为 `target=blk-2` × `op=update_css`（局部样式而非全局）；「把步骤 2 那个公式改一下」即使 `target=node-7` 已命中，因 `intent_status=needs_clarification` 也不会过早动手乱改；
+   - **`write_boundary`（写入边界）**：服务端根据 `target` + `operation` 锁定本轮允许写入的源码区间 / CSS 作用域 / 插入点。只要 `target.status != "resolved"` 或 `intent_status == "needs_clarification"`，**直接保留原版并提示澄清或引导点选，绝不过早动手**。
+3. **Stage 2 · 最小上下文切片与 5 类类型化补丁（Typed Ops）**：
+   - 仅将 `write_boundary` 对应的目标源码片段 + 整页大纲 + 按需依赖（`:root` CSS 变量表 / 关联 `<script>` / 新问独立求解基线）发给修订模型，**不传整页 HTML**；
 
 | 补丁类型 | 适用修改要求 | LLM 返回载荷 | 服务端落盘与写入边界 |
 | :--- | :--- | :--- | :--- |
 | `replace_text` / `replace_formula` | 改文字、改推导表述、改单条公式 | 仅新纯文本或新 LaTeX（禁 HTML/JS） | 解析器定位原始源码 `[start, end)` 区间直接切片替换，**区外字节零改动** |
-| `update_css` | 改全局浅色/深色主题、配色、局部浮动样式 | CSS 变量或局部样式规则补丁 | 仅更新 `<style>` 变量块或目标块样式，不动正文与脚本 |
-| `insert_after_block` | 在选中区域后补充 1 问和讲解 | 新增单个 `<section>` HTML 片段（含新锚点） | 在锚点源码末尾原子插入，原有块字节零改动；涉及新结论须先经独立复核 |
+| `update_css` | 改全局或指定块的浅/深色主题、配色、浮动样式 | 纯 CSS 规则或 `:root` 变量覆盖（可按 `[data-duxue-block-id]` 限定局部） | 注入/更新 `<style data-duxue-theme-override="1">`，不动 `<body>` 与 `<script>` |
+| `insert_after_block` | 在选中或定位到的区域后补充 1 问和讲解 | 新增单个 `<section>` HTML 片段（禁 script/style/on*） | 自动分配不冲突的新锚点并原子插在目标块源码末尾，原有块字节零改动；涉及新结论须先经独立复核 |
 | `replace_block_html` | 单块卡片重排或局部结构调整 | 目标块内部 HTML 片段（禁 `<style>`/`<script>`/`on*`） | 替换目标块源码区间 `[start, end)`，不整页重序列化 |
 | `update_block_and_script` | 改交互逻辑（如增加点击效果、滑块联动）或跨块联动 | 目标块 HTML + 关联 `<script>` 片段（及显式 `linked_blocks` 与理由） | 服务端复核可写白名单后替换，**强制过 Playwright 真实交互与非全屏布局门禁** |
 
-4. **硬禁止规则**：定位失败、补丁不合法或依赖不明时**保留原版并显式报错**，**严禁局部请求静默降级为整页生成（`force_full_html`）**。
+4. **硬禁止规则**：定位失败、意图不明、补丁不合法或依赖不明时**保留原版并显式提示**，**严禁局部请求静默降级为整页生成（`force_full_html`）**。
 
 ### 6.3 连续修订版本树、防冲突与非全屏布局门禁
 
@@ -182,9 +182,9 @@ flowchart TB
 
 ### 6.4 耗时拆解与渲染态可视化 Diff 协议
 
-1. **两段耗时实测指标（以真实课件 P50/P95 验收，不空设静态秒数）**：
-   - **TTLP（提交 → 看到局部预览）**：仅对零脚本风险的 `replace_text` / `replace_formula` 开放原位即时预览，后台并行完成完整候选版校验后再开放「接受」；涉及 HTML/CSS/JS 的改动须先过轻量门禁再展示；
-   - **TTV（提交 → 完整校验通过可接受）**：含沙箱验证耗时（涉及改题复核或共享脚本单独统计）；同步统计**意外升级为联动修改的比例**。
+1. **三段耗时实测指标（按改动类型分层验收，不空设静态秒数）**：
+   - **简单字段与主题样式修改**（`replace_text` / `replace_formula` / `update_css`）：以秒级可见预览为目标；仅对零脚本风险的纯文本/纯公式开放原位即时预览，后台并行完成完整候选版校验后再开放「接受」；
+   - **创作、联动或求解复核类修改**（`insert_after_block` / `update_block_and_script` / 改题重算）：分别衡量 **定位耗时（Locate）**、**预览生成耗时（TTLP）** 与 **沙箱/复核验证耗时（TTV）**，同步统计**意外升级为联动修改的比例**，用真实课件集记录 P50/P95。
 2. **三层阅读态可视化 Diff（无需引入通用富文本 Diff 引擎）**：
 
 | 修改对象 | 老师在阅读态看到的对比体验 |

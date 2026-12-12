@@ -32,6 +32,15 @@ _FORBIDDEN_FRAGMENT_RE = re.compile(
     r"<\s*(?:script|style|iframe|object|embed|link)\b|\bon[a-z]+\s*=|javascript\s*:",
     re.I,
 )
+_FORBIDDEN_CSS_RE = re.compile(
+    r"</\s*style|<\s*script|@import\b|expression\s*\(|javascript\s*:|url\s*\(\s*['\"]?\s*https?:",
+    re.I,
+)
+_ROOT_CSS_RE = re.compile(r":root\s*\{[^}]{1,2000}\}", re.S)
+_STYLE_OVERRIDE_RE = re.compile(
+    r"<style\b[^>]*\bdata-duxue-theme-override\s*=\s*['\"]1['\"][^>]*>.*?</style>",
+    re.I | re.S,
+)
 _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _ANCHOR_ID_RE = re.compile(r"^(?:blk|node)-[a-zA-Z0-9_-]{1,48}$")
@@ -50,6 +59,18 @@ class AnchorSpan:
     outer_html: str
     inner_html: str
     text_content: str
+
+
+@dataclass(frozen=True)
+class RevisionPlan:
+    """Orthogonal Stage-1 revision plan separating Target, Operation, and WriteBoundary."""
+
+    target_scope: str  # "node" | "block" | "multi_block" | "global"
+    target_anchor_ids: tuple[str, ...]
+    target_status: str  # "resolved" | "ambiguous" | "not_found"
+    operation: str  # "replace_text" | "replace_formula" | "update_css" | "insert_after_block" | "replace_block_html" | "update_block_and_script"
+    intent_status: str  # "clear" | "needs_clarification"
+    clarification_question: str = ""
 
 
 def _line_offsets(source: str) -> list[int]:
@@ -367,6 +388,43 @@ def build_courseware_outline(html_document: str, *, max_blocks: int = 24) -> lis
     return outline
 
 
+def build_node_index(html_document: str, *, max_items: int = 48) -> list[dict[str, str]]:
+    """Build a compact block+node index (~1-2KB) for natural-language Target localization."""
+    if not html_document:
+        return []
+    indexer = _SpanIndexer(html_document)
+    indexer.feed(html_document)
+    indexer.close()
+    items: list[dict[str, str]] = []
+    for el in sorted(indexer.elements, key=lambda e: e["outer_start"]):
+        attrs = el["attrs"]
+        bid = attrs.get("data-duxue-block-id")
+        nid = attrs.get("data-duxue-node-id")
+        if not bid and not nid:
+            continue
+        preview = _strip_text(html_document[el["inner_start"]:el["inner_end"]])[:64]
+        if bid:
+            items.append({
+                "id": bid,
+                "parent_block": bid,
+                "kind": "block",
+                "tag": el["tag"],
+                "preview": preview,
+            })
+        if nid:
+            node_kind = _classify_node_kind(el["tag"], attrs, el["in_svg"]) or "text"
+            items.append({
+                "id": nid,
+                "parent_block": bid or el.get("block_id") or "",
+                "kind": node_kind,
+                "tag": el["tag"],
+                "preview": preview,
+            })
+        if len(items) >= max_items:
+            break
+    return items
+
+
 def _has_balanced_tags(fragment: str) -> bool:
     """Verify a localized HTML fragment has cleanly balanced open/close tags."""
     stack: list[str] = []
@@ -394,6 +452,70 @@ def _has_balanced_tags(fragment: str) -> bool:
     return not unbalanced and len(stack) == 0
 
 
+def extract_css_summary(html_document: str, *, max_chars: int = 1200) -> str:
+    """Extract compact `:root` CSS variables and existing override block for style-only edits."""
+    if not html_document:
+        return ""
+    parts: list[str] = []
+    for m in _ROOT_CSS_RE.finditer(html_document):
+        parts.append(m.group(0).strip())
+    override = _STYLE_OVERRIDE_RE.search(html_document)
+    if override:
+        parts.append(override.group(0).strip())
+    return "\n".join(parts)[:max_chars]
+
+
+def _collect_existing_anchor_ids(html_document: str) -> tuple[set[str], set[str]]:
+    blocks = set(re.findall(r'data-duxue-block-id\s*=\s*["\']([^"\']+)["\']', html_document))
+    nodes = set(re.findall(r'data-duxue-node-id\s*=\s*["\']([^"\']+)["\']', html_document))
+    return blocks, nodes
+
+
+def _inject_fresh_anchors_in_fragment(
+    fragment: str,
+    *,
+    existing_blocks: set[str],
+    existing_nodes: set[str],
+) -> tuple[str, str]:
+    """Ensure an inserted HTML fragment has a fresh non-colliding `data-duxue-block-id` and node IDs."""
+    next_blk = 1
+    while f"blk-{next_blk}" in existing_blocks:
+        next_blk += 1
+    root_blk_id = f"blk-{next_blk}"
+    existing_blocks.add(root_blk_id)
+
+    # Strip any colliding block/node IDs inside the fragment before assigning fresh ones
+    cleaned = re.sub(r'\s+data-duxue-(?:block|node)-id\s*=\s*["\'][^"\']*["\']', "", fragment)
+    # Attach root_blk_id to the very first opening tag
+    m = re.match(r"(\s*<[a-zA-Z][a-zA-Z0-9-]*)", cleaned)
+    if not m:
+        raise ValueError("新增块 HTML 必须以合法标签开头")
+    with_root = cleaned[:m.end()] + f' data-duxue-block-id="{root_blk_id}"' + cleaned[m.end():]
+
+    # Wrap in minimal body to reuse inject_courseware_anchors for inner nodes, then unwrap
+    next_node = 1
+    while f"node-{next_node}" in existing_nodes:
+        next_node += 1
+
+    # Assign fresh node IDs to leaf text tags inside the fragment
+    def _add_node_id(match: re.Match[str]) -> str:
+        nonlocal next_node
+        while f"node-{next_node}" in existing_nodes:
+            next_node += 1
+        nid = f"node-{next_node}"
+        existing_nodes.add(nid)
+        next_node += 1
+        return f'{match.group(1)} data-duxue-node-id="{nid}"'
+
+    with_nodes = re.sub(
+        r"(<(?:p|h[1-6]|li|blockquote|figcaption)\b)(?![^>]*data-duxue-node-id)",
+        _add_node_id,
+        with_root,
+        flags=re.I,
+    )
+    return with_nodes, root_blk_id
+
+
 def apply_localized_anchor_edit(
     html_document: str,
     *,
@@ -402,18 +524,96 @@ def apply_localized_anchor_edit(
     new_text: str | None = None,
     new_formula: str | None = None,
     new_html: str | None = None,
+    new_css: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Apply a typed localized edit to the exact raw source span of `anchor_id`.
 
     Guarantees byte-for-byte zero diff outside the target span.
     Raises ValueError on any safety, anchor, or structural violation.
     """
+    outline = build_courseware_outline(html_document)
+
+    if op == "update_css":
+        if not isinstance(new_css, str) or not new_css.strip():
+            raise ValueError("update_css 缺少有效的 new_css")
+        css_body = new_css.strip()
+        if _FORBIDDEN_CSS_RE.search(css_body):
+            raise ValueError("CSS 补丁包含禁止的标签、外链或脚本表达式")
+        style_tag = f'<style data-duxue-theme-override="1">\n{css_body}\n</style>'
+        existing_override = _STYLE_OVERRIDE_RE.search(html_document)
+        if existing_override:
+            updated = (
+                html_document[:existing_override.start()]
+                + style_tag
+                + html_document[existing_override.end():]
+            )
+        else:
+            head_close = re.search(r"</head>", html_document, re.I)
+            if head_close:
+                updated = (
+                    html_document[:head_close.start()]
+                    + style_tag
+                    + "\n"
+                    + html_document[head_close.start():]
+                )
+            else:
+                body_close = re.search(r"</body>", html_document, re.I)
+                pos = body_close.start() if body_close else len(html_document)
+                updated = html_document[:pos] + "\n" + style_tag + "\n" + html_document[pos:]
+        if updated == html_document:
+            raise ValueError("CSS 补丁与原样式完全相同，未产生改动")
+        return updated, {
+            "op": "update_css",
+            "anchor_id": anchor_id or "theme",
+            "block_id": anchor_id or "theme",
+            "kind": "style",
+            "new_css": css_body,
+            "touched_blocks": [anchor_id] if anchor_id else [],
+            "total_blocks": max(len(outline), 1),
+        }
+
     span = find_anchor_span(html_document, anchor_id=anchor_id)
     if span is None:
         raise ValueError(f"未在当前课件中找到锚点 {anchor_id}")
 
-    outline = build_courseware_outline(html_document)
     touched_block = span.block_id or span.anchor_id
+
+    if op == "insert_after_block":
+        if not isinstance(new_html, str) or not new_html.strip():
+            raise ValueError("insert_after_block 缺少有效的 new_html")
+        fragment = new_html.strip()
+        if _FORBIDDEN_FRAGMENT_RE.search(fragment):
+            raise ValueError("新增块 HTML 禁止包含 script/style/iframe 或内联事件处理器")
+        if not _has_balanced_tags(fragment):
+            raise ValueError("新增块 HTML 存在未闭合标签")
+        # If anchor is an inner node, insert after its enclosing block so DOM structure stays clean
+        insert_target = span
+        if span.block_id and span.block_id != span.anchor_id:
+            blk_span = find_anchor_span(html_document, anchor_id=span.block_id)
+            if blk_span is not None:
+                insert_target = blk_span
+        existing_blocks, existing_nodes = _collect_existing_anchor_ids(html_document)
+        anchored_frag, new_blk_id = _inject_fresh_anchors_in_fragment(
+            fragment,
+            existing_blocks=existing_blocks,
+            existing_nodes=existing_nodes,
+        )
+        updated = (
+            html_document[:insert_target.outer_end]
+            + "\n"
+            + anchored_frag
+            + html_document[insert_target.outer_end:]
+        )
+        return updated, {
+            "op": "insert_after_block",
+            "anchor_id": new_blk_id,
+            "after_anchor_id": insert_target.anchor_id,
+            "block_id": new_blk_id,
+            "kind": "block",
+            "new_text": _strip_text(anchored_frag)[:200],
+            "touched_blocks": [new_blk_id],
+            "total_blocks": len(outline) + 1,
+        }
 
     if op == "replace_text":
         if not isinstance(new_text, str) or not new_text.strip():

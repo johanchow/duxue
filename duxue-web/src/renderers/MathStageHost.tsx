@@ -13,6 +13,7 @@ export function MathStageHost({
   presentation,
   pickerActive = false,
   diffOverlay,
+  holdCompareCss = false,
   onSelectBlock,
 }: {
   htmlStage: string;
@@ -22,6 +23,7 @@ export function MathStageHost({
   presentation: boolean;
   pickerActive?: boolean;
   diffOverlay?: { active: boolean; diff: LocalizedDiffMeta | null };
+  holdCompareCss?: boolean;
   onSelectBlock?: (selection: StageSelection) => void;
 }) {
   const [stageHeight, setStageHeight] = useState<number | null>(null);
@@ -48,6 +50,13 @@ export function MathStageHost({
       '*',
     );
   }, [diffOverlay?.active, diffOverlay?.diff]);
+  useEffect(() => {
+    if (!stageReady.current) return;
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'mathstage:hold-compare-css', holding: !!holdCompareCss },
+      '*',
+    );
+  }, [holdCompareCss]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
