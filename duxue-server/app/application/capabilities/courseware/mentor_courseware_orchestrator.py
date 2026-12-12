@@ -244,7 +244,7 @@ class MentorCoursewareOrchestrator:
         self._set_stage(
             courseware_id,
             "failed",
-            _failure_message(reason, is_revision=revision_id is not None),
+            _failure_message(reason, is_revision=revision_id is not None, error=error),
             revision_id=revision_id,
             error_code=reason,
         )
@@ -294,7 +294,20 @@ def _classify_failure_reason(error: Exception) -> str:
     return "production_failed"
 
 
-def _failure_message(reason: str, *, is_revision: bool) -> str:
+_USER_FACING_REVISION_CODES = frozenset({
+    "revision_needs_clarification",
+    "localized_target_ambiguous",
+    "localized_patch_failed",
+    "localized_anchor_not_found",
+})
+
+
+def _failure_message(reason: str, *, is_revision: bool, error: Exception | None = None) -> str:
+    if is_revision and error is not None:
+        err_code = getattr(error, "code", None)
+        err_msg = str(getattr(error, "message", "") or "").strip()
+        if err_code in _USER_FACING_REVISION_CODES and err_msg:
+            return err_msg
     detail = _INITIAL_FAILURE_MESSAGES.get(reason, _INITIAL_FAILURE_MESSAGES["production_failed"])
     if is_revision:
         return f"本次修订未完成（{detail.rstrip('。')}），已保留当前可用版本。"

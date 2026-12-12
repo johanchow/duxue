@@ -704,19 +704,23 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                     instruction=instruction,
                 )
                 if plan is not None:
-                    if plan.target_status != "resolved":
-                        raise CoursewareInvariantViolationError(
-                            "localized_target_ambiguous",
-                            plan.clarification_question
-                            or "无法唯一确定要修改的区域，请指明具体步骤或点击「点选提问」选中目标区域（已保留原版课件）。",
-                        )
                     if plan.intent_status == "needs_clarification":
                         raise CoursewareInvariantViolationError(
                             "revision_needs_clarification",
                             plan.clarification_question
                             or "已定位到目标区域，但修改要求还不够明确，请补充具体要改成什么（已保留原版课件）。",
                         )
-                    if plan.operation == "update_css" and plan.target_scope == "global":
+                    # Script/interaction linkage edits (e.g., fixing #btnPlay playback logic)
+                    # proceed cleanly to the linked revision path even if the control has no node-* anchor.
+                    if plan.operation == "update_block_and_script" or plan.target_scope == "multi_block":
+                        pass
+                    elif plan.target_status != "resolved":
+                        raise CoursewareInvariantViolationError(
+                            "localized_target_ambiguous",
+                            plan.clarification_question
+                            or "无法唯一确定要修改的区域，请指明具体步骤或点击「点选提问」选中目标区域（已保留原版课件）。",
+                        )
+                    elif plan.operation == "update_css" and plan.target_scope == "global":
                         localized = self._try_anchor_localized_revision(
                             current_version=current_version,
                             baseline=baseline,
@@ -731,6 +735,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                         plan.operation in {"replace_text", "replace_formula", "update_css", "insert_after_block", "replace_block_html"}
                         and plan.target_scope in {"node", "block"}
                         and len(plan.target_anchor_ids) == 1
+                        and (plan.target_anchor_ids[0].startswith("blk-") or plan.target_anchor_ids[0].startswith("node-"))
                     ):
                         localized = self._try_anchor_localized_revision(
                             current_version=current_version,
@@ -742,7 +747,6 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                         )
                         if localized is not None:
                             return localized
-                    # multi_block or update_block_and_script falls through cleanly to linked path
 
         focus_hints = extract_focus_hints(
             current_version.html_document,

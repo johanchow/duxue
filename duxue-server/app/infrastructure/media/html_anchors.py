@@ -400,7 +400,9 @@ def build_node_index(html_document: str, *, max_items: int = 48) -> list[dict[st
         attrs = el["attrs"]
         bid = attrs.get("data-duxue-block-id")
         nid = attrs.get("data-duxue-node-id")
-        if not bid and not nid:
+        dom_id = attrs.get("id")
+        is_interactive = el["tag"] in {"button", "input", "select", "canvas", "svg"} and bool(dom_id)
+        if not bid and not nid and not is_interactive:
             continue
         preview = _strip_text(html_document[el["inner_start"]:el["inner_end"]])[:64]
         if bid:
@@ -417,6 +419,14 @@ def build_node_index(html_document: str, *, max_items: int = 48) -> list[dict[st
                 "id": nid,
                 "parent_block": bid or el.get("block_id") or "",
                 "kind": node_kind,
+                "tag": el["tag"],
+                "preview": preview,
+            })
+        elif is_interactive:
+            items.append({
+                "id": f"#{dom_id}",
+                "parent_block": bid or el.get("block_id") or "",
+                "kind": "control",
                 "tag": el["tag"],
                 "preview": preview,
             })
