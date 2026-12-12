@@ -15,6 +15,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareVersion,
 )
 from app.infrastructure.ai.errors import ModelGatewayError
+from app.infrastructure.media.html_anchors import inject_courseware_anchors
 from app.infrastructure.observability.telemetry import (
     _workflow_unit_attrs,
     mark_check_denied,
@@ -406,7 +407,8 @@ def produce(
                 "output_safety_blocked", "内容未通过安全审核"
             )
         baseline = state["baseline"]
-        effective_html = draft.html_document if html_document is None else html_document
+        raw_html = draft.html_document if html_document is None else html_document
+        effective_html = inject_courseware_anchors(raw_html) if raw_html and raw_html.strip() else raw_html
         candidate = CoursewareVersion(
             version_no=0,
             parent_version_no=base_version_no,
@@ -425,6 +427,7 @@ def produce(
             delivery_grade=delivery_grade,  # type: ignore[arg-type]
             review_warnings=review_warnings,  # type: ignore[arg-type]
             review_notes=review_notes,
+            localized_diff=getattr(draft, "localized_diff", None),
         )
         version = owner._commands.publish_version(
             courseware_id=courseware.courseware_id,

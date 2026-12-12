@@ -279,9 +279,10 @@ class CoursewareVersion:
     review_notes: tuple[str, ...] = ()
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     learning_actions: tuple[dict, ...] = ()
+    localized_diff: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "version_no": self.version_no,
             "parent_version_no": self.parent_version_no,
             "baseline_hash": self.baseline_hash,
@@ -299,6 +300,9 @@ class CoursewareVersion:
             "review_notes": list(self.review_notes),
             "created_at": self.created_at,
         }
+        if self.localized_diff is not None:
+            payload["localized_diff"] = deepcopy(self.localized_diff)
+        return payload
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> CoursewareVersion:
@@ -325,6 +329,7 @@ class CoursewareVersion:
             review_warnings=warnings,  # type: ignore[arg-type]
             review_notes=notes,
             created_at=str(raw.get("created_at") or datetime.now(timezone.utc).isoformat()),
+            localized_diff=deepcopy(raw["localized_diff"]) if isinstance(raw.get("localized_diff"), dict) else None,
         )
 
 
@@ -486,6 +491,7 @@ class CoursewareVersionPolicy:
             review_warnings=new_version.review_warnings,
             review_notes=new_version.review_notes,
             created_at=new_version.created_at,
+            localized_diff=deepcopy(new_version.localized_diff) if new_version.localized_diff is not None else None,
         )
         trimmed.append(stamped)
         return trimmed, len(trimmed) - 1, next_version_no + 1
@@ -727,6 +733,7 @@ class MentorCourseware:
             review_warnings=candidate.review_warnings,
             review_notes=candidate.review_notes,
             created_at=candidate.created_at,
+            localized_diff=deepcopy(candidate.localized_diff) if candidate.localized_diff is not None else None,
         )
         new_versions, new_cursor, next_vno = CoursewareVersionPolicy.append_version(
             self.versions,

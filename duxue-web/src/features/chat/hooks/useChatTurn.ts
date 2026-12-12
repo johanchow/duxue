@@ -13,6 +13,7 @@ export function useChatTurn() {
     materials,
     content,
     revision,
+    activeArtifact,
     kind,
     status,
     isAlive,
@@ -22,6 +23,7 @@ export function useChatTurn() {
     materials: File[];
     content: string;
     revision?: Data;
+    activeArtifact?: Data;
     kind?: string;
     status: (value: string) => void;
     isAlive: () => boolean;
@@ -49,6 +51,9 @@ export function useChatTurn() {
                 conversation_id: id,
                 base_version_no: revision.number,
                 expected_state_revision: revision.stateRevision,
+                ...(revision.targetStepId
+                  ? { target_step_id: revision.targetStepId }
+                  : {}),
               }
             : {
                 command_id: pending.command,
@@ -65,6 +70,7 @@ export function useChatTurn() {
             mode: 'guardian_explain',
             content,
             attachment_keys: keys,
+            ...(activeArtifact ? { active_artifact: activeArtifact } : {}),
             ...(kind ? { requested_artifacts: [kind] } : {}),
           },
           status,

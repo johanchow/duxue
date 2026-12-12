@@ -47,7 +47,9 @@ export function Artifact({
     [presentation, setPresentation] = useState(false),
     [dismissedRevErr, setDismissedRevErr] = useState(''),
     [pickerActive, setPickerActive] = useState(false),
-    [acceptedVersion, setAcceptedVersion] = useState<number | null>(null);
+    [acceptedVersion, setAcceptedVersion] = useState<number | null>(null),
+    [showDiffOverlay, setShowDiffOverlay] = useState(true),
+    [holdingCssCompare, setHoldingCssCompare] = useState(false);
   const [printAnswers, setPrintAnswers] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const actionMenu = useRef<HTMLDetailsElement>(null);
@@ -401,34 +403,87 @@ ${block.stem}`.slice(0, 2400);
                     <button type="button" onClick={() => setPickerActive(false)}>取消</button>
                   </div>
                 )}
-                {!presentation &&
-                  !data.active_revision_pending &&
-                  version &&
-                  version >= 2 &&
-                  controls?.can_undo &&
-                  acceptedVersion !== version && (
+                {(() => {
+                  const parentVersion: number | null =
+                    typeof curVer?.parent_version_no === 'number'
+                      ? curVer.parent_version_no
+                      : version && version > 1
+                        ? version - 1
+                        : null;
+                  const locDiff = curVer?.localized_diff || null;
+                  const touchedCount = Array.isArray(locDiff?.touched_blocks)
+                    ? locDiff.touched_blocks.length
+                    : 0;
+                  const totalBlocks =
+                    typeof locDiff?.total_blocks === 'number'
+                      ? locDiff.total_blocks
+                      : 0;
+                  const untouchedCount =
+                    totalBlocks > touchedCount ? totalBlocks - touchedCount : 0;
+                  if (
+                    presentation ||
+                    data.active_revision_pending ||
+                    !version ||
+                    version < 2 ||
+                    !controls?.can_undo ||
+                    acceptedVersion === version
+                  ) {
+                    return null;
+                  }
+                  return (
                     <div className="courseware-revision-failed" role="status">
                       <span>
                         已修订至 v{version}
                         {curVer?.change_summary ? `：${curVer.change_summary}` : ''}
+                        {touchedCount > 0 && untouchedCount > 0
+                          ? `（仅修改 ${touchedCount} 个区域，其余 ${untouchedCount} 个区域未改动）`
+                          : ''}
                       </span>
                       <div className="tools" style={{ gap: '6px' }}>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            selectVersion(historical ? undefined : Math.max(1, version - 1))
-                          }
-                        >
-                          {historical ? `回到新版 v${data?.active_version ?? version}` : `对比原版 v${version - 1}`}
-                        </button>
+                        {!historical && locDiff && locDiff.op === 'update_css' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onPointerDown={() => setHoldingCssCompare(true)}
+                            onPointerUp={() => setHoldingCssCompare(false)}
+                            onPointerLeave={() => setHoldingCssCompare(false)}
+                            onPointerCancel={() => setHoldingCssCompare(false)}
+                          >
+                            {holdingCssCompare ? '正在预览原样式' : '按住对比原样式'}
+                          </button>
+                        )}
+                        {!historical && locDiff && locDiff.op !== 'update_css' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setShowDiffOverlay((on) => !on)}
+                          >
+                            {showDiffOverlay ? '查看最终效果' : '显示修订对比'}
+                          </button>
+                        )}
+                        {parentVersion !== null && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              selectVersion(historical ? undefined : parentVersion)
+                            }
+                          >
+                            {historical
+                              ? `回到新版 v${data?.active_version ?? version}`
+                              : `对比上一版 v${parentVersion}`}
+                          </button>
+                        )}
                         {!historical && (
                           <>
                             <button
                               type="button"
                               className="primary"
                               disabled={busy}
-                              onClick={() => setAcceptedVersion(version)}
+                              onClick={() => {
+                                setAcceptedVersion(version);
+                                setShowDiffOverlay(false);
+                              }}
                             >
                               接受修改
                             </button>
@@ -440,19 +495,33 @@ ${block.stem}`.slice(0, 2400);
                                 void command('undo');
                               }}
                             >
-                              退回原版
+                              {parentVersion !== null
+                                ? `撤销回到 v${parentVersion}`
+                                : '退回上一版'}
                             </button>
                           </>
                         )}
                       </div>
                     </div>
-                  )}
+                  );
+                })()}
                 {htmlStage ? (
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
                     presentation={presentation}
                     pickerActive={pickerActive}
+                    holdCompareCss={holdingCssCompare}
+                    diffOverlay={
+                      !presentation &&
+                      !historical &&
+                      version &&
+                      version >= 2 &&
+                      acceptedVersion !== version &&
+                      curVer?.localized_diff
+                        ? { active: showDiffOverlay, diff: curVer.localized_diff }
+                        : undefined
+                    }
                     onSelectBlock={(sel) => {
                       setPickerActive(false);
                       onPickBlock?.(sel);

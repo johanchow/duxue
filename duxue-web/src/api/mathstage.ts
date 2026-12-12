@@ -11,6 +11,22 @@ export type StageSelection = {
   tag: string;
   textExcerpt: string;
   htmlExcerpt: string;
+  anchorId?: string;
+  blockId?: string;
+  anchorKind?: string;
+};
+
+export type LocalizedDiffMeta = {
+  op: string;
+  anchor_id: string;
+  block_id?: string;
+  kind?: string;
+  old_text?: string;
+  new_text?: string;
+  old_formula?: string;
+  new_formula?: string;
+  touched_blocks?: string[];
+  total_blocks?: number;
 };
 
 export function stageEvent(value: unknown) {
@@ -31,5 +47,13 @@ export function stageEvent(value: unknown) {
       typeof row.textExcerpt === 'string' ? row.textExcerpt : undefined,
     htmlExcerpt:
       typeof row.htmlExcerpt === 'string' ? row.htmlExcerpt : undefined,
+    anchorId:
+      typeof row.anchorId === 'string' && row.anchorId ? row.anchorId : undefined,
+    blockId:
+      typeof row.blockId === 'string' && row.blockId ? row.blockId : undefined,
+    anchorKind:
+      typeof row.anchorKind === 'string' && row.anchorKind
+        ? row.anchorKind
+        : undefined,
   };
 }

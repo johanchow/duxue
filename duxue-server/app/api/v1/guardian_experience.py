@@ -47,6 +47,15 @@ from app.infrastructure.storage.object_storage import storage
 router = APIRouter(prefix="/guardian/experience", tags=["guardian-experience"])
 
 
+class ActiveArtifactContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    artifact_id: UUID
+    artifact_type: str = Field(min_length=1, max_length=64)
+    base_version_no: int | None = Field(default=None, ge=1)
+    expected_state_revision: int | None = Field(default=None, ge=1)
+    target_anchor_id: str | None = Field(default=None, max_length=64)
+
+
 class ExperienceTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(default="", max_length=2400)
@@ -55,6 +64,7 @@ class ExperienceTurnRequest(BaseModel):
     state_token: str | None = Field(default=None, max_length=64000)
     attachment_keys: list[str] = Field(default_factory=list, max_length=4)
     mode: ExperienceMode = "student_guide"
+    active_artifact: ActiveArtifactContext | None = None
 
     @model_validator(mode="after")
     def nonempty(self):
@@ -214,6 +224,33 @@ def execute_turn(
                     thread_id=thread_id,
                 )
 
+            def revise_courseware(
+                *,
+                courseware_id: str,
+                instruction: str,
+                base_version_no: int,
+                expected_state_revision: int,
+                target_step_id: str | None = None,
+            ) -> dict:
+                from app.api.v1.guardian_courseware import revise_courseware_from_turn
+
+                return revise_courseware_from_turn(
+                    guardian_id=UUID(principal.user_id),
+                    courseware_id=UUID(courseware_id),
+                    command_id=f"turn-rev-{body.command_id}",
+                    instruction=instruction,
+                    base_version_no=base_version_no,
+                    expected_state_revision=expected_state_revision,
+                    target_step_id=target_step_id,
+                    thread_id=thread_id,
+                )
+
+            active_artifact_ctx = (
+                body.active_artifact.model_dump(mode="json")
+                if getattr(body, "active_artifact", None) is not None
+                else None
+            )
+
             if plan and thread_id and (requested_skills or not state.get("handoff")):
                 composite = run_adult_composite_turn(
                     role=role,
@@ -225,6 +262,8 @@ def execute_turn(
                     authorized_history_images=authorized_history_images,
                     invoke_domain=domain_reply,
                     create_courseware=create_courseware,
+                    revise_courseware=revise_courseware,
+                    active_artifact=active_artifact_ctx,
                     skill_hint=skill_hint,
                     requested_skills=requested_skills,
                 )
@@ -241,6 +280,8 @@ def execute_turn(
                         answer["courseware_id"] = composite.courseware_id
                         answer["artifact_id"] = composite.courseware_id
                         answer["artifact_type"] = "interactive_courseware"
+                        if composite.courseware_revision_id:
+                            answer["revision_id"] = composite.courseware_revision_id
                         if composite.courseware_prompt:
                             answer["courseware_prompt"] = composite.courseware_prompt
                     elif composite.recommend_courseware:
