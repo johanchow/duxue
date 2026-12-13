@@ -61,6 +61,7 @@ class MentorCoursewareQueryService:
                 "stem_text": baseline.stem_text,
                 "subject": baseline.subject,
                 "final_answers": list(baseline.final_answers),
+                "approaches": list(baseline.approaches),
             }
             if baseline is not None
             else None
@@ -108,6 +109,7 @@ class MentorCoursewareQueryService:
             "status": cw.status,
             "title": cw.display_title,
             "prompt_text": cw.prompt_text,
+            "photo_count": len(cw.attachment_keys),
             "retention_status": cw.retention_status,
             "saved_at": cw.saved_at,
             "updated_at": getattr(cw, "updated_at", None),
@@ -116,6 +118,7 @@ class MentorCoursewareQueryService:
             "verification_summary": verification_summary,
             "current_version": current_version_dto,
             "active_version": cw.current_version.version_no if cw.current_version else None,
+            "accepted_version": cw.accepted_version_no,
             "history_controls": {
                 "cursor": cw.cursor,
                 "total_versions": len(cw.versions),

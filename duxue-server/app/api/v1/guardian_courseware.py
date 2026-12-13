@@ -510,8 +510,29 @@ def delete_courseware(courseware_id: UUID, body: LibraryMutation, principal: Ann
 
 
 @router.get("/{courseware_id}/photos")
-def get_saved_photos(courseware_id: UUID, principal: Annotated[Principal, Depends(current_guardian)]):
-    return {"photos": _queries.get_saved_photos(UUID(principal.user_id), courseware_id)}
+def get_saved_photos(
+    courseware_id: UUID,
+    principal: Annotated[Principal, Depends(current_guardian)],
+    services: Annotated[tuple, Depends(get_courseware_services)],
+):
+    owner = UUID(principal.user_id)
+    _, queries, _ = services
+    saved = queries.get_saved_photos(owner, courseware_id)
+    if saved:
+        return {"photos": saved}
+    cw = queries._repo.get(courseware_id)
+    if cw is None:
+        raise HTTPException(404, {"code": "courseware_not_found", "message": "课件不存在或已过期"})
+    if cw.guardian_id != owner:
+        raise HTTPException(403, {"code": "courseware_forbidden", "message": "无权访问该导师课件"})
+    photos: list[str] = []
+    for key in cw.attachment_keys:
+        try:
+            raw = storage.read_limited(key, 12 * 1024 * 1024)
+            photos.append(base64.b64encode(raw).decode("ascii"))
+        except OSError:
+            continue
+    return {"photos": photos}
 
 
 @router.get("/{courseware_id}")
@@ -613,6 +634,28 @@ def redo_courseware(
     commands, queries, _ = services
     try:
         commands.redo(
+            MoveCoursewareCursorInput(
+                guardian_id=UUID(principal.user_id),
+                courseware_id=courseware_id,
+                command_id=body.command_id,
+                expected_state_revision=body.expected_state_revision,
+            )
+        )
+        return queries.get_view(courseware_id=courseware_id, guardian_id=UUID(principal.user_id))
+    except CoursewareDomainError as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/{courseware_id}/accept")
+def accept_courseware_version(
+    courseware_id: UUID,
+    body: CursorMoveRequest,
+    principal: Annotated[Principal, Depends(current_guardian)],
+    services: Annotated[tuple, Depends(get_courseware_services)],
+):
+    commands, queries, _ = services
+    try:
+        commands.accept(
             MoveCoursewareCursorInput(
                 guardian_id=UUID(principal.user_id),
                 courseware_id=courseware_id,

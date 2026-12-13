@@ -27,7 +27,7 @@ const paths: Record<string, string[]> = {
     'v1/conversations',
     'v1/agent/turns',
     'guardian/courseware',
-    `guardian/courseware/${id}/(revisions|undo|redo|save)`,
+    `guardian/courseware/${id}/(revisions|undo|redo|save|accept)`,
     `v1/artifacts/${id}/commands`,
   ],
   DELETE: [

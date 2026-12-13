@@ -283,3 +283,111 @@ def test_saved_photo_snapshot_is_independent_of_original(monkeypatch):
     objects.clear()
     assert base64.b64decode(photos[0]) == data.getvalue()
     assert Image.open(BytesIO(base64.b64decode(thumb))).size == (96, 53)
+
+
+def test_courseware_accept_persists_across_reopen_and_exposes_approaches(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.infrastructure.persistence.artifact_tables import artifacts as coursewares
+    from app.infrastructure.persistence.artifact_tables import receipts, versions
+    from app.infrastructure.persistence.models import ConversationThread, GuardianConversationTurn
+    from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    coursewares.create(engine)
+    versions.create(engine)
+    receipts.create(engine)
+    ConversationThread.__table__.create(engine)
+    GuardianConversationTurn.__table__.create(engine)
+    repo = PgCoursewareRepository(engine)
+    monkeypatch.setattr(gc_api, "_repo", repo)
+    monkeypatch.setattr(gc_api, "_commands", MentorCoursewareCommandService(repo))
+    monkeypatch.setattr(gc_api, "_queries", MentorCoursewareQueryService(repo, InMemoryProductionStatusStore()))
+
+    owner = uuid4()
+    client = _make_client([owner], repo)
+    cid = client.post(
+        "/guardian/courseware",
+        json={"command_id": "init-accept", "prompt_text": "求二次函数顶点坐标"},
+    ).json()["courseware_id"]
+    path = f"/guardian/courseware/{cid}"
+
+    v1 = client.get(path).json()
+    assert v1["accepted_version"] is None
+    assert "approaches" in v1["verification_summary"]
+
+    rev = client.post(
+        f"{path}/revisions",
+        json={
+            "command_id": "rev-accept",
+            "instruction": "重写播放引擎",
+            "base_version_no": 1,
+            "expected_state_revision": v1["state_revision"],
+        },
+    )
+    assert rev.status_code == 202
+    v2 = client.get(path).json()
+    assert v2["current_version"]["version_no"] == 2
+    assert v2["accepted_version"] is None
+
+    # Stale accept fails with 409
+    stale = client.post(
+        f"{path}/accept",
+        json={"command_id": "acc-stale", "expected_state_revision": 1},
+    )
+    assert stale.status_code == 409
+
+    # Accept v2 persists across subsequent GETs and is idempotent by command_id
+    acc_payload = {"command_id": "acc-v2", "expected_state_revision": v2["state_revision"]}
+    accepted = client.post(f"{path}/accept", json=acc_payload)
+    assert accepted.status_code == 200
+    assert accepted.json()["accepted_version"] == 2
+    assert client.post(f"{path}/accept", json=acc_payload).json()["accepted_version"] == 2
+    reloaded = client.get(path).json()
+    assert reloaded["accepted_version"] == 2
+    assert reloaded["photo_count"] == 0
+
+
+def test_temporary_courseware_photos_fallback_reads_attachment_keys(monkeypatch):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    from app.infrastructure.persistence.artifact_tables import artifacts as coursewares
+    from app.infrastructure.persistence.artifact_tables import receipts, versions
+    from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    coursewares.create(engine)
+    versions.create(engine)
+    receipts.create(engine)
+    repo = PgCoursewareRepository(engine)
+    monkeypatch.setattr(gc_api, "_repo", repo)
+    monkeypatch.setattr(gc_api, "_commands", MentorCoursewareCommandService(repo))
+    monkeypatch.setattr(gc_api, "_queries", MentorCoursewareQueryService(repo, InMemoryProductionStatusStore()))
+
+    owner = uuid4()
+    key = f"guardian/{owner}/experience/orig.png"
+    buf = BytesIO()
+    Image.new("RGB", (64, 48), color=(20, 120, 90)).save(buf, "PNG")
+    raw_png = buf.getvalue()
+    monkeypatch.setattr(gc_api.storage, "exists", lambda k: k == key)
+    monkeypatch.setattr(gc_api.storage, "read_limited", lambda k, limit: raw_png if k == key else (_ for _ in ()).throw(OSError("missing")))
+
+    client = _make_client([owner], repo)
+    cid = client.post(
+        "/guardian/courseware",
+        json={"command_id": "init-photo", "prompt_text": "看图解题", "attachment_keys": [key]},
+    ).json()["courseware_id"]
+
+    view = client.get(f"/guardian/courseware/{cid}").json()
+    assert view["photo_count"] == 1
+    photos_res = client.get(f"/guardian/courseware/{cid}/photos")
+    assert photos_res.status_code == 200
+    photos = photos_res.json()["photos"]
+    assert len(photos) == 1
+    assert base64.b64decode(photos[0]) == raw_png

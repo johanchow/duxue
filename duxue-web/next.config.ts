@@ -18,7 +18,7 @@ const config: NextConfig = {
         ],
       },
       // Aliyun's CAPTCHA CDN requires the requesting site's origin.
-      ...['/', '/auth-captcha'].map((source) => ({
+      ...['/', '/chat/:threadId', '/auth-captcha'].map((source) => ({
         source,
         headers: [{ key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }],
       })),

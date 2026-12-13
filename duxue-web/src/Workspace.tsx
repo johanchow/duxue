@@ -12,6 +12,7 @@ import { ProgressBanner } from './ProgressBanner';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
 import { artifactLabels as kinds, artifactReferences, deliveryLabels, verificationLabels } from './workbench';
+import { chatPathFor, parseChatThreadId } from './chat-route';
 
 const starters = [
   {
@@ -100,7 +101,17 @@ function formatDate(value?: string) {
     : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
 
-export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: () => void; logout: () => Promise<void>; initialPrompt?: string }) {
+export default function Workspace({
+  logout,
+  bind,
+  initialPrompt = '',
+  initialThreadId = '',
+}: {
+  bind: () => void;
+  logout: () => Promise<void>;
+  initialPrompt?: string;
+  initialThreadId?: string;
+}) {
   const [section, sectionSet] = useState('工作台'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
@@ -217,11 +228,20 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     setLibrary((await list('v1/artifacts')) as Resource[]);
   }
 
-  async function open(id: string) {
+  function syncThreadUrl(id: string, mode: 'push' | 'replace' | 'none' = 'push') {
+    if (mode === 'none' || typeof window === 'undefined') return;
+    const target = chatPathFor(id);
+    if (window.location.pathname === target) return;
+    if (mode === 'replace') window.history.replaceState(null, '', target);
+    else window.history.pushState(null, '', target);
+  }
+
+  async function open(id: string, historyMode: 'push' | 'replace' | 'none' = 'push') {
     const n = ++generation.current;
     if (tid) drafts.current.set(tid, { text: draft, files });
     const saved = id ? drafts.current.get(id) : undefined;
     setTid(id);
+    syncThreadUrl(id, historyMode);
     showResource();
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
@@ -256,14 +276,37 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
     }
   }
 
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextId = parseChatThreadId(window.location.pathname);
+      if (nextId !== active.current.id) {
+        openRef.current(nextId, 'none').catch(fail);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     alive.current = true;
+    const requestedId =
+      initialThreadId ||
+      (typeof window !== 'undefined' ? parseChatThreadId(window.location.pathname) : '');
     list('v1/conversations')
       .then(async (t) => {
         if (!alive.current) return;
         setThreads(t);
-        if (!generation.current && t.length) {
-          await open(t[0].thread_id);
+        if (!generation.current) {
+          if (requestedId && t.some((item) => item.thread_id === requestedId)) {
+            await open(requestedId, 'replace');
+          } else if (t.length) {
+            await open(t[0].thread_id, 'replace');
+          } else if (requestedId) {
+            syncThreadUrl('', 'replace');
+          }
         }
         if (alive.current) setInitializing(false);
       })
@@ -317,9 +360,9 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
       setDeletingThread(null);
       if (tid === targetId) {
         if (remaining.length > 0) {
-          await open(remaining[0].thread_id);
+          await open(remaining[0].thread_id, 'replace');
         } else {
-          await open('');
+          await open('', 'replace');
         }
       }
     } catch (e) {
@@ -532,6 +575,7 @@ export default function Workspace({ logout, bind, initialPrompt = '' }: { bind: 
         id = t.thread_id;
         active.current.id = id;
         setTid(id);
+        syncThreadUrl(id, 'replace');
         inFlight.current.add(id);
         setOutgoing((old) => ({ ...old, [id]: old[initialId] }));
         setThreads((old) => [t, ...old]);

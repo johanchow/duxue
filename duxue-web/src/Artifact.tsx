@@ -12,6 +12,39 @@ import { ProgressBanner } from './ProgressBanner';
 import { ImagePreview } from './MaterialPreview';
 import { verificationLabels, COURSEWARE_FAILURE_MESSAGES } from './workbench';
 export { COURSEWARE_FAILURE_MESSAGES } from "./workbench";
+
+function toPhotoDataUrl(raw: string): string {
+  const value = raw.trim();
+  if (!value) return '';
+  if (value.startsWith('data:')) return value;
+  const mime = value.startsWith('/9j/')
+    ? 'image/jpeg'
+    : value.startsWith('UklGR')
+      ? 'image/webp'
+      : value.startsWith('R0lGOD')
+        ? 'image/gif'
+        : 'image/png';
+  return `data:${mime};base64,${value}`;
+}
+
+function formatAnswerLine(answer: string, index: number, total: number): string {
+  const trimmed = answer.trim();
+  if (total <= 1) return trimmed;
+  if (/^(?:[（(]\s*\d+\s*[)）]|\d+\s*[.、:：)])/.test(trimmed)) return trimmed;
+  return `(${index + 1}) ${trimmed}`;
+}
+
+function buildPrintDocumentTitle(title: string, version: number | undefined, artifactId: string): string {
+  const cleanTitle = (title || '教学资源')
+    .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  const shortId = artifactId.replace(/-/g, '').slice(0, 8);
+  return [cleanTitle || '教学资源', version ? `v${version}` : '', shortId]
+    .filter(Boolean)
+    .join('-');
+}
 export function Artifact({
   resource,
   reload,
@@ -51,6 +84,7 @@ export function Artifact({
     [showDiffOverlay, setShowDiffOverlay] = useState(true),
     [holdingCssCompare, setHoldingCssCompare] = useState(false);
   const [printAnswers, setPrintAnswers] = useState(false);
+  const [sourcePhotos, setSourcePhotos] = useState<string[]>([]);
   const panel = useRef<HTMLDivElement>(null);
   const actionMenu = useRef<HTMLDetailsElement>(null);
   function closeMenu() {
@@ -61,6 +95,9 @@ export function Artifact({
     document.addEventListener('fullscreenchange', update);
     return () => document.removeEventListener('fullscreenchange', update);
   }, []);
+  useEffect(() => {
+    setAcceptedVersion(null);
+  }, [resource.artifact_id]);
   useEffect(() => {
     if (!pickerActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -89,6 +126,7 @@ export function Artifact({
       setEpoch((n) => n + 1);
       refresh();
     } catch (e) {
+      if (action === 'accept') setAcceptedVersion(null);
       setError((e as Error).message);
       setEpoch((n) => n + 1);
     } finally {
@@ -164,10 +202,42 @@ ${block.stem}`.slice(0, 2400);
   const historical = !!resource.version && data?.active_version !== undefined && version !== data.active_version;
   const gradingItems: Data[] = data?.blocks?.filter((block: Data) => block.kind === 'grading_item') || [];
   const verification = curVer?.verification_status ?? data?.verification_status;
+  const persistedAccepted = typeof data?.accepted_version === 'number' ? data.accepted_version : null;
+  const isVersionAccepted = Boolean(
+    version && (acceptedVersion === version || persistedAccepted === version),
+  );
+  const effectiveVerification =
+    cw &&
+    isVersionAccepted &&
+    ['low_confidence', 'needs_manual_review', 'partial_needs_review'].includes(verification)
+      ? 'human_confirmed'
+      : verification;
   const versions: number[] = cw
     ? (controls?.version_summaries || []).map((item: Data) => item.version_no)
     : controls?.versions || [];
   const saved = data?.saved || data?.retention_status === 'saved';
+  const photoCount = typeof data?.photo_count === 'number' ? data.photo_count : 0;
+  useEffect(() => {
+    setSourcePhotos([]);
+    if (!cw || !hasCourseware || (!saved && photoCount <= 0)) return;
+    let alive = true;
+    api(path + '/photos')
+      .then((res) => {
+        if (!alive) return;
+        const list = Array.isArray(res?.photos)
+          ? res.photos
+              .filter((item: unknown): item is string => typeof item === 'string' && Boolean(item.trim()))
+              .map(toPhotoDataUrl)
+          : [];
+        setSourcePhotos(list);
+      })
+      .catch(() => {
+        if (alive) setSourcePhotos([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cw, hasCourseware, path, photoCount, saved]);
   const paperDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (deleting && !paperDialog.current?.open) paperDialog.current?.showModal();
@@ -189,8 +259,8 @@ ${block.stem}`.slice(0, 2400);
             <h2>{data?.title || resource.title || '教学资源'}</h2>
             <div className="paper-meta">
               {version && <span>v{version}</span>}
-              {verificationLabels[verification] && (
-                <span className="status-badge" data-status={verification}>{verificationLabels[verification]}</span>
+              {verificationLabels[effectiveVerification] && (
+                <span className="status-badge" data-status={effectiveVerification}>{verificationLabels[effectiveVerification]}</span>
               )}
               {deliveryGrade !== 'verified' && (
                 <span className="status-badge" data-status={deliveryGrade}>
@@ -290,7 +360,26 @@ ${block.stem}`.slice(0, 2400);
                       打印参考答案
                     </label>
                   )}
-                  <button onClick={() => { closeMenu(); window.print(); }}>打印 / PDF</button>
+                  <button
+                    onClick={() => {
+                      closeMenu();
+                      const prevTitle = document.title;
+                      document.title = buildPrintDocumentTitle(
+                        data.title || resource.title || '教学资源',
+                        version,
+                        resource.artifact_id,
+                      );
+                      const restore = () => {
+                        document.title = prevTitle;
+                        window.removeEventListener('afterprint', restore);
+                      };
+                      window.addEventListener('afterprint', restore, { once: true });
+                      window.print();
+                      setTimeout(restore, 1000);
+                    }}
+                  >
+                    打印 / PDF
+                  </button>
                   {!cw && !historical && ['pdf', 'docx', 'pptx', 'png'].map((format) => (
                     <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}`}
                       download onClick={closeMenu}>导出 {format.toUpperCase()}</a>
@@ -426,7 +515,7 @@ ${block.stem}`.slice(0, 2400);
                     !version ||
                     version < 2 ||
                     !controls?.can_undo ||
-                    acceptedVersion === version
+                    isVersionAccepted
                   ) {
                     return null;
                   }
@@ -483,6 +572,7 @@ ${block.stem}`.slice(0, 2400);
                               onClick={() => {
                                 setAcceptedVersion(version);
                                 setShowDiffOverlay(false);
+                                void command('accept');
                               }}
                             >
                               接受修改
@@ -517,7 +607,7 @@ ${block.stem}`.slice(0, 2400);
                       !historical &&
                       version &&
                       version >= 2 &&
-                      acceptedVersion !== version &&
+                      !isVersionAccepted &&
                       curVer?.localized_diff
                         ? { active: showDiffOverlay, diff: curVer.localized_diff }
                         : undefined
@@ -634,20 +724,160 @@ ${block.stem}`.slice(0, 2400);
             </div>
           )}
           {cw && hasCourseware && (
-            <div className="printonly">
+            <div className="printonly courseware-print">
               <article>
-                <h3>{data.title || resource.title || '互动课件'}</h3>
-                {curVer?.methodology_key && <p>{curVer.methodology_key}</p>}
-                {curVer?.fallback_screenshot && (
-                  <img
-                    src={curVer.fallback_screenshot}
-                    alt={data.title || '互动课件预览'}
-                    style={{ maxWidth: '100%' }}
-                  />
+                <header className="courseware-print-header">
+                  <div className="courseware-print-kicker">知芽 · 互动课件讲义</div>
+                  <h3>{data.title || resource.title || '互动课件'}</h3>
+                  <div className="courseware-print-pills">
+                    {version && <span className="print-pill">v{version}</span>}
+                    {data.verification_summary?.subject &&
+                      data.verification_summary.subject !== 'general' && (
+                        <span className="print-pill">{data.verification_summary.subject}</span>
+                      )}
+                    {verificationLabels[effectiveVerification] && (
+                      <span className="print-pill status" data-status={effectiveVerification}>
+                        {verificationLabels[effectiveVerification]}
+                      </span>
+                    )}
+                  </div>
+                </header>
+                {(data.verification_summary?.stem_text || data.prompt_text || sourcePhotos.length > 0) && (
+                  <section className="print-card print-stem-card">
+                    <h4 className="print-card-title">原题</h4>
+                    {(data.verification_summary?.stem_text || data.prompt_text) && (
+                      <Rich text={data.verification_summary?.stem_text || data.prompt_text} />
+                    )}
+                    {sourcePhotos.length > 0 && (
+                      <div className="print-source-photos">
+                        {sourcePhotos.map((src, idx) => (
+                          <img
+                            key={idx}
+                            src={src}
+                            alt={`原题配图 ${idx + 1}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 )}
-                {curVer?.fallback_summary && (
-                  <Rich text={curVer.fallback_summary} />
+                {curVer?.methodology_key && (
+                  <section className="print-card print-idea-card">
+                    <h4 className="print-card-title">核心思路</h4>
+                    <Rich text={curVer.methodology_key} />
+                  </section>
                 )}
+                {(() => {
+                  const steps: Data[] = Array.isArray(curVer?.steps) ? curVer.steps : [];
+                  const approaches: Data[] = Array.isArray(data.verification_summary?.approaches)
+                    ? data.verification_summary.approaches
+                    : [];
+                  const finalAnswers: string[] = Array.isArray(data.verification_summary?.final_answers)
+                    ? data.verification_summary.final_answers.filter(Boolean)
+                    : [];
+                  const summaryAnswer: string = String(data.verification_summary?.summary_answer || '').trim();
+                  const fallbackSummary: string = String(curVer?.fallback_summary || '').trim();
+                  const stemText: string = String(
+                    data.verification_summary?.stem_text || data.prompt_text || '',
+                  ).trim();
+                  const showFallbackSummary =
+                    steps.length === 0 &&
+                    approaches.length === 0 &&
+                    Boolean(fallbackSummary) &&
+                    fallbackSummary !== summaryAnswer &&
+                    fallbackSummary !== stemText;
+                  return (
+                    <>
+                      {(steps.length > 0 || approaches.length > 0 || showFallbackSummary) && (
+                        <section className="print-section print-solution-section">
+                          <h4 className="print-section-heading">完整解析</h4>
+                          {steps.length > 0 && (
+                            <ol className="print-step-list">
+                              {steps.map((step: Data, idx: number) => (
+                                <li key={step.step_id || idx} className="print-step-item">
+                                  <span className="print-step-num">{idx + 1}</span>
+                                  <div className="print-step-body">
+                                    {step.title && <strong className="print-step-title">{step.title}</strong>}
+                                    {step.action_what && <Rich text={step.action_what} />}
+                                    {step.thinking_why && (
+                                      <div className="print-step-pitfall">
+                                        <strong>思路提示：</strong>
+                                        <Rich text={step.thinking_why} />
+                                      </div>
+                                    )}
+                                  </div>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                          {steps.length === 0 && approaches.length > 0 && (
+                            <div className="print-approaches">
+                              {approaches.map((approach: Data, aIdx: number) => {
+                                const milestones: Data[] = Array.isArray(approach.milestones)
+                                  ? approach.milestones
+                                  : [];
+                                return (
+                                  <div key={approach.id || aIdx} className="print-approach-card">
+                                    {approach.name && (
+                                      <div className="print-approach-head">
+                                        {approaches.length > 1 && (
+                                          <span className="print-approach-badge">解法 {aIdx + 1}</span>
+                                        )}
+                                        <h5>{approach.name}</h5>
+                                      </div>
+                                    )}
+                                    {milestones.length > 0 && (
+                                      <ol className="print-step-list">
+                                        {milestones.map((m: Data, mIdx: number) => (
+                                          <li key={m.id || mIdx} className="print-step-item">
+                                            <span className="print-step-num">{mIdx + 1}</span>
+                                            <div className="print-step-body">
+                                              {m.goal && <Rich text={m.goal} />}
+                                              {m.canonical_target && (
+                                                <div className="print-step-target">
+                                                  <Rich text={m.canonical_target} />
+                                                </div>
+                                              )}
+                                              {Array.isArray(m.common_pitfalls) && m.common_pitfalls.length > 0 && (
+                                                <p className="print-step-pitfall">
+                                                  <strong>易错提示：</strong>
+                                                  {m.common_pitfalls.join('；')}
+                                                </p>
+                                              )}
+                                            </div>
+                                          </li>
+                                        ))}
+                                      </ol>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          {showFallbackSummary && (
+                            <div className="print-card">
+                              <Rich text={fallbackSummary} />
+                            </div>
+                          )}
+                        </section>
+                      )}
+                      {(finalAnswers.length > 0 || summaryAnswer) && (
+                        <section className="print-card print-final-answer">
+                          <h4 className="print-card-title">参考答案</h4>
+                          {finalAnswers.length > 0 ? (
+                            <Rich
+                              text={finalAnswers
+                                .map((a, i) => formatAnswerLine(a, i, finalAnswers.length))
+                                .join('\n\n')}
+                            />
+                          ) : (
+                            <Rich text={summaryAnswer} />
+                          )}
+                        </section>
+                      )}
+                    </>
+                  );
+                })()}
               </article>
             </div>
           )}
