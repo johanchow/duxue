@@ -330,7 +330,8 @@ try {
   await page.getByRole('button', { name: /立体几何/ }).click();
   const frameEl = page.locator('iframe.mathstage-frame');
   await frameEl.waitFor();
-  await page.getByText('待人工复核', {exact: true}).waitFor({timeout: 1500});
+  await page.locator('.status-badge[data-status="low_confidence"]')
+    .getByText('待人工复核', { exact: true }).waitFor({ timeout: 1500 });
   assert.equal(await frameEl.getAttribute('sandbox'), 'allow-scripts');
   const frame = page.frameLocator('iframe.mathstage-frame');
   await frame.getByText('第 1 步：个位 4×23 = 92').waitFor();
@@ -363,6 +364,8 @@ try {
   await page.getByRole('button', { name: '退出授课' }).click();
   await page.emulateMedia({ media: 'print' });
   assert(await page.locator('.printonly article').last().isVisible());
+  assert(await page.locator('.courseware-print .print-pill[data-status="low_confidence"]')
+    .getByText('待人工复核', { exact: true }).isVisible());
   await page.emulateMedia({ media: 'screen' });
   noBridge = true;
   await page.getByRole('button', { name: '关闭资源' }).click();
