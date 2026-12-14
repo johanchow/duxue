@@ -37,7 +37,7 @@ def _observed_task(func):
 
 
 celery_app = create_celery_app(settings)
-celery_app.conf.timezone = "Asia/Shanghai"
+celery_app.conf.timezone = "UTC"
 celery_app.conf.beat_schedule = {
     "recover-creative-media": {"task": "duxue.recover_artifact_media", "schedule": 60.0},
     "expire-temporary-coursewares": {"task": "duxue.expire_temporary_coursewares", "schedule": 300.0},

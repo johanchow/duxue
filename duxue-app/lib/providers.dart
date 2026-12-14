@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/api_client.dart';
+import 'core/locale_provider.dart';
 import 'core/models.dart';
 import 'core/token_storage.dart';
 import 'core/telemetry.dart';
@@ -38,6 +39,7 @@ final apiProvider = Provider(
     baseUrl: apiBaseUrl,
     tokens: ref.watch(tokenStorageProvider),
     telemetry: ref.watch(telemetryProvider),
+    acceptLanguage: () => ref.read(localeProvider.notifier).acceptLanguageTag,
     onSessionExpired: () async {
       ref.read(sessionInvalidationProvider.notifier).state++;
     },

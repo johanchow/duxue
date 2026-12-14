@@ -10,6 +10,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({
+    locale: 'zh-CN',
     viewport: { width: 1440, height: 900 },
   });
   const errors = [];

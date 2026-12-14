@@ -1,5 +1,6 @@
 import type { GetServerSideProps } from 'next';
 import type { CaptchaConfig } from '../../src/CaptchaButton';
+import { resolveCaptchaConfig } from '../../src/lib/captcha-config';
 import Home, { getServerSideProps as baseGetServerSideProps } from '../index';
 
 export const getServerSideProps: GetServerSideProps<{
@@ -17,10 +18,7 @@ export const getServerSideProps: GetServerSideProps<{
   return {
     props: {
       demoVideoUrl: process.env.HOME_DEMO_VIDEO_URL || '',
-      captcha: {
-        prefix: process.env.CAPTCHA_PREFIX || '',
-        scene: process.env.CAPTCHA_WEB_SCENE_ID || '',
-      },
+      captcha: resolveCaptchaConfig(process.env, 'web'),
       initialThreadId,
     },
   };

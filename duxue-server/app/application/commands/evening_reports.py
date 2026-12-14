@@ -80,9 +80,32 @@ class EveningReportCommands:
                 ],
                 "generated_at": utc(observation.generated_at).isoformat(),
             }
+        from app.infrastructure.i18n.locale_context import (
+            current_locale_context,
+            default_locale_for_region,
+        )
+
+        locale_ctx = current_locale_context()
+        content_locale = (
+            locale_ctx.content_locale if locale_ctx is not None else default_locale_for_region()
+        )
+        summary_code = "evidence_recorded" if observation else "insufficient_evidence"
+        if content_locale.lower().startswith("zh"):
+            summary_text = (
+                "以下为已收到证据的观察结果；缺失或看不清的时段不作行为判断。"
+                if observation
+                else "本晚观察证据不足，暂时无法还原学习活动。"
+            )
+        else:
+            summary_text = (
+                "Observed study activity based on received evidence; missing or unclear intervals are not judged."
+                if observation
+                else "Insufficient observation evidence tonight to summarize study activity."
+            )
         content = {
             "status": "partial" if missing else "ready",
             "timezone": setting.timezone,
+            "content_locale": content_locale,
             "cutoff_at": cutoff.isoformat(),
             "observation": projection,
             "creation_footprints": footsteps,
@@ -90,9 +113,8 @@ class EveningReportCommands:
                 key: value for key, value in teaching.items() if key != "source_refs"
             },
             "missing_reasons": missing,
-            "summary": "以下为已收到证据的观察结果；缺失或看不清的时段不作行为判断。"
-            if observation
-            else "本晚观察证据不足，暂时无法还原学习活动。",
+            "summary_code": summary_code,
+            "summary": summary_text,
         }
         fingerprint = digest({"content": content, "sources": source_vector})
         report = (

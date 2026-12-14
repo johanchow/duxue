@@ -110,6 +110,7 @@ export default function Studio() {
   const [specificVersion, setSpecificVersion] = useState<Doc | null>(null);
   const [publishedDebug, setPublishedDebug] = useState<Doc | null>(null);
   const [debugOpen, setDebugOpen] = useState(false);
+  const [publishRegion, setPublishRegion] = useState<string>('cn');
   const pinnedReleaseId =
     (tab === 'flow-detail' || tab === 'flow-node-detail') && !draftId
       ? search.get('release')
@@ -426,12 +427,25 @@ export default function Studio() {
         )
       : null;
   const pending = state?.drafts[0];
-  async function rollback(id: string, sequence: string) {
+  const regionPointers: Doc[] = state?.environments?.length
+    ? state.environments
+    : state?.environment
+      ? [{ ...state.environment, region: state.environment.region || 'cn' }]
+      : [];
+  const activeRegionPointer =
+    regionPointers.find((item) => item.region === publishRegion) ||
+    regionPointers[0] ||
+    state?.environment;
+  async function rollback(id: string, sequence: string, targetRegion = publishRegion) {
+    const pointer =
+      regionPointers.find((item) => item.region === targetRegion) ||
+      state!.environment;
     await api(`releases/${id}/rollback`, 'POST', {
-      generation: state!.environment.generation,
+      generation: pointer.generation,
+      region: targetRegion,
     });
     await refresh();
-    setMessage(`已切换至R${sequence}，等待加载。`);
+    setMessage(`已将区域 ${targetRegion} 切换至 R${sequence}，等待加载。`);
   }
   async function editAgent() {
     if (state?.catalog?.source === 'admin-draft') {
@@ -443,9 +457,12 @@ export default function Studio() {
     await openDraft(current.id, agent.id);
   }
   async function publish() {
+    const pointer = activeRegionPointer || state!.environment;
+    const targetRegion = pointer.region || publishRegion;
     const result = await api(`drafts/${pending.id}/publish`, 'POST', {
       revision: pending.revision,
-      generation: state!.environment.generation,
+      generation: pointer.generation,
+      region: targetRegion,
     });
     await refresh();
     router.push('/releases/' + result.id);
@@ -1324,14 +1341,29 @@ export default function Studio() {
                             <IconCheck />
                             校验配置
                           </button>
+                          <select
+                            aria-label="发布目标区域"
+                            value={publishRegion}
+                            onChange={(e) => setPublishRegion(e.target.value)}
+                          >
+                            {(regionPointers.length
+                              ? regionPointers
+                              : [{ region: 'cn' }, { region: 'sg' }]
+                            ).map((ptr: Doc) => (
+                              <option key={ptr.region} value={ptr.region}>
+                                区域：{ptr.region}
+                              </option>
+                            ))}
+                          </select>
                           <button
                             disabled={
                               busy ||
                               pending.validation?.runtime_ready !== true ||
                               (!pending.changed_ids.length &&
-                                state.environment.release_id !== null) ||
-                              pending.base_release_id !==
-                                state.environment.release_id
+                                activeRegionPointer?.release_id !== null) ||
+                              (activeRegionPointer?.release_id !== null &&
+                                pending.base_release_id !==
+                                  activeRegionPointer?.release_id)
                             }
                             onClick={() => action(publish)}
                           >
@@ -1340,7 +1372,7 @@ export default function Studio() {
                             {state?.environment.name === 'prod'
                               ? '正式'
                               : '测试'}
-                            环境
+                            环境（{publishRegion}）
                           </button>
                         </>
                       ) : (
@@ -1388,7 +1420,22 @@ export default function Studio() {
               )}
             </section>
             <section>
-              <h2>发布版本</h2>
+              <div className="section-head">
+                <h2>发布版本</h2>
+                <div className="page-actions">
+                  {regionPointers.map((ptr: Doc) => {
+                    const ptrRelease = state.releases.find(
+                      (r: Doc) => r.id === ptr.release_id,
+                    );
+                    return (
+                      <span key={ptr.region} className="badge">
+                        {ptr.region}:{' '}
+                        {ptrRelease ? `R${ptrRelease.sequence}` : '未发布'}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="table-scroll">
                 <table className="inventory-table" aria-label="发布版本">
                   <thead>
@@ -1442,16 +1489,22 @@ export default function Studio() {
                                 className="secondary btn-sm"
                                 disabled={
                                   busy ||
-                                  item.id === release?.id ||
+                                  item.id === activeRegionPointer?.release_id ||
                                   item.compatibility !==
                                     state.catalog?.bundle.compatibility
                                 }
                                 onClick={() =>
-                                  action(() => rollback(item.id, item.sequence))
+                                  action(() =>
+                                    rollback(
+                                      item.id,
+                                      item.sequence,
+                                      publishRegion,
+                                    ),
+                                  )
                                 }
                               >
                                 <IconRollback size={14} />
-                                回滚到此版本
+                                切换 {publishRegion} 到此版本
                               </button>
                             )}
                           </div>

@@ -88,7 +88,16 @@ def send_sms(body: SmsCodeRequest, request: Request, db: Session = Depends(get_d
     return _send(value, body, request, db)
 
 
+def _sms_enabled() -> bool:
+    import os
+
+    provider = os.getenv("SMS_PROVIDER", "").strip().lower()
+    return bool(provider) and provider not in {"disabled", "none", "off", "false"}
+
+
 def _send(value: str, proof: CaptchaProof, request: Request, db: Session):
+    if "@" not in value and not _sms_enabled():
+        raise HTTPException(400, "当前区域仅支持邮箱验证码登录")
     current = now()
     ip_hash = _ip_hash(request)
     try:

@@ -37,6 +37,8 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
     type: Mapped[str] = mapped_column(String(20), index=True)
+    ui_locale: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -81,6 +83,7 @@ class Ward(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     history_generation: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     grade_stage: Mapped[str] = mapped_column(String(20), default="primary")
+    curriculum: Mapped[str | None] = mapped_column(String(32), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     analysis_profile_id: Mapped[str | None] = mapped_column(ForeignKey("analysis_profiles.id"), nullable=True)
 

@@ -879,7 +879,11 @@ def assemble_sandbox_html(
     if html_open:
         idx = html_open.end()
         return doc[:idx] + f"\n<head>\n{injection}</head>\n" + doc[idx:]
-    return f"<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"UTF-8\">\n{injection}</head>\n<body>\n{doc}\n</body>\n</html>"
+    from app.infrastructure.i18n.locale_context import current_locale_context
+
+    locale_ctx = current_locale_context()
+    html_lang = locale_ctx.content_locale if locale_ctx is not None else "zh-CN"
+    return f"<!DOCTYPE html>\n<html lang=\"{html_lang}\">\n<head>\n<meta charset=\"UTF-8\">\n{injection}</head>\n<body>\n{doc}\n</body>\n</html>"
 
 
 def check_html_static_safety(html_document: str) -> list[str]:

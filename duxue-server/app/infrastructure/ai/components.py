@@ -66,6 +66,7 @@ class ComponentSpec:
     thinking_budget: int | None = None
     reasoning_effort: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None
+    provider: str = "dashscope"
 
     @property
     def overridable(self) -> bool:
@@ -89,8 +90,9 @@ class ComponentRegistry:
         model = unit.models[index]
         from app.infrastructure.ai.thinking_policy import resolve_provider_thinking
 
+        provider = (getattr(model, "provider", None) or "dashscope").strip().lower()
         effort = model.thinking_effort or resolve_provider_thinking(
-            model.name, enable_thinking=model.enable_thinking,
+            model.name, provider=provider, enable_thinking=model.enable_thinking,
             thinking_budget=model.thinking_budget,
         ).effective_effort
         return ComponentSpec(
@@ -100,6 +102,7 @@ class ComponentRegistry:
             model.temperature, unit.accepts_images, model.timeout_ms // 1000,
             unit.requires_agent_switch, definitions.definition_digest(component_id),
             thinking_effort=effort,
+            provider=provider,
         )
 
     def all(self) -> tuple[ComponentSpec, ...]:
@@ -284,162 +287,23 @@ def complete_json_chat(
     reasoning_effort: str | None = None,
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None,
     telemetry: dict[str, Any] | None = None,
+    provider: str = "dashscope",
 ) -> ChatCompletionResult:
-    """Execute one structured JSON chat completion.
+    """Execute one structured JSON chat completion via the registered provider adapter."""
+    from app.infrastructure.ai.providers import PROVIDERS
 
-    DashScope hybrid/thinking models require streaming when ``enable_thinking=True``.
-    Whether ``response_format={"type": "json_object"}`` is sent alongside thinking is
-    governed per model family by ``resolved_thinking.supports_json_object_with_thinking``
-    (enabled for verified DeepSeek models; disabled for Qwen hybrid-thinking models to
-    avoid constrained-decoding quote truncation and HTTP 400 aborts).
-    ``reasoning_content`` is intentionally discarded so chain-of-thought text never
-    enters Ward-visible output or production trace payloads.
-    """
-    from app.infrastructure.ai.thinking_policy import resolve_provider_thinking
-
-    resolved_thinking = resolve_provider_thinking(
-        model,
-        effort=thinking_effort,
+    return PROVIDERS.get(provider).complete_json_chat(
+        client=client,
+        timeout=timeout,
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
         enable_thinking=enable_thinking,
         thinking_budget=thinking_budget,
         reasoning_effort=reasoning_effort,
-    )
-    enable_thinking = resolved_thinking.enable_thinking
-    thinking_budget = resolved_thinking.thinking_budget
-    reasoning_effort = resolved_thinking.reasoning_effort
-
-    if client is None:
-        from app.infrastructure.ai.client import dashscope_client
-
-        with dashscope_client(timeout=timeout) as owned_client:
-            return complete_json_chat(
-                client=owned_client,
-                model=model,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                enable_thinking=enable_thinking,
-                thinking_budget=thinking_budget,
-                reasoning_effort=reasoning_effort,
-                thinking_effort=None,
-                telemetry=telemetry,
-            )
-
-    use_stream = enable_thinking or max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD
-    if not use_stream:
-        response = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_format={"type": "json_object"},
-            extra_body={"enable_thinking": False},
-        )
-        result = _extract_choice_result(response, unwrap_fence=False)
-        if telemetry is not None:
-            telemetry.update(
-                provider_request_id=result.provider_request_id,
-                finish_reason=result.finish_reason,
-                stream_completed=result.stream_completed,
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                tokens_reasoning=result.tokens_reasoning,
-                tokens_answer=result.tokens_answer,
-            )
-        return result
-
-    extra_body: dict[str, Any] = {"enable_thinking": enable_thinking}
-    if enable_thinking:
-        if reasoning_effort is not None:
-            extra_body["reasoning_effort"] = reasoning_effort
-        if thinking_budget is not None:
-            extra_body["thinking_budget"] = thinking_budget
-    request_kwargs: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-        "extra_body": extra_body,
-    }
-    if not enable_thinking or resolved_thinking.supports_json_object_with_thinking:
-        request_kwargs["response_format"] = {"type": "json_object"}
-    started = perf_counter()
-    deadline = started + timeout if timeout is not None and timeout > 0 else None
-    response = client.chat.completions.create(**request_kwargs)
-    if hasattr(response, "choices"):
-        result = _extract_choice_result(response, unwrap_fence=enable_thinking)
-        if telemetry is not None:
-            telemetry.update(
-                provider_request_id=result.provider_request_id,
-                finish_reason=result.finish_reason,
-                stream_completed=result.stream_completed,
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                tokens_reasoning=result.tokens_reasoning,
-                tokens_answer=result.tokens_answer,
-            )
-        return result
-
-    parts: list[str] = []
-    request_id: str | None = None
-    finish_reason: str | None = None
-    usage: Any = None
-    try:
-        for chunk in response:
-            remaining_model_time()
-            if deadline is not None and perf_counter() > deadline:
-                close = getattr(response, "close", None)
-                if callable(close):
-                    close()
-                raise TimeoutError(f"stream_total_timeout_exceeded ({timeout:g}s)")
-            request_id = getattr(chunk, "id", None) or request_id
-            chunk_usage = getattr(chunk, "usage", None)
-            if chunk_usage is not None:
-                usage = chunk_usage
-            choices = getattr(chunk, "choices", None) or []
-            if not choices:
-                continue
-            choice = choices[0]
-            finish_reason = getattr(choice, "finish_reason", None) or finish_reason
-            delta = getattr(choice, "delta", None) or getattr(choice, "message", None)
-            if delta is not None:
-                piece = getattr(delta, "content", None)
-                if telemetry is not None and "first_token_ms" not in telemetry:
-                    if piece or getattr(delta, "reasoning_content", None):
-                        telemetry["first_token_ms"] = round((perf_counter() - started) * 1000)
-                if piece:
-                    if telemetry is not None and not parts:
-                        telemetry["first_content_ms"] = round((perf_counter() - started) * 1000)
-                    parts.append(piece)
-    finally:
-        tokens_in = getattr(usage, "prompt_tokens", None)
-        tokens_out = getattr(usage, "completion_tokens", None)
-        tokens_reasoning = _reasoning_tokens(usage)
-        tokens_answer = _answer_tokens(tokens_out, tokens_reasoning)
-        if telemetry is not None:
-            telemetry.update(
-                provider_request_id=request_id,
-                finish_reason=finish_reason,
-                stream_completed=finish_reason is not None,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                tokens_reasoning=tokens_reasoning,
-                tokens_answer=tokens_answer,
-            )
-
-    raw_wire = "".join(parts)
-    return ChatCompletionResult(
-        raw=_unwrap_json_fence(raw_wire),
-        raw_wire=raw_wire,
-        finish_reason=finish_reason,
-        stream_completed=finish_reason is not None,
-        provider_request_id=request_id,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        tokens_reasoning=tokens_reasoning,
-        tokens_answer=tokens_answer,
+        thinking_effort=thinking_effort,
+        telemetry=telemetry,
     )
 
 
@@ -519,12 +383,22 @@ def _preview_raw(text: str, *, limit: int = 280) -> str:
     return f"{compact[:limit]}..."
 
 
-def _resolve_json_repair_model(runtime_settings) -> tuple[str, str]:
+def _resolve_json_repair_model(
+    runtime_settings,
+    *,
+    fallback_provider: str = "dashscope",
+    fallback_model: str | None = None,
+) -> tuple[str, str, str]:
     try:
         backup_spec = COMPONENTS.get("tutoring.turn-backup")
-        return resolve_model(backup_spec, getattr(runtime_settings, "ai_model_overrides", ""))
+        model_name, model_source = resolve_model(
+            backup_spec, getattr(runtime_settings, "ai_model_overrides", "")
+        )
+        return backup_spec.provider, model_name, model_source
     except Exception:  # noqa: BLE001
-        return "qwen3.8-flash", "default"
+        if fallback_model:
+            return fallback_provider, fallback_model, "caller_fallback"
+        return fallback_provider, "qwen3.8-flash", "default"
 
 
 def _try_repair_json_syntax(
@@ -533,9 +407,15 @@ def _try_repair_json_syntax(
     json_error: str | None,
     client,
     runtime_settings,
+    fallback_provider: str = "dashscope",
+    fallback_model: str | None = None,
 ) -> ChatCompletionResult | None:
     """Attempt a fast text-only JSON syntax repair without altering semantic facts."""
-    repair_model, model_source = _resolve_json_repair_model(runtime_settings)
+    repair_provider, repair_model, model_source = _resolve_json_repair_model(
+        runtime_settings,
+        fallback_provider=fallback_provider,
+        fallback_model=fallback_model,
+    )
     user_content = f"JSON 解析错误：{json_error or 'invalid JSON'}\n\n待修复原始输出：\n{raw}"
     repair_messages = [
         {"role": "system", "content": _JSON_SYNTAX_REPAIR_SYSTEM_PROMPT},
@@ -543,6 +423,7 @@ def _try_repair_json_syntax(
     ]
     from app.infrastructure.ai.client import observe_transport
 
+    repair_client = client if repair_provider == fallback_provider else None
     try:
         with model_call_span(
             operation="json_syntax_repair",
@@ -555,7 +436,7 @@ def _try_repair_json_syntax(
             input_payload=repair_messages,
         ) as repair_telemetry, observe_transport(repair_telemetry):
             repaired = complete_json_chat(
-                client=client,
+                client=repair_client,
                 model=repair_model,
                 messages=repair_messages,
                 temperature=0,
@@ -564,6 +445,7 @@ def _try_repair_json_syntax(
                 thinking_budget=None,
                 reasoning_effort=None,
                 telemetry=repair_telemetry,
+                provider=repair_provider,
             )
             repair_telemetry["outcome"] = "ok" if repaired.finish_reason == "stop" else "non_stop_finish"
             return repaired
@@ -598,14 +480,38 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
     if settings_obj is None and spec.requires_agent_switch:
         if not runtime_settings.agent_model_enabled:
             raise ModelGatewayError("model_provider_disabled")
-        if not runtime_settings.dashscope_api_key:
+        from app.infrastructure.ai.client import provider_configured
+
+        if not provider_configured(spec.provider, runtime_settings):
             raise ModelGatewayError("model_provider_not_configured")
-    if client is None:
+    call_timeout = spec.timeout_seconds or runtime_settings.agent_model_timeout_seconds
+    if client is None and spec.provider == "dashscope":
         from app.infrastructure.ai.client import dashscope_client
-        client = dashscope_client(timeout=spec.timeout_seconds or runtime_settings.agent_model_timeout_seconds)
+        client = dashscope_client(timeout=call_timeout)
 
     model, model_source = resolve_model(spec, getattr(runtime_settings, "ai_model_overrides", ""))
-    messages = [{"role": "user", "content": user if spec.accepts_images else _without_images(user)}]
+    user_content = user if spec.accepts_images else _without_images(user)
+    from app.infrastructure.i18n.locale_context import (
+        attach_language_note,
+        build_language_note,
+        current_locale_context,
+    )
+
+    locale_ctx = current_locale_context()
+    if locale_ctx is not None and (
+        locale_ctx.explicit
+        or locale_ctx.response_locale != "zh-CN"
+        or locale_ctx.content_locale != "zh-CN"
+    ):
+        note_kind = (
+            "content"
+            if spec.component_id.startswith(("courseware.", "edu.creative", "edu.lesson", "edu.worksheet"))
+            else "response"
+        )
+        user_content = attach_language_note(
+            user_content, build_language_note(locale_ctx, kind=note_kind)
+        )
+    messages = [{"role": "user", "content": user_content}]
     if isinstance(spec.prompt, PromptTemplate):
         messages.insert(0, {"role": "system", "content": spec.prompt.text})
     from app.infrastructure.ai.client import observe_transport
@@ -613,6 +519,7 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
 
     resolved_thinking = resolve_provider_thinking(
         model,
+        provider=spec.provider,
         effort=spec.thinking_effort,
         enable_thinking=spec.enable_thinking,
         thinking_budget=spec.thinking_budget,
@@ -641,10 +548,12 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                 messages=messages,
                 temperature=spec.temperature,
                 max_tokens=spec.max_tokens,
+                timeout=call_timeout,
                 enable_thinking=resolved_thinking.enable_thinking,
                 thinking_budget=resolved_thinking.thinking_budget,
                 reasoning_effort=resolved_thinking.reasoning_effort,
                 telemetry=telemetry,
+                provider=spec.provider,
             )
             raw_seen = completion.raw_wire or completion.raw
             has_user_images = isinstance(user, list) and any(
@@ -679,6 +588,8 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                         json_error=error.detail,
                         client=client,
                         runtime_settings=runtime_settings,
+                        fallback_provider=spec.provider,
+                        fallback_model=model,
                     )
                     if repaired is not None:
                         try:

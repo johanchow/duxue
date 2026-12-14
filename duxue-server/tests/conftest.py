@@ -66,6 +66,11 @@ def guard_external_ai_gateway():
 
 
 @pytest.fixture
+def enable_pnvs(monkeypatch):
+    monkeypatch.setenv("SMS_PROVIDER", "pnvs")
+
+
+@pytest.fixture
 def db_engine(request):
     if os.environ.get("OBSERVATION_TEST_POSTGRES") == "1":
         connection = request.getfixturevalue("observation_pg_connection")

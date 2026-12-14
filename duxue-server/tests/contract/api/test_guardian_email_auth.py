@@ -113,6 +113,7 @@ def test_verification_failures_are_limited_across_challenges(client):
     assert client.post("/auth/login", json={"email": "unknown@example.com", "code": "123456"}).status_code == 429
 
 
+@pytest.mark.usefixtures("enable_pnvs")
 def test_phone_registration_binding_and_addressed_invitation(client, db):
     phone = {"phone": "13800138000"}
     proof = {**phone, "code": "123456"}
@@ -152,6 +153,7 @@ def test_phone_registration_binding_and_addressed_invitation(client, db):
         assert client.post("/auth/contact/bind", headers=owner_headers, json=proof).status_code == 409
 
 
+@pytest.mark.usefixtures("enable_pnvs")
 def test_phone_requires_exactly_one_identifier_and_live_verification(client, db):
     phone = {"phone": "13900139000"}
     proof = {**phone, "code": "654321"}
@@ -171,6 +173,7 @@ def test_phone_requires_exactly_one_identifier_and_live_verification(client, db)
     assert db.query(Guardian).count() == 0
 
 
+@pytest.mark.usefixtures("enable_pnvs")
 @pytest.mark.parametrize(
     ("path", "contact", "scene", "sender"),
     [

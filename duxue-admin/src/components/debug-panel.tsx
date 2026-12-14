@@ -49,6 +49,7 @@ export function DebugPanel({
     [problem, setProblem] = useState(''),
     [context, setContext] = useState('{}'),
     [model, setModel] = useState(models[0]?.component_id || ''),
+    [region, setRegion] = useState<'cn' | 'us' | 'sg'>('cn'),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
     [result, setResult] = useState<Doc | null>(null);
@@ -68,6 +69,7 @@ export function DebugPanel({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             revision: snapshot.revision,
+            region,
             input: {
               target_kind: target.kind,
               target_id: target.id,
@@ -130,6 +132,18 @@ export function DebugPanel({
         </div>
       ) : (
         <>
+          <label>
+            调试区域
+            <select
+              aria-label="调试区域"
+              value={region}
+              onChange={(e) => setRegion(e.target.value as 'cn' | 'us' | 'sg')}
+            >
+              <option value="cn">cn（国内 · DashScope）</option>
+              <option value="us">us（AWS 美西 us-west-2 · Bedrock）</option>
+              <option value="sg">sg（AWS 新加坡 · Bedrock）</option>
+            </select>
+          </label>
           {models.length > 1 && (
             <label>
               执行模型

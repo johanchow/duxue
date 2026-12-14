@@ -610,9 +610,13 @@ def compile_scene_spec_to_html(spec: BoardSceneSpec) -> tuple[str, tuple[str, ..
     uses_katex = bool(spec.formula) or ("$" in safe_json)
     libs: tuple[str, ...] = ("board-v1", "reactive", "katex") if uses_katex else ("board-v1", "reactive")
 
+    from app.infrastructure.i18n.locale_context import current_locale_context
+
+    locale_ctx = current_locale_context()
+    html_lang = locale_ctx.content_locale if locale_ctx is not None else "zh-CN"
     html_doc = (
         "<!DOCTYPE html>\n"
-        '<html lang="zh-CN">\n'
+        f'<html lang="{html_lang}">\n'
         "<head>\n"
         '<meta charset="UTF-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'

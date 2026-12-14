@@ -79,6 +79,20 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  const forwardedLocaleHeaders = (): Record<string, string> => ({
+    ...(typeof req.headers['accept-language'] === 'string'
+      ? { 'Accept-Language': req.headers['accept-language'] }
+      : {}),
+    ...(typeof req.headers['x-timezone'] === 'string'
+      ? { 'X-Timezone': req.headers['x-timezone'] }
+      : {}),
+    ...(typeof req.headers['x-response-locale'] === 'string'
+      ? { 'X-Response-Locale': req.headers['x-response-locale'] }
+      : {}),
+    ...(typeof req.headers['x-content-locale'] === 'string'
+      ? { 'X-Content-Locale': req.headers['x-content-locale'] }
+      : {}),
+  });
   if (
     method === 'POST' &&
     ['auth/login', 'auth/register', 'auth/email-code/send', 'auth/sms-code/send'].includes(path)
@@ -93,6 +107,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ...options,
       headers: {
         ...options.headers,
+        ...forwardedLocaleHeaders(),
         ...(address ? { 'X-Forwarded-For': address } : {}),
       },
     });
@@ -131,6 +146,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         Authorization: 'Bearer ' + accessToken,
         'Content-Type': 'application/json',
         Accept: req.headers.accept || 'application/json',
+        ...forwardedLocaleHeaders(),
         ...(path.includes('/audio/') && typeof req.headers.range === 'string'
           ? { Range: req.headers.range }
           : {}),

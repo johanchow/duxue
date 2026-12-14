@@ -8,9 +8,14 @@ import { useState, useEffect, useRef } from 'react';
 import { Rich } from './renderers/Rich';
 export { Rich } from './renderers/Rich';
 import { api } from './api';
+import { useI18n } from './i18n';
 import { ProgressBanner } from './ProgressBanner';
 import { ImagePreview } from './MaterialPreview';
-import { verificationLabels, COURSEWARE_FAILURE_MESSAGES } from './workbench';
+import {
+  getArtifactLabels,
+  getCoursewareFailureMessages,
+  getVerificationLabels,
+} from './workbench';
 export { COURSEWARE_FAILURE_MESSAGES } from "./workbench";
 
 function toPhotoDataUrl(raw: string): string {
@@ -70,6 +75,10 @@ export function Artifact({
   retryCourseware?: (prompt: string) => Promise<void> | void;
   onPickBlock?: (selection: StageSelection) => void;
 }) {
+  const { locale, pick } = useI18n();
+  const verificationLabels = getVerificationLabels(locale);
+  const artifactLabels = getArtifactLabels(locale);
+  const failureMessages = getCoursewareFailureMessages(locale);
   const {cw, path, data, error, setError, setEpoch, stageLog} =
     useArtifactWorkbench(resource, reload, loaded);
   const [busy, setBusy] = useState(false),
@@ -254,9 +263,8 @@ ${block.stem}`.slice(0, 2400);
       <div className="paperhead">
         <div className="paper-heading">
           <div className="paper-identity">
-            <small>{cw ? '互动课件' : resource.artifact_type === 'grading_report' ? '批改诊断' :
-              resource.artifact_type === 'creative_work' ? '图解与创作' : '教案与练习'}</small>
-            <h2>{data?.title || resource.title || '教学资源'}</h2>
+            <small>{artifactLabels[resource.artifact_type] || pick('教学资源', 'Resource')}</small>
+            <h2>{data?.title || resource.title || pick('教学资源', 'Resource')}</h2>
             <div className="paper-meta">
               {version && <span>v{version}</span>}
               {verificationLabels[effectiveVerification] && (
@@ -264,7 +272,9 @@ ${block.stem}`.slice(0, 2400);
               )}
               {deliveryGrade !== 'verified' && (
                 <span className="status-badge" data-status={deliveryGrade}>
-                  {deliveryGrade === 'fallback_only' ? '静态降级草稿' : '草稿 · 待核对'}
+                  {deliveryGrade === 'fallback_only'
+                    ? pick('静态降级草稿', 'Static Fallback')
+                    : pick('草稿 · 待核对', 'Draft · Needs Review')}
                 </span>
               )}
             </div>
@@ -276,9 +286,9 @@ ${block.stem}`.slice(0, 2400);
                 aria-pressed={pickerActive}
                 disabled={busy || data?.active_revision_pending}
                 onClick={() => setPickerActive((on) => !on)}
-                title="点击课件中的任意区块加入对话追问或局部修改"
+                title={pick('点击课件中的任意区块加入对话追问或局部修改', 'Click any element in the stage to ask or revise')}
               >
-                {pickerActive ? '取消点选 (Esc)' : '点选提问'}
+                {pickerActive ? pick('取消点选 (Esc)', 'Cancel Pick (Esc)') : pick('点选提问', 'Pick & Ask')}
               </button>
             )}
             {cw && hasCourseware && (
@@ -298,7 +308,7 @@ ${block.stem}`.slice(0, 2400);
                     <path d="M8 5v14l11-7z" />
                   )}
                 </svg>
-                {presentation ? '退出授课' : '全屏授课'}
+                {presentation ? pick('退出授课', 'Exit Fullscreen') : pick('全屏授课', 'Present')}
               </button>
             )}
             {!presentation && data && !historical && (!cw || hasCourseware) && (
@@ -308,7 +318,7 @@ ${block.stem}`.slice(0, 2400);
                 disabled={busy || saved}
                 onClick={() => void command('save')}
               >
-                {saved ? '已保存' : '保存到资源库'}
+                {saved ? pick('已保存', 'Saved') : pick('保存到资源库', 'Save to Library')}
               </button>
             )}
             {!presentation && data && (
@@ -322,16 +332,16 @@ ${block.stem}`.slice(0, 2400);
                     event.currentTarget.querySelector('summary')?.focus();
                   }
                 }}>
-                <summary aria-label="更多产物操作" title="更多产物操作"><span aria-hidden="true">•••</span></summary>
+                <summary aria-label={pick('更多产物操作', 'More actions')} title={pick('更多产物操作', 'More actions')}><span aria-hidden="true">•••</span></summary>
                 <div className="paper-menu-items">
                   {(versions.length > 1 || historical) && (
                     <label className="paper-version-select">
-                      查看版本
-                      <select aria-label="产物版本" value={resource.version || ''} onChange={(event) => {
+                      {pick('查看版本', 'Version')}
+                      <select aria-label={pick('产物版本', 'Artifact version')} value={resource.version || ''} onChange={(event) => {
                         closeMenu();
                         selectVersion(event.target.value ? Number(event.target.value) : undefined);
                       }}>
-                        <option value="">当前版本</option>
+                        <option value="">{pick('当前版本', 'Latest')}</option>
                         {[...new Set([...versions, ...(resource.version ? [resource.version] : [])])].map((number) =>
                           <option key={number} value={number}>v{number}</option>)}
                       </select>
@@ -340,24 +350,24 @@ ${block.stem}`.slice(0, 2400);
                   {!historical && (!cw || hasCourseware) && (
                     <>
                       <button disabled={busy || data.active_revision_pending} onClick={() => { closeMenu(); editInConversation(); }}>
-                        在对话中修订
+                        {pick('在对话中修订', 'Revise in Chat')}
                       </button>
                       {['undo', 'redo'].map((action, i) => (
                         <button key={action} disabled={busy || !controls?.['can_' + action]}
                           onClick={() => { closeMenu(); void command(action); }}>
-                          {i ? '重做' : '撤销'}
+                          {i ? pick('重做', 'Redo') : pick('撤销', 'Undo')}
                         </button>
                       ))}
                       {saved && <>
-                        <button disabled={busy} onClick={() => { closeMenu(); setRename(data.title); }}>重命名</button>
-                        <button disabled={busy} onClick={() => { closeMenu(); setDeleting(true); }}>删除资源</button>
+                        <button disabled={busy} onClick={() => { closeMenu(); setRename(data.title); }}>{pick('重命名', 'Rename')}</button>
+                        <button disabled={busy} onClick={() => { closeMenu(); setDeleting(true); }}>{pick('删除资源', 'Delete')}</button>
                       </>}
                     </>
                   )}
                   {resource.artifact_type === 'lesson_pack' && (
                     <label className="paper-print-answers">
                       <input type="checkbox" checked={printAnswers} onChange={(e) => setPrintAnswers(e.target.checked)} />
-                      打印参考答案
+                      {pick('打印参考答案', 'Include Answer Key')}
                     </label>
                   )}
                   <button
@@ -365,7 +375,7 @@ ${block.stem}`.slice(0, 2400);
                       closeMenu();
                       const prevTitle = document.title;
                       document.title = buildPrintDocumentTitle(
-                        data.title || resource.title || '教学资源',
+                        data.title || resource.title || pick('教学资源', 'Resource'),
                         version,
                         resource.artifact_id,
                       );
@@ -378,17 +388,17 @@ ${block.stem}`.slice(0, 2400);
                       setTimeout(restore, 1000);
                     }}
                   >
-                    打印 / PDF
+                    {pick('打印 / PDF', 'Print / PDF')}
                   </button>
                   {!cw && !historical && ['pdf', 'docx', 'pptx', 'png'].map((format) => (
                     <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}`}
-                      download onClick={closeMenu}>导出 {format.toUpperCase()}</a>
+                      download onClick={closeMenu}>{pick('导出 ', 'Export ')}{format.toUpperCase()}</a>
                   ))}
                 </div>
               </details>
             )}
             {!presentation && (
-              <button className="paper-close" aria-label="关闭资源" title="关闭资源" onClick={close}>×</button>
+              <button className="paper-close" aria-label={pick('关闭资源', 'Close')} title={pick('关闭资源', 'Close')} onClick={close}>×</button>
             )}
           </div>
         </div>
@@ -397,27 +407,27 @@ ${block.stem}`.slice(0, 2400);
             event.preventDefault();
             void libraryChange(false);
           }}>
-            <input aria-label="资源名称" maxLength={80} value={rename} onChange={(event) => setRename(event.target.value)} />
-            <button disabled={busy || !rename.trim()}>确认名称</button>
-            <button type="button" onClick={() => setRename(undefined)}>取消</button>
+            <input aria-label={pick('资源名称', 'Resource name')} maxLength={80} value={rename} onChange={(event) => setRename(event.target.value)} />
+            <button disabled={busy || !rename.trim()}>{pick('确认名称', 'Save')}</button>
+            <button type="button" onClick={() => setRename(undefined)}>{pick('取消', 'Cancel')}</button>
           </form>
         )}
-        <dialog ref={paperDialog} onClose={() => setDeleting(false)} aria-label="删除资源">
-          <p>删除「{data?.title}」及其历史版本？</p>
+        <dialog ref={paperDialog} onClose={() => setDeleting(false)} aria-label={pick('删除资源', 'Delete resource')}>
+          <p>{pick(`删除「${data?.title}」及其历史版本？`, `Delete "${data?.title}" and its version history?`)}</p>
           <div className="tools">
-            <button onClick={() => paperDialog.current?.close()}>取消</button>
-            <button disabled={busy} onClick={() => void libraryChange(true)}>确认删除</button>
+            <button onClick={() => paperDialog.current?.close()}>{pick('取消', 'Cancel')}</button>
+            <button disabled={busy} onClick={() => void libraryChange(true)}>{pick('确认删除', 'Delete')}</button>
           </div>
         </dialog>
       </div>
       {error && (
         <p role="alert">
           {error}{' '}
-          <button onClick={() => { setError(''); setEpoch((n) => n + 1); }}>重新读取</button>
+          <button onClick={() => { setError(''); setEpoch((n) => n + 1); }}>{pick('重新读取', 'Retry')}</button>
         </p>
       )}
       {!data && !error && (
-        <div className="paper-skeleton" role="status" aria-label="正在打开教学资源">
+        <div className="paper-skeleton" role="status" aria-label={pick('正在打开教学资源', 'Loading resource')}>
           <span className="skeleton-bar medium" />
           <span className="skeleton-bar long" />
           <span className="skeleton-bar long" />
@@ -626,9 +636,9 @@ ${block.stem}`.slice(0, 2400);
               <div className="courseware-failed" role="alert">
                 <strong>互动课件未能完成生成</strong>
                 <p>
-                  {COURSEWARE_FAILURE_MESSAGES[data.failure_reason] ||
+                  {failureMessages[data.failure_reason] ||
                     data.production_status?.message ||
-                    COURSEWARE_FAILURE_MESSAGES.production_failed}
+                    failureMessages.production_failed}
                 </p>
                 {(() => {
                   const basePrompt = String(
@@ -707,8 +717,14 @@ ${block.stem}`.slice(0, 2400);
               )}
               <div>
                 {gradingItems.length > 0 && (
-                  <div className="review-summary" aria-label="批改统计">
-                    {[['', '全部'], ['correct', '正确'], ['partial', '部分正确'], ['incorrect', '需订正'], ['needs_manual_review', '待人工复核']].map(([status, label]) => (
+                  <div className="review-summary" aria-label={pick('批改统计', 'Grading summary')}>
+                    {([
+                      ['', pick('全部', 'All')],
+                      ['correct', verificationLabels.correct],
+                      ['partial', verificationLabels.partial],
+                      ['incorrect', verificationLabels.incorrect],
+                      ['needs_manual_review', verificationLabels.needs_manual_review],
+                    ] as const).map(([status, label]) => (
                       <button key={status} type="button" data-status={status} aria-pressed={reviewFilter === status}
                         onClick={() => setReviewFilter(status)}>
                         {label} {status ? gradingItems.filter((item) => item.status === status).length : gradingItems.length}

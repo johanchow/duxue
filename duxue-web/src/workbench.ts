@@ -1,4 +1,5 @@
 import type { Data, Resource } from './api/resources';
+import type { SupportedLocale } from './i18n/messages.ts';
 
 export function artifactReferences(message: Data): Resource[] {
   const refs: Resource[] = message.artifacts?.length ? [...message.artifacts] :
@@ -26,6 +27,23 @@ export const verificationLabels: Record<string, string> = {
   unverified_custom: '未核验',
 };
 
+const verificationLabelsEn: Record<string, string> = {
+  verified: 'Verified',
+  human_confirmed: 'Confirmed',
+  correct: 'Correct',
+  partial: 'Partially correct',
+  not_applicable: 'Open-ended',
+  incorrect: 'Needs correction',
+  low_confidence: 'Needs review',
+  needs_manual_review: 'Needs review',
+  partial_needs_review: 'Needs review',
+  unverified_custom: 'Unverified',
+};
+
+export function getVerificationLabels(locale: SupportedLocale): Record<string, string> {
+  return locale === 'en-US' ? verificationLabelsEn : verificationLabels;
+}
+
 export const deliveryLabels: Record<string, string> = {
   ready: '已就绪',
   drafting: '制作中',
@@ -33,6 +51,18 @@ export const deliveryLabels: Record<string, string> = {
   failed: '未完成',
   unavailable: '资源不可用',
 };
+
+const deliveryLabelsEn: Record<string, string> = {
+  ready: 'Ready',
+  drafting: 'Drafting',
+  revising: 'Revising',
+  failed: 'Failed',
+  unavailable: 'Unavailable',
+};
+
+export function getDeliveryLabels(locale: SupportedLocale): Record<string, string> {
+  return locale === 'en-US' ? deliveryLabelsEn : deliveryLabels;
+}
 
 export const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
   problem_context_missing:
@@ -51,9 +81,45 @@ export const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
   production_failed: '互动课件未能完成生成，请调整要求或重试。',
 };
 
+const coursewareFailureMessagesEn: Record<string, string> = {
+  problem_context_missing:
+    'Missing problem text or image. Please include the full question and try again.',
+  output_length_truncated:
+    'The requested interactive courseware exceeded the single-pass output limit.',
+  model_timeout:
+    'Generation timed out. The task may be complex or the service is busy.',
+  model_output_invalid:
+    'The model returned an invalid courseware format. Please retry.',
+  html_sandbox_failed:
+    'Interactive stage failed offline sandbox verification even after auto-repair.',
+  pedagogical_review_failed:
+    'Independent review detected a step or value mismatch with the verified baseline.',
+  mathstage_budget_exhausted:
+    'Reached the generation/repair retry limit without producing a stable build.',
+  output_safety_blocked:
+    'Content did not pass safety review. Please adjust your prompt and retry.',
+  production_failed:
+    'Could not complete interactive courseware generation. Please adjust or retry.',
+};
+
+export function getCoursewareFailureMessages(locale: SupportedLocale): Record<string, string> {
+  return locale === 'en-US' ? coursewareFailureMessagesEn : COURSEWARE_FAILURE_MESSAGES;
+}
+
 export const artifactLabels: Record<string, string> = {
   lesson_pack: '教案与练习',
   grading_report: '批改诊断',
   interactive_courseware: '互动课件',
   creative_work: '图解与创作',
 };
+
+const artifactLabelsEn: Record<string, string> = {
+  lesson_pack: 'Lesson & Practice',
+  grading_report: 'Grading Report',
+  interactive_courseware: 'Interactive Stage',
+  creative_work: 'Creative & Visuals',
+};
+
+export function getArtifactLabels(locale: SupportedLocale): Record<string, string> {
+  return locale === 'en-US' ? artifactLabelsEn : artifactLabels;
+}

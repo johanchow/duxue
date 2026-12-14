@@ -25,6 +25,22 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    from app.infrastructure.i18n.locale_context import (
+        resolve_request_locale_context,
+        use_locale_context,
+    )
+
+    @app.middleware("http")
+    async def bind_locale_context(request: Request, call_next):
+        ctx = resolve_request_locale_context(
+            accept_language=request.headers.get("accept-language"),
+            x_timezone=request.headers.get("x-timezone"),
+            x_response_locale=request.headers.get("x-response-locale"),
+            x_content_locale=request.headers.get("x-content-locale"),
+        )
+        with use_locale_context(ctx):
+            return await call_next(request)
     @app.exception_handler(StaleDataError)
     async def stale_write(request: Request, error: StaleDataError):
         return JSONResponse(status_code=409, content={"detail": "数据已变化，请刷新后重试"})

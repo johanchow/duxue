@@ -7,15 +7,34 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 from app.infrastructure.persistence.models import (
+    ObservationSettings,
     TutoringMessage,
     TutoringProblem,
     TutoringSession,
 )
 
 
+def _ward_timezone(db, ward_id: str) -> ZoneInfo:
+    setting = db.query(ObservationSettings).filter_by(ward_id=ward_id).first()
+    if setting and getattr(setting, "timezone", None):
+        try:
+            return ZoneInfo(setting.timezone)
+        except Exception:  # noqa: BLE001
+            pass
+    from app.infrastructure.i18n.locale_context import current_locale_context
+
+    ctx = current_locale_context()
+    if ctx is not None and ctx.timezone:
+        try:
+            return ZoneInfo(ctx.timezone)
+        except Exception:  # noqa: BLE001
+            pass
+    return ZoneInfo("Asia/Shanghai")
+
+
 def _day_messages(db, ward_id, day, problem_id=None):
     start = datetime.combine(
-        day, time.min, tzinfo=ZoneInfo("Asia/Shanghai")
+        day, time.min, tzinfo=_ward_timezone(db, ward_id)
     ).astimezone(timezone.utc)
     end = start + timedelta(days=1)
     query = (

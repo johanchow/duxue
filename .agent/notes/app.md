@@ -27,6 +27,8 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 
 ## 注意
 
+- 2026-12-14 PR #148 的 iOS CI 在 `macos-latest` arm64 队列等待约 15 分钟，GitHub 未分配 runner 即取消任务。无签名真机构建切到 `macos-26-intel`，继续使用 `.flutter-version` 指定的 SDK 和 `flutter build ios --no-codesign`。
+
 - 2026-11-28 用户授权通过 Chrome DevTools MCP 开通阿里云 PNVS，登录后免费开通并刷新“功能开启”页核实：号码认证、短信认证已开启，图形认证与融合认证未开启。短信概览展示预置签名“恒创联众”、登录/注册模板100001，测试手机号列表为空。服务端凭据配置与实际短信收发尚待实施。用户已明确手机号/邮箱同等地位、任选其一注册，手机号独立开户需调整现有非空邮箱及共管邀请依赖。开通说明见[官方指引](https://help.aliyun.com/zh/pnvs/getting-started/sms-authentication-service-novice-guide)，备案义务需独立核对。
 
 - 2026-11-28 Guardian 微信登录准备调研：现有约束见 [登录 PRD](../../docs/product/prd-user.md#42-支持的登录方式)。实施前须明确新用户邮箱策略（Guardian.email 当前非空且唯一，共管邀请按邮箱匹配）、正式/调试包的微信注册配置（debug 有 .debug 后缀且签名不同）、iOS 工程与发布准备（当前无 ios/ 目录）。本轮仅分析，未选定注册策略或开工实现。微信官方文档本次抓取失败，主体资质、材料、费用与权限状态须在开放平台后台逐项确认。

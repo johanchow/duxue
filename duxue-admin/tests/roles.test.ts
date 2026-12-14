@@ -104,7 +104,7 @@ test('real database sessions enforce roles, immutable release debugging and imme
       [release, releasedDraft, bundle, owner],
     );
     await db.query(
-      "UPDATE agent_environments SET release_id=$1 WHERE name='test'",
+      "UPDATE agent_environments SET release_id=$1 WHERE name='test' AND region='cn'",
       [release],
     );
     const tokens = { visitor: randomUUID(), admin: randomUUID() };
@@ -226,7 +226,7 @@ test('real database sessions enforce roles, immutable release debugging and imme
     assert.equal(
       (
         await db.query(
-          "SELECT release_id FROM agent_environments WHERE name='test'",
+          "SELECT release_id FROM agent_environments WHERE name='test' AND region='cn'",
         )
       ).rows[0].release_id,
       release,
@@ -260,7 +260,7 @@ test('real database sessions enforce roles, immutable release debugging and imme
     assert.equal(
       (
         await db.query(
-          "SELECT release_id FROM agent_environments WHERE name='test'",
+          "SELECT release_id FROM agent_environments WHERE name='test' AND region='cn'",
         )
       ).rows[0].release_id,
       release,
@@ -341,7 +341,7 @@ test('real database sessions enforce roles, immutable release debugging and imme
     );
     const generation = (
       await db.query(
-        "SELECT generation FROM agent_environments WHERE name='test'",
+        "SELECT generation FROM agent_environments WHERE name='test' AND region='cn'",
       )
     ).rows[0].generation;
     const stalePublish = await request(
@@ -380,7 +380,7 @@ test('real database sessions enforce roles, immutable release debugging and imme
     assert.equal(
       (
         await db.query(
-          "SELECT release_id FROM agent_environments WHERE name='test'",
+          "SELECT release_id FROM agent_environments WHERE name='test' AND region='cn'",
         )
       ).rows[0].release_id,
       published.id,

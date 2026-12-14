@@ -1,5 +1,28 @@
 # 平台
 
+- 2026-12-14 移除代码层按 `DEPLOY_REGION` 隐式猜测供应商的兜底分支（51 passed + `ruff` 通过）：
+  - `settings.py`（`AI_DEFAULT_PROVIDER`）、`captcha.py`（`CAPTCHA_PROVIDER`，并恢复 `_client` 命名修复 `test_guardian_captcha.py`）、`identity.py`（`SMS_PROVIDER`）全部改为纯环境变量显式驱动，消除「`.env.prod.cn` / `.env.prod.us` / 代码兜底」三套维护问题；`.env.example` 与本机 `.env` 显式补齐 `DEPLOY_REGION`、`AI_DEFAULT_PROVIDER`、`CAPTCHA_PROVIDER`、`SMS_PROVIDER`、`IMAGE_PROVIDER`。
+
+- 2026-12-14 国际化 Phase 4 前端双端 i18n 基础设施、全量工作台双语化与请求头透传闭环（`duxue-web` 18 passed + `tsc` + `next build` 通过；`duxue-app` 228 passed 通过；零 DB 迁移）：
+  - **`duxue-web`（Next.js）**：新建零依赖强类型 `src/i18n/`（`messages.ts`、`I18nProvider`、`useI18n`、`pick` 与全局唯一 `<LanguageToggle />`，`localStorage` 持久化 `duxue_ui_locale` 并同步 `document.documentElement.lang`）；`src/api.ts` 与 BFF `pages/api/[...route].ts` 自动携带并透传 `Accept-Language` / `X-Timezone` / `X-Response-Locale` / `X-Content-Locale`；`Workspace.tsx` 导航态去中文化（`'workbench' | 'library'`），并将 `Landing.tsx`、`Workspace.tsx`（含侧栏底部「下载知芽 App / 绑定登录方式 / 退出登录」、输入框「说说你想做什么 / 上传材料 / 开始生成」、推荐卡片、资源库、弹窗与状态提示）、`Artifact.tsx`、`CaptchaButton.tsx`、`MaterialPreview.tsx`、`BlockRenderer.tsx`、`MathStageHost.tsx`、`ChatMediaGallery.tsx`、`workbench.ts`、`useArtifactWorkbench.ts` 全部纳入中/英双语切换；`pages/index.tsx` 与 `pages/auth-captcha.tsx` 页面标题/错误态双语化。
+  - **`duxue-app`（Flutter）**：`pubspec.yaml` 接入 `flutter_localizations`（`intl ^0.20.2`、`generate: true`），新增 `l10n.yaml`（`nullable-getter: true` 保证既有无代理单测不回退）与 `lib/l10n/app_zh.arb` / `app_en.arb` 生成 `AppLocalizations`；新增 `lib/core/locale_provider.dart`（`APP_REGION` 编译期常量，非 `cn` 默认 `en-US`，`flutter_secure_storage` 持久化）；`ApiClient` 拦截器自动注入 `Accept-Language`；`guardian_report_view.dart` 移除 `UTC+8` 硬编码改为设备本地时区；`login_page.dart` 接入顶部语言切换与双语文案。
+
+- 2026-12-14 国际化 Phase 3 后端多语言上下文与去东八区硬编码落地（`duxue-server` 63 passed + `ruff` 通过）：
+  - **6 维本地化上下文与 LLM 语言便签**：新建 `app/infrastructure/i18n/locale_context.py` 定义 `LocaleContext(deployment_region, ui_locale, response_locale, content_locale, timezone, curriculum)` 与 `ContextVar`；`app.py` 挂载 HTTP 中间件解析 `Accept-Language` / `X-Timezone` / `X-Response-Locale` / `X-Content-Locale`；`components.py:invoke_json_component` 保持 `system` Prompt 字节完全不变（保护 KV Cache），在 `user` 侧（兼容纯文本与多模态列表）自动附带语言便签；`html_sandbox.py` / `scene_spec.py` 动态注入 `<html lang>`。
+  - **用户表扩展与去东八区硬编码**：新增 Alembic 迁移 `20261214_52_user_locale_timezone_curriculum.py` 为 `users` 增可空列 `ui_locale`/`timezone`、`user_wards` 增 `curriculum`；`calendar.py` / `tutoring_evidence.py` 按用户/观察/请求时区计算本地日期，`celery_tasks.py` 切为 `UTC` 时区。
+  - **邮件与晚间报告多语言**：`email.py:send_email_code` 按 `ui_locale` 发送中/英验证码邮件；`evening_reports.py` 持久化 `summary_code`、`content_locale` 并按语言渲染 `summary`。
+
+- 2026-12-14 国际化 Phase 2 海外基础设施适配落地（Cloudflare Turnstile + 海外邮箱优先登录 + 非 LLM 优雅降级 + `.env.prod.cn`/`.env.prod.us` 规范）：
+  - **Cloudflare Turnstile 前后端抽象**：`duxue-server/app/infrastructure/messaging/captcha.py` 支持 `CAPTCHA_PROVIDER=aliyun|turnstile`（国内默认 `aliyun`，海外配置 `TURNSTILE_SECRET_KEY` 走 Cloudflare `siteverify`）；`duxue-web` 新增 `src/lib/captcha-config.ts` 并扩展 `CaptchaButton.tsx` 支持 Turnstile `managed` 显式执行模式（`next.config.ts` CSP 放行 `challenges.cloudflare.com`）。
+  - **海外邮箱优先与非 LLM 能力降级**：`identity.py` 新增 `SMS_PROVIDER=pnvs|disabled`（非 `cn` 默认 `disabled`，清晰提示仅支持邮箱验证码）；`image_tools.py` 新增 `IMAGE_PROVIDER=dashscope|openai|disabled` 防止海外无 `VLM_API_KEY` 误拼 DashScope 原生路径；`aliyun_tts.py` 支持独立 `TTS_ACCESS_KEY_ID`/`SECRET` 并无凭据时稳定返回 `not_configured`。
+  - **部署配置与环境文件规范**：`duxue-web/deploy/docker-compose.yml` 与 `deploy.sh` 参数化域名与 Captcha（支持宿主机 `web.env`，保留容器内网地址契约）；新增 `.github/workflows/server-deploy-us.yml`（仅手动触发 `production-us`），`server-deploy.yml` 兼容 `.env.prod.cn` 与旧 `.env.prod`；本机环境文件统一为 `.env.prod.cn` / `.env.prod.us`（均被 `.gitignore` 忽略、字段顺序对齐）。验证：`duxue-server` 24 passed + `ruff` 通过，`duxue-web` 16 passed + `tsc` + `next build` 通过。
+
+- 2026-12-13 国际化 Phase 1 底座落地（S3 对象存储 + AI 多 Provider 网关 + Admin 二维发布指针与 Model Profiles，设计事实源见 [topic-internationalization.md](../../docs/technical/topic-internationalization.md)）：
+  - **S3 存储抽象**：`duxue-server` 新增 `boto3` 与 `S3Storage`（`object_storage.py`、`STORAGE_BACKEND=s3`，支持 IAM Role 免密与显式 AK/SK，`immutable=True` 签入 `If-None-Match: *` 条件写）；App / Web / Go Gateway 保持预签名 PUT 零改动。
+  - **AI 多 Provider 网关**：新建 `app/infrastructure/ai/providers.py`（`ProviderAdapter` / `ProviderRegistry` / `DashScopeAdapter` / `BedrockAdapter`，预留 `OpenRouterAdapter` 扩展点）；`BedrockAdapter` 走 `boto3 bedrock-runtime` `converse`/`converse_stream`（自动处理 Claude 思考预算、省略 `temperature`、过滤 `reasoningContent` 与 base64 图片块）；`settings.py` 新增 `DEPLOY_REGION`（非 `cn` 默认 `bedrock`），不再无条件强校验 `VLM_API_KEY`。
+  - **Admin 单一 Bundle + 二维指针 `(environment, region)`**：`definitions.py`/`admin_bundle.py` 支持可选 `routing/model-profiles.json`（不限定槽位数量）、`ModelDefinition` 可选 `provider`/`profile`/`region_overrides`，`compile_bundle(bundle, region=...)` 按区展开且不破坏 `compatibility` 指纹，100% 兼容历史无 `profile`/`provider` 快照；`ReleaseRuntime` 新增 `expected_region` 并严格保留 `expected_environment == "prod"` 的 `image_review.require_configuration` 生产保护；`duxue-admin` 落地 `010_region_release_pointers.sql`（保留单库单环境名触发器，存量指针平滑回填为 `region='cn'` 并初始化 `us`/`sg`，`/internal/release` 无 `region` 参数默认回退 `cn`）及发布页/调试抽屉区域切换。
+  - **验证与迁移**：本机测试 Admin 库 `duxue-admin-test` 已应用 `010_region_release_pointers.sql`（原 `(test, cn)` 指针 `generation=34` 无损保留，新增 `us`/`sg` 指针）；`duxue-server` AI/`agent_specs`/新增单测全绿、`duxue-admin` 75 passed + `tsc` + `next build` 通过。海外首台 AWS 机器已开在 `us-west-2`（`duxue-us`，RDS PG 18.3，S3 `duxue-us-objects`/`duxue-us-camera`），待挂 IAM Role / EIP / 域名证书 / SES / Turnstile 后进入 Phase 2 部署。
+
 - 2026-12-09 互动课件多模态原图透传、双区解析规范与模型升档（Admin `working-draft` `rev=17`，digest `f06785b0695ea855a86881e9ba8f7eba5ce1f637a5bc23076b432ed90e33e22e`，`preflight` 通过）：
   - **模型与超时收敛**：`thinking_policy.supports_json_object_with_thinking` 放开 `qwen4-max` 与 `glm-5.3`/`glm-5.4`；`parallel_routes.collect_solve_routes` 预算上限升至 `150s`；Admin 中 `tutoring.blueprint-planner` 用 `qwen4-max`（`thinking_effort=medium`, `120s`）、`tutoring.blueprint-backup` 用 `deepseek-v4.1-flash`（`thinking_effort=high`, `32768`, `120s`，精简 3 字段 Prompt）；`courseware.author` 与 `courseware.revise` 均切为多模态 **`qwen4-max`（`thinking_effort=medium`）**（实测 `deepseek-v4.1-flash-1017` 开 `high` 写大 HTML 会把 24K 输出全耗在思考中导致截断）。
   - **修订空补丁自愈与修复容错**：`ModelDirectorAdapter.draft_revision` 将 `search == replace` 空补丁与空返回纳入自动重试并保留原题图片 `image_parts`，同时新增 `_preserve_referenced_runtime_libs` 按确定性 JS/DOM 符号自动保留仍在使用的运行库（不改 Prompt，且不影响显式 `[]` 移除未使用库）；`mathstage_workflow.py` 在 `review_repair` / `sandbox_repair` 异常时不直接中断整条任务，回流循环或保底交付已过沙箱草稿 / `fallback_only`。
@@ -115,6 +138,9 @@
 
 ## 决策
 
+- 2026-12-13 海外业务 Cell 定为美国西部，不再使用新加坡：区域码 `us`，AWS `us-west-2`（俄勒冈），Bedrock 推理配置前缀 `us.*`，时区兜底 `America/Los_Angeles`。事实源见 [国际化专题](../../docs/technical/topic-internationalization.md)。
+- 2026-12-13 美国西部第一套资源按阿里云的拆法落地：应用机是 EC2 `t3.medium`（`duxue-us` / `i-096be07b349558dae`），PostgreSQL 单独走 RDS 免费额度小规格 `db.t4g.micro`、单可用区、20 GiB gp2、不开放公网，只允许该 EC2 访问；对象存储是两个私有桶 `duxue-us-objects`、`duxue-us-camera`。Redis 和课件沙箱仍计划放在这台 EC2 上，与国内现状一致。RDS 引擎是控制台沙盒模板给出的 PostgreSQL 18.3，国内 CI 仍是 `postgres:16`。
+- 2026-12-13 这台 EC2 已挂实例角色 `duxue-us-ec2`（内联策略 `duxue-us-runtime`：两个桶的读写，以及 `bedrock:InvokeModel` / `bedrock:InvokeModelWithResponseStream`），不落长期访问密钥。弹性 IP `44.233.101.39` 已绑到实例。SES 发信身份是 `us.duxuelai.xyz`，仍在沙盒。2026-12-14 已在阿里云 DNS 加上 `us` / `create-us` 的 A 记录（弹性 IP）和三条 SES DKIM CNAME。同一天在 EC2 装好 Nginx 与 Certbot，一张证书同时覆盖 `us.duxuelai.xyz` 与 `create-us.duxuelai.xyz`，有效期至 2027-03-13，续期演练通过；443 已终止 TLS，应用未部署前站点返回 503。Turnstile Widget `duxue-us` 已建好（managed，域名 `us.duxuelai.xyz` 与 `create-us.duxuelai.xyz`），Site Key 与 Secret Key 在本机 `~/.config/duxue/us-west-2-turnstile.txt`。
 - 不引入 `src/duxue` 包。ORM、OSS、鉴权、Outbox、遥测、Celery 归 infrastructure 或 workers。表名与 `duxue.*` task 名不变。
 - 一个 path/method 只注册一次。共享 HTTP 辅助放 `v1/common.py`。应用装配只在 `bootstrap`。
 - 测试环境全部组件优先使用Admin完整发布快照，按[管理台设计](../../docs/technical/design-admin.md)加载；代码仅维护固定契约与权限/安全边界。安全裁决、答案保护、事务不进 JSON。Workflow 只编排 Agent / Gate / 代码步骤。`models` 数组顺序即尝试顺序。
@@ -125,6 +151,10 @@
 - DDD 管业务语义与用例事务。Workflow 的节点、恢复、模型失败由 agent 设计管。
 
 ## 注意
+
+- 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
+
+- 2026-12-14 `SMS_PROVIDER` 改为显式配置后，Server CI 未启用 SMS，手机号注册、验证码风控和 PostgreSQL 并发注册共四例提前返回 400。PNVS 合约和集成测试使用 `enable_pnvs` fixture 设置供应商，测试结束后恢复环境变量。
 
 - 2026-12-01 Phase 1 多模态创作与路由同源已实现并测试全绿（185 passed + `duxue-web` 构建通过，零 DB 迁移）：
   - `edu.skill-planner` 路由契约同源：`ADULT_PLANNER_SKILLS` + `planner_allowed_skills()` 保证传给模型的目录 ⊆ active schema 枚举 ⊆ 编排可执行集合，兼容旧 Admin 快照；`components.py` 补齐 `contract_error` 详细 `detail` 日志。

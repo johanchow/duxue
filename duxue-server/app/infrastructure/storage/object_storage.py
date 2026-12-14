@@ -190,13 +190,154 @@ class OssStorage:
             self.internal_bucket.delete_object(key)
 
 
-storage = OssStorage(settings.oss_bucket) if settings.storage_backend == "oss" else LocalStorage()
-# Camera frames use OSS_BUCKET_CAMERA. Local mode shares the upload directory.
-camera_storage = OssStorage(
-    settings.oss_camera_bucket,
-    public_endpoint=settings.oss_camera_endpoint,
-    internal_endpoint=settings.oss_camera_endpoint_internal,
-) if settings.storage_backend == "oss" else storage
+class S3Storage:
+    """AWS S3 storage adapter sharing the same two-step presigned PUT contract as OssStorage."""
+
+    def __init__(
+        self,
+        bucket: str,
+        *,
+        region: str | None = None,
+        endpoint_url: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+        presign_expire_seconds: int | None = None,
+        client=None,
+    ) -> None:
+        self.bucket = bucket
+        self.presign_expire_seconds = (
+            presign_expire_seconds
+            if presign_expire_seconds is not None
+            else settings.s3_presign_expire_seconds
+        )
+        if client is not None:
+            self.client = client
+            return
+        try:
+            import boto3
+            from botocore.config import Config
+        except ImportError as exc:
+            raise RuntimeError("boto3 is required when STORAGE_BACKEND=s3") from exc
+        kwargs: dict = {
+            "region_name": region or settings.s3_region,
+            "config": Config(signature_version="s3v4"),
+        }
+        resolved_endpoint = endpoint_url if endpoint_url is not None else settings.s3_endpoint_url
+        if resolved_endpoint:
+            kwargs["endpoint_url"] = resolved_endpoint
+        ak = access_key_id if access_key_id is not None else settings.s3_access_key_id
+        sk = secret_access_key if secret_access_key is not None else settings.s3_secret_access_key
+        if ak and sk:
+            kwargs["aws_access_key_id"] = ak
+            kwargs["aws_secret_access_key"] = sk
+        self.client = boto3.client("s3", **kwargs)
+
+    @staticmethod
+    def _is_not_found(error: Exception) -> bool:
+        response = getattr(error, "response", None)
+        if isinstance(response, dict):
+            code = str((response.get("Error") or {}).get("Code", ""))
+            status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+            return status == 404 or code in {"404", "NoSuchKey", "NotFound"}
+        return getattr(error, "status", None) == 404
+
+    def upload_url(self, key: str, base_url: str, content_type: str, *, immutable: bool = False) -> tuple[str, int, dict]:
+        lifetime = min(self.presign_expire_seconds, 300) if immutable else self.presign_expire_seconds
+        expires = int(time.time()) + lifetime
+        params: dict = {
+            "Bucket": self.bucket,
+            "Key": key,
+            "ContentType": content_type,
+        }
+        headers = {"Content-Type": content_type}
+        if immutable:
+            params["IfNoneMatch"] = "*"
+            headers["If-None-Match"] = "*"
+        url = self.client.generate_presigned_url(
+            "put_object",
+            Params=params,
+            ExpiresIn=lifetime,
+        )
+        return url, expires, headers
+
+    def write_generated_png(self, key: str, data: bytes) -> None:
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="image/png")
+
+    def write_generated_audio(self, key: str, data: bytes) -> None:
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="audio/mpeg")
+        except Exception as exc:
+            raise OSError("generated audio upload failed") from exc
+
+    def write_reviewed_photo(self, key: str, data: bytes) -> None:
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType="image/jpeg")
+        except Exception as exc:
+            raise OSError("reviewed photo upload failed") from exc
+
+    def read_limited(self, key: str, maximum: int) -> bytes:
+        try:
+            result = self.client.get_object(Bucket=self.bucket, Key=key)
+        except Exception as error:
+            if self._is_not_found(error):
+                raise FileNotFoundError(key) from None
+            raise
+        body = result["Body"]
+        try:
+            data = body.read(maximum + 1)
+        finally:
+            if hasattr(body, "close"):
+                body.close()
+        if len(data) > maximum:
+            raise HTTPException(413, "image exceeds gateway limit")
+        return data
+
+    def exists(self, key: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=key)
+            return True
+        except Exception as error:
+            if self._is_not_found(error):
+                return False
+            raise
+
+    def read_bytes(self, key: str) -> bytes:
+        result = self.client.get_object(Bucket=self.bucket, Key=key)
+        body = result["Body"]
+        try:
+            return body.read()
+        finally:
+            if hasattr(body, "close"):
+                body.close()
+
+    def delete(self, key: str | None) -> None:
+        if key:
+            self.client.delete_object(Bucket=self.bucket, Key=key)
+
+
+def _build_storage():
+    if settings.storage_backend == "oss":
+        return OssStorage(settings.oss_bucket)
+    if settings.storage_backend == "s3":
+        return S3Storage(settings.s3_bucket)
+    return LocalStorage()
+
+
+def _build_camera_storage(default_storage):
+    if settings.storage_backend == "oss":
+        return OssStorage(
+            settings.oss_camera_bucket,
+            public_endpoint=settings.oss_camera_endpoint,
+            internal_endpoint=settings.oss_camera_endpoint_internal,
+        )
+    if settings.storage_backend == "s3":
+        return S3Storage(settings.s3_camera_bucket)
+    return default_storage
+
+
+storage = _build_storage()
+# Camera frames use OSS_BUCKET_CAMERA / S3_BUCKET_CAMERA. Local mode shares the upload directory.
+camera_storage = _build_camera_storage(storage)
 
 
 def save_reviewed_photo(ward_id: str, jpeg: bytes) -> str:

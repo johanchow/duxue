@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 # Load server-root env file before reading os.environ. Existing process env wins
 # (override=False), so tests and Docker-injected vars are not clobbered.
-# Prefer ENV_FILE=.env.prod when you intentionally want another file.
+# Prefer ENV_FILE=.env.prod.cn (or .env.prod.us) when you intentionally want another file.
 _SERVER_ROOT = Path(__file__).resolve().parents[2]
 _ENV_FILE = Path(os.getenv("ENV_FILE", ".env"))
 if not _ENV_FILE.is_absolute():
@@ -48,6 +48,7 @@ class Settings:
     capture_interval_seconds: int = _integer("CAPTURE_INTERVAL_SECONDS", "15")
     heartbeat_timeout_seconds: int = _integer("HEARTBEAT_TIMEOUT_SECONDS", "180")
     app_env: str = os.getenv("APP_ENV", "development").lower()
+    deploy_region: str = os.getenv("DEPLOY_REGION", "cn").strip().lower() or "cn"
     cors_allow_origins: tuple[str, ...] = tuple(
         value.strip() for value in os.getenv("CORS_ALLOW_ORIGINS", "http://localhost:4173,http://127.0.0.1:4173").split(",") if value.strip()
     )
@@ -64,8 +65,21 @@ class Settings:
     oss_camera_bucket: str = os.getenv("OSS_BUCKET_CAMERA", "")
     oss_access_key_id: str = os.getenv("OSS_ACCESS_KEY_ID", "")
     oss_access_key_secret: str = os.getenv("OSS_ACCESS_KEY_SECRET", "")
+    s3_region: str = os.getenv("S3_REGION") or os.getenv("AWS_REGION", "")
+    s3_bucket: str = os.getenv("S3_BUCKET_NAME") or os.getenv("S3_BUCKET", "")
+    s3_camera_bucket: str = os.getenv("S3_BUCKET_CAMERA", "")
+    s3_endpoint_url: str = os.getenv("S3_ENDPOINT_URL", "").strip()
+    s3_access_key_id: str = os.getenv("S3_ACCESS_KEY_ID", "").strip()
+    s3_secret_access_key: str = os.getenv("S3_SECRET_ACCESS_KEY", "").strip()
+    s3_presign_expire_seconds: int = _integer("S3_PRESIGN_EXPIRE_SECONDS", os.getenv("OSS_PRESIGN_EXPIRE_SECONDS", "300"))
     dashscope_api_key: str = os.getenv("VLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY", "")
     dashscope_base_url: str = os.getenv("VLM_BATCH_BASE_URL") or os.getenv("VLM_API_BASE_URL") or os.getenv("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+    bedrock_enabled: bool = os.getenv("BEDROCK_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    bedrock_region: str = os.getenv("BEDROCK_REGION") or os.getenv("AWS_REGION", "")
+    bedrock_aws_access_key_id: str = os.getenv("BEDROCK_AWS_ACCESS_KEY_ID", "").strip()
+    bedrock_aws_secret_access_key: str = os.getenv("BEDROCK_AWS_SECRET_ACCESS_KEY", "").strip()
+    bedrock_endpoint_url: str = os.getenv("BEDROCK_ENDPOINT_URL", "").strip()
+    default_ai_provider: str = os.getenv("AI_DEFAULT_PROVIDER", "").strip().lower()
     vlm_model: str = os.getenv("VLM_MODEL_NAME") or os.getenv("VLM_MODEL", "qwen3-vl-flash-2026-01-22")
     # Deprecated: non-empty overrides are rejected; Agent settings come from Admin.
     ai_model_overrides: str = os.getenv("AI_MODEL_OVERRIDES", "").strip()
@@ -117,10 +131,11 @@ class Settings:
             missing.append("JWT_SECRET_KEY (or SECRET_KEY)")
         if not self.redis_url and not self.redis_host:
             missing.append("REDIS_URL (or REDIS_HOST)")
-        if not self.dashscope_api_key:
-            missing.append("VLM_API_KEY (or DASHSCOPE_API_KEY)")
-        if self.storage_backend not in {"local", "oss"}:
-            raise ConfigurationError("STORAGE_BACKEND must be either 'local' or 'oss'")
+        has_bedrock = bool(self.bedrock_enabled or self.bedrock_region)
+        if not self.dashscope_api_key and not has_bedrock:
+            missing.append("VLM_API_KEY (or DASHSCOPE_API_KEY / BEDROCK_REGION)")
+        if self.storage_backend not in {"local", "oss", "s3"}:
+            raise ConfigurationError("STORAGE_BACKEND must be 'local', 'oss', or 's3'")
         if self.storage_backend == "oss":
             if not self.oss_endpoint:
                 missing.append("OSS_ENDPOINT_PUBLIC (or OSS_ENDPOINT)")
@@ -132,6 +147,13 @@ class Settings:
                 missing.append("OSS_ACCESS_KEY_ID")
             if not self.oss_access_key_secret:
                 missing.append("OSS_ACCESS_KEY_SECRET")
+        elif self.storage_backend == "s3":
+            if not self.s3_region:
+                missing.append("S3_REGION (or AWS_REGION)")
+            if not self.s3_bucket:
+                missing.append("S3_BUCKET_NAME (or S3_BUCKET)")
+            if not self.s3_camera_bucket:
+                missing.append("S3_BUCKET_CAMERA")
         if missing:
             raise ConfigurationError(
                 "Missing required runtime configuration: " + ", ".join(missing),
@@ -189,4 +211,4 @@ if (
     and settings.app_env == "production"
     and urlsplit(settings.database_url).path == "/duxue-prod"
 ):
-    raise ConfigurationError("Refusing production connections from local .env; select .env.prod explicitly")
+    raise ConfigurationError("Refusing production connections from local .env; select .env.prod.cn or .env.prod.us explicitly")

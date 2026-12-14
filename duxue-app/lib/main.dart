@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'core/locale_provider.dart';
+import 'l10n/app_localizations.dart';
 import 'features/login_page.dart';
 import 'features/report_page.dart';
 import 'features/ward_pages.dart';
@@ -103,8 +105,13 @@ class DuxueApp extends ConsumerWidget {
           attributes: {'error_kind': 'platform'});
       return false;
     };
+    final activeLocale = ref.watch(localeProvider);
     return MaterialApp.router(
-      title: '知芽',
+      onGenerateTitle: (context) =>
+          AppLocalizations.of(context)?.appTitle ?? '知芽',
+      locale: activeLocale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: brandPrimary).copyWith(
           primary: brandPrimary,

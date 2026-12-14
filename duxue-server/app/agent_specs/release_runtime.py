@@ -18,9 +18,10 @@ from app.agent_specs.definitions import pinned_definitions, use_definitions
 
 
 class ReleaseRuntime:
-    def __init__(self, source: str, token: str, cache: Path, expected_environment=None):
+    def __init__(self, source: str, token: str, cache: Path, expected_environment=None, expected_region=None):
         self.source, self.token, self.cache = source.rstrip("/"), token, cache
         self.expected_environment = expected_environment
+        self.expected_region = expected_region.strip().lower() if isinstance(expected_region, str) and expected_region.strip() else None
         self.current = None
         self.last_error = None
         self.stop_event = threading.Event()
@@ -32,7 +33,9 @@ class ReleaseRuntime:
             raise ValueError("在线运行只加载已发布配置")
         if self.expected_environment and release.get("environment") != self.expected_environment:
             raise ValueError("缓存配置环境不匹配")
-        snapshot = compile_bundle(release["bundle"])
+        if self.expected_region and release.get("region") and release.get("region") != self.expected_region:
+            raise ValueError("缓存配置区域不匹配")
+        snapshot = compile_bundle(release["bundle"], region=self.expected_region)
         if self.expected_environment == "prod":
             from app.application.capabilities.tutoring.image_review import require_configuration
             require_configuration(release["bundle"])
@@ -56,17 +59,27 @@ class ReleaseRuntime:
         headers = {"Authorization": "Bearer " + self.token}
         target = None
         try:
-            response = httpx.get(self.source + "/release", headers=headers, timeout=5)
+            release_url = self.source + "/release"
+            if self.expected_region:
+                release_url += f"?region={self.expected_region}"
+            response = httpx.get(release_url, headers=headers, timeout=5)
             response.raise_for_status()
             target = response.json()
             if self.expected_environment and target.get("environment") != self.expected_environment:
                 raise ValueError("Admin环境不匹配，拒绝加载其他环境配置")
+            if self.expected_region and target.get("region") and target.get("region") != self.expected_region:
+                raise ValueError("Admin区域不匹配，拒绝加载其他区域配置")
             if target.get("release"):
                 incoming = target["release"]
                 if (self.current is None or self.current[0]["id"] != incoming["id"]
                         or self.current[0].get("generation") != target.get("generation")):
-                    self.accept({**incoming, "environment": target.get("environment"),
-                                 "generation": target.get("generation"), "activated_at": target.get("activated_at")})
+                    self.accept({
+                        **incoming,
+                        "environment": target.get("environment"),
+                        "region": target.get("region") or self.expected_region,
+                        "generation": target.get("generation"),
+                        "activated_at": target.get("activated_at"),
+                    })
             if self.current is None:
                 raise ValueError("Admin没有可加载的已发布配置")
             self.last_error = None
@@ -86,6 +99,7 @@ class ReleaseRuntime:
                 timeout=5,
                 json={
                     "instance_id": self.instance_id,
+                    "region": self.expected_region or "cn",
                     "release_id": current.get("id"),
                     "digest": current.get("digest"),
                     "status": "failed" if self.last_error else "loaded",
@@ -171,7 +185,7 @@ class WorkingDraftRuntime(ReleaseRuntime):
             else:
                 record = {**draft, "kind": "draft"}
             if not self.current or any(self.current[0].get(k) != record[k] for k in ("kind", "id", "revision")):
-                compiled = compile_bundle(record["bundle"])
+                compiled = compile_bundle(record["bundle"], region=self.expected_region)
                 if record["kind"] == "release" and record["digest"] != compiled.digest:
                     raise ValueError("release digest mismatch")
                 compiled.catalog.activation = {"id": record["id"], "generation": record["revision"]}
@@ -201,16 +215,17 @@ def configured_runtime():
     if not source or len(token) < 32:
         raise ValueError("Admin配置模式必须提供内部发布地址和至少32字符通信密钥")
     environment = "prod" if os.getenv("APP_ENV") in {"production", "prod"} else "test"
+    region = (os.getenv("DEPLOY_REGION", "cn") or "cn").strip().lower()
     channel = os.getenv("AGENT_CONFIG_CHANNEL", "release")
     cache = Path(os.getenv("AGENT_CONFIG_CACHE", "var/admin/last-good.json"))
     if channel == "working-draft":
         from urllib.parse import urlsplit
         if environment != "test" or urlsplit(source).hostname not in {"127.0.0.1", "localhost", "::1"}:
             raise ValueError("工作草稿仅允许本机连接测试 Admin")
-        return WorkingDraftRuntime(source, token, cache, expected_environment="test")
+        return WorkingDraftRuntime(source, token, cache, expected_environment="test", expected_region=region)
     if channel != "release":
         raise ValueError("未知 Admin 配置渠道")
-    return ReleaseRuntime(source, token, cache, expected_environment=environment)
+    return ReleaseRuntime(source, token, cache, expected_environment=environment, expected_region=region)
 
 
 

@@ -36,6 +36,16 @@ _QWEN_EFFORT_BUDGETS: dict[ThinkingEffort, int] = {
     "high": 8192,
 }
 
+_BEDROCK_CLAUDE_EFFORT_BUDGETS: dict[ThinkingEffort, int] = {
+    "low": 2048,
+    "medium": 4096,
+    "high": 10240,
+}
+
+
+def is_claude_model(model: str | None) -> bool:
+    return "claude" in (model or "").strip().lower()
+
 
 @dataclass(frozen=True)
 class ProviderThinkingParams:
@@ -96,12 +106,63 @@ def _min_positive(*values: int | None) -> int | None:
 def resolve_provider_thinking(
     model: str | None,
     *,
+    provider: str = "dashscope",
     effort: ThinkingEffort | None = None,
     enable_thinking: bool = False,
     thinking_budget: int | None = None,
     reasoning_effort: str | None = None,
 ) -> ProviderThinkingParams:
-    """Translate abstract ``effort`` (or legacy flags) into model-family API parameters."""
+    """Translate abstract ``effort`` (or legacy flags) into provider/model-family API parameters."""
+    normalized_provider = (provider or "dashscope").strip().lower()
+    if normalized_provider == "bedrock":
+        claude = is_claude_model(model)
+        if effort is not None:
+            if effort == "off":
+                return ProviderThinkingParams(
+                    enable_thinking=False,
+                    reasoning_effort=None,
+                    thinking_budget=None,
+                    effective_effort="off",
+                    supports_json_object_with_thinking=False,
+                )
+            if claude:
+                target_budget = _BEDROCK_CLAUDE_EFFORT_BUDGETS[effort]
+                effective_budget = (
+                    _min_positive(thinking_budget, target_budget)
+                    if effort in {"low", "medium"}
+                    else (thinking_budget if isinstance(thinking_budget, int) and thinking_budget > 0 else target_budget)
+                )
+                return ProviderThinkingParams(
+                    enable_thinking=True,
+                    reasoning_effort=None,
+                    thinking_budget=effective_budget,
+                    effective_effort=effort,
+                    supports_json_object_with_thinking=False,
+                )
+            return ProviderThinkingParams(
+                enable_thinking=False,
+                reasoning_effort=None,
+                thinking_budget=None,
+                effective_effort=effort,
+                supports_json_object_with_thinking=False,
+            )
+        if enable_thinking and claude:
+            budget = thinking_budget if isinstance(thinking_budget, int) and thinking_budget > 0 else _BEDROCK_CLAUDE_EFFORT_BUDGETS["medium"]
+            return ProviderThinkingParams(
+                enable_thinking=True,
+                reasoning_effort=None,
+                thinking_budget=budget,
+                effective_effort="medium",
+                supports_json_object_with_thinking=False,
+            )
+        return ProviderThinkingParams(
+            enable_thinking=False,
+            reasoning_effort=None,
+            thinking_budget=None,
+            effective_effort="off",
+            supports_json_object_with_thinking=False,
+        )
+
     deepseek = is_deepseek_model(model)
     json_with_thinking = supports_json_object_with_thinking(model)
 

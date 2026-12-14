@@ -12,18 +12,32 @@ flock -x 9
 compose() {
     directory=$1
     shift
-    docker compose --project-name duxue-guardian-web \
-        --env-file "$directory/image.env" -f "$directory/docker-compose.yml" "$@"
+    if [ -f "$root/web.env" ]; then
+        docker compose --project-name duxue-guardian-web \
+            --env-file "$root/web.env" --env-file "$directory/image.env" \
+            -f "$directory/docker-compose.yml" "$@"
+    else
+        docker compose --project-name duxue-guardian-web \
+            --env-file "$directory/image.env" -f "$directory/docker-compose.yml" "$@"
+    fi
 }
 
 previous=$(readlink "$active" || true)
 printf 'GUARDIAN_WEB_IMAGE=%s\n' "$image" > "$release/image.env"
 compose "$release" pull
 
+web_host=${GUARDIAN_WEB_HOST:-create.duxuelai.xyz}
+if [ -f "$root/web.env" ]; then
+    configured_host=$(sed -n 's/^GUARDIAN_WEB_HOST=//p' "$root/web.env" | tail -n 1)
+    if [ -n "$configured_host" ]; then
+        web_host=$configured_host
+    fi
+fi
+
 if compose "$release" up -d --no-build --wait --wait-timeout 100 &&
     curl --fail --silent --show-error --retry 3 --retry-delay 2 --retry-connrefused \
-        --max-time 10 --resolve create.duxuelai.xyz:443:127.0.0.1 \
-        https://create.duxuelai.xyz/ -o /dev/null; then
+        --max-time 10 --resolve "${web_host}:443:127.0.0.1" \
+        "https://${web_host}/" -o /dev/null; then
     ln -sfn "$release" "$active.next"
     mv -Tf "$active.next" "$active"
 

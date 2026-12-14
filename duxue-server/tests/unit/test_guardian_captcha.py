@@ -21,6 +21,7 @@ def test_only_verified_formal_captcha_is_accepted(monkeypatch, vendor_code, vend
     client = Mock()
     client.verify_intelligent_captcha.return_value.body = SimpleNamespace(success=True, result=result)
     monkeypatch.setattr(captcha, "_client", lambda: client)
+    monkeypatch.setenv("CAPTCHA_PROVIDER", "aliyun")
     monkeypatch.setenv("CAPTCHA_APP_SCENE_ID", "configured-app-scene")
 
     assert captcha.verify("app", "opaque-proof") is expected

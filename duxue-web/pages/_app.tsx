@@ -1,11 +1,12 @@
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
+import { I18nProvider } from '../src/i18n';
 import '../src/style.css';
 import '../src/home.css';
 import 'katex/dist/katex.min.css';
 export default function App({ Component, pageProps }: AppProps) {
   return (
-    <>
+    <I18nProvider>
       <Head>
         <title>知芽工作台 · 教师与家长的 AI 教育工作台</title>
         <meta
@@ -18,6 +19,6 @@ export default function App({ Component, pageProps }: AppProps) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
       <Component {...pageProps} />
-    </>
+    </I18nProvider>
   );
 }

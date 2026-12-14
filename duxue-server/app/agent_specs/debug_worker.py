@@ -21,14 +21,16 @@ def execute(request):
     from app.infrastructure.ai import components
     from app.infrastructure.ai.prompts import DynamicPrompt
 
-    snapshot = compile_bundle(request["bundle"])
+    snapshot = compile_bundle(request["bundle"], region=request.get("region"))
     data = DebugInput.model_validate(request["input"])
     target = resolve_target(data, snapshot.catalog)
     runtime = SimpleNamespace(
         ai_model_overrides="",
         agent_model_enabled=True,
-        dashscope_api_key=settings.dashscope_api_key,
-        agent_model_timeout_seconds=settings.agent_model_timeout_seconds,
+        dashscope_api_key=getattr(settings, "dashscope_api_key", ""),
+        bedrock_enabled=getattr(settings, "bedrock_enabled", False),
+        bedrock_region=getattr(settings, "bedrock_region", ""),
+        agent_model_timeout_seconds=getattr(settings, "agent_model_timeout_seconds", 20),
     )
     trace = Recorder()
     steps = []
@@ -68,6 +70,7 @@ def execute(request):
             messages = [{"role": "user", "content": "[authorized observation images and context withheld]"}]
         event = {
             "component": spec.component_id,
+            "provider": spec.provider,
             "model": spec.model,
             "input": payload(messages),
         }

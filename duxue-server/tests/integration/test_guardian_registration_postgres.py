@@ -2,16 +2,23 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
 
+import pytest
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import sessionmaker
 
 from app.api.schemas import CaptchaProof, RegisterRequest
 from app.api.v1.identity import _send, register
 from app.infrastructure.persistence.models import Guardian
-from tests.integration.test_gateway_postgres import migrated_engine, postgres_url  # noqa: F401
+from tests.integration.test_gateway_postgres import (  # noqa: F401
+    migrated_engine,
+    postgres_url,
+)
 
 
-def test_concurrent_phone_registration_redeems_code_once(migrated_engine):
+@pytest.mark.usefixtures("enable_pnvs")
+def test_concurrent_phone_registration_redeems_code_once(
+    migrated_engine,  # noqa: F811 - imported pytest fixture
+):
     sessions = sessionmaker(bind=migrated_engine)
     request = Request({"type": "http", "client": ("127.0.0.1", 1234)})
     body = RegisterRequest(phone="13800138000", name="Parent", code="123456")

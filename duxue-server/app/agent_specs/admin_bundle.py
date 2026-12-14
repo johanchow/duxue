@@ -18,7 +18,7 @@ from app.agent_specs import (
     web_search,
 )
 from app.agent_specs.configuration import code_contract
-from app.agent_specs.definitions import DefinitionCatalog
+from app.agent_specs.definitions import DefinitionCatalog, ModelProfilesDocument
 from app.agent_specs.gaokao_contracts import FILES as GAOKAO_FILES
 from app.agent_specs.gaokao_contracts import PLANNER_ID as GAOKAO_PLANNER_ID
 from app.agent_specs.gaokao_contracts import TOOL_AUTHORITY_ADDITIONS as GAOKAO_TOOLS
@@ -101,6 +101,9 @@ def _frozen(doc):
         for model in result["models"]:
             for key in (
                 "name",
+                "provider",
+                "profile",
+                "region_overrides",
                 "temperature",
                 "max_output_tokens",
                 "timeout_ms",
@@ -233,7 +236,77 @@ class CompiledBundle:
     bundle: dict
 
 
-def compile_bundle(bundle: dict) -> CompiledBundle:
+MODEL_PROFILES_FILE = "routing/model-profiles.json"
+
+
+def _resolve_models_for_region(
+    models: list[dict],
+    profiles_doc: ModelProfilesDocument | None,
+    region: str,
+) -> list[dict]:
+    """Expand ``profile`` references and apply ``region_overrides`` for ``region``."""
+    resolved: list[dict] = []
+    seen_ids: set[str] = set()
+    for raw_model in models:
+        item = copy.deepcopy(raw_model)
+        profile_name = item.pop("profile", None)
+        overrides_map = item.pop("region_overrides", None)
+        region_override = (
+            overrides_map.get(region)
+            if isinstance(overrides_map, dict) and isinstance(overrides_map.get(region), dict)
+            else None
+        )
+        if profile_name:
+            if profiles_doc is None or profile_name not in profiles_doc.profiles:
+                raise ValueError(f"{item.get('component_id', 'model')}: unknown model profile '{profile_name}'")
+            region_entries = profiles_doc.profiles[profile_name].get(region)
+            if not region_entries:
+                raise ValueError(
+                    f"{item.get('component_id', 'model')}: model profile '{profile_name}' has no mapping for region '{region}'"
+                )
+            base_id = item["component_id"]
+            for idx, entry in enumerate(region_entries):
+                expanded = copy.deepcopy(item)
+                if idx > 0:
+                    candidate_id = f"{base_id}#fallback-{idx}"
+                    while candidate_id in seen_ids:
+                        candidate_id += "x"
+                    expanded["component_id"] = candidate_id
+                expanded["provider"] = entry.provider
+                expanded["name"] = entry.name
+                if entry.temperature is not None:
+                    expanded["temperature"] = entry.temperature
+                if entry.max_output_tokens is not None:
+                    expanded["max_output_tokens"] = entry.max_output_tokens
+                if entry.timeout_ms is not None:
+                    expanded["timeout_ms"] = entry.timeout_ms
+                if entry.thinking_effort is not None:
+                    expanded["thinking_effort"] = entry.thinking_effort
+                    for legacy_key in ("enable_thinking", "thinking_budget", "guardian_t1_reasoning_effort"):
+                        expanded.pop(legacy_key, None)
+                if region_override and idx == 0:
+                    for key, value in region_override.items():
+                        if value is not None:
+                            expanded[key] = value
+                            if key == "thinking_effort":
+                                for legacy_key in ("enable_thinking", "thinking_budget", "guardian_t1_reasoning_effort"):
+                                    expanded.pop(legacy_key, None)
+                seen_ids.add(expanded["component_id"])
+                resolved.append(expanded)
+        else:
+            if region_override:
+                for key, value in region_override.items():
+                    if value is not None:
+                        item[key] = value
+                        if key == "thinking_effort":
+                            for legacy_key in ("enable_thinking", "thinking_budget", "guardian_t1_reasoning_effort"):
+                                item.pop(legacy_key, None)
+            seen_ids.add(item["component_id"])
+            resolved.append(item)
+    return resolved
+
+
+def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle:
     contracts = copy.deepcopy(code_contract())
     file_names = set(bundle.get("files", {})) if isinstance(bundle, dict) else set()
     if isinstance(bundle, dict) and isinstance(bundle.get("files"), dict):
@@ -317,6 +390,12 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     creative_skill = education_skills.get("skills/edu.creative_studio.json", {})
     if "media.generate_audio" in creative_skill.get("tools", []) and education_tools is None:
         raise ValueError("creative skill requires a managed audio tool definition")
+    model_profiles_doc = None
+    if MODEL_PROFILES_FILE in file_names:
+        model_profiles_doc = ModelProfilesDocument.model_validate(bundle["files"][MODEL_PROFILES_FILE])
+    from app.bootstrap.settings import settings as runtime_settings
+
+    active_region = (region or getattr(runtime_settings, "deploy_region", "cn") or "cn").strip().lower()
     expected_files = (
         set(code_contract()["files"]) | workflow_files | set(split_files) | set(creative) | set(workspace) | set(stage)
         | (OBSERVATION_FILES if has_observation else set())
@@ -326,6 +405,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         | ({web_search.FILE} if web_search.FILE in file_names else set())
         | set(mentor_stage) | set(education_skills)
         | ({CREATIVE_AUDIO_TOOL} if education_tools is not None else set())
+        | ({MODEL_PROFILES_FILE} if model_profiles_doc is not None else set())
     )
     if education_workspace.retired_configuration(file_names):
         expected_files -= education_workspace.RETIRED_FILES
@@ -345,7 +425,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     if bundle["compatibility"] != contract_compatibility(bundle["files"]):
         raise ValueError("code compatibility mismatch; validate the complete Admin snapshot")
     for name, doc in bundle["files"].items():
-        if name in {reminder_policy.FILE, CREATIVE_AUDIO_TOOL} or name in education_skills:
+        if name in {reminder_policy.FILE, CREATIVE_AUDIO_TOOL, MODEL_PROFILES_FILE} or name in education_skills:
             continue
         if not isinstance(doc, dict):
             raise ValueError(f"{name}: malformed configuration")  # noqa: TRY004 - stable Admin validation protocol
@@ -396,8 +476,8 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
     with tempfile.TemporaryDirectory(prefix="duxue-config-") as directory:
         root = Path(directory)
         for name, raw in bundle["files"].items():
-            if name == CREATIVE_AUDIO_TOOL:
-                continue  # Loaded by the education ToolRegistry, not the legacy ToolDefinition catalog.
+            if name in {CREATIVE_AUDIO_TOOL, MODEL_PROFILES_FILE}:
+                continue  # Loaded separately, not part of the legacy ToolDefinition/Unit catalog.
             doc = copy.deepcopy(raw)
             if doc.get("kind") in {"agent", "gate", "tool", "workflow"}:
                 doc["version"] = bundle_id
@@ -405,6 +485,7 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
                 doc["prompt"]["id"] += "+" + bundle_id[:12]
                 for fragment in doc["prompt"].get("fragments", {}).values():
                     fragment["id"] += "+" + bundle_id[:12]
+                doc["models"] = _resolve_models_for_region(doc["models"], model_profiles_doc, active_region)
                 for model in doc["models"]:
                     model["version"] = bundle_id
             target = root / name
@@ -415,6 +496,8 @@ def compile_bundle(bundle: dict) -> CompiledBundle:
         if education_tools is not None:
             catalog.education_tools = education_tools
         catalog.observation_policy = policy
+        catalog.model_profiles = model_profiles_doc.model_dump() if model_profiles_doc is not None else None
+        catalog.active_region = active_region
         catalog.artifact_digest = bundle_id
         from app.agent_specs.catalog import AgentCatalog
         from app.agent_specs.definitions import use_definitions
