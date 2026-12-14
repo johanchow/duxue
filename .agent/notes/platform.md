@@ -152,6 +152,10 @@
 
 ## 注意
 
+- 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
+
+- 2026-12-14 `SMS_PROVIDER` 改为显式配置后，Server CI 未启用 SMS，手机号注册、验证码风控和 PostgreSQL 并发注册共四例提前返回 400。PNVS 合约和集成测试使用 `enable_pnvs` fixture 设置供应商，测试结束后恢复环境变量。
+
 - 2026-12-01 Phase 1 多模态创作与路由同源已实现并测试全绿（185 passed + `duxue-web` 构建通过，零 DB 迁移）：
   - `edu.skill-planner` 路由契约同源：`ADULT_PLANNER_SKILLS` + `planner_allowed_skills()` 保证传给模型的目录 ⊆ active schema 枚举 ⊆ 编排可执行集合，兼容旧 Admin 快照；`components.py` 补齐 `contract_error` 详细 `detail` 日志。
   - 新增并注册正交原子工具 `diagram.render_and_verify`、`artifact.compile_export`（Playwright 禁外网导出 PDF/PNG/SVG + 版本化缓存键）与 `media.generate_image`（未配置外部生图密钥时诚实降级不抛 500）；`tool_catalog.py` 兼容旧 11 工具快照。

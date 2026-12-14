@@ -11,7 +11,7 @@ const timeout = Number(process.env.MATHSTAGE_GENERATION_TIMEOUT_MS || 600000);
 await mkdir(output, { recursive: true });
 const report = { started_at: new Date().toISOString(), base, features: {} };
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 1000 } });
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const persist = (name, value) => writeFile(resolve(output, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });

@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 const url = process.env.WEB_TEST_URL || 'http://127.0.0.1:3031';
 const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome' });
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 844 } });
   let failScript = true;
   let sends = 0;
   await page.route('https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js', route => {
