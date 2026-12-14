@@ -104,7 +104,7 @@ def test_settings_accepts_s3_and_bedrock_without_dashscope_key():
         dashscope_api_key="",
         bedrock_enabled=True,
         bedrock_region="ap-southeast-1",
-        default_ai_provider="",
+        default_ai_provider="bedrock",
     )
     assert cfg.storage_backend == "s3"
     assert cfg.default_ai_provider == "bedrock"

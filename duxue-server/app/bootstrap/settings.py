@@ -131,12 +131,6 @@ class Settings:
             missing.append("JWT_SECRET_KEY (or SECRET_KEY)")
         if not self.redis_url and not self.redis_host:
             missing.append("REDIS_URL (or REDIS_HOST)")
-        if not self.default_ai_provider:
-            object.__setattr__(
-                self,
-                "default_ai_provider",
-                "dashscope" if self.deploy_region == "cn" else "bedrock",
-            )
         has_bedrock = bool(self.bedrock_enabled or self.bedrock_region)
         if not self.dashscope_api_key and not has_bedrock:
             missing.append("VLM_API_KEY (or DASHSCOPE_API_KEY / BEDROCK_REGION)")

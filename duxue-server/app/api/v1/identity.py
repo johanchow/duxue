@@ -92,12 +92,7 @@ def _sms_enabled() -> bool:
     import os
 
     provider = os.getenv("SMS_PROVIDER", "").strip().lower()
-    if provider in {"disabled", "none", "off", "false"}:
-        return False
-    if provider:
-        return True
-    region = os.getenv("DEPLOY_REGION", "cn").strip().lower() or "cn"
-    return region == "cn"
+    return bool(provider) and provider not in {"disabled", "none", "off", "false"}
 
 
 def _send(value: str, proof: CaptchaProof, request: Request, db: Session):

@@ -38,26 +38,27 @@ def test_turnstile_captcha_verify_success_failure_and_timeout(monkeypatch):
     assert captcha.verify("web", "   ") is False
 
 
-def test_captcha_provider_defaults_to_turnstile_in_overseas_region(monkeypatch):
+def test_captcha_provider_requires_explicit_env_var(monkeypatch):
     monkeypatch.delenv("CAPTCHA_PROVIDER", raising=False)
     monkeypatch.setenv("DEPLOY_REGION", "us")
     monkeypatch.setenv("TURNSTILE_SECRET_KEY", "0x4-secret")
-    assert captcha.active_provider() == "turnstile"
+    assert captcha.active_provider() == ""
+    with pytest.raises(ValueError, match="CAPTCHA_PROVIDER"):
+        captcha.verify("web", "tok")
 
-    monkeypatch.setenv("DEPLOY_REGION", "cn")
+    monkeypatch.setenv("CAPTCHA_PROVIDER", "aliyun")
     assert captcha.active_provider() == "aliyun"
 
 
-def test_sms_enabled_defaults_off_outside_cn_and_honors_explicit_override(monkeypatch):
+def test_sms_enabled_is_controlled_explicitly_by_sms_provider(monkeypatch):
     monkeypatch.delenv("SMS_PROVIDER", raising=False)
     monkeypatch.setenv("DEPLOY_REGION", "cn")
-    assert _sms_enabled() is True
-
-    monkeypatch.setenv("DEPLOY_REGION", "us")
     assert _sms_enabled() is False
 
+    monkeypatch.setenv("SMS_PROVIDER", "pnvs")
+    assert _sms_enabled() is True
+
     monkeypatch.setenv("SMS_PROVIDER", "disabled")
-    monkeypatch.setenv("DEPLOY_REGION", "cn")
     assert _sms_enabled() is False
 
 
@@ -104,7 +105,7 @@ def test_settings_accepts_us_production_rds_postgres_with_s3_and_bedrock():
         dashscope_api_key="",
         bedrock_enabled=True,
         bedrock_region="us-west-2",
-        default_ai_provider="",
+        default_ai_provider="bedrock",
     )
     assert cfg.deploy_region == "us"
     assert cfg.default_ai_provider == "bedrock"

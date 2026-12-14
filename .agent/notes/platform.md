@@ -1,5 +1,8 @@
 # 平台
 
+- 2026-12-14 移除代码层按 `DEPLOY_REGION` 隐式猜测供应商的兜底分支（51 passed + `ruff` 通过）：
+  - `settings.py`（`AI_DEFAULT_PROVIDER`）、`captcha.py`（`CAPTCHA_PROVIDER`，并恢复 `_client` 命名修复 `test_guardian_captcha.py`）、`identity.py`（`SMS_PROVIDER`）全部改为纯环境变量显式驱动，消除「`.env.prod.cn` / `.env.prod.us` / 代码兜底」三套维护问题；`.env.example` 与本机 `.env` 显式补齐 `DEPLOY_REGION`、`AI_DEFAULT_PROVIDER`、`CAPTCHA_PROVIDER`、`SMS_PROVIDER`、`IMAGE_PROVIDER`。
+
 - 2026-12-14 国际化 Phase 4 前端双端 i18n 基础设施、全量工作台双语化与请求头透传闭环（`duxue-web` 18 passed + `tsc` + `next build` 通过；`duxue-app` 228 passed 通过；零 DB 迁移）：
   - **`duxue-web`（Next.js）**：新建零依赖强类型 `src/i18n/`（`messages.ts`、`I18nProvider`、`useI18n`、`pick` 与全局唯一 `<LanguageToggle />`，`localStorage` 持久化 `duxue_ui_locale` 并同步 `document.documentElement.lang`）；`src/api.ts` 与 BFF `pages/api/[...route].ts` 自动携带并透传 `Accept-Language` / `X-Timezone` / `X-Response-Locale` / `X-Content-Locale`；`Workspace.tsx` 导航态去中文化（`'workbench' | 'library'`），并将 `Landing.tsx`、`Workspace.tsx`（含侧栏底部「下载知芽 App / 绑定登录方式 / 退出登录」、输入框「说说你想做什么 / 上传材料 / 开始生成」、推荐卡片、资源库、弹窗与状态提示）、`Artifact.tsx`、`CaptchaButton.tsx`、`MaterialPreview.tsx`、`BlockRenderer.tsx`、`MathStageHost.tsx`、`ChatMediaGallery.tsx`、`workbench.ts`、`useArtifactWorkbench.ts` 全部纳入中/英双语切换；`pages/index.tsx` 与 `pages/auth-captcha.tsx` 页面标题/错误态双语化。
   - **`duxue-app`（Flutter）**：`pubspec.yaml` 接入 `flutter_localizations`（`intl ^0.20.2`、`generate: true`），新增 `l10n.yaml`（`nullable-getter: true` 保证既有无代理单测不回退）与 `lib/l10n/app_zh.arb` / `app_en.arb` 生成 `AppLocalizations`；新增 `lib/core/locale_provider.dart`（`APP_REGION` 编译期常量，非 `cn` 默认 `en-US`，`flutter_secure_storage` 持久化）；`ApiClient` 拦截器自动注入 `Accept-Language`；`guardian_report_view.dart` 移除 `UTC+8` 硬编码改为设备本地时区；`login_page.dart` 接入顶部语言切换与双语文案。

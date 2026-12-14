@@ -1,8 +1,7 @@
 """Server-side verification for Guardian email and SMS challenges.
 
-Supports Aliyun Captcha 2.0 (``CAPTCHA_PROVIDER=aliyun``, default for CN) and
-Cloudflare Turnstile (``CAPTCHA_PROVIDER=turnstile``, default for overseas when
-``TURNSTILE_SECRET_KEY`` is configured).
+Provider is configured explicitly via ``CAPTCHA_PROVIDER`` (``aliyun`` or
+``turnstile``) in the environment file.
 """
 from __future__ import annotations
 
@@ -15,17 +14,11 @@ TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverif
 
 
 def active_provider() -> str:
-    explicit = os.getenv("CAPTCHA_PROVIDER", "").strip().lower()
-    if explicit:
-        return explicit
-    region = os.getenv("DEPLOY_REGION", "cn").strip().lower() or "cn"
-    if region != "cn" and os.getenv("TURNSTILE_SECRET_KEY", "").strip():
-        return "turnstile"
-    return "aliyun"
+    return os.getenv("CAPTCHA_PROVIDER", "").strip().lower()
 
 
 @lru_cache(maxsize=1)
-def _aliyun_client():
+def _client():
     from alibabacloud_captcha20230305.client import Client
     from alibabacloud_tea_openapi.models import Config
 
@@ -45,7 +38,7 @@ def _verify_aliyun(scene: str, token: str) -> bool:
     request = VerifyIntelligentCaptchaRequest(
         scene_id=os.environ[name], captcha_verify_param=token,
     )
-    result = _aliyun_client().verify_intelligent_captcha(request).body
+    result = _client().verify_intelligent_captcha(request).body
     # T002 is the vendor's overload pass-through and T005 is test mode.
     return bool(
         result.success and result.result and result.result.verify_result is True
