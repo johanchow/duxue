@@ -1,6 +1,7 @@
 import { BrandLogo } from '../src/ui/BrandLogo';
 import type { GetServerSideProps } from 'next';
 import type { CaptchaConfig } from '../src/CaptchaButton';
+import { resolveCaptchaConfig } from '../src/lib/captcha-config';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../src/api';
 import Landing from '../src/Landing';
@@ -9,10 +10,7 @@ import Workspace from '../src/Workspace';
 export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig; demoVideoUrl: string }> = async () => ({
   props: {
     demoVideoUrl: process.env.HOME_DEMO_VIDEO_URL || '',
-    captcha: {
-      prefix: process.env.CAPTCHA_PREFIX || '',
-      scene: process.env.CAPTCHA_WEB_SCENE_ID || '',
-    },
+    captcha: resolveCaptchaConfig(process.env, 'web'),
   },
 });
 

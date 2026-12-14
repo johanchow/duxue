@@ -19,6 +19,14 @@ import { requireAuthorizedWorkflowChanges } from './workflow-policy';
 const uuid = (value: unknown) =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+function normalizeRegion(value: unknown): string {
+  if (value === undefined || value === null || value === '') return 'cn';
+  assert(
+    typeof value === 'string' && /^[a-z0-9-]+$/.test(value.trim().toLowerCase()),
+    '部署区域无效',
+  );
+  return value.trim().toLowerCase();
+}
 function assert(value: unknown, message: string, status = 400): asserts value {
   if (!value) throw new ApiError(status, message);
 }
@@ -44,11 +52,13 @@ async function executeDebug(
   input: any,
   actorId: string,
   sourceKind: 'draft' | 'release',
+  region = 'cn',
 ) {
   assert(
     typeof input?.content === 'string' && input.content.length > 0,
     '请输入调试内容',
   );
+  const resolvedRegion = normalizeRegion(region);
   const validation = await serverCall('validate', {
       bundle: draft.bundle,
     }),
@@ -73,6 +83,7 @@ async function executeDebug(
     const result = await serverCall('debug', {
       bundle: draft.bundle,
       input: input,
+      region: resolvedRegion,
     });
     assert(result.digest === validation.digest, '调试配置摘要不一致', 502);
     await transaction(async (client) => {
@@ -83,11 +94,13 @@ async function executeDebug(
       await audit(client, actorId, 'debug.complete', draft.id, {
         run_id: id,
         revision: draft.revision,
+        region: resolvedRegion,
         status: result.status,
       });
     });
     return Response.json({
       id,
+      region: resolvedRegion,
       ...result,
       source: {
         kind: sourceKind,
@@ -135,13 +148,18 @@ export async function handle(request: Request, parts: string[]) {
           { headers: { 'Cache-Control': 'no-store' } });
       }
       if (key === 'internal/release' && method === 'GET') {
+        const region = normalizeRegion(
+          new URL(request.url).searchParams.get('region'),
+        );
         const result = await pool().query(
-          'SELECT e.generation,e.updated_at,r.id,r.digest,r.bundle FROM agent_environments e LEFT JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1',
-          [environmentName],
+          'SELECT e.region,e.generation,e.updated_at,r.id,r.digest,r.bundle FROM agent_environments e LEFT JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1 AND e.region=$2',
+          [environmentName, region],
         );
         const row = result.rows[0];
+        assert(row, '未配置该区域发布指针', 404);
         return Response.json({
           environment: environmentName,
+          region: row.region,
           generation: row.generation,
           activated_at: row.updated_at,
           release: row.id
@@ -151,6 +169,7 @@ export async function handle(request: Request, parts: string[]) {
       }
       if (key === 'internal/ack' && method === 'POST') {
         const data = await bodyOf(request);
+        const region = normalizeRegion(data.region);
         assert(
           typeof data.instance_id === 'string' &&
             data.instance_id.length <= 128,
@@ -169,9 +188,10 @@ export async function handle(request: Request, parts: string[]) {
           assert(r.rows[0]?.digest === data.digest, '回执摘要不匹配');
         }
         await pool().query(
-          'INSERT INTO agent_server_instances(instance_id,release_id,digest,status,error) VALUES($1,$2,$3,$4,$5) ON CONFLICT(instance_id) DO UPDATE SET release_id=excluded.release_id,digest=excluded.digest,status=excluded.status,error=excluded.error,last_seen=now()',
+          'INSERT INTO agent_server_instances(instance_id,region,release_id,digest,status,error) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(instance_id) DO UPDATE SET region=excluded.region,release_id=excluded.release_id,digest=excluded.digest,status=excluded.status,error=excluded.error,last_seen=now()',
           [
             data.instance_id,
+            region,
             data.release_id,
             data.digest,
             data.status,
@@ -236,9 +256,10 @@ export async function handle(request: Request, parts: string[]) {
           pool().query(
             "SELECT run.id,run.draft_id,run.revision,run.digest,run.input,run.status,run.error,run.started_at,run.finished_at,run.base_release_id,run.source_kind,run.target_kind,run.target_id,run.result->'covered_components' AS covered_components,r.sequence AS base_sequence FROM agent_debug_runs run LEFT JOIN agent_releases r ON r.id=run.base_release_id WHERE run.format_version=3 ORDER BY run.started_at DESC LIMIT 50",
           ),
-          pool().query('SELECT * FROM agent_environments WHERE name=$1', [
-            environmentName,
-          ]),
+          pool().query(
+            "SELECT * FROM agent_environments WHERE name=$1 ORDER BY CASE region WHEN 'cn' THEN 0 ELSE 1 END, region",
+            [environmentName],
+          ),
           pool().query(
             'SELECT * FROM agent_server_instances ORDER BY last_seen DESC LIMIT 50',
           ),
@@ -248,7 +269,7 @@ export async function handle(request: Request, parts: string[]) {
       try {
         const active = (
           await pool().query(
-            'SELECT r.id,r.sequence,r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1',
+            "SELECT r.id,r.sequence,r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1 ORDER BY CASE e.region WHEN 'cn' THEN 0 ELSE 1 END, e.region LIMIT 1",
             [environmentName],
           )
         ).rows[0];
@@ -301,6 +322,7 @@ export async function handle(request: Request, parts: string[]) {
         releases: releases.rows,
         runs: runs.rows,
         environment: environment.rows[0],
+        environments: environment.rows,
         instances: instances.rows,
         catalog,
         catalogError,
@@ -314,7 +336,7 @@ export async function handle(request: Request, parts: string[]) {
       if (existing) return Response.json(existing);
       const published = (
         await pool().query(
-          'SELECT r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1',
+          "SELECT r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1 ORDER BY CASE e.region WHEN 'cn' THEN 0 ELSE 1 END, e.region LIMIT 1",
           [environmentName],
         )
       ).rows[0];
@@ -329,7 +351,7 @@ export async function handle(request: Request, parts: string[]) {
           resolveBase: async (connection) => {
             const active = (
               await connection.query(
-                'SELECT r.id,r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1',
+                "SELECT r.id,r.bundle FROM agent_environments e JOIN agent_releases r ON r.id=e.release_id WHERE e.name=$1 ORDER BY CASE e.region WHEN 'cn' THEN 0 ELSE 1 END, e.region LIMIT 1",
                 [environmentName],
               )
             ).rows[0];
@@ -368,6 +390,7 @@ export async function handle(request: Request, parts: string[]) {
         data.input,
         user.id,
         'release',
+        data.region,
       );
     }
     if (parts.length === 3 && parts[2] === 'snapshot' && method === 'GET') {
@@ -475,9 +498,10 @@ export async function handle(request: Request, parts: string[]) {
         return Response.json(validation);
       }
       if (parts[2] === 'debug' && method === 'POST') {
-        return executeDebug(draft, data.input, user.id, 'draft');
+        return executeDebug(draft, data.input, user.id, 'draft', data.region);
       }
       if (parts[2] === 'publish' && method === 'POST') {
+        const region = normalizeRegion(data.region);
         requireAuthorizedWorkflowChanges(draft.bundle, draft.base_bundle);
         const validation = await serverCall('validate', {
           bundle: draft.bundle,
@@ -501,17 +525,18 @@ export async function handle(request: Request, parts: string[]) {
           );
           const env = (
             await client.query(
-              'SELECT * FROM agent_environments WHERE name=$1 FOR UPDATE',
-              [environmentName],
+              'SELECT * FROM agent_environments WHERE name=$1 AND region=$2 FOR UPDATE',
+              [environmentName, region],
             )
           ).rows[0];
+          assert(env, '未配置该区域发布指针', 404);
           assert(
             String(data.generation) === String(env.generation),
             '环境版本已变化，请刷新后重试',
             409,
           );
           assert(
-            locked.base_release_id === env.release_id,
+            env.release_id === null || locked.base_release_id === env.release_id,
             '当前发布已变化，请先重新整理待发布修改',
             409,
           );
@@ -550,8 +575,8 @@ export async function handle(request: Request, parts: string[]) {
             )
           ).rows[0];
           await client.query(
-            'UPDATE agent_environments SET release_id=$1,generation=generation+1,updated_at=now() WHERE name=$2',
-            [row.id, environmentName],
+            'UPDATE agent_environments SET release_id=$1,generation=generation+1,updated_at=now() WHERE name=$2 AND region=$3',
+            [row.id, environmentName, region],
           );
           await client.query(
             "UPDATE agent_drafts SET state='published' WHERE id=$1",
@@ -560,8 +585,9 @@ export async function handle(request: Request, parts: string[]) {
           await audit(client, user.id, 'release.publish', row.id, {
             draft_id: draft.id,
             revision: draft.revision,
+            region,
           });
-          return row;
+          return { ...row, region };
         });
         return Response.json(release);
       }
@@ -592,6 +618,7 @@ export async function handle(request: Request, parts: string[]) {
         });
       if (parts[2] === 'rollback' && method === 'POST') {
         const data = await bodyOf(request);
+        const region = normalizeRegion(data.region);
         const validation = await serverCall('validate', {
           bundle: release.bundle,
         });
@@ -603,22 +630,23 @@ export async function handle(request: Request, parts: string[]) {
         await transaction(async (client) => {
           const env = (
             await client.query(
-              'SELECT * FROM agent_environments WHERE name=$1 FOR UPDATE',
-              [environmentName],
+              'SELECT * FROM agent_environments WHERE name=$1 AND region=$2 FOR UPDATE',
+              [environmentName, region],
             )
           ).rows[0];
+          assert(env, '未配置该区域发布指针', 404);
           assert(
             String(data.generation) === String(env.generation),
             '环境版本已变化，请刷新',
             409,
           );
           await client.query(
-            'UPDATE agent_environments SET release_id=$1,generation=generation+1,updated_at=now() WHERE name=$2',
-            [release.id, environmentName],
+            'UPDATE agent_environments SET release_id=$1,generation=generation+1,updated_at=now() WHERE name=$2 AND region=$3',
+            [release.id, environmentName, region],
           );
-          await audit(client, user.id, 'release.rollback', release.id);
+          await audit(client, user.id, 'release.rollback', release.id, { region });
         });
-        return Response.json({ ok: true });
+        return Response.json({ ok: true, region });
       }
     }
     throw new ApiError(404, '接口不存在');

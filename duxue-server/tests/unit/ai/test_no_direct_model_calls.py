@@ -13,6 +13,7 @@ APP = ROOT / "app"
 EVALS = ROOT / "evals"
 ALLOWED = {
     "infrastructure/ai/components.py",
+    "infrastructure/ai/providers.py",  # provider adapters invoked exclusively via components.py
     "infrastructure/ai/client.py",  # the shared client factory itself
     "infrastructure/ai/inference.py",  # pending: VLM component
 }

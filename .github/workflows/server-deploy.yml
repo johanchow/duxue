@@ -92,7 +92,7 @@ jobs:
           ssh $SSH_OPTS -p "$DEPLOY_SERVER_PORT" "$DEPLOY_SERVER_USER@$DEPLOY_SERVER_HOST" \
             "cd '$DEPLOY_PATH' && \
              printf '%s' '$GHCR_PULL_TOKEN' | docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin && \
-             export ENV_FILE=.env.prod DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${GITHUB_SHA}' DUXUE_HTML_SANDBOX_IMAGE='${HTML_SANDBOX_IMAGE_NAME}:${GITHUB_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.sandbox.yml:docker-compose.guardian-web.yml && \
+             export ENV_FILE=\$(test -f .env.prod.cn && echo .env.prod.cn || echo .env.prod) DUXUE_SERVER_IMAGE='${IMAGE_NAME}:${GITHUB_SHA}' DUXUE_MATH_IMAGE='${MATH_IMAGE_NAME}:${GITHUB_SHA}' DUXUE_HTML_SANDBOX_IMAGE='${HTML_SANDBOX_IMAGE_NAME}:${GITHUB_SHA}' COMPOSE_FILE=docker-compose.yml:docker-compose.math.yml:docker-compose.sandbox.yml:docker-compose.guardian-web.yml && \
              docker compose --profile tools pull migrate && \
              docker compose --profile tools run --rm migrate && \
              docker compose pull api worker solving-worker beat math-engine html-sandbox && \

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
+import type { CaptchaConfig } from './lib/captcha-config';
 
-export type CaptchaConfig = { prefix: string; scene: string };
+export type { CaptchaConfig } from './lib/captcha-config';
 
-type Options = {
+type AliyunOptions = {
   SceneId: string;
   mode: 'popup';
   button: string;
@@ -12,20 +13,39 @@ type Options = {
   onError: () => void;
 };
 
+type TurnstileApi = {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      execution?: 'render' | 'execute';
+      appearance?: 'always' | 'execute' | 'interaction-only';
+      callback: (token: string) => void;
+      'error-callback'?: () => void;
+      'expired-callback'?: () => void;
+    },
+  ) => string;
+  execute: (widgetId: string) => void;
+  reset: (widgetId: string) => void;
+  remove: (widgetId: string) => void;
+};
+
 declare global {
   interface Window {
     AliyunCaptchaConfig?: { region: 'cn'; prefix: string };
-    initAliyunCaptcha?: (options: Options) => void;
+    initAliyunCaptcha?: (options: AliyunOptions) => void;
+    turnstile?: TurnstileApi;
   }
 }
 
-let loading: Promise<void> | undefined;
+let loadingAliyun: Promise<void> | undefined;
+let loadingTurnstile: Promise<void> | undefined;
 
-function loadCaptcha(prefix: string) {
+function loadAliyunCaptcha(prefix: string) {
   if (window.initAliyunCaptcha) return Promise.resolve();
-  if (!loading) {
+  if (!loadingAliyun) {
     window.AliyunCaptchaConfig = { region: 'cn', prefix };
-    loading = new Promise<void>((resolve, reject) => {
+    loadingAliyun = new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');
       script.src = 'https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js';
       script.async = true;
@@ -43,11 +63,40 @@ function loadCaptcha(prefix: string) {
       script.onerror = fail;
       document.head.append(script);
     }).catch((error) => {
-      loading = undefined;
+      loadingAliyun = undefined;
       throw error;
     });
   }
-  return loading;
+  return loadingAliyun;
+}
+
+function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve();
+  if (!loadingTurnstile) {
+    loadingTurnstile = new Promise<void>((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      const fail = () => {
+        clearTimeout(timeout);
+        script.remove();
+        reject(new Error('Unable to load security verification'));
+      };
+      const timeout = setTimeout(fail, 10000);
+      script.onload = () => {
+        if (!window.turnstile) return fail();
+        clearTimeout(timeout);
+        resolve();
+      };
+      script.onerror = fail;
+      document.head.append(script);
+    }).catch((error) => {
+      loadingTurnstile = undefined;
+      throw error;
+    });
+  }
+  return loadingTurnstile;
 }
 
 export default function CaptchaButton({
@@ -62,10 +111,17 @@ export default function CaptchaButton({
 }) {
   const verified = useRef(onVerified);
   verified.current = onVerified;
+  const turnstileContainer = useRef<HTMLSpanElement | null>(null);
+  const turnstileWidgetId = useRef<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  const { prefix, scene } = config;
+
+  const provider = config.provider || 'aliyun';
+  const aliyunPrefix = config.provider === 'aliyun' ? config.prefix : '';
+  const aliyunScene = config.provider === 'aliyun' ? config.scene : '';
+  const turnstileSiteKey = config.provider === 'turnstile' ? config.siteKey : '';
+
   useEffect(() => {
     let active = true;
     const unavailable = () => {
@@ -76,12 +132,53 @@ export default function CaptchaButton({
       setFailed(true);
     };
     const timer = setTimeout(unavailable, 12000);
-    if (!prefix || !scene) unavailable();
+
+    if (provider === 'turnstile') {
+      if (!turnstileSiteKey) {
+        unavailable();
+      } else {
+        loadTurnstile().then(() => {
+          if (!active || !turnstileContainer.current || !window.turnstile) return;
+          const widgetId = window.turnstile.render(turnstileContainer.current, {
+            sitekey: turnstileSiteKey,
+            execution: 'execute',
+            appearance: 'interaction-only',
+            callback: (token) => {
+              if (!active || !token) return;
+              verified.current(token);
+              if (turnstileWidgetId.current && window.turnstile) {
+                window.turnstile.reset(turnstileWidgetId.current);
+              }
+            },
+            'error-callback': unavailable,
+            'expired-callback': () => {
+              if (turnstileWidgetId.current && window.turnstile) {
+                window.turnstile.reset(turnstileWidgetId.current);
+              }
+            },
+          });
+          turnstileWidgetId.current = widgetId;
+          clearTimeout(timer);
+          setReady(true);
+          setFailed(false);
+        }).catch(unavailable);
+      }
+      return () => {
+        active = false;
+        clearTimeout(timer);
+        if (turnstileWidgetId.current && window.turnstile) {
+          try { window.turnstile.remove(turnstileWidgetId.current); } catch { /* ignore */ }
+          turnstileWidgetId.current = null;
+        }
+      };
+    }
+
+    if (!aliyunPrefix || !aliyunScene) unavailable();
     else {
-      loadCaptcha(prefix).then(() => {
+      loadAliyunCaptcha(aliyunPrefix).then(() => {
         if (!active) return;
         window.initAliyunCaptcha!({
-          SceneId: scene,
+          SceneId: aliyunScene,
           mode: 'popup',
           button: '#captcha-trigger',
           element: '#captcha-element',
@@ -100,20 +197,30 @@ export default function CaptchaButton({
       active = false;
       clearTimeout(timer);
     };
-  }, [prefix, scene, retry]);
+  }, [provider, aliyunPrefix, aliyunScene, turnstileSiteKey, retry]);
+
+  const handleClick: MouseEventHandler<HTMLButtonElement> | undefined = failed
+    ? () => {
+        setFailed(false);
+        setRetry((value) => value + 1);
+      }
+    : provider === 'turnstile'
+      ? () => {
+          if (turnstileWidgetId.current && window.turnstile) {
+            window.turnstile.execute(turnstileWidgetId.current);
+          }
+        }
+      : undefined;
 
   return (
     <>
-      <button key={`${retry}-${failed}`} id="captcha-trigger" type="button" className={className}
+      <button key={`${provider}-${retry}-${failed}`} id="captcha-trigger" type="button" className={className}
         disabled={disabled || (!ready && !failed)} aria-busy={!ready && !failed}
         onClickCapture={failed ? undefined : onClickCapture}
-        onClick={failed ? () => {
-          setFailed(false);
-          setRetry(value => value + 1);
-        } : undefined}>
+        onClick={handleClick}>
         {failed ? '重试人机验证' : ready ? label : '加载安全验证…'}
       </button>
-      <span key={'captcha-' + retry} id="captcha-element" />
+      <span key={'captcha-' + retry} id="captcha-element" ref={turnstileContainer} />
     </>
   );
 }

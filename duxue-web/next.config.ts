@@ -13,7 +13,7 @@ const config: NextConfig = {
           {
             key: 'Content-Security-Policy',
             value:
-              "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob: https://o.alicdn.com https://g.alicdn.com https://x.alicdn.com https://static-captcha.aliyuncs.com",
+              "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob: https://o.alicdn.com https://g.alicdn.com https://x.alicdn.com https://static-captcha.aliyuncs.com https://challenges.cloudflare.com",
           },
         ],
       },

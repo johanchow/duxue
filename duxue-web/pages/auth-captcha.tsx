@@ -1,6 +1,7 @@
 import { BrandLogo } from '../src/ui/BrandLogo';
 import type { GetServerSideProps } from 'next';
 import CaptchaButton, { type CaptchaConfig } from '../src/CaptchaButton';
+import { resolveCaptchaConfig } from '../src/lib/captcha-config';
 
 declare global {
   interface Window {
@@ -10,10 +11,7 @@ declare global {
 
 export const getServerSideProps: GetServerSideProps<{ captcha: CaptchaConfig }> = async () => ({
   props: {
-    captcha: {
-      prefix: process.env.CAPTCHA_PREFIX || '',
-      scene: process.env.CAPTCHA_APP_SCENE_ID || '',
-    },
+    captcha: resolveCaptchaConfig(process.env, 'app'),
   },
 });
 

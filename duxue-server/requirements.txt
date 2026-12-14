@@ -25,6 +25,7 @@ redis>=5.2.0
 
 # ── 对象存储（帧图片，预签名 URL 直传）
 oss2>=2.19.0
+boto3>=1.35.0
 
 # ── AI 推理（百炼 Batch API，兼容 OpenAI 接口）
 openai>=1.57.0

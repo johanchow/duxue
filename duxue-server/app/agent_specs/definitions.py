@@ -63,11 +63,62 @@ class PromptDefinition(PromptFragmentDefinition):
         return self
 
 
+class ModelProfileEntry(BaseModel):
+    """One provider/model entry inside a region slot of ``routing/model-profiles.json``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_output_tokens: int | None = Field(default=None, gt=0, le=32768)
+    timeout_ms: int | None = Field(default=None, gt=0, le=240000)
+    thinking_effort: Literal["off", "low", "medium", "high"] | None = None
+
+
+class ModelProfilesDocument(BaseModel):
+    """Logical model profiles mapped per deployment region (profile count is unbounded)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    profiles: dict[str, dict[str, list[ModelProfileEntry]]]
+
+    @model_validator(mode="after")
+    def non_empty_slots(self):
+        for profile_name, regions in self.profiles.items():
+            if not profile_name.strip():
+                raise ValueError("model profile name cannot be blank")
+            if not regions:
+                raise ValueError(f"model profile {profile_name} must define at least one region")
+            for region_name, entries in regions.items():
+                if not region_name.strip():
+                    raise ValueError(f"model profile {profile_name} contains blank region")
+                if not entries:
+                    raise ValueError(f"model profile {profile_name}[{region_name}] must list at least one model")
+        return self
+
+
+class ModelRegionOverride(BaseModel):
+    """Optional per-region fine-tuning override on a single ModelDefinition."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str | None = Field(default=None, min_length=1)
+    name: str | None = Field(default=None, min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_output_tokens: int | None = Field(default=None, gt=0, le=32768)
+    timeout_ms: int | None = Field(default=None, gt=0, le=240000)
+    thinking_effort: Literal["off", "low", "medium", "high"] | None = None
+
+
 class ModelDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     component_id: str
     name: str
+    provider: str | None = None
+    profile: str | None = None
+    region_overrides: dict[str, ModelRegionOverride] | None = None
     version: str | None = None
     operation: str | None = None
     temperature: float = Field(ge=0, le=2)
@@ -88,6 +139,9 @@ class ModelDefinition(BaseModel):
         if self.thinking_effort is not None:
             for key in ("enable_thinking", "thinking_budget", "guardian_t1_reasoning_effort"):
                 data.pop(key, None)
+        for optional_key in ("provider", "profile", "region_overrides"):
+            if data.get(optional_key) is None:
+                data.pop(optional_key, None)
         return data
 
     @model_validator(mode="after")

@@ -85,3 +85,47 @@ def dashscope_client(*, timeout: float | None = None) -> OpenAI:
         base_url=settings.dashscope_base_url,
         **kwargs,
     )
+
+
+def bedrock_client(*, timeout: float | None = None, region: str | None = None):
+    """Create a boto3 bedrock-runtime client respecting the active model time budget."""
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError as exc:
+        raise RuntimeError("boto3 is required for the bedrock AI provider") from exc
+
+    remaining = remaining_model_time()
+    effective_timeout = timeout
+    if remaining is not None:
+        effective_timeout = min(timeout or remaining, remaining)
+
+    config_kwargs: dict = {"retries": {"max_attempts": 1 if remaining is not None else 2, "mode": "standard"}}
+    if effective_timeout is not None and effective_timeout > 0:
+        config_kwargs["read_timeout"] = max(1, int(effective_timeout))
+        config_kwargs["connect_timeout"] = min(10, max(1, int(effective_timeout)))
+
+    kwargs: dict = {
+        "region_name": region or settings.bedrock_region or "ap-southeast-1",
+        "config": Config(**config_kwargs),
+    }
+    if settings.bedrock_endpoint_url:
+        kwargs["endpoint_url"] = settings.bedrock_endpoint_url
+    if settings.bedrock_aws_access_key_id and settings.bedrock_aws_secret_access_key:
+        kwargs["aws_access_key_id"] = settings.bedrock_aws_access_key_id
+        kwargs["aws_secret_access_key"] = settings.bedrock_aws_secret_access_key
+    return boto3.client("bedrock-runtime", **kwargs)
+
+
+def provider_configured(provider: str, runtime_settings=None) -> bool:
+    """Return True when the requested AI provider has usable runtime credentials/config."""
+    rt = runtime_settings or settings
+    normalized = (provider or "dashscope").strip().lower()
+    if normalized == "dashscope":
+        return bool(getattr(rt, "dashscope_api_key", ""))
+    if normalized == "bedrock":
+        return bool(getattr(rt, "bedrock_enabled", False) or getattr(rt, "bedrock_region", ""))
+    from app.infrastructure.ai.providers import PROVIDERS
+
+    adapter = PROVIDERS.maybe_get(normalized)
+    return adapter.is_configured(rt) if adapter is not None else False

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import os
 import time
 import uuid
 from urllib.parse import quote, urlencode
@@ -67,8 +68,16 @@ class AliyunSpeechSynthesizer:
         self._transport = transport
         self._clock = clock or time.time
         self._appkey = settings.tts_appkey if appkey is None else appkey
-        self._access_key_id = settings.oss_access_key_id if access_key_id is None else access_key_id
-        self._access_key_secret = settings.oss_access_key_secret if access_key_secret is None else access_key_secret
+        self._access_key_id = (
+            (os.getenv("TTS_ACCESS_KEY_ID", "").strip() or settings.oss_access_key_id)
+            if access_key_id is None
+            else access_key_id
+        )
+        self._access_key_secret = (
+            (os.getenv("TTS_ACCESS_KEY_SECRET", "").strip() or settings.oss_access_key_secret)
+            if access_key_secret is None
+            else access_key_secret
+        )
         self._token = ""
         self._token_deadline = 0.0
         self._cache: dict[str, bytes] = {}

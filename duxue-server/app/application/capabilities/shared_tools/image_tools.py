@@ -476,6 +476,10 @@ def _resolve_image_provider_config(
     """
     from urllib.parse import urlparse
 
+    provider = os.getenv("IMAGE_PROVIDER", "").strip().lower()
+    if provider in {"disabled", "none", "off"}:
+        return "", "", _DEFAULT_BAILIAN_IMAGE_MODEL, False
+
     api_url = (
         os.getenv(url_env, "").strip()
         or os.getenv("IMAGE_GENERATION_API_URL", "").strip()
@@ -495,13 +499,18 @@ def _resolve_image_provider_config(
         is_native = "/services/aigc/multimodal-generation/" in api_url
         return api_url, api_key, model, is_native
 
+    if provider and provider != "dashscope":
+        return "", "", model, False
+
     base_url = (
         os.getenv("VLM_API_BASE_URL", "").strip()
         or os.getenv("DASHSCOPE_BASE_URL", "").strip()
         or "https://dashscope.aliyuncs.com/compatible-mode/v1"
     )
     parsed = urlparse(base_url)
-    host = parsed.netloc or "dashscope.aliyuncs.com"
+    host = (parsed.netloc or "dashscope.aliyuncs.com").lower()
+    if not api_key or ("dashscope" not in host and "aliyuncs.com" not in host):
+        return "", "", model, False
     scheme = parsed.scheme or "https"
     native_url = f"{scheme}://{host}/api/v1/services/aigc/multimodal-generation/generation"
     return native_url, api_key, model, True
