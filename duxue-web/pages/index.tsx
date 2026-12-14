@@ -4,6 +4,7 @@ import type { CaptchaConfig } from '../src/CaptchaButton';
 import { resolveCaptchaConfig } from '../src/lib/captcha-config';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../src/api';
+import { useI18n } from '../src/i18n';
 import Landing from '../src/Landing';
 import Workspace from '../src/Workspace';
 
@@ -23,6 +24,7 @@ export default function Home({
   demoVideoUrl: string;
   initialThreadId?: string;
 }) {
+  const { pick } = useI18n();
   const [ready, setReady] = useState<boolean | null>(null),
     [register, setRegister] = useState(false),
     [email, setEmail] = useState(''),
@@ -88,8 +90,11 @@ export default function Home({
         setWait(60);
         setMessageTone('success');
         setMsg('email' in contact
-          ? '验证码已发送至你的邮箱，10 分钟内有效。'
-          : `短信验证码已发送至 ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)}，10 分钟内有效。`);
+          ? pick('验证码已发送至你的邮箱，10 分钟内有效。', 'Verification code sent to your email (valid for 10 minutes).')
+          : pick(
+              `短信验证码已发送至 ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)}，10 分钟内有效。`,
+              `SMS verification code sent to ${contact.phone.slice(-11, -8)}****${contact.phone.slice(-4)} (valid for 10 minutes).`,
+            ));
       } else {
         await api(
           binding ? 'auth/contact/bind' : 'auth/' + (register ? 'register' : 'login'),
@@ -113,7 +118,7 @@ export default function Home({
     return (
       <main className="loading-screen">
         <BrandLogo />
-        <span>正在打开知芽工作台…</span>
+        <span>{pick('正在打开知芽工作台…', 'Opening Zhiya Studio…')}</span>
       </main>
     );
   if (ready && !binding)

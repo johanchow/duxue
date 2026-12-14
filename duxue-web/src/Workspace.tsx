@@ -3,6 +3,7 @@ import { chatVisualCaption } from './api/visual';
 import { ChatMediaGallery } from './renderers/ChatMediaGallery';
 import { useChatTurn } from './features/chat/hooks/useChatTurn';
 import { useEffect, useRef, useState } from 'react';
+import { LanguageToggle, useI18n } from './i18n';
 import { api } from './api';
 import { Artifact, COURSEWARE_FAILURE_MESSAGES } from './Artifact';
 import { Rich } from './renderers/Rich';
@@ -11,10 +12,16 @@ import type { StageSelection } from './api/mathstage';
 import { ProgressBanner } from './ProgressBanner';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
-import { artifactLabels as kinds, artifactReferences, deliveryLabels, verificationLabels } from './workbench';
+import {
+  artifactReferences,
+  getArtifactLabels,
+  getCoursewareFailureMessages,
+  getDeliveryLabels,
+  getVerificationLabels,
+} from './workbench';
 import { chatPathFor, parseChatThreadId } from './chat-route';
 
-const starters = [
+const startersZh = [
   {
     title: '批改作业并诊断错因',
     tag: '批改诊断',
@@ -41,6 +48,33 @@ const starters = [
   },
 ];
 
+const startersEn = [
+  {
+    title: 'Grade Homework & Diagnose Errors',
+    tag: 'Grading',
+    desc: 'Upload worksheet photos to verify steps and diagnose mistakes',
+    prompt: 'Please grade this worksheet, explain each mistake, and flag items needing review.',
+  },
+  {
+    title: 'Prepare a Pythagorean Theorem Lesson',
+    tag: 'Lesson Pack',
+    desc: 'Generate a focused lesson plan with verified practice variants',
+    prompt: 'Prepare a 15-minute Pythagorean Theorem review lesson for 8th grade with 2 practice variants.',
+  },
+  {
+    title: 'Turn a Problem into an Interactive Stage',
+    tag: 'Interactive Stage',
+    desc: 'Step-by-step interactive visuals with live controls and fullscreen mode',
+    prompt: 'Build an interactive Pythagorean Theorem lesson with draggable triangle sides for class demo.',
+  },
+  {
+    title: 'Create a Rhythm Song & Study Cards',
+    tag: 'Creative Studio',
+    desc: 'Generate study songs, diagrams, flashcards, and visual explanations',
+    prompt: 'Create a fun memory chant for elementary students about the water cycle with visual flashcards.',
+  },
+];
+
 const navigationIcons = [
   'M4 5h16v11H9l-5 4V5Z M8 9h8 M8 12h5',
   'M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5',
@@ -58,11 +92,18 @@ const railUtilityIcons = {
   plus: 'M12 5v14 M5 12h14',
 };
 
-const revisionSuggestions: Record<string, string[]> = {
+const revisionSuggestionsZh: Record<string, string[]> = {
   interactive_courseware: ['放慢演示节奏并补充引导提问', '增加一组对比参数切换'],
   lesson_pack: ['补充 2 道分层变式练习题', '精简为 15 分钟课堂板书提纲'],
   grading_report: ['按知识点归类错因并给复习建议', '把错题改写成同类巩固练习'],
   creative_work: ['换成更适合学生朗读的表达', '补充 2 个课堂互动小提问'],
+};
+
+const revisionSuggestionsEn: Record<string, string[]> = {
+  interactive_courseware: ['Slow down the pacing and add guiding questions', 'Add a parameter comparison toggle'],
+  lesson_pack: ['Add 2 scaffolded variant practice problems', 'Condense into a 15-minute board outline'],
+  grading_report: ['Group errors by concept and add review tips', 'Turn mistakes into similar practice problems'],
+  creative_work: ['Make the phrasing easier to read aloud', 'Add 2 quick classroom interaction prompts'],
 };
 
 const artifactIcons: Record<string, string> = {
@@ -90,16 +131,18 @@ function WorkbenchIcon({ path, size = 18 }: { path: string; size?: number }) {
   );
 }
 
-function formatDate(value?: string) {
+function formatDate(value?: string, locale = 'zh-CN') {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
   const sameYear = date.getFullYear() === now.getFullYear();
-  return date.toLocaleDateString('zh-CN', sameYear
+  return date.toLocaleDateString(locale, sameYear
     ? { month: 'numeric', day: 'numeric' }
     : { year: 'numeric', month: 'numeric', day: 'numeric' });
 }
+
+type WorkspaceSection = 'workbench' | 'library';
 
 export default function Workspace({
   logout,
@@ -112,7 +155,14 @@ export default function Workspace({
   initialPrompt?: string;
   initialThreadId?: string;
 }) {
-  const [section, sectionSet] = useState('工作台'),
+  const { locale, isEn, t, pick } = useI18n();
+  const kinds = getArtifactLabels(locale);
+  const deliveryLabels = getDeliveryLabels(locale);
+  const verificationLabels = getVerificationLabels(locale);
+  const failureMessages = getCoursewareFailureMessages(locale);
+  const starters = isEn ? startersEn : startersZh;
+  const revisionSuggestions = isEn ? revisionSuggestionsEn : revisionSuggestionsZh;
+  const [section, sectionSet] = useState<WorkspaceSection>('workbench'),
     [threads, setThreads] = useState<Data[]>([]),
     [tid, setTid] = useState(''),
     [pickedBlock, setPickedBlock] = useState<StageSelection | null>(null),
@@ -199,7 +249,7 @@ export default function Workspace({
   active.current = { id: tid, section };
   const { drafts, submit, complete } = useChatTurn();
   const busy = creating || !!pending[tid],
-    progress = pending[tid] || '准备材料';
+    progress = pending[tid] || pick('准备材料', 'Preparing materials');
   const maxPromptLength = revisionTarget?.courseware ? 1200 : 2400;
   const fail = (e: unknown) => setError((e as Error).message);
 
@@ -246,7 +296,7 @@ export default function Workspace({
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
     setError('');
-    sectionSet('工作台');
+    sectionSet('workbench');
     setMobileHistoryOpen(false);
     if (!id) {
       setLoadingThread('');
@@ -423,7 +473,12 @@ export default function Workspace({
       ) ||
       files.length + input.length > 4
     ) {
-      setError('每次最多 4 张 JPG、PNG 或 WebP 图片，每张不超过 10 MB。');
+      setError(
+        pick(
+          '每次最多 4 张 JPG、PNG 或 WebP 图片，每张不超过 10 MB。',
+          'Up to 4 JPG, PNG, or WebP images per turn, max 10 MB each.',
+        ),
+      );
       return;
     }
     setFiles([...files, ...input]);
@@ -448,7 +503,7 @@ export default function Workspace({
     );
     if (
       active.current.id !== message.thread_id ||
-      active.current.section !== '工作台'
+      active.current.section !== 'workbench'
     )
       return;
     showResource({
@@ -472,7 +527,7 @@ export default function Workspace({
   ));
 
   useEffect(() => {
-    if (!tid || !refreshingDelivery || section !== '工作台') return;
+    if (!tid || !refreshingDelivery || section !== 'workbench') return;
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refreshDelivery() {
@@ -501,14 +556,17 @@ export default function Workspace({
           : undefined);
     if (busy || inFlight.current.has(tid) || (!text.trim() && !materials.length)) return;
     if (revision?.courseware && text.trim().length > 1200) {
-      setError('课件修订要求最多 1200 字。');
+      setError(
+        pick('课件修订要求最多 1200 字。', 'Courseware revision requests can be at most 1200 characters.'),
+      );
       return;
     }
     if (!derived && (awaitingArtifact || (editing && resource && !revision))) return;
     if (revision && (materials.length || !text.trim())) return;
     const initialId = tid;
     inFlight.current.add(initialId);
-    const rawContent = text.trim() || '请处理上传的教学材料';
+    const rawContent =
+      text.trim() || pick('请处理上传的教学材料', 'Please process the uploaded teaching materials.');
     const effectiveRevision =
       revision && revision.courseware && picked?.anchorId
         ? { ...revision, targetStepId: picked.anchorId }
@@ -565,7 +623,7 @@ export default function Workspace({
       }
     };
     const visible = () =>
-      active.current.id === id && active.current.section === '工作台';
+      active.current.id === id && active.current.section === 'workbench';
     try {
       if (!id) setCreating(true);
       if (!id) {
@@ -581,7 +639,7 @@ export default function Workspace({
         setThreads((old) => [t, ...old]);
       }
       setCreating(false);
-      status('准备材料');
+      status(pick('准备材料', 'Preparing materials'));
       const signature = JSON.stringify([
         id, text, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
         effectiveRevision?.targetStepId,
@@ -668,13 +726,13 @@ export default function Workspace({
     }
   }
 
-  function nav(s: string) {
+  function nav(s: WorkspaceSection) {
     ++generation.current;
     sectionSet(s);
     showResource();
     setError('');
     setMobileHistoryOpen(false);
-    if (s === '资源库') refresh().catch(fail);
+    if (s === 'library') refresh().catch(fail);
   }
 
   function handleSidebarEnter() {
@@ -693,7 +751,8 @@ export default function Workspace({
     }, 140);
   }
 
-  const activeThreadTitle = threads.find((t) => t.thread_id === tid)?.title || '新对话';
+  const activeThreadTitle =
+    threads.find((t) => t.thread_id === tid)?.title || pick('新对话', 'New Chat');
   const activeSuggestions = revisionTarget
     ? revisionSuggestions[resource?.artifact_type || ''] || revisionSuggestions.lesson_pack
     : [];
@@ -709,8 +768,10 @@ export default function Workspace({
 
   function renderHistoryList(onSelectAfter?: () => void) {
     return (
-      <div className="history" aria-label="历史对话列表">
-        {threads.length === 0 && <p className="history-empty">暂无历史对话</p>}
+      <div className="history" aria-label={pick('历史对话列表', 'Conversation history')}>
+        {threads.length === 0 && (
+          <p className="history-empty">{pick('暂无历史对话', 'No conversations yet')}</p>
+        )}
         {threads.map((t) => {
           if (renamingThread && renamingThread.id === t.thread_id) {
             return (
@@ -723,7 +784,7 @@ export default function Workspace({
                 }}
               >
                 <input
-                  aria-label="对话标题"
+                  aria-label={pick('对话标题', 'Conversation title')}
                   autoFocus
                   maxLength={80}
                   disabled={threadBusy}
@@ -733,7 +794,7 @@ export default function Workspace({
                     if (e.key === 'Escape') setRenamingThread(null);
                   }}
                 />
-                <button type="submit" className="history-inline-btn" disabled={threadBusy || !renamingThread.title.trim()} aria-label="保存标题">
+                <button type="submit" className="history-inline-btn" disabled={threadBusy || !renamingThread.title.trim()} aria-label={pick('保存标题', 'Save title')}>
                   <WorkbenchIcon path={railUtilityIcons.check} size={14} />
                 </button>
               </form>
@@ -755,14 +816,14 @@ export default function Workspace({
                 }}
               >
                 <span className="history-title">{t.title}</span>
-                {pending[t.thread_id] && <span className="history-dot">生成中</span>}
+                {pending[t.thread_id] && <span className="history-dot">{pick('生成中', 'Generating')}</span>}
               </button>
               <div className="history-item-actions">
                 <button
                   type="button"
                   className="history-action-btn"
-                  aria-label="重命名对话"
-                  title="重命名"
+                  aria-label={pick('重命名对话', 'Rename conversation')}
+                  title={pick('重命名', 'Rename')}
                   disabled={creating || threadBusy}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -774,8 +835,8 @@ export default function Workspace({
                 <button
                   type="button"
                   className="history-action-btn danger"
-                  aria-label="删除对话"
-                  title="删除对话"
+                  aria-label={pick('删除对话', 'Delete conversation')}
+                  title={pick('删除对话', 'Delete')}
                   disabled={creating || threadBusy}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -797,60 +858,63 @@ export default function Workspace({
       <div className="sidebar-slot">
         <aside
           className={['nav', sidebarExpanded && 'expanded'].filter(Boolean).join(' ')}
-          aria-label="主导航"
+          aria-label={pick('主导航', 'Main navigation')}
           onMouseEnter={handleSidebarEnter}
           onMouseLeave={handleSidebarLeave}
         >
           <div className="rail-top">
-            <div className="brand" title="知芽 · 教师与家长工作台">
+            <div className="brand" title={pick('知芽 · 教师与家长工作台', 'Zhiya · AI Teaching Studio')}>
               <BrandLogo />
-              <span className="sidebar-brand-text">知芽</span>
+              <span className="sidebar-brand-text">{t('brandName')}</span>
             </div>
-            <nav className="rail-nav" aria-label="工作区切换">
-              {['工作台', '资源库'].map((s, i) => (
-                <button
-                  type="button"
-                  className={['rail-btn', section === s && 'active'].filter(Boolean).join(' ')}
-                  key={s}
-                  aria-label={s}
-                  title={s}
-                  onClick={() => nav(s)}
-                  disabled={creating}
-                >
-                  <WorkbenchIcon path={navigationIcons[i]} />
-                  <span className="sidebar-label">{s}</span>
-                </button>
-              ))}
-              {section === '工作台' && (
+            <nav className="rail-nav" aria-label={pick('工作区切换', 'Workspace navigation')}>
+              {(['workbench', 'library'] as const).map((s, i) => {
+                const label = s === 'workbench' ? t('sectionWorkbench') : t('sectionLibrary');
+                return (
+                  <button
+                    type="button"
+                    className={['rail-btn', section === s && 'active'].filter(Boolean).join(' ')}
+                    key={s}
+                    aria-label={label}
+                    title={label}
+                    onClick={() => nav(s)}
+                    disabled={creating}
+                  >
+                    <WorkbenchIcon path={navigationIcons[i]} />
+                    <span className="sidebar-label">{label}</span>
+                  </button>
+                );
+              })}
+              {section === 'workbench' && (
                 <button
                   type="button"
                   className={['rail-btn', 'mobile-history-toggle', mobileHistoryOpen && 'active'].filter(Boolean).join(' ')}
-                  aria-label="最近对话"
+                  aria-label={pick('最近对话', 'Recent Chats')}
                   aria-expanded={mobileHistoryOpen}
-                  title="最近对话"
+                  title={pick('最近对话', 'Recent Chats')}
                   onClick={() => setMobileHistoryOpen((v) => !v)}
                   disabled={creating}
                 >
                   <WorkbenchIcon path={railUtilityIcons.history} />
-                  <span className="sidebar-label">最近对话</span>
+                  <span className="sidebar-label">{pick('最近对话', 'Recent Chats')}</span>
                 </button>
               )}
             </nav>
           </div>
 
           <div className="sidebar-history-section">
-            <div className="sidebar-history-rail-icon" aria-hidden="true" title="最近对话">
+            <div className="sidebar-history-rail-icon" aria-hidden="true" title={pick('最近对话', 'Recent Chats')}>
               <WorkbenchIcon path={railUtilityIcons.history} />
             </div>
             <div className="sidebar-history-body">
               <div className="sidebar-history-head">
-                <strong>最近对话</strong>
+                <strong>{pick('最近对话', 'Recent Chats')}</strong>
                 <button
                   type="button"
                   className="sidebar-new-btn"
                   disabled={creating}
-                  title="新建对话"
-                  aria-label="侧栏新建对话"
+                  title={pick('新建对话', 'New Chat')}
+                  aria-label={pick('侧栏新建对话', 'New Chat')}
                   onClick={() => open('').catch(fail)}
                 >
                   <WorkbenchIcon path={railUtilityIcons.plus} size={14} />
@@ -866,44 +930,44 @@ export default function Workspace({
               href={APP_DOWNLOAD_URL}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label="下载知芽 App"
-              title="下载知芽 App"
+              aria-label={pick('下载知芽 App', 'Download Zhiya App')}
+              title={pick('下载知芽 App', 'Download Zhiya App')}
             >
               <WorkbenchIcon path={railUtilityIcons.app} />
-              <span className="sidebar-label">下载知芽 App</span>
+              <span className="sidebar-label">{pick('下载知芽 App', 'Download App')}</span>
             </a>
             <button
               type="button"
               className="rail-btn"
-              aria-label="绑定登录方式"
-              title="绑定登录方式"
+              aria-label={pick('绑定登录方式', 'Link Sign-in Method')}
+              title={pick('绑定登录方式', 'Link Sign-in Method')}
               onClick={bind}
             >
               <WorkbenchIcon path={railUtilityIcons.bind} />
-              <span className="sidebar-label">绑定登录方式</span>
+              <span className="sidebar-label">{pick('绑定登录方式', 'Link Account')}</span>
             </button>
             <button
               type="button"
               className="rail-btn"
-              aria-label="退出登录"
-              title="退出登录"
+              aria-label={t('navSignOut')}
+              title={t('navSignOut')}
               onClick={() => logout().catch(fail)}
             >
               <WorkbenchIcon path={railUtilityIcons.logout} />
-              <span className="sidebar-label">退出登录</span>
+              <span className="sidebar-label">{t('navSignOut')}</span>
             </button>
           </div>
         </aside>
       </div>
 
-      {mobileHistoryOpen && section === '工作台' && (
-        <aside className="history-drawer mobile-only" aria-label="最近对话列表">
+      {mobileHistoryOpen && section === 'workbench' && (
+        <aside className="history-drawer mobile-only" aria-label={pick('最近对话列表', 'Recent conversations')}>
           <div className="history-drawer-head">
-            <strong>最近对话</strong>
+            <strong>{pick('最近对话', 'Recent Chats')}</strong>
             <button
               type="button"
               className="history-drawer-close"
-              aria-label="收起最近对话"
+              aria-label={pick('收起最近对话', 'Close recent chats')}
               onClick={() => setMobileHistoryOpen(false)}
             >
               ×
@@ -916,13 +980,18 @@ export default function Workspace({
       <dialog
         ref={deleteThreadDialog}
         onClose={() => setDeletingThread(null)}
-        aria-label="删除对话"
+        aria-label={pick('删除对话', 'Delete conversation')}
       >
-        <p>确定删除对话「{deletingThread?.title || '未命名对话'}」？删除后无法恢复。</p>
+        <p>
+          {pick(
+            `确定删除对话「${deletingThread?.title || '未命名对话'}」？删除后无法恢复。`,
+            `Delete conversation "${deletingThread?.title || 'Untitled'}"? This cannot be undone.`,
+          )}
+        </p>
         <div className="tools">
-          <button type="button" onClick={() => deleteThreadDialog.current?.close()}>取消</button>
+          <button type="button" onClick={() => deleteThreadDialog.current?.close()}>{pick('取消', 'Cancel')}</button>
           <button type="button" className="danger-btn" disabled={threadBusy} onClick={() => void confirmDeleteThread()}>
-            {threadBusy ? '删除中…' : '确认删除'}
+            {threadBusy ? pick('删除中…', 'Deleting…') : pick('确认删除', 'Delete')}
           </button>
         </div>
       </dialog>
@@ -930,51 +999,57 @@ export default function Workspace({
       <dialog
         ref={deleteResourceDialog}
         onClose={() => setDeletingResource(null)}
-        aria-label="删除资源"
+        aria-label={pick('删除资源', 'Delete resource')}
       >
-        <p>确定删除「{deletingResource?.title || '教学资源'}」及其历史版本？</p>
+        <p>
+          {pick(
+            `确定删除「${deletingResource?.title || '教学资源'}」及其历史版本？`,
+            `Delete "${deletingResource?.title || 'Resource'}" and all its versions?`,
+          )}
+        </p>
         <div className="tools">
-          <button type="button" onClick={() => deleteResourceDialog.current?.close()}>取消</button>
+          <button type="button" onClick={() => deleteResourceDialog.current?.close()}>{pick('取消', 'Cancel')}</button>
           <button
             type="button"
             className="danger-btn"
             disabled={resourceBusy}
             onClick={() => deletingResource && void mutateLibraryResource(deletingResource, true)}
           >
-            {resourceBusy ? '删除中…' : '确认删除'}
+            {resourceBusy ? pick('删除中…', 'Deleting…') : pick('确认删除', 'Delete')}
           </button>
         </div>
       </dialog>
 
-      <main className={['desk', resource && 'split', section === '工作台' && 'workbench',
+      <main className={['desk', resource && 'split', section === 'workbench' && 'workbench',
         wideArtifact && 'paper-wide', mobilePaper && resource && 'paper-active'].filter(Boolean).join(' ')}>
         <header>
           <div className="desk-header-left">
             <div className="desk-title-stack">
-              <strong>{section === '工作台' ? activeThreadTitle : section}</strong>
+              <strong>{section === 'workbench' ? activeThreadTitle : t('sectionLibrary')}</strong>
               <span className="desk-subtitle">
-                {section === '工作台'
+                {section === 'workbench'
                   ? resource
-                    ? '双栏协同 · 对话即可修订右侧产物'
-                    : '教师与家长 AI 工作台'
-                  : '已保存的批改诊断、教案与互动课件'}
+                    ? pick('双栏协同 · 对话即可修订右侧产物', 'Split view · Chat to revise the artifact on the right')
+                    : pick('教师与家长 AI 工作台', 'AI Teaching Workspace for Teachers & Parents')
+                  : pick('已保存的批改诊断、教案与互动课件', 'Saved grading reports, lesson packs, and interactive stages')}
               </span>
             </div>
           </div>
           <div className="desk-header-actions">
+            <LanguageToggle />
             {resource && (
               <div className="view-controls">
                 <button className="desktop-view" onClick={() => setWideArtifact(!wideArtifact)}>
-                  {wideArtifact ? '恢复分屏' : '展开产物'}
+                  {wideArtifact ? pick('恢复分屏', 'Split View') : pick('展开产物', 'Expand')}
                 </button>
                 <button className="mobile-view" onClick={() => setMobilePaper(!mobilePaper)}>
-                  {mobilePaper ? '返回对话' : '查看产物'}
+                  {mobilePaper ? pick('返回对话', 'Back to Chat') : pick('查看产物', 'View Artifact')}
                 </button>
               </div>
             )}
-            {section === '工作台' && (
+            {section === 'workbench' && (
               <button disabled={creating} onClick={() => open('').catch(fail)}>
-                ＋ 新建对话
+                {pick('＋ 新建对话', '+ New Chat')}
               </button>
             )}
           </div>
@@ -988,15 +1063,15 @@ export default function Workspace({
           </div>
         )}
         <div className="workbody">
-          {section === '资源库' ? (
+          {section === 'library' ? (
             <div className="library-shell">
               <div className="library-head">
-                <h1>我的资源库</h1>
+                <h1>{pick('我的资源库', 'My Library')}</h1>
                 <input
                   type="search"
                   className="library-search"
-                  aria-label="搜索资源"
-                  placeholder="搜索已保存的资源…"
+                  aria-label={pick('搜索资源', 'Search resources')}
+                  placeholder={pick('搜索已保存的资源…', 'Search saved resources…')}
                   value={libraryQuery}
                   onChange={(e) => setLibraryQuery(e.target.value)}
                 />
@@ -1008,13 +1083,13 @@ export default function Workspace({
                     key={k}
                     onClick={() => setFilter(k)}
                   >
-                    {kinds[k] || '全部资源'}
+                    {kinds[k] || pick('全部资源', 'All')}
                   </button>
                 ))}
               </div>
               <div className="cards">
                 {filteredLibrary.map((r) => {
-                  const updated = formatDate((r as Data).updated_at || (r as Data).created_at);
+                  const updated = formatDate((r as Data).updated_at || (r as Data).created_at, locale);
                   if (renamingResource && renamingResource.item.artifact_id === r.artifact_id) {
                     return (
                       <form
@@ -1027,9 +1102,9 @@ export default function Workspace({
                           }
                         }}
                       >
-                        <small>{kinds[r.artifact_type] || '教学资源'}</small>
+                        <small>{kinds[r.artifact_type] || pick('教学资源', 'Resource')}</small>
                         <input
-                          aria-label="资源名称"
+                          aria-label={pick('资源名称', 'Resource name')}
                           autoFocus
                           maxLength={80}
                           disabled={resourceBusy}
@@ -1041,10 +1116,10 @@ export default function Workspace({
                         />
                         <div className="tools">
                           <button type="submit" className="primary" disabled={resourceBusy || !renamingResource.title.trim()}>
-                            保存
+                            {pick('保存', 'Save')}
                           </button>
                           <button type="button" disabled={resourceBusy} onClick={() => setRenamingResource(null)}>
-                            取消
+                            {pick('取消', 'Cancel')}
                           </button>
                         </div>
                       </form>
@@ -1059,7 +1134,7 @@ export default function Workspace({
                         onClick={() => showResource(r)}
                       >
                         <div className="library-card-top">
-                          <small>{kinds[r.artifact_type] || '教学资源'}</small>
+                          <small>{kinds[r.artifact_type] || pick('教学资源', 'Resource')}</small>
                           {updated && <span className="library-card-date">{updated}</span>}
                         </div>
                         <h3>{r.title}</h3>
@@ -1068,8 +1143,8 @@ export default function Workspace({
                         <button
                           type="button"
                           className="card-action-btn"
-                          aria-label="重命名资源"
-                          title="重命名"
+                          aria-label={pick('重命名资源', 'Rename resource')}
+                          title={pick('重命名', 'Rename')}
                           disabled={resourceBusy}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1081,8 +1156,8 @@ export default function Workspace({
                         <button
                           type="button"
                           className="card-action-btn danger"
-                          aria-label="删除资源"
-                          title="删除"
+                          aria-label={pick('删除资源', 'Delete resource')}
+                          title={pick('删除', 'Delete')}
                           disabled={resourceBusy}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1098,7 +1173,9 @@ export default function Workspace({
               </div>
               {filteredLibrary.length === 0 && (
                 <p className="library-empty">
-                  {libraryQuery.trim() ? '未找到匹配的教学资源。' : '此处显示主动保存的教学资源。'}
+                  {libraryQuery.trim()
+                    ? pick('未找到匹配的教学资源。', 'No matching resources found.')
+                    : pick('此处显示主动保存的教学资源。', 'Saved teaching resources will appear here.')}
                 </p>
               )}
             </div>
@@ -1106,7 +1183,7 @@ export default function Workspace({
             <>
               <div className="conversation" ref={conversation}>
                 {isThreadLoading && (
-                  <div className="conversation-skeleton" role="status" aria-label="正在加载对话">
+                  <div className="conversation-skeleton" role="status" aria-label={pick('正在加载对话', 'Loading conversation')}>
                     <div className="skeleton-row user"><span className="skeleton-bar short" /></div>
                     <div className="skeleton-row assistant">
                       <span className="skeleton-bar long" />
@@ -1116,8 +1193,8 @@ export default function Workspace({
                 )}
                 {showEmptyHero && (
                   <div className="work-hero">
-                    <h1>今天准备教什么？</h1>
-                    <p>直接描述教学需求或上传材料，知芽自动规划并生成对应教学资源。</p>
+                    <h1>{pick('今天准备教什么？', 'What are we teaching today?')}</h1>
+                    <p>{pick('直接描述教学需求或上传材料，知芽自动规划并生成对应教学资源。', 'Describe your teaching goal or upload materials, and Zhiya will plan and build the right resource.')}</p>
                   </div>
                 )}
                 {messages.map((m, i) => {
@@ -1132,23 +1209,23 @@ export default function Workspace({
                       : undefined;
                   return (
                     <article className={m.role} key={msgKey}>
-                      <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? '你' : <BrandLogo />}</span>
+                      <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? pick('你', 'You') : <BrandLogo />}</span>
                       <div className="message-bubble">
                         {m.role === 'assistant' && (
                           <div className="message-meta-row">
-                            <span className="message-sender">知芽助手</span>
+                            <span className="message-sender">{pick('知芽助手', 'Zhiya Assistant')}</span>
                             {typeof m.content === 'string' && m.content.trim() && (
                               <button
                                 type="button"
                                 className="message-copy-btn"
-                                aria-label="复制回复内容"
+                                aria-label={pick('复制回复内容', 'Copy response')}
                                 onClick={() => copyMessage(msgKey, m.content)}
                               >
                                 <WorkbenchIcon
                                   path={copiedId === msgKey ? railUtilityIcons.check : railUtilityIcons.copy}
                                   size={13}
                                 />
-                                <span>{copiedId === msgKey ? '已复制' : '复制'}</span>
+                                <span>{copiedId === msgKey ? pick('已复制', 'Copied') : pick('复制', 'Copy')}</span>
                               </button>
                             )}
                           </div>
@@ -1156,13 +1233,13 @@ export default function Workspace({
                         <Rich text={m.content} />
                         {chatVisualCaption(m.visual) && <p>{chatVisualCaption(m.visual)}</p>}
                         {m.media && <ChatMediaGallery media={m.media} />}
-                        {COURSEWARE_FAILURE_MESSAGES[m.failure_reason] &&
-                          <p className="version-note">{COURSEWARE_FAILURE_MESSAGES[m.failure_reason]}</p>}
+                        {failureMessages[m.failure_reason] &&
+                          <p className="version-note">{failureMessages[m.failure_reason]}</p>}
                         {m.role === 'user' &&
                           m.attachment_keys?.map((_: string, j: number) => (
                             <ImagePreview key={j}
                               src={'/api/v1/conversations/' + tid + '/messages/' + m.message_id + '/images/' + j}
-                              alt={'材料第 ' + (j + 1) + ' 页'} />
+                              alt={pick('材料第 ' + (j + 1) + ' 页', 'Page ' + (j + 1))} />
                           ))}
                         {artifactReferences(m).map((r) => (
                           <button type="button" className="artifact-card" key={r.artifact_id}
@@ -1171,7 +1248,7 @@ export default function Workspace({
                             onClick={() => showResource({ ...r, source: r.artifact_type === 'grading_report' ? source : undefined })}>
                             <span className="artifact-type">
                               <WorkbenchIcon path={artifactIcons[r.artifact_type] || artifactIcons.lesson_pack} />
-                              {kinds[r.artifact_type] || '教学资源'}
+                              {kinds[r.artifact_type] || pick('教学资源', 'Resource')}
                             </span>
                             <strong>{r.title || kinds[r.artifact_type]}</strong>
                             <span className="artifact-card-meta">
@@ -1194,7 +1271,7 @@ export default function Workspace({
                                 ).catch(fail)
                               }
                             >
-                              制作讲解课件
+                              {pick('制作讲解课件', 'Build Interactive Stage')}
                             </button>
                           )
                         )}
@@ -1203,12 +1280,12 @@ export default function Workspace({
                   );
                 })}
                 {outgoing[tid] && (
-                  <article className="user" aria-label="正在发送的消息">
-                    <span className="message-avatar" aria-hidden="true">你</span>
+                  <article className="user" aria-label={pick('正在发送的消息', 'Sending message')}>
+                    <span className="message-avatar" aria-hidden="true">{pick('你', 'You')}</span>
                     <div className="message-bubble">
                       <Rich text={outgoing[tid].text} />
                       {outgoing[tid].files.map((file, i) => <FileThumbnail key={i} file={file} />)}
-                      <small>正在发送</small>
+                      <small>{pick('正在发送', 'Sending')}</small>
                     </div>
                   </article>
                 )}
@@ -1219,7 +1296,7 @@ export default function Workspace({
                   />
                 )}
                 {showEmptyHero && (
-                  <div className="starters" aria-label="快捷示例">
+                  <div className="starters" aria-label={pick('快捷示例', 'Quick examples')}>
                     {starters.map((s) => (
                       <button type="button" className="starter" key={s.title} disabled={busy}
                         onClick={() => { setDraft(s.prompt); promptInput.current?.focus(); }}>
@@ -1232,7 +1309,7 @@ export default function Workspace({
               </div>
               <div className="composer-wrap">
                 {activeSuggestions.length > 0 && !busy && (
-                  <div className="suggestion-chips" aria-label="快捷修订建议">
+                  <div className="suggestion-chips" aria-label={pick('快捷修订建议', 'Revision suggestions')}>
                     {activeSuggestions.map((tip) => (
                       <button
                         type="button"
@@ -1273,27 +1350,29 @@ export default function Workspace({
                 >
                   {dragging && (
                     <div className="composer-drop-hint" aria-live="polite">
-                      松开以上传教学材料（JPG / PNG / WebP，最多 4 张）
+                      {pick('松开以上传教学材料（JPG / PNG / WebP，最多 4 张）', 'Drop to upload materials (JPG / PNG / WebP, up to 4 files)')}
                     </div>
                   )}
                   {resource && (
                     <div className="focus-context">
-                      <div className="composer-modes" role="group" aria-label="发送模式">
+                      <div className="composer-modes" role="group" aria-label={pick('发送模式', 'Composer mode')}>
                         <button type="button" aria-pressed={editing} disabled={busy} onClick={() => setEditing(true)}>
-                          修订当前产物
+                          {pick('修订当前产物', 'Revise Artifact')}
                         </button>
                         <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}>
-                          普通对话
+                          {pick('普通对话', 'Normal Chat')}
                         </button>
                       </div>
                       <p className="composer-mode-description" aria-live="polite">
                         {editing ? (
                           <>
-                            <strong>{target?.title || resource.title || '教学资源'}</strong>
+                            <strong>{target?.title || resource.title || pick('教学资源', 'Resource')}</strong>
                             {target?.number ? ' · v' + target.number : ''}
-                            {revisionTarget ? ' · 本条消息将作为修订要求' : ' · 当前版本暂不可修订'}
+                            {revisionTarget
+                              ? pick(' · 本条消息将作为修订要求', ' · This message will revise the artifact')
+                              : pick(' · 当前版本暂不可修订', ' · Current version cannot be revised')}
                           </>
-                        ) : '可自由提问或发起新任务。'}
+                        ) : pick('可自由提问或发起新任务。', 'Ask anything or start a new task.')}
                       </p>
                     </div>
                   )}
@@ -1302,14 +1381,14 @@ export default function Workspace({
                       <small style={{ color: '#1d4ed8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         <strong>
                           @{pickedBlock.anchorKind === 'formula'
-                            ? '公式'
+                            ? pick('公式', 'Formula')
                             : pickedBlock.anchorKind === 'svg'
-                              ? 'SVG标注'
+                              ? pick('SVG标注', 'SVG')
                               : pickedBlock.anchorKind === 'stage'
-                                ? '互动舞台'
+                                ? pick('互动舞台', 'Stage')
                                 : pickedBlock.anchorKind === 'text'
-                                  ? '文字'
-                                  : '区块'}
+                                  ? pick('文字', 'Text')
+                                  : pick('区块', 'Block')}
                           {' '}
                           {pickedBlock.anchorId || pickedBlock.selector}
                         </strong>
@@ -1320,14 +1399,14 @@ export default function Workspace({
                           <button
                             type="button"
                             onClick={() => setPickedRevise((v) => !v)}
-                            title="切换直接修订当前课件，或仅在对话中追问"
+                            title={pick('切换直接修订当前课件，或仅在对话中追问', 'Switch between direct courseware revision and Q&A only')}
                           >
-                            {pickedRevise ? '模式：修订当前课件' : '模式：仅追问'}
+                            {pickedRevise ? pick('模式：修订当前课件', 'Mode: Revise Stage') : pick('模式：仅追问', 'Mode: Ask Only')}
                           </button>
                         )}
                         <button
                           type="button"
-                          aria-label="移除选中区块"
+                          aria-label={pick('移除选中区块', 'Clear selected block')}
                           onClick={() => setPickedBlock(null)}
                         >
                           ×
@@ -1337,7 +1416,7 @@ export default function Workspace({
                   )}
                   <textarea
                     ref={promptInput}
-                    aria-label="教学任务"
+                    aria-label={pick('教学任务', 'Teaching prompt')}
                     maxLength={maxPromptLength}
                     onKeyDown={(event) => {
                       if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -1353,13 +1432,17 @@ export default function Workspace({
                       }
                     }}
                     onChange={(e) => setDraft(e.target.value)}
-                    placeholder={revisionTarget ? '说明要修改的位置和要求' : '说说你想做什么，或拖拽/粘贴教学材料'}
+                    placeholder={
+                      revisionTarget
+                        ? pick('说明要修改的位置和要求', 'Describe what to change and how')
+                        : pick('说说你想做什么，或拖拽/粘贴教学材料', 'Describe what you want to create, or drag/paste materials')
+                    }
                   />
                   {files.map((f, i) => (
                     <div key={i} className="row">
                       <FileThumbnail file={f} />
                       <small>
-                        第 {i + 1} 页 · {f.name}
+                        {pick(`第 ${i + 1} 页 · ${f.name}`, `Page ${i + 1} · ${f.name}`)}
                       </small>
                       <button
                         disabled={!i || busy}
@@ -1369,13 +1452,13 @@ export default function Workspace({
                           setFiles(copy);
                         }}
                       >
-                        上移
+                        {pick('上移', 'Move up')}
                       </button>
                       <button
                         disabled={busy}
                         onClick={() => setFiles(files.filter((_, j) => j !== i))}
                       >
-                        移除
+                        {pick('移除', 'Remove')}
                       </button>
                     </div>
                   ))}
@@ -1397,12 +1480,12 @@ export default function Workspace({
                       disabled={busy || !!revisionTarget}
                       onClick={() => fileInput.current?.click()}
                     >
-                      ＋ 上传材料
+                      {pick('＋ 上传材料', '+ Upload Materials')}
                     </button>
                     <span className="composer-hint">
                       {draft.length > maxPromptLength * 0.75
                         ? `${draft.length} / ${maxPromptLength}`
-                        : 'Enter 发送 · Shift+Enter 换行'}
+                        : pick('Enter 发送 · Shift+Enter 换行', 'Enter to send · Shift+Enter for newline')}
                     </span>
                     <button
                       className="primary send"
@@ -1410,7 +1493,13 @@ export default function Workspace({
                         (!draft.trim() && !files.length) || (!!revisionTarget && !!files.length)}
                       onClick={() => void send()}
                     >
-                      {busy ? progress : revisionTarget ? '提交修订' : resource ? '发送消息' : '开始生成 ↗'}
+                      {busy
+                        ? progress
+                        : revisionTarget
+                          ? pick('提交修订', 'Submit Revision')
+                          : resource
+                            ? pick('发送消息', 'Send')
+                            : pick('开始生成 ↗', 'Generate ↗')}
                     </button>
                   </div>
                 </div>
@@ -1450,7 +1539,7 @@ export default function Workspace({
               setPickedBlock(sel);
               setPickedRevise(true);
               setEditing(false);
-              sectionSet('工作台');
+              sectionSet('workbench');
               setMobilePaper(false);
               requestAnimationFrame(() => promptInput.current?.focus());
             }}
@@ -1458,32 +1547,32 @@ export default function Workspace({
             selectVersion={(version) => showResource({ ...resource, version })}
             refresh={() => refresh().catch(fail)}
             derive={(prompt, kind, material) => {
-              if (section !== '工作台') {
-                sectionSet('工作台');
-                active.current.section = '工作台';
+              if (section !== 'workbench') {
+                sectionSet('workbench');
+                active.current.section = 'workbench';
               }
               void send({ prompt, kind, files: material ? [material] : [] });
             }}
             editRetryPrompt={(prompt) => {
               if (draft || busy || files.length) return;
               setDraft(prompt);
-              sectionSet('工作台');
+              sectionSet('workbench');
               setEditing(false);
               setMobilePaper(false);
               setWideArtifact(false);
               requestAnimationFrame(() => promptInput.current?.focus());
             }}
             editInConversation={() => {
-              sectionSet('工作台');
+              sectionSet('workbench');
               setEditing(true);
               setMobilePaper(false);
               setWideArtifact(false);
               requestAnimationFrame(() => promptInput.current?.focus());
             }}
             retryCourseware={async (prompt) => {
-              if (section !== '工作台') {
-                sectionSet('工作台');
-                active.current.section = '工作台';
+              if (section !== 'workbench') {
+                sectionSet('workbench');
+                active.current.section = 'workbench';
               }
               await send({ prompt: prompt.slice(0, 2400), kind: 'interactive_courseware', files: [] });
             }}

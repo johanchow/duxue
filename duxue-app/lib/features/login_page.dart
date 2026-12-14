@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../core/locale_provider.dart';
+import '../l10n/app_localizations.dart';
 import '../providers.dart';
 import '../shared/app_version_label.dart';
 import '../shared/app_ui.dart';
@@ -47,7 +49,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
+      appBar: AppBar(
+        actions: [
+          TextButton(
+            onPressed: () => ref.read(localeProvider.notifier).toggle(),
+            child: Text(l10n?.switchLanguage ?? 'EN'),
+          ),
+        ],
+      ),
       body: Center(
         child: SingleChildScrollView(
           child: SizedBox(
@@ -59,7 +70,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 children: [
                   const BrandLogo(size: 64),
                   const SizedBox(height: 12),
-                  Text('知芽', style: Theme.of(context).textTheme.headlineLarge),
+                  Text(l10n?.appTitle ?? '知芽',
+                      style: Theme.of(context).textTheme.headlineLarge),
                   const SizedBox(height: 8),
                   if (widget.bindContact)
                     const Text("绑定登录方式")

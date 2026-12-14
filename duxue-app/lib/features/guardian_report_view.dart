@@ -6,8 +6,8 @@ import '../providers.dart';
 import '../shared/chat_markdown.dart';
 import 'evening_report_card.dart';
 
-DateTime guardianToday() {
-  final day = DateTime.now().toUtc().add(const Duration(hours: 8));
+DateTime guardianToday({DateTime? now}) {
+  final day = (now ?? DateTime.now()).toLocal();
   return DateTime(day.year, day.month, day.day);
 }
 

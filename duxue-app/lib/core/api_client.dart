@@ -14,6 +14,7 @@ class ApiClient {
     required this.tokens,
     AppTelemetry? telemetry,
     this.onSessionExpired,
+    this.acceptLanguage,
   }) : telemetry = telemetry ??
             AppTelemetry(
               config: const TelemetryConfig(
@@ -26,6 +27,10 @@ class ApiClient {
         onRequest: (options, handler) async {
           final token = await tokens.access;
           if (token != null) options.headers['Authorization'] = 'Bearer $token';
+          final lang = acceptLanguage?.call();
+          if (lang != null && lang.isNotEmpty) {
+            options.headers.putIfAbsent('Accept-Language', () => lang);
+          }
           final span = this.telemetry.startSpan('app.http', attributes: {
             'route': AppTelemetry.routeTemplate(options.path),
             'method': options.method,
@@ -61,6 +66,7 @@ class ApiClient {
   final TokenStorage tokens;
   final AppTelemetry telemetry;
   final Future<void> Function()? onSessionExpired;
+  final String Function()? acceptLanguage;
   Completer<String>? _refreshing;
 
   static BaseOptions _options(String baseUrl) => BaseOptions(

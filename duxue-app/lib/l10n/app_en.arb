@@ -1,0 +1,16 @@
+{
+  "@@locale": "en",
+  "appTitle": "Zhiya",
+  "switchLanguage": "中文",
+  "guardianLoginTitle": "Guardian Sign In",
+  "wardBindTitle": "Student Binding",
+  "emailLogin": "Email",
+  "phoneLogin": "Phone",
+  "sendCode": "Send Code",
+  "signIn": "Sign In",
+  "register": "Register",
+  "signOut": "Sign Out",
+  "retry": "Retry",
+  "cancel": "Cancel",
+  "confirm": "Confirm"
+}

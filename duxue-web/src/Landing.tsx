@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import CaptchaButton, { type CaptchaConfig } from './CaptchaButton';
+import { LanguageToggle, useI18n } from './i18n';
 import TaskIllustration from './TaskIllustration';
 import { BrandLogo } from './ui/BrandLogo';
 
@@ -95,6 +96,7 @@ export default function Landing({
   onTryPrompt,
   onSubmit,
 }: LandingProps) {
+  const { pick, t } = useI18n();
   const [authOpen, setAuthOpen] = useState(binding);
   const [videoFailed, setVideoFailed] = useState(false);
   const [promptKey, setPromptKey] = useState<PromptKey>('physics');
@@ -460,15 +462,16 @@ export default function Landing({
               <strong>知芽</strong>
             </a>
 
-            <nav className="showcase-nav-links" aria-label="首页导航">
-              <a className="showcase-nav-link" href="#demo">产品演示</a>
-              <a className="showcase-nav-link" href="#capabilities">AI 互动引擎</a>
-              <a className="showcase-nav-link" href="#workflow">全学科支持</a>
+            <nav className="showcase-nav-links" aria-label={pick('首页导航', 'Home navigation')}>
+              <a className="showcase-nav-link" href="#demo">{pick('产品演示', 'Demo')}</a>
+              <a className="showcase-nav-link" href="#capabilities">{pick('AI 互动引擎', 'Interactive Engine')}</a>
+              <a className="showcase-nav-link" href="#workflow">{pick('全学科支持', 'All Subjects')}</a>
             </nav>
 
             <div className="showcase-header-actions">
-              <button type="button" className="showcase-login" onClick={() => openAuth(false)}>登录</button>
-              <button type="button" className="showcase-button compact" onClick={() => openAuth(true)}>注册</button>
+              <LanguageToggle />
+              <button type="button" className="showcase-login" onClick={() => openAuth(false)}>{pick('登录', 'Sign In')}</button>
+              <button type="button" className="showcase-button compact" onClick={() => openAuth(true)}>{pick('注册', 'Sign Up')}</button>
             </div>
           </div>
         </header>
@@ -723,23 +726,35 @@ export default function Landing({
             </button>
             <div className="auth-brand">
               <BrandLogo />
-              <div><strong>知芽</strong><span>会互动的课件，会启发的AI伴学</span></div>
+              <div><strong>{t('brandName')}</strong><span>{pick('会互动的课件，会启发的AI伴学', 'Interactive lessons & guided AI tutoring')}</span></div>
             </div>
             <form onSubmit={handleFormSubmit} className="auth-form">
               <div className="auth-head">
-                <h2 id="auth-title">{binding ? '绑定另一种登录方式' : register ? '创建知芽账号' : '登录知芽工作台'}</h2>
-                <p id="auth-description">{binding ? '验证后，将邮箱或手机号绑定到当前账号。' : register ? '开启你的 AI 教学与伴学之旅。' : '欢迎回来，继续你的教学灵感。'}</p>
+                <h2 id="auth-title">
+                  {binding
+                    ? pick('绑定另一种登录方式', 'Link Sign-in Method')
+                    : register
+                      ? pick('创建知芽账号', 'Create Zhiya Account')
+                      : pick('登录知芽工作台', 'Sign In to Zhiya Studio')}
+                </h2>
+                <p id="auth-description">
+                  {binding
+                    ? pick('验证后，将邮箱或手机号绑定到当前账号。', 'Verify to link an email or phone number to this account.')
+                    : register
+                      ? pick('开启你的 AI 教学与伴学之旅。', 'Start your AI teaching and study journey.')
+                      : pick('欢迎回来，继续你的教学灵感。', 'Welcome back.')}
+                </p>
               </div>
 
               <label>
-                邮箱或手机号
+                {pick('邮箱或手机号', 'Email or Phone')}
                 <input
                   type="text" disabled={busy}
                   required
                   autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="输入邮箱或手机号"
+                  placeholder={pick('输入邮箱或手机号', 'Enter email or phone')}
                   value={email}
                   onChange={(e) => onEmailChange(e.target.value)}
                 />
@@ -747,13 +762,13 @@ export default function Landing({
 
               {register && (
                 <label>
-                  显示名称
+                  {pick('显示名称', 'Display Name')}
                   <input
                     disabled={busy}
                     required
                     autoComplete="nickname"
                     maxLength={100}
-                    placeholder="如：林老师 / 乐乐妈妈"
+                    placeholder={pick('如：林老师 / 乐乐妈妈', 'e.g. Ms. Lin / Alex Mom')}
                     value={name}
                     onChange={(e) => onNameChange(e.target.value)}
                   />
@@ -761,7 +776,7 @@ export default function Landing({
               )}
 
               <label>
-                验证码
+                {pick('验证码', 'Verification Code')}
                 <span className="row auth-code-row">
                   <input
                     disabled={busy}
@@ -770,20 +785,20 @@ export default function Landing({
                     maxLength={6}
                     autoComplete="one-time-code"
                     inputMode="numeric"
-                    placeholder="6 位数字验证码"
+                    placeholder={pick('6 位数字验证码', '6-digit code')}
                     value={code}
                     onChange={(e) => onCodeChange(e.target.value)}
                   />
                   <CaptchaButton config={captcha} className="code-btn"
                     disabled={busy || wait > 0 || !email.trim()}
-                    label={wait ? wait + ' 秒后重发' : '获取验证码'}
+                    label={wait ? pick(wait + ' 秒后重发', `Resend (${wait}s)`) : pick('获取验证码', 'Send Code')}
                     onClickCapture={onStartCaptcha} onVerified={onSendCode} />
                 </span>
               </label>
 
               <p className="auth-security-note">
                 <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M10 2 3.5 4.5V9c0 4 3 6.5 6.5 8 3.5-1.5 6.5-4 6.5-8V4.5L10 2Z" /><path d="m7 9 2 2 4-4" /></svg>
-                安全验证通过后发送验证码
+                {pick('安全验证通过后发送验证码', 'Verification code will be sent after security check')}
               </p>
 
               {msg && (
@@ -793,11 +808,17 @@ export default function Landing({
               )}
 
               <button className="primary wide auth-submit" disabled={busy}>
-                {busy ? '正在处理…' : binding ? '确认绑定' : register ? '注册并进入工作台' : '登录工作台'}
+                {busy
+                  ? pick('正在处理…', 'Processing…')
+                  : binding
+                    ? pick('确认绑定', 'Confirm Link')
+                    : register
+                      ? pick('注册并进入工作台', 'Sign Up & Continue')
+                      : pick('登录工作台', 'Sign In')}
                 <span aria-hidden="true">↗</span>
               </button>
               {binding ? (
-                <button type="button" disabled={busy} onClick={cancel}>返回工作台</button>
+                <button type="button" disabled={busy} onClick={cancel}>{pick('返回工作台', 'Back to Workspace')}</button>
               ) : (
                 <button
                   type="button"
@@ -805,10 +826,10 @@ export default function Landing({
                   disabled={busy}
                   onClick={() => onToggleRegister(!register)}
                 >
-                  {register ? '已有账号？去登录' : '没有账号？去注册'}
+                  {register ? pick('已有账号？去登录', 'Already have an account? Sign in') : pick('没有账号？去注册', 'New here? Create an account')}
                 </button>
               )}
-              <p className="auth-account-note">邮箱 / 中国大陆手机号 · 与知芽 App 共用账号</p>
+              <p className="auth-account-note">{pick('邮箱 / 中国大陆手机号 · 与知芽 App 共用账号', 'Email / Phone · Shared with the Zhiya App')}</p>
             </form>
           </div>
         </div>

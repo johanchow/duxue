@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readArtifact } from '../../../api/artifacts';
 import type { Data, Resource } from '../../../api/resources';
+import { getActiveLocale } from '../../../i18n/messages.ts';
 import {
   nextTransientRetryDelayMs,
   shouldRetryCoursewarePoll,
@@ -74,7 +75,13 @@ export function useArtifactWorkbench(
                     ...current,
                     media_status: status,
                     media_message:
-                      status === 'running' ? '正在生成插画' : '插画已排队',
+                      getActiveLocale() === 'en-US'
+                        ? status === 'running'
+                          ? 'Generating illustration…'
+                          : 'Illustration queued'
+                        : status === 'running'
+                          ? '正在生成插画'
+                          : '插画已排队',
                   },
               );
             } else {
@@ -95,11 +102,16 @@ export function useArtifactWorkbench(
         wasInFlight = Boolean(inFlight);
         if (inFlight) {
           const ps = d.production_status;
+          const en = getActiveLocale() === 'en-US';
           const msg =
             ps?.message ||
             (d.active_revision_pending
-              ? '正在修订互动课件…'
-              : '正在准备制作互动课件…');
+              ? en
+                ? 'Revising interactive stage…'
+                : '正在修订互动课件…'
+              : en
+                ? 'Preparing interactive stage…'
+                : '正在准备制作互动课件…');
           const st = ps?.stage || 'queued';
           setStageLog((prev) => {
             const last = prev[prev.length - 1];

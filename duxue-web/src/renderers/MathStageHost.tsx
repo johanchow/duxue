@@ -4,6 +4,7 @@ import {
   type StageSelection,
 } from '../api/mathstage';
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 
 export function MathStageHost({
   htmlStage,
@@ -28,6 +29,7 @@ export function MathStageHost({
 }) {
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [stageError, setStageError] = useState('');
+  const { pick } = useI18n();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const stageSeenAt = useRef(0);
   const stageReady = useRef(false);
@@ -94,7 +96,7 @@ export function MathStageHost({
         );
         setStageHeight(clamped);
       } else if (msg.type === 'mathstage:error') {
-        setStageError(String(msg.message || '互动舞台运行异常'));
+        setStageError(String(msg.message || pick('互动舞台运行异常', 'Interactive stage runtime error')));
       } else if (msg.type === 'mathstage:selected' && msg.selector) {
         onSelectRef.current?.({
           selector: msg.selector,
@@ -122,7 +124,9 @@ export function MathStageHost({
       const limit = stageReady.current ? 7000 : 10000;
       if (Date.now() - stageSeenAt.current > limit) {
         setStageError(
-          stageReady.current ? '互动舞台失去响应' : '互动舞台启动超时',
+          stageReady.current
+            ? pick('互动舞台失去响应', 'Interactive stage stopped responding')
+            : pick('互动舞台启动超时', 'Interactive stage timed out'),
         );
       }
     };
@@ -142,10 +146,10 @@ export function MathStageHost({
         <img src={screenshot} alt={title} style={{ maxWidth: '100%' }} />
       )}
       <figcaption>
-        互动舞台运行时已安全降级：{stageError}
+        {pick('互动舞台运行时已安全降级：', 'Interactive stage fell back safely: ')}{stageError}
         {summary ? `（${summary}）` : ''}
       </figcaption>
-      <button onClick={() => setStageError('')}>重新加载互动舞台</button>
+      <button onClick={() => setStageError('')}>{pick('重新加载互动舞台', 'Reload Stage')}</button>
     </figure>
   ) : (
     <iframe

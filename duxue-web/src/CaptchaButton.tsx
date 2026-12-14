@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEventHandler } from 'react';
+import { useI18n } from './i18n';
 import type { CaptchaConfig } from './lib/captcha-config';
 
 export type { CaptchaConfig } from './lib/captcha-config';
@@ -109,6 +110,7 @@ export default function CaptchaButton({
   onClickCapture?: MouseEventHandler<HTMLButtonElement>;
   onVerified: (token: string) => void;
 }) {
+  const { t } = useI18n();
   const verified = useRef(onVerified);
   verified.current = onVerified;
   const turnstileContainer = useRef<HTMLSpanElement | null>(null);
@@ -218,7 +220,7 @@ export default function CaptchaButton({
         disabled={disabled || (!ready && !failed)} aria-busy={!ready && !failed}
         onClickCapture={failed ? undefined : onClickCapture}
         onClick={handleClick}>
-        {failed ? '重试人机验证' : ready ? label : '加载安全验证…'}
+        {failed ? t('captchaRetry') : ready ? label : t('captchaLoading')}
       </button>
       <span key={'captcha-' + retry} id="captcha-element" ref={turnstileContainer} />
     </>

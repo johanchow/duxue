@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Rich } from '../Rich';
 import type { ArtifactBlock } from '../../api/artifact-block';
-import { verificationLabels } from '../../workbench';
+import { useI18n } from '../../i18n';
+import { getVerificationLabels } from '../../workbench';
 
 type Props = {
   block: ArtifactBlock;
@@ -49,6 +50,8 @@ function attribution(source?: string) {
 }
 
 export function BlockRenderer(props: Props) {
+  const { locale, pick } = useI18n();
+  const verificationLabels = getVerificationLabels(locale);
   const {
     block: b,
     mediaMessage,
@@ -62,19 +65,19 @@ export function BlockRenderer(props: Props) {
       case 'audio_asset':
         return (
           <figure className="creative-audio">
-            <strong>{b.title || '朗读音频'}</strong>
+            <strong>{b.title || pick('朗读音频', 'Audio')}</strong>
             {b.data_url ? (
               <div className="creative-audio-controls">
-                <audio key={b.data_url} controls preload="metadata" src={b.data_url} aria-label={b.title || '朗读音频'} />
+                <audio key={b.data_url} controls preload="metadata" src={b.data_url} aria-label={b.title || pick('朗读音频', 'Audio')} />
                 <a
                   href={b.data_url.startsWith('/api/') ? b.data_url + (b.data_url.includes('?') ? '&' : '?') + 'download=true' : b.data_url}
-                  download={b.data_url.startsWith('data:') ? (b.title || '朗读音频') + '.mp3' : undefined}
+                  download={b.data_url.startsWith('data:') ? (b.title || pick('朗读音频', 'audio')) + '.mp3' : undefined}
                 >
-                  下载 MP3
+                  {pick('下载 MP3', 'Download MP3')}
                 </a>
               </div>
             ) : (
-              <p>音频暂不可用</p>
+              <p>{pick('音频暂不可用', 'Audio unavailable')}</p>
             )}
             {b.caption && <figcaption>{b.caption}</figcaption>}
           </figure>
@@ -83,7 +86,7 @@ export function BlockRenderer(props: Props) {
         return (
           <figure className="creative-diagram">
             {!b.source?.trim() ? (
-              <p>结构图暂不可用</p>
+              <p>{pick('结构图暂不可用', 'Diagram unavailable')}</p>
             ) : (b.format || 'svg') === 'svg' ? (
               <BlockImage
                 key={b.source}
@@ -91,8 +94,8 @@ export function BlockRenderer(props: Props) {
                   'data:image/svg+xml;charset=utf-8,' +
                   encodeURIComponent(b.source)
                 }
-                alt={b.title || b.caption || '结构图'}
-                fallback="结构图暂不可用"
+                alt={b.title || b.caption || pick('结构图', 'Diagram')}
+                fallback={pick('结构图暂不可用', 'Diagram unavailable')}
               />
             ) : (
               <pre>{b.source}</pre>
@@ -113,20 +116,20 @@ export function BlockRenderer(props: Props) {
               <BlockImage
                 key={b.data_url}
                 src={b.data_url}
-                alt={b.caption || '配图'}
-                fallback={b.kind === 'photo' ? '照片暂不可用' : '图片暂不可用'}
+                alt={b.caption || pick('配图', 'Image')}
+                fallback={b.kind === 'photo' ? pick('照片暂不可用', 'Photo unavailable') : pick('图片暂不可用', 'Image unavailable')}
               />
             ) : (
               <p>
                 {b.kind === 'photo'
-                  ? '照片暂不可用'
-                  : mediaMessage || b.note || '图片素材待生成'}
+                  ? pick('照片暂不可用', 'Photo unavailable')
+                  : mediaMessage || b.note || pick('图片素材待生成', 'Image pending generation')}
               </p>
             )}
             {b.caption && <figcaption>{b.caption}</figcaption>}
             {b.kind === 'photo' && (source || b.source_title) && (
               <small>
-                来源　
+                {pick('来源　', 'Source: ')}
                 {source ? (
                   <a href={source.href} target="_blank" rel="noreferrer">
                     {b.source_title?.trim() || source.hostname}
@@ -148,17 +151,17 @@ export function BlockRenderer(props: Props) {
           <>
             {b.label && (
               <strong className="printonly">
-                {b.page ? '第 ' + b.page + ' 页 · ' : ''}
+                {b.page ? pick('第 ' + b.page + ' 页 · ', 'Page ' + b.page + ' · ') : ''}
                 {b.label}
               </strong>
             )}
             {b.page && (
               <button onClick={() => setPage(b.page!)}>
-                第 {b.page} 页 · {b.label}
+                {pick(`第 ${b.page} 页 · ${b.label}`, `Page ${b.page} · ${b.label}`)}
               </button>
             )}
             <Rich text={b.stem} />
-            {b.student_answer && <p>学生作答　{b.student_answer}</p>}
+            {b.student_answer && <p>{pick('学生作答　', 'Student answer: ')}{b.student_answer}</p>}
             {verificationLabels[b.status ?? ''] && (
               <span className="status-badge" data-status={b.status}>
                 {verificationLabels[b.status ?? '']}
@@ -166,7 +169,7 @@ export function BlockRenderer(props: Props) {
             )}
             {(b.score_earned != null || b.score_possible != null) && (
               <p>
-                得分　{b.score_earned ?? '—'} / {b.score_possible ?? '—'}
+                {pick('得分　', 'Score: ')}{b.score_earned ?? '—'} / {b.score_possible ?? '—'}
               </p>
             )}
             <Rich text={b.explanation} />
@@ -174,13 +177,13 @@ export function BlockRenderer(props: Props) {
               Object.keys(b.reference_answers).length > 0 && (
                 <>
                   <div className="print-answer">
-                    <strong>参考答案</strong>
+                    <strong>{pick('参考答案', 'Reference Answer')}</strong>
                     <Rich
                       text={Object.values(b.reference_answers).join('；')}
                     />
                   </div>
                   <details className="answers">
-                    <summary>参考答案</summary>
+                    <summary>{pick('参考答案', 'Reference Answer')}</summary>
                     <Rich
                       text={Object.values(b.reference_answers).join('；')}
                     />
@@ -192,17 +195,17 @@ export function BlockRenderer(props: Props) {
               b.stem && (
               <div className="tools">
                 <button disabled={busy} onClick={() => continueFrom(b, true)}>
-                  制作讲解课件
+                  {pick('制作讲解课件', 'Build Interactive Stage')}
                 </button>
                 <button disabled={busy} onClick={() => continueFrom(b, false)}>
-                  生成巩固题
+                  {pick('生成巩固题', 'Generate Practice')}
                 </button>
               </div>
             )}
           </>
         );
       case 'unknown':
-        return <p>当前版本暂不支持此内容</p>;
+        return <p>{pick('当前版本暂不支持此内容', 'This content block is not supported in this version.')}</p>;
     }
   }
   return (

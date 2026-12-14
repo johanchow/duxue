@@ -1,0 +1,16 @@
+{
+  "@@locale": "zh",
+  "appTitle": "知芽",
+  "switchLanguage": "EN",
+  "guardianLoginTitle": "家长登录",
+  "wardBindTitle": "学生扫码绑定",
+  "emailLogin": "邮箱登录",
+  "phoneLogin": "手机号登录",
+  "sendCode": "获取验证码",
+  "signIn": "登录",
+  "register": "注册",
+  "signOut": "退出登录",
+  "retry": "重试",
+  "cancel": "取消",
+  "confirm": "确认"
+}
