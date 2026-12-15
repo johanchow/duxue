@@ -470,3 +470,44 @@ def test_ward_catalog_and_explicit_requests_never_enter_adult_courseware(client,
     assert response.status_code == 501
     assert "暂时" in response.json()["detail"]
     assert not db.query(CompanionCommand).filter_by(ward_id=ward.id).count()
+
+
+def test_ward_reference_resolves_only_selected_page_before_authorship(client, db, monkeypatch):
+    from app.application.ports.companion import IntentProposal
+    from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
+    from app.infrastructure.persistence.models import CompanionMessage, ConversationThread
+
+    ward = create_ward(db)
+    old = ConversationThread(ward_id=ward.id)
+    db.add(old)
+    db.flush()
+    source = {"candidate": story("不应进入模型", "月球反射太阳光").model_dump()}
+    creative_works.persist_candidate(db, old, source)
+    db.commit()
+    token = create_access_token(user_id=ward.id, role="ward", ward_session_version=1)
+    headers = {"Authorization": "Bearer " + token}
+    thread = client.post("/v1/conversations", headers=headers, json={}).json()["thread_id"]
+    path = "/v1/agent/materials/" + source["artifact_id"]
+    parts = client.get(path, headers=headers).json()["parts"]
+    ref = parts[1]["ref"]
+    received = []
+    monkeypatch.setattr(ModelIntentClassifier, "propose", lambda self, **kw: IntentProposal(
+        intent="tutoring", teaching_policy="standard", creative_work=True))
+    def generate(payload):
+        received.append(payload["instruction"])
+        return story("月光下的小船")
+    monkeypatch.setattr(creative_works, "generate", generate)
+    body = dict(thread_id=thread, command_id=str(uuid4()), expected_thread_version=0,
+                content="参考这一页，画一条小船", material_refs=[ref])
+    def send(**extra):
+        return client.post("/v1/agent/turns", headers=headers, json={**body, **extra})
+    answer = send()
+    assert answer.is_success, answer.text
+    target = answer.json()["interaction"]["artifact_id"]
+    assert len(received) == 1 and "月球反射太阳光" in received[0] and "不应进入模型" not in received[0]
+    assert send(material_refs=[ref, ref]).json() == answer.json()
+    assert send(material_refs=[parts[0]["ref"]]).status_code == 409
+    assert db.query(CompanionMessage).filter_by(thread_id=thread, author_type="ward").one().content == body["content"]
+    assert client.post(f"/v1/conversations/{old.id}/clear", headers=headers).is_success
+    assert client.get(path, headers=headers).status_code == send().status_code == 404
+    assert client.get("/v1/agent/materials/" + target, headers=headers).json()["sources"] == [ref]

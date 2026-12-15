@@ -2593,3 +2593,27 @@ dialog::backdrop {
   color: var(--brand);
   font-size: 20px;
 }
+
+.material-picker {
+  width: min(480px, 92vw);
+  max-height: 72dvh;
+  padding: 20px;
+  border: 1px solid #dce7df;
+  border-radius: 18px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.material-picker::backdrop { background: #0d2f2340; }
+.material-picker .tools { display:flex; justify-content:space-between; align-items:center; margin:8px 0; }
+.material-picker > button, .material-picker select, .material-chip {
+  background: #eff7f2;
+  border: 1px solid #dce7df;
+  border-radius: 10px;
+  padding: 8px 12px;
+  margin: 4px 0;
+  color: #215942;
+  text-align: left;
+}
+.material-picker > button { width:100%; overflow-wrap:anywhere; }
+.material-chip { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.material-picker > button:hover, .material-chip:hover { background:#dcefe3; }

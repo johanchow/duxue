@@ -121,7 +121,8 @@ class PgCoursewareRepository:
             if winner is None:
                 raise
             if (
-                winner.prompt_text != courseware.prompt_text
+                winner.material_refs != courseware.material_refs
+                or winner.prompt_text != courseware.prompt_text
                 or winner.attachment_keys != courseware.attachment_keys
             ):
                 raise CoursewareConflictError(

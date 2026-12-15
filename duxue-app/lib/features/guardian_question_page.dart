@@ -1,3 +1,4 @@
+import 'material_picker.dart';
 import 'artifact/controllers/delivery_poll.dart';
 import 'conversation_ward_context.dart';
 import 'dart:async';
@@ -32,6 +33,7 @@ typedef _PickedPicture = ({Uint8List bytes, String extension, String? key});
 
 class _PerspectiveSession {
   final messages = <Map<String, dynamic>>[];
+  List<MaterialSelection> selections = const [];
   final pictures = <_PickedPicture>[];
   String draftText = '';
   String? stateToken, error, pendingQuestion, commandId, commandPayload;
@@ -48,6 +50,7 @@ class _PerspectiveSession {
     generation++;
     messages.clear();
     pictures.clear();
+    selections = const [];
     draftText = '';
     stateToken = null;
     commandId = null;
@@ -351,6 +354,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
     if (session.busy || session.expired) return;
     if (_paperSending) return;
     if (mode == _mentorMode && _editingPaper && _paper != null && MediaQuery.sizeOf(context).width >= 860) {
+      if (session.selections.isNotEmpty) { showMessage(context, '引用材料请使用普通对话'); return; }
       if (session.pictures.isNotEmpty) { showMessage(context, '修订当前产物请使用文字要求'); return; }
       await _revisePaper(_paper!, (spoken ?? input.text).trim());
       return;
@@ -435,7 +439,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         if (_threadId == threadId && mode == targetMode) _bottom(onlyIfNearBottom: true);
         setState(() => session.stages.add(ReplyStage.preparing));
       }
-      final payload = jsonEncode([content, attachmentKeys, startToken]);
+      final refs = [for (final s in session.selections) s.ref];
+      final payload = jsonEncode([content, attachmentKeys, startToken, refs]);
       if (session.commandPayload != payload) {
         session.commandPayload = payload;
         session.commandId = null;
@@ -446,6 +451,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
             threadId: targetMode == _mentorMode ? threadId : null,
             commandId: session.commandId ??= DateTime.now().microsecondsSinceEpoch.toString(),
             attachmentKeys: attachmentKeys,
+            materialRefs: refs,
             mode: targetMode,
             onStage: (stage) {
               final nextStage = ReplyStage.fromWire(stage);
@@ -476,6 +482,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
           'source_keys': attachmentKeys,
           ...response,
         });
+        session.selections = const [];
         session.stateToken = response['state_token'] as String?;
         if (useComposerDraft) {
           session.pictures.clear();
@@ -508,7 +515,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         } else if (detailCode == 'mentor_rate_limited') {
           session.error = '导师深度解析请求较频繁，请稍后再试或切换学生视角体验。';
         } else {
-          session.error = '这次没能发送成功，请重试。';
+          session.error = (session.selections.isEmpty ? null : materialError(e)) ?? '这次没能发送成功，请重试。';
         }
       });
     } finally {
@@ -795,6 +802,9 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                 ),
               ),
           ])),
+      if (mode == _mentorMode)
+        MaterialBar(api: ref.read(apiProvider), value: session.selections,
+            onChanged: session.busy ? null : (items) => setState(() => session.selections = items)),
       if (session.pictures.isNotEmpty && !session.busy)
         SizedBox(
             height: 90,

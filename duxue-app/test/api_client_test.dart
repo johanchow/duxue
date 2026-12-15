@@ -57,8 +57,10 @@ void main() {
       final read = Completer<void>();
       final isWard = mode == 'ward';
       final stage = mode == 'guardian_explain' ? 'read' : 'draft';
+      const refs = [{'ref_type':'artifact', 'ref_id':'work', 'version':2, 'anchor_id':'p2'}];
       server.listen((request) async {
-        await request.drain<void>();
+        final payload = jsonDecode(await utf8.decoder.bind(request).join());
+        expect(payload['material_refs'], refs);
         expect(request.uri.path,
             '/v1/agent/turns');
         expect(request.headers.value('accept'), 'text/event-stream');
@@ -88,12 +90,14 @@ void main() {
       final result = isWard
           ? await api.companionTurn(
               content: '请解答',
+              materialRefs: refs,
               threadId: null,
               expectedThreadVersion: null,
               onStage: onStage,
             )
           : await api.guardianExperienceTurn(
               content: '请解答',
+              materialRefs: refs,
               mode: mode,
               onStage: onStage,
             );

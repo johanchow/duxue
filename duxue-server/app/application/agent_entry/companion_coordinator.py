@@ -22,6 +22,7 @@ from app.application.ports.companion import (
     SceneSwitchVerifier,
     WorkflowOutcome,
 )
+from app.application.queries.materials import resolve
 from app.application.queries.run_transcript import current_turn_images
 from app.contexts.companion.domain.intent_router import IntentRouter
 from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
@@ -236,7 +237,7 @@ class CompanionCoordinator:
         command_id: str | None = None, skill_hint: str | None = None,
         study_session_id: str | None = None,
         tutoring_directive: str | None = None, tutoring_intent: str | None = None,
-        attachment_keys: list[str] | None = None,
+        attachment_keys: list[str] | None = None, material_refs=(),
         structured_command: dict | None = None, voice_display_text: str | None = None,
     ) -> CoordinatorResult:
         started = perf_counter()
@@ -255,6 +256,11 @@ class CompanionCoordinator:
             fingerprint["skill_hint"] = skill_hint
         if voice_display_text:
             fingerprint["voice_display_text"] = voice_display_text
+        if material_refs:
+            if structured_command:
+                raise HTTPException(422, "交互命令不能携带引用")
+            materials = resolve(self.db, ward_id, "ward", material_refs, budget=3000)
+            fingerprint["material_refs"] = [ref.wire() for ref in material_refs]
         digest = self._digest(fingerprint)
         lock_history(self.db, ward_id)
         cached = self._restore_idempotent(command_id, ward_id, digest)
@@ -274,6 +280,9 @@ class CompanionCoordinator:
         command = CompanionCommand(id=command_id, ward_id=ward_id, thread_id=thread.id, payload_digest=digest)
         self.db.add(command)
         visible_content = content
+        if material_refs:
+            content = materials.include(content)
+            turn["content"] = content
         focus_run = self._focus_run(thread)
         from app.agent_specs.runtime import execute_workflow, notify_node_started
 
@@ -622,7 +631,7 @@ class CompanionCoordinator:
                 run_id=invocation.run_id, thread_id=invocation.thread_id, ward_id=ward_id,
                 turn_id=invocation.turn_id, attempt=invocation.attempt, outcome=outcome,
                 decision=decision, duration_ms=duration_ms, command_id=command_id,
-                build_result=True,
+                build_result=True, material_refs=material_refs,
             )
         if not accepted or result is None:
             raise HTTPException(409, "conversation changed before reply completed")
@@ -642,7 +651,7 @@ class CompanionCoordinator:
     def _persist_outcome(self, *, run_id: str, thread_id: str, ward_id: str, turn_id: str, attempt: int,
                          outcome: WorkflowOutcome, decision: RouteDecision, duration_ms: int,
                          command_id: str | None = None,
-                         build_result: bool = False) -> tuple[bool, CoordinatorResult | None]:
+                         material_refs=(), build_result: bool = False) -> tuple[bool, CoordinatorResult | None]:
         ward = lock_history(self.db, ward_id)
         self.db.expire_all()
         run = self.db.get(AgentRun, run_id)
@@ -662,6 +671,18 @@ class CompanionCoordinator:
                 )
                 self.db.commit()
             return False, None
+        if material_refs:
+            try:
+                resolve(self.db, ward_id, "ward", material_refs, budget=3000)
+            except HTTPException as exc:
+                if exc.status_code not in (404, 422):
+                    raise
+                # Routing already committed the user turn. Close the run without
+                # publishing generated content or leaving a pending command.
+                outcome = WorkflowOutcome(
+                    run_status="closed", outcome_type="response",
+                    response={"kind": "text", "content": "材料已不可用，请重新选择。"},
+                )
         run.status = outcome.run_status
         run.graph_checkpoint_ref = outcome.checkpoint_ref
         run.context_refs = outcome.context_refs
@@ -669,7 +690,7 @@ class CompanionCoordinator:
         interaction = outcome.response or outcome.next_interaction or {}
         if interaction.get("kind") == "creative_work":
             from app.application.commands.creative_works import persist_candidate
-            persist_candidate(self.db, thread, interaction)
+            persist_candidate(self.db, thread, interaction, sources=[ref.wire() for ref in material_refs])
         run.outcome = {
             "type": outcome.outcome_type,
             "resume_action": outcome.resume_action,
@@ -712,7 +733,8 @@ class CompanionCoordinator:
                 self.db.add(checkpoint)
         self._write_stream_event(run, outcome)
         self._trace(
-            thread=thread, run=run, decision=decision, snapshot=outcome.context_snapshot or {},
+            thread=thread, run=run, decision=decision,
+            snapshot={"material_count": len(material_refs)} if material_refs else outcome.context_snapshot or {},
             outcome={"run_status": outcome.run_status, "failure": outcome.failure or {}}, duration_ms=duration_ms,
         )
         version = self._advance_thread(thread)

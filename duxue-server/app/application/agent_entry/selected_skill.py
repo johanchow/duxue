@@ -403,6 +403,7 @@ def run_adult_composite_turn(
     create_courseware=None,
     revise_courseware=None,
     active_artifact=None,
+    materials=None,
     skill_hint=None,
     initial_choice=None,
     requested_skills=(),
@@ -412,6 +413,9 @@ def run_adult_composite_turn(
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
     from app.application.agent_entry.handoff_context import effective_attachments_for_step
+
+    if materials and materials.texts:
+        previous = {**(previous or {}), "selected_materials": materials.texts}
     from app.application.agent_entry.role_policy import ADULT_ROLES
     from app.application.commands.workspace_documents import honest
     from app.application.capabilities.workspace import education_workspace as ws
@@ -443,7 +447,7 @@ def run_adult_composite_turn(
     def _resolve_locked_handoff(target_skill: str) -> tuple[str, list[str]]:
         if target_skill in resolved_handoffs:
             return resolved_handoffs[target_skill]
-        if not previous:
+        if not previous or (materials and (materials.texts or materials.keys)):
             resolved_handoffs[target_skill] = (message, [])
             return message, []
         try:
@@ -520,6 +524,8 @@ def run_adult_composite_turn(
         nonlocal domain_reply, summary_content
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
+        if materials is not None and target_skill != "edu.interactive_courseware":
+            sub_goal = materials.include(sub_goal)
         step_attachments = (
             list(args["attachment_keys"])
             if "attachment_keys" in args

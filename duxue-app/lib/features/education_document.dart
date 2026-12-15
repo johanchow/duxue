@@ -1,3 +1,4 @@
+import 'material_picker.dart';
 import 'package:gal/gal.dart';
 import 'package:dio/dio.dart';
 import '../core/api/models/artifact_ref.dart';
@@ -30,7 +31,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
 
   int currentPage = 0;
   bool deriving = false;
-  String? derivedThread, deriveSignature, deriveCommand, sourceKey;
+  String? derivedThread, deriveSignature, deriveCommand;
 
   Future<void> derive(QuestionBlock question, ArtifactType kind) async {
     if (deriving) return;
@@ -40,7 +41,6 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     if (deriveSignature != signature) {
       deriveSignature = signature;
       deriveCommand = DateTime.now().microsecondsSinceEpoch.toString();
-      sourceKey = null;
     }
     setState(() => deriving = true);
     try {
@@ -48,13 +48,14 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
       derivedThread ??= widget.threadId ??
           (await api.createConversation())['thread_id'] as String;
       final page = question.page;
-      if (page != null &&
-          page > 0 &&
-          page <= doc.pageCount &&
-          sourceKey == null) {
-        final bytes = await api.artifactImage(widget.id, page - 1);
-        sourceKey = await api.uploadGuardianExperienceImage(
-            bytes, bytes.isNotEmpty && bytes.first == 0x89 ? 'png' : 'jpg');
+      if (doc.version == null) throw StateError('missing version');
+      final options = await api.materialOptions(widget.id, doc.version);
+      final index = doc.blocks.indexOf(question);
+      final part = (options['parts'] as List).firstWhere((p) => p['index'] == index);
+      final materials = [Map<String, dynamic>.from(part['ref'] as Map)];
+      if (page != null && page > 0 && page <= doc.pageCount) {
+        final image = (options['images'] as List).firstWhere((i) => i['page'] == page);
+        materials.add(Map<String, dynamic>.from(image['ref'] as Map));
       }
       final action = kind == ArtifactType.lesson ? '生成两道巩固题' : '制作讲解课件';
       final answer = await api.guardianExperienceTurn(
@@ -62,9 +63,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
           threadId: derivedThread,
           commandId: deriveCommand,
           requestedArtifact: kind.wire,
-          content:
-              '请针对《${doc.title}》v${doc.version ?? 1} 第${page ?? 1}页第${question.label}题$action。\n${question.stem}',
-          attachmentKeys: [if (sourceKey != null) sourceKey!]);
+          content: '请根据选中材料$action。',
+          materialRefs: materials);
       final refs = [...(answer['artifacts'] as List? ?? []), answer];
       final target = refs
           .whereType<Map>()
@@ -82,10 +82,10 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                     ArtifactRole.guardian, target,
                     threadId: derivedThread)));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('派生资源未完成，请重试')));
+            .showSnackBar(SnackBar(content: Text(materialError(error) ?? '派生资源未完成，请重试')));
       }
     } finally {
       if (mounted) setState(() => deriving = false);
@@ -395,7 +395,9 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
         ),
     ]);
     return Scaffold(
-        appBar: AppBar(title: Text(data?.title ?? '教学资源')),
+        appBar: AppBar(title: Text(data?.title ?? '教学资源'), actions: [
+          if (data?.version != null) MaterialSources(api: ref.read(apiProvider), id: widget.id, version: data!.version!),
+        ]),
         body: wideReview
             ? Row(children: [
                 Expanded(

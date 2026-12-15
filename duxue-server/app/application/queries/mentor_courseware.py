@@ -109,6 +109,7 @@ class MentorCoursewareQueryService:
             "status": cw.status,
             "title": cw.display_title,
             "prompt_text": cw.prompt_text,
+            **({"material_refs": list(cw.material_refs)} if cw.material_refs else {}),
             "photo_count": len(cw.attachment_keys),
             "retention_status": cw.retention_status,
             "saved_at": cw.saved_at,

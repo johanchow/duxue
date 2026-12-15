@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
+from app.agent_specs.execution_trace import private_materials
 from app.agent_specs.release_runtime import configured_call
 from app.api.deps import Principal, current_guardian
 from app.api.reply_events import GUIDE_STAGES, stream_reply
@@ -21,20 +22,26 @@ from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
 from app.application.agent_entry.handoff_context import build_adult_thread_context
 from app.application.agent_entry.role_policy import normalize_role
-from app.application.agent_entry.selected_skill import adult_reply, run_adult_composite_turn
-from app.application.queries.problem_dossier import GetProblemDossierQuery
-from app.application.queries.pronunciation_speech import canonical_rate
-from app.application.queries.run_transcript import MAX_UTTERANCES
+from app.application.agent_entry.selected_skill import (
+    adult_reply,
+    run_adult_composite_turn,
+)
 from app.application.capabilities.workspace.guardian_experience import (
     ExperienceMode,
     experience_turn,
     media_prefix,
     owns_image,
+    pinned_images,
 )
 from app.application.capabilities.workspace.guardian_mentor import (
     MENTOR_PURPOSE,
     MentorRateLimitExceeded,
 )
+from app.application.ports.materials import MaterialRefs
+from app.application.queries.materials import resolve
+from app.application.queries.problem_dossier import GetProblemDossierQuery
+from app.application.queries.pronunciation_speech import canonical_rate
+from app.application.queries.run_transcript import MAX_UTTERANCES
 from app.bootstrap.settings import settings
 from app.infrastructure.ai.aliyun_tts import (
     AliyunSpeechSynthesizer,
@@ -66,6 +73,7 @@ class ExperienceTurnRequest(BaseModel):
     attachment_keys: list[str] = Field(default_factory=list, max_length=4)
     mode: ExperienceMode = "student_guide"
     active_artifact: ActiveArtifactContext | None = None
+    material_refs: MaterialRefs = Field(default_factory=list)
 
     @model_validator(mode="after")
     def nonempty(self):
@@ -102,14 +110,26 @@ _MENTOR_STAGES = {
 def execute_turn(
     body, request, response, principal, db, *, plan=False, skill_hint=None, requested_skills=()
 ):
-    from app.application.commands import workspace_documents
     from app.application.capabilities.workspace import education_workspace
+    from app.application.commands import workspace_documents
 
     purpose = MENTOR_PURPOSE if body.mode == "guardian_explain" else "conversation"
     state = _state(body.state_token, principal, purpose) if body.state_token else {}
 
     # Keep request identity in the private continuation, never in model input or public replies.
-    request_digest = hashlib.sha256(body.model_dump_json(exclude={"command_id"}).encode()).hexdigest()
+    excluded = {"command_id"}
+    if not body.material_refs:
+        excluded.add("material_refs")  # Preserve pre-reference receipts byte for byte.
+    elif not body.thread_id or not plan:
+        raise HTTPException(422, "引用材料需要对话")
+    elif body.active_artifact:
+        raise HTTPException(409, "请选择另做一份或修订原作")
+    request_digest = hashlib.sha256(body.model_dump_json(exclude=excluded).encode()).hexdigest()
+    materials = resolve(db, principal.user_id, principal.role, body.material_refs)
+    input_keys = list(dict.fromkeys([*body.attachment_keys, *materials.keys])) if body.material_refs else body.attachment_keys
+    if len(input_keys) > 4:
+        raise HTTPException(422, "每次最多引用或上传四张图片")
+    instruction = materials.include(body.content)
 
     def replay(session, thread):
         past = (
@@ -121,7 +141,7 @@ def execute_turn(
             return None
         if (
             past.continuation.get("_request_digest", request_digest) != request_digest
-            or ("_request_digest" not in past.continuation and body.active_artifact is not None)
+            or ("_request_digest" not in past.continuation and (body.active_artifact is not None or body.material_refs))
             or past.content != body.content
             or past.attachments != body.attachment_keys
             or past.mode != body.mode
@@ -175,7 +195,7 @@ def execute_turn(
 
                 previous_context, window, authorized_history_images = (
                     build_adult_thread_context(
-                        recent, artifact_summary_loader=_load_artifact_summary
+                        recent, artifact_summary_loader=None if body.material_refs else _load_artifact_summary
                     )
                 )
                 if not state.get("handoff"):
@@ -203,6 +223,8 @@ def execute_turn(
         with Session(bind) as reader:
             return GetProblemDossierQuery(reader).find_bank_ready(stem=stem)
 
+    @private_materials(body.material_refs)
+    @pinned_images(principal.user_id, materials.images)
     @configured_call
     def invoke():
         try:
@@ -218,8 +240,8 @@ def execute_turn(
             def domain_reply():
                 return experience_turn(
                     guardian_id=principal.user_id,
-                    content=body.content or default_prompt,
-                    attachment_keys=body.attachment_keys,
+                    content=instruction or default_prompt,
+                    attachment_keys=input_keys,
                     state=state,
                     mode=body.mode,
                     bank_lookup=lookup,
@@ -232,6 +254,7 @@ def execute_turn(
                     guardian_id=UUID(principal.user_id),
                     command_id=f"turn-{command_scope}",
                     prompt_text=prompt_text,
+                    material_refs=body.material_refs,
                     attachment_keys=attachment_keys,
                     thread_id=thread_id,
                 )
@@ -269,7 +292,8 @@ def execute_turn(
                     owner=principal.user_id,
                     thread_id=thread_id,
                     message=body.content,
-                    attachments=body.attachment_keys,
+                    materials=materials,
+                    attachments=input_keys,
                     previous=previous,
                     authorized_history_images=authorized_history_images,
                     invoke_domain=domain_reply,
@@ -313,8 +337,8 @@ def execute_turn(
                     try:
                         doc = education_workspace.prepare(
                             owner=principal.user_id,
-                            content=body.content,
-                            keys=body.attachment_keys,
+                            content=instruction,
+                            keys=input_keys,
                             skill_hint=skill,
                             thread_id=thread_id,
                             previous=previous,
@@ -329,8 +353,8 @@ def execute_turn(
                             role=role,
                             owner=principal.user_id,
                             thread_id=thread_id,
-                            message=body.content,
-                            attachments=body.attachment_keys,
+                            message=instruction,
+                            attachments=input_keys,
                             skill=skill,
                             invoke=domain_reply,
                             previous=previous,
@@ -341,6 +365,8 @@ def execute_turn(
             if body.thread_id:
                 with Session(bind) as writer:
                     row = thread_for(writer, principal, body.thread_id, lock=True)
+                    if body.material_refs:
+                        resolve(writer, principal.user_id, principal.role, body.material_refs)
                     cached = replay(writer, row)
                     if cached is not None:
                         return cached
@@ -365,8 +391,9 @@ def execute_turn(
                                 doc,
                                 principal.user_id,
                                 row,
-                                body.attachment_keys,
+                                input_keys,
                                 role=role,
+                                material_refs=[ref.wire() for ref in body.material_refs],
                             )
                             for doc in ordered_documents
                         ]
@@ -415,7 +442,9 @@ def execute_turn(
                             if composite.partial_failure_note:
                                 answer["partial_failure"] = True
                             if any((doc.context or {}).get("audio_delivery_failed") for doc in ordered_documents):
-                                from app.application.capabilities.creative.audio_tools import AUDIO_UNAVAILABLE
+                                from app.application.capabilities.creative.audio_tools import (
+                                    AUDIO_UNAVAILABLE,
+                                )
 
                                 if AUDIO_UNAVAILABLE not in answer["content"]:
                                     answer["content"] += " " + AUDIO_UNAVAILABLE

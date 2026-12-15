@@ -53,7 +53,9 @@ def produce(
     target_step_id=None,
     allow_unverified_override=False,
     as_child=False,
+    selected_materials=None,
 ):
+    prompt_text = selected_materials.include(courseware.prompt_text) if selected_materials else courseware.prompt_text
     spec = load_catalog().spec(FLOW)
     model_call_limit = min(MAX_MODEL_CALLS, spec.limits.get("model_calls", MAX_MODEL_CALLS))
     from opentelemetry import trace
@@ -117,7 +119,7 @@ def produce(
         else:
             stage("solving", "正在独立求解并核验题面…")
             baseline = owner._verifier.solve_and_verify(
-                prompt_text=courseware.prompt_text,
+                prompt_text=prompt_text,
                 attachment_keys=courseware.attachment_keys,
                 guardian_id=courseware.guardian_id,
             )
@@ -151,7 +153,7 @@ def produce(
     def plan_step(_):
         if not state["revision"] and hasattr(owner._director, "plan_primitives"):
             planned = owner._director.plan_primitives(
-                prompt_text=courseware.prompt_text,
+                prompt_text=prompt_text,
                 baseline=state["baseline"],
             )
             if (
@@ -180,7 +182,7 @@ def produce(
 
     def _draft_initial_call(*, compact_mode: bool = False, fast_path: bool = False):
         kwargs = {
-            "prompt_text": courseware.prompt_text,
+            "prompt_text": prompt_text,
             "baseline": state["baseline"],
             "target_grade_hint": courseware.target_grade_hint,
         }
@@ -367,7 +369,7 @@ def produce(
         count_call()
         stage("judging", "正在独立审核完整课件…")
         review_kwargs = {
-            "prompt_text": courseware.prompt_text,
+            "prompt_text": prompt_text,
             "baseline": state["baseline"],
             "draft": state["draft"],
             "screenshot_data_url": state["sandbox"].screenshot_data_url,

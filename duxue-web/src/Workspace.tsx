@@ -1,3 +1,4 @@
+import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
 import { ChatMediaGallery } from './renderers/ChatMediaGallery';
@@ -170,6 +171,8 @@ export default function Workspace({
     [messages, setMessages] = useState<Data[]>([]),
     [initializing, setInitializing] = useState(true),
     [loadingThread, setLoadingThread] = useState(''),
+    [selections, setSelections] = useState<Selection[]>([]),
+    [choosing, setChoosing] = useState(false),
     [draft, setDraft] = useState(initialPrompt),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
@@ -288,13 +291,15 @@ export default function Workspace({
 
   async function open(id: string, historyMode: 'push' | 'replace' | 'none' = 'push') {
     const n = ++generation.current;
-    if (tid) drafts.current.set(tid, { text: draft, files });
+    if (tid) drafts.current.set(tid, { text: draft, files, selections });
     const saved = id ? drafts.current.get(id) : undefined;
     setTid(id);
     syncThreadUrl(id, historyMode);
     showResource();
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
+    setSelections(saved?.selections || []);
+    setChoosing(false);
     setError('');
     sectionSet('workbench');
     setMobileHistoryOpen(false);
@@ -544,10 +549,11 @@ export default function Workspace({
     return () => { live = false; clearTimeout(timer); };
   }, [tid, section, refreshingDelivery]);
 
-  async function send(derived?: { prompt: string; files: File[]; kind: string }) {
+  async function send(derived?: { prompt: string; refs: Data[]; kind: string }) {
     const text = derived?.prompt ?? draft;
-    const materials = derived?.files ?? files;
-    const picked = derived ? null : pickedBlock;
+    const materials = derived ? [] : files;
+    const materialRefs = derived?.refs ?? selections.map(s => s.ref);
+    const picked = derived || materialRefs.length ? null : pickedBlock;
     const revision = derived
       ? undefined
       : revisionTarget ||
@@ -562,6 +568,10 @@ export default function Workspace({
       return;
     }
     if (!derived && (awaitingArtifact || (editing && resource && !revision))) return;
+    if (revision && materialRefs.length) {
+      setError(pick('引用材料请切换到普通对话', 'Switch to chat to use references'));
+      return;
+    }
     if (revision && (materials.length || !text.trim())) return;
     const initialId = tid;
     inFlight.current.add(initialId);
@@ -573,7 +583,7 @@ export default function Workspace({
         : revision;
     const activeArtifact =
       !derived &&
-      !effectiveRevision &&
+      !materialRefs.length && !effectiveRevision &&
       resource?.artifact_type === 'interactive_courseware' &&
       artifactData?.id === resource.artifact_id
         ? {
@@ -641,11 +651,11 @@ export default function Workspace({
       setCreating(false);
       status(pick('准备材料', 'Preparing materials'));
       const signature = JSON.stringify([
-        id, text, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
+        id, text, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
         effectiveRevision?.targetStepId,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      const result = await submit({ id, signature, materials, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
+      const result = await submit({ id, signature, materials, materialRefs, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
         status, isAlive: () => alive.current });
       if (!result) return;
       const { keys, answer } = result;
@@ -661,6 +671,7 @@ export default function Workspace({
       if (visible() && !derived) {
         setDraft('');
         setFiles([]);
+        setSelections([]);
       }
       complete(id, !derived);
       if (!alive.current) return;
@@ -1414,6 +1425,14 @@ export default function Workspace({
                       </div>
                     </div>
                   )}
+                  {choosing && <MaterialPicker current={resource?.artifact_type !== 'interactive_courseware' ? resource?.artifact_id : undefined}
+                    close={() => setChoosing(false)} choose={s => {
+                      setEditing(false);
+                      setPickedBlock(null);
+                      setSelections(old => old.some(item => JSON.stringify(item.ref) === JSON.stringify(s.ref)) ? old : [...old, s]);
+                    }}/>}
+                  {selections.map((s, i) => <button key={i} type="button" className="material-chip" disabled={busy}
+                    onClick={() => setSelections(old => old.filter((_, j) => i !== j))}>{s.label} ×</button>)}
                   <textarea
                     ref={promptInput}
                     aria-label={pick('教学任务', 'Teaching prompt')}
@@ -1482,6 +1501,8 @@ export default function Workspace({
                     >
                       {pick('＋ 上传材料', '+ Upload Materials')}
                     </button>
+                    <button type="button" className="composer-upload-btn" disabled={busy || selections.length >= 12}
+                      onClick={() => setChoosing(true)}>{pick('引用材料', 'Reference')}</button>
                     <span className="composer-hint">
                       {draft.length > maxPromptLength * 0.75
                         ? `${draft.length} / ${maxPromptLength}`
@@ -1546,12 +1567,12 @@ export default function Workspace({
             close={() => showResource()}
             selectVersion={(version) => showResource({ ...resource, version })}
             refresh={() => refresh().catch(fail)}
-            derive={(prompt, kind, material) => {
+            derive={(prompt, kind, refs) => {
               if (section !== 'workbench') {
                 sectionSet('workbench');
                 active.current.section = 'workbench';
               }
-              void send({ prompt, kind, files: material ? [material] : [] });
+              void send({ prompt, kind, refs });
             }}
             editRetryPrompt={(prompt) => {
               if (draft || busy || files.length) return;
@@ -1574,7 +1595,7 @@ export default function Workspace({
                 sectionSet('workbench');
                 active.current.section = 'workbench';
               }
-              await send({ prompt: prompt.slice(0, 2400), kind: 'interactive_courseware', files: [] });
+              await send({ prompt: prompt.slice(0, 2400), kind: 'interactive_courseware', refs: [] });
             }}
           />
         )}

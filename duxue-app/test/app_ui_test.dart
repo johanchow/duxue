@@ -114,6 +114,7 @@ class _WardHomeApi extends ApiClient {
     String? tutoringIntent,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
+    List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     void Function(String)? onStage,
   }) async {

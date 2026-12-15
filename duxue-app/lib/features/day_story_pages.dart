@@ -1,3 +1,4 @@
+import 'material_picker.dart';
 import '../shared/chat_image_source.dart';
 import 'dart:async';
 
@@ -172,6 +173,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
   bool? recordingForSprint;
   int? recordingSetupGeneration;
   int tab = 0;
+  List<MaterialSelection> _selections = const [];
+  List<MaterialSelection> _failedSelections = const [];
   List<String> _failedAttachmentKeys = const [];
   final stagedImages = <_StagedImage>[];
   final planMessages = <_ChatLine>[];
@@ -722,6 +725,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
   Widget _chatEntry() => AppCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
+        MaterialBar(api: ref.read(apiProvider), value: _selections,
+            onChanged: _chatBusy ? null : (items) => setState(() => _selections = items)),
         if (stagedImages.isNotEmpty) ...[
           Row(children: [
             Expanded(child: _stagedImageStrip()),
@@ -952,6 +957,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     _replyStages = const [];
     _questionTiming?.finish('cancelled');
     _chatGeneration++;
+    _selections = _failedSelections = const [];
     planSending = false;
     planMessages.clear();
     historyMessages.clear();
@@ -1430,6 +1436,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     final timing = ref.read(conversationLatencyProvider).start('ward');
     _questionTiming = timing;
     final sendId = commandId ?? _newCommandId();
+    final selected = commandId == null ? _selections : _failedSelections;
     final photoTimer = Stopwatch()..start();
     _photoCommandId = null;
     _photoLatency = null;
@@ -1452,9 +1459,11 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
           threadId: companionThreadId,
           expectedThreadVersion: companionThreadVersion,
           attachmentKeys: attachmentKeys,
+          materialRefs: [for (final item in selected) item.ref],
           routeHint: pronunciation ? 'tutoring' : null,
           tutoringIntent: pronunciation ? 'pronunciation' : null));
       if (!mounted || generation != _chatGeneration) return;
+      if (identical(selected, _selections)) _selections = const [];
       _photoCommandId = result['command_id'] as String?;
       _photoLatency = photoTimer;
       await _applyPlanTurnResult(result, speechGeneration: speechGeneration, timing: timing);
@@ -1467,10 +1476,12 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
           failedPlanText = text;
           _failedCommandId = sendId;
           _failedPronunciation = pronunciation;
+          _failedSelections = selected;
           _failedAttachmentKeys = attachmentKeys;
           _failedVoiceDisplay = display;
         });
-        showMessage(context, '暂时无法整理今天的计划，请重试');
+        showMessage(context, selected.isEmpty ? '暂时无法整理今天的计划，请重试' :
+            materialError(error) ?? '发送失败，请稍后重试');
       }
     } finally {
       if (mounted && generation == _chatGeneration) {

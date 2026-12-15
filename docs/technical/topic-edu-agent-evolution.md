@@ -1,6 +1,6 @@
 # 教育通用 Agent 架构演进方案
 
-> 评审稿 · 2026-12-15 · 代码审查基线 `ab6904c`。本文记录改动建议、依据和验收方法。第一阶段首批改动已验收，第二阶段进入计划评审。
+> 评审稿 · 2026-12-15 · 代码审查基线 `ab6904c`。本文记录改动建议、依据和验收方法。第一阶段首批改动已验收，第二阶段显式引用已验收。
 
 ## 五阶段技术路线
 
@@ -79,9 +79,9 @@ flowchart TB
 
 **阶段目标**　Context 决定本轮需要哪些信息，Reference 指明信息来自哪个对象、版本和片段。跨对话继续工作时，用户可以明确选中历史材料，无需重新上传。
 
-### 现状与问题
+### 当前进度
 
-[成人上下文组装](../../duxue-server/app/application/agent_entry/handoff_context.py#L21)已有历史图片脱敏编号和授权白名单，结构化产物摘要主要取自上一轮的一个产物。[学生端主 Agent 输入](../../duxue-server/app/application/agent_entry/companion_coordinator.py#L307)使用最近八条、每条最多 400 字的文本窗口。[Web 派生入口](../../duxue-web/src/Artifact.tsx#L169)将题干拼进提示词，并在有原页时下载图片、重新构造文件。仅凭标题和文本难以稳定绑定历史版本。
+[Web](../../duxue-web/src/features/chat/MaterialPicker.tsx) 和 [Flutter](../../duxue-app/lib/features/material_picker.dart) 已支持从已保存资源显式选材。两端派生入口传递服务端返回的版本、片段与原图引用。用户可带上新照片，在另一对话里生成独立成果。具体范围见[本轮引用实现](domain-conversation.md#第二阶段显式引用)和[材料读取与来源](domain-artifact-workspace.md#第二阶段材料读取与来源)。
 
 ### 技术方案
 

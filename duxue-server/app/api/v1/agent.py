@@ -24,6 +24,18 @@ def _visible_skills(policy):
     return executable_catalog(policy, planner_allowed_skills())
 
 
+@router.get("/materials/{artifact_id}")
+def material_options(
+    artifact_id: UUID, version: int | None = None,
+    actor: Principal = Depends(current_guardian_or_ward), db: Session = Depends(get_db),
+):
+    from app.application.queries.materials import options
+
+    if version is not None and not 1 <= version <= 2147483647:
+        raise HTTPException(422, "版本无效")
+    return options(db, actor.user_id, actor.role, artifact_id, version)
+
+
 @router.get("/catalog")
 def catalog(actor: Principal = Depends(current_guardian_or_ward)):
     role = normalize_role(actor.role)

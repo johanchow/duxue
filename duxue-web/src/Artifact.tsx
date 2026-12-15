@@ -1,3 +1,4 @@
+import { MaterialPicker } from './features/chat/MaterialPicker';
 import type { Data, Resource } from './api/resources';
 import { useArtifactWorkbench } from './features/artifact/hooks/useArtifactWorkbench';
 import { BlockRenderer } from './renderers/blocks/BlockRenderer';
@@ -71,7 +72,7 @@ export function Artifact({
   editRetryPrompt: (prompt: string) => void;
   close: () => void;
   refresh: () => void;
-  derive: (prompt: string, kind: string, material?: File) => void;
+  derive: (prompt: string, kind: string, refs: Data[]) => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
   onPickBlock?: (selection: StageSelection) => void;
 }) {
@@ -166,34 +167,23 @@ export function Artifact({
     resource.artifact_type === 'grading_report'
       ? data?.page_count ? '/api/' + path + '/images/' : resource.source
       : undefined;
+  const [sourceRef, setSourceRef] = useState<Data>();
   async function continueFrom(block: Data, course: boolean) {
-    const version = data?.version ?? data?.current_version?.version_no;
-    const action = course ? '制作讲解课件' : '出两道巩固变式题';
-    const kind = course ? 'interactive_courseware' : 'lesson_pack';
-    const reference = [data?.title, version && 'v' + version, block.page && '第 ' + block.page + ' 页', block.label].filter(Boolean).join(' · ');
-    const prompt = `针对「${reference}」中的这道题${action}。
-${block.stem}`.slice(0, 2400);
-    if (!source || !block.page) {
-      derive(prompt, kind);
-      return;
-    }
+    if (!data?.version) return;
     setBusy(true);
     try {
-      const response = await fetch(source + (block.page - 1), {
-        cache: 'no-store',
-      });
-      if (!response.ok)
-        throw new Error('无法读取这道题的原页，请重新打开资源后重试');
-      const blob = await response.blob();
-      derive(
-        prompt,
-        kind,
-        new File(
-          [blob],
-          '材料第' + block.page + '页.' + (blob.type.split('/')[1] || 'png'),
-          { type: blob.type },
-        ),
-      );
+      const options = await api('v1/agent/materials/' + resource.artifact_id + '?version=' + data.version);
+      const index = data.blocks.indexOf(block);
+      const part = options.parts.find((p: Data) => p.index === index);
+      if (!part) throw new Error(pick('材料片段不可用', 'Selection unavailable'));
+      const refs = [part.ref];
+      if (source && block.page) {
+        const image = options.images.find((img: Data) => img.page === block.page);
+        if (!image) throw new Error(pick('原图不可用', 'Source image unavailable'));
+        refs.push(image.ref);
+      }
+      derive(course ? '根据选中材料制作讲解课件' : '根据选中材料出两道巩固变式题',
+        course ? 'interactive_courseware' : 'lesson_pack', refs);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -267,6 +257,9 @@ ${block.stem}`.slice(0, 2400);
             <h2>{data?.title || resource.title || pick('教学资源', 'Resource')}</h2>
             <div className="paper-meta">
               {version && <span>v{version}</span>}
+              {data?.material_refs?.map((ref: Data, i: number) =>
+                <button key={i} type="button" onClick={() => setSourceRef(ref)}>{pick('来源', 'Source')} {i+1}</button>)}
+              {sourceRef && <MaterialPicker source={sourceRef} close={() => setSourceRef(undefined)}/>}
               {verificationLabels[effectiveVerification] && (
                 <span className="status-badge" data-status={effectiveVerification}>{verificationLabels[effectiveVerification]}</span>
               )}
@@ -685,7 +678,7 @@ ${block.stem}`.slice(0, 2400);
                         onClick={() =>
                           derive(
                             '请先生成一份可直接授课的分步板书与文字讲义：' + basePrompt,
-                            'lesson_pack',
+                            'lesson_pack', [],
                           )
                         }
                       >

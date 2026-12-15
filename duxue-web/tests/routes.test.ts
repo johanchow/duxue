@@ -60,3 +60,9 @@ test('chat route helper builds and parses /chat/<threadId> paths cleanly', () =>
   assert.equal(parseChatThreadId('/chat/'), '');
   assert.equal(parseChatThreadId('/chat/' + id + '/extra'), '');
 });
+
+test('material preview is a read-only resource', () => {
+  assert.equal(allowed('GET', 'v1/agent/materials/' + id), true);
+  assert.equal(allowed('POST', 'v1/agent/materials/' + id), false);
+  assert.equal(allowed('GET', 'v1/agent/materials/other'), false);
+});

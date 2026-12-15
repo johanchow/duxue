@@ -208,7 +208,23 @@ class MentorCoursewareOrchestrator:
             return
         revision_id = revision.get("revision_id")
         try:
-            produce(self, cw, **revision)
+            from app.agent_specs.execution_trace import private_materials
+
+            with private_materials(cw.material_refs):
+                if cw.material_refs and not revision_id:
+                    from app.application.ports.materials import MaterialRef
+                    from app.application.queries.materials import resolve
+                    from app.infrastructure.persistence.database import SessionLocal
+
+                    with SessionLocal() as reader:
+                        selected = resolve(reader, str(cw.guardian_id), "guardian",
+                                           [MaterialRef.model_validate(ref) for ref in cw.material_refs])
+                    revision["selected_materials"] = selected
+                    from app.application.capabilities.workspace.guardian_experience import pinned_images
+                    with pinned_images(str(cw.guardian_id), selected.images):
+                        produce(self, cw, **revision)
+                else:
+                    produce(self, cw, **revision)
         except CoursewareConflictError as exc:
             if exc.code == "revision_base_changed":
                 self._set_stage(

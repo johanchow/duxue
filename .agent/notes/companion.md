@@ -101,3 +101,4 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-15，基于 `ab6904c` 的[教育通用 Agent 架构演进方案](../../docs/technical/topic-edu-agent-evolution.md#五阶段技术路线)按五阶段组织，仍为评审稿。实施前按对应领域契约核对，不将建议视为已上线能力。
 - 2026-12-15，五阶段的[领域归属与契约索引](../../docs/technical/ddd-overview.md#五阶段演进的归属目标设计)沿用现有领域。评审时从索引进入各领域目标设计，运行回执、引用和交付接口的实现状态须另行核验。
 - 2026-12-16，第一阶段实现及未覆盖范围见 [Conversation](../../docs/technical/domain-conversation.md#第一阶段实现边界)。验证复用技能要同时检查独立成果 ID、回执重放与 Admin 规划提示，旧提示曾禁止再次选中已成功的技能。
+- 2026-12-16，第二阶段[显式引用](../../docs/technical/domain-conversation.md#第二阶段显式引用)已验收。复现跨对话问题优先检查[版本与片段定位](../../docs/technical/domain-artifact-workspace.md#第二阶段材料读取与来源)、本轮摘要和来源对话代次。学生临时作品还需检查清空边界。空引用不能改变旧回执摘要。

@@ -283,7 +283,7 @@ class StartAgentRunInput(BaseModel):
     message_text: str = Field(max_length=4000)
     attachment_keys: list[str] = Field(default_factory=list, max_length=8)
     context_ward_id: UUID | None = None
-    material_refs: list[MaterialRefInput] = Field(default_factory=list)  # 目标扩展，见 §4.1
+    material_refs: MaterialRefs = Field(default_factory=list)  # 见 §4.1
     confirm_leave_focus: bool = False    # Ward 收到专注提醒后显式确认切换自由探索
 
 class CancelAgentRunInput(BaseModel):
@@ -388,7 +388,14 @@ flowchart TD
 1. 优先保留本轮原话、显式材料和必要保护信息，再加入当前窗口、相关历史与工具摘要。预算不足先省略低相关摘要，明确缺失项。必要片段放不下时分段读取或澄清。
 2. 附件沿用所有权检查和临时编号。跨对话只读取用户指定的受权资源，按[材料与交付查询](domain-artifact-workspace.md#材料与交付查询目标设计)解析 `MaterialRef`，不拼接另一线程全文。临时编号和模型给出的引用仅为候选。歧义请用户选定，指定版本不可用时禁止换成最新版。
 3. 学生按 [Study](domain-study.md) 获取当前 Sprint。成人未显式关联学生时省略学生数据。可选摘要超时允许继续一般交流；依赖特定材料或授权的操作必须等确认。日志仅记耗时、引用数量、缺失类型及脱敏关联号。
-4. 目标扩展沿用 `POST /v1/agent/turns` 的可选 `material_refs[]`。旧客户端的附件与单一活动产物在入口转换，重复引用去重，显式版本冲突返回 409。拒绝越权引用，响应不得透露其他用户的材料标题。
+#### 第二阶段显式引用
+
+[统一回合入口](../../duxue-server/app/api/v1/agent.py)接受可选的 `material_refs[]`。Web 与 App 从[受权材料查询](domain-artifact-workspace.md#第二阶段材料读取与来源)取得定位值。用户可从其他对话保存的资源中选择，服务端只读所选内容，不加载来源线程的消息。原有客户端继续使用附件和活动产物参数。
+
+- 每轮最多提交 12 个定位值，保序去重。同一产物指定不同版本，或同时提交只读材料和修订目标，返回 409。成人带引用的请求需要线程，原图与新图合计最多四张。成人材料正文总计 6000 字，学生 3000 字，超限返回 422 并提示缩小选择范围。现阶段一次读取所选片段，按需多次读取和跨对话搜索留待后续。
+- [成人端](../../duxue-server/app/api/v1/guardian_experience.py)将所选材料提供给规划和执行，省略上一份产物的自动摘要。派生沿用创建路径。原作修订走原有命令，继续校验版本与状态。异步课件创建只持久化定位值与制作要求，制作前重新解析来源。
+- [学生端](../../duxue-server/app/application/agent_entry/companion_coordinator.py)先解析自己作品的选定页，再进行教学策略、专注与创作审核。原话保留在对话记录中。提交前若引用已失效，关闭本轮并提示重新选择，丢弃候选成果。
+- 规范化引用纳入命令摘要。空引用保留旧摘要算法。重新提交前检查当前权限，重复命令异载返回 409。引用回合关闭执行轨迹中的正文采集，避免把选中材料写入调试审计与模型输入输出日志。
 
 #### `ListConversationThreads`
 - **消费方**：双端「历史对话」抽屉/列表。

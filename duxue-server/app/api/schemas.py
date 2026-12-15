@@ -6,6 +6,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.application.ports.materials import MaterialRefs
+
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -159,6 +161,7 @@ class StructuredWardCommand(BaseModel):
 
 
 class WardAgentTurnRequest(CompanionTurnRequest):
+    material_refs: MaterialRefs = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")
 
 

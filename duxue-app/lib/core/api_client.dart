@@ -451,6 +451,7 @@ class ApiClient {
     String? tutoringIntent,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
+    List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     void Function(String)? onStage,
   }) => _postReplyTurn(
@@ -464,11 +465,16 @@ class ApiClient {
           if (voiceDisplayText != null) 'voice_display_text': voiceDisplayText,
           if (tutoringIntent != null) 'tutoring_intent': tutoringIntent,
           if (structuredCommand != null) 'structured_command': structuredCommand,
+          if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
         },
         receiveTimeout: const Duration(seconds: 210),
         onStage: onStage,
       );
+
+  Future<Map<String, dynamic>> materialOptions(String id, [int? version]) async =>
+      Map<String, dynamic>.from((await dio.get('/v1/agent/materials/$id',
+        queryParameters: {if (version != null) 'version': version})).data as Map);
 
   Future<List<Map<String, dynamic>>> savedWorks() async {
     final works = <Map<String, dynamic>>[];
@@ -544,6 +550,7 @@ class ApiClient {
     String? commandId,
     String? skillHint,
     String? requestedArtifact,
+    List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     String mode = 'student_guide',
     void Function(String)? onStage,
@@ -556,6 +563,7 @@ class ApiClient {
           if (requestedArtifact != null) 'requested_artifacts': [requestedArtifact],
           if (threadId != null) 'thread_id': threadId,
           if (commandId != null) 'command_id': commandId,
+          if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
           'mode': mode,
         },

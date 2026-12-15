@@ -1,3 +1,4 @@
+import '../material_picker.dart';
 import '../../core/api/models/courseware_failure.dart';
 import '../../core/api/models/artifact_ref.dart';
 import '../artifact_destination.dart';
@@ -471,6 +472,9 @@ class _GuardianCoursewarePageState
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           actions: [
+            if (verNo is int && _coursewareId != null && _view?['material_refs'] != null)
+              MaterialSources(api: ref.read(apiProvider), id: _coursewareId!, version: verNo,
+                  sources: List<Map<String, dynamic>>.from(_view!['material_refs'])),
             if ((history['version_summaries'] as List? ?? []).length > 1)
               PopupMenuButton<int>(tooltip: '历史版本', icon: const Icon(Icons.history),
                 onSelected: (number) {

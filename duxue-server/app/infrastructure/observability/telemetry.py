@@ -27,6 +27,8 @@ from typing import Any
 from opentelemetry import metrics, trace
 from pydantic import BaseModel
 
+from app.agent_specs.execution_trace import materials_private
+
 _configured = False
 _lock = threading.Lock()
 _audit_logger = logging.getLogger("duxue.agent.audit")
@@ -140,8 +142,8 @@ def configure_observability(*, component: str, app=None, engine=None) -> bool:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
             OTLPSpanExporter,
         )
-        from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.instrumentation.logging.handler import LoggingHandler
+        from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         from opentelemetry.sdk.metrics import MeterProvider
         from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
@@ -362,6 +364,8 @@ class _GrafanaSpanExporter:
 
 def set_observation_payload(span: Any, *, input: Any = None, output: Any = None) -> None:
     """Set Langfuse's input/output on an explicitly created business span."""
+    if materials_private():
+        return
     from app.agent_specs.execution_trace import observe_payload
     observe_payload(span, input=input, output=output)
     if input is not None:
@@ -717,6 +721,8 @@ def record_agent_input(*, agent_type: str, run_id: str | None, thread_id: str | 
     numbers are masked first; the text is capped. Langfuse receives attached
     images through its Media extraction path.
     """
+    if materials_private():
+        content, images = "[private materials]", None
     summary = _summary(content)
     span = trace.get_current_span()
     if span.is_recording() and getattr(span, "name", None) == "agent.turn":
@@ -741,6 +747,8 @@ def record_agent_input(*, agent_type: str, run_id: str | None, thread_id: str | 
 
 def record_agent_output(content: str) -> None:
     """Attach the shown reply to the Companion turn even inside a child span."""
+    if materials_private():
+        content = "[private materials]"
     span = _agent_turn_span.get()
     if span is not None and span.is_recording():
         set_observation_payload(span, output=content)
@@ -1237,6 +1245,8 @@ def _llm_original_sink() -> Path | None:
 
 def _write_debug_audit(kind: str, metadata: dict[str, Any], value: str) -> None:
     """Append the original model text to the local audit file, correlated by trace id."""
+    if materials_private():
+        return
     target = _llm_original_sink()
     if target is None:
         return

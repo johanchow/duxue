@@ -108,6 +108,18 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (workbench && path === 'v1/agent/materials/' + id) {
+      const version = Number(new URL(route.request().url()).searchParams.get('version') || 3);
+      const ref = {ref_type:'artifact', ref_id:id, version};
+      return reply({ title:'立体几何', ref, versions:[1,2,3], version,
+        parts:[{index:0, ref:{...ref, anchor_id:'s1'}, preview:'观察截面 v' + version}], images:[] });
+    }
+    if (workbench && path === 'v1/agent/materials/' + reportId) {
+      const ref = {ref_type:'artifact', ref_id:reportId, version:1};
+      return reply({ title:report.title, ref, versions:[1], version:1,
+        parts:[{index:1, ref:{...ref, anchor_id:'block-2'}, preview:'第二题题干'}],
+        images:[{page:2, ref:{ref_type:'attachment', ref_id:reportId, version:'a'.repeat(64), anchor_id:'page-2'}}] });
+    }
     if (workbench && path === 'materials') return reply({ key: 'material-page' });
     if (workbench && '/api/' + path === audioPath) {
       const download = new URL(route.request().url()).searchParams.has('download');
@@ -126,11 +138,14 @@ try {
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'result', value: creative })}\n\n` });
       }
       if (body.requested_artifacts?.[0] === 'interactive_courseware') {
-        assert(body.content.includes('第 2 页'));
-        assert(body.content.includes('v1'));
-        assert.equal(body.attachment_keys.length, 1);
+        assert(!body.content.includes('第二题题干'));
+        assert.deepEqual(body.material_refs.map(r => r.anchor_id), ['block-2', 'page-2']);
+        assert.equal(body.material_refs[0].version, 1);
+        assert.equal(body.attachment_keys.length, 0);
         historyTurn(body.content, [{ ...courseware, version: 1 }], '互动课件已就绪');
       } else if (body.content === '保留此草稿') {
+        assert.deepEqual(body.material_refs, [{ref_type:'artifact', ref_id:id, version:2, anchor_id:'s1'}]);
+        assert.equal(body.active_artifact, undefined);
         assert.equal(body.attachment_keys.length, 0);
         historyTurn(body.content, [], '普通对话已回复');
         return route.fulfill({
@@ -481,6 +496,11 @@ try {
   await page.locator('.paper table .katex').waitFor();
   assert.equal(await page.locator('.paper .katex-error').count(), 0);
   await page.getByRole('button', { name: '需订正 1' }).click();
+  await page.getByRole('button', {name:'引用材料', exact:true}).click();
+  await page.getByRole('button', {name:'当前产物', exact:true}).click();
+  await page.getByRole('button', {name:'第二题题干'}).click();
+  await page.locator('.material-chip').click();
+  assert.equal(await page.locator('.material-chip').count(), 0);
   await page.getByLabel('教学任务').fill('保留此草稿');
   await page.getByRole('button', { name: '制作讲解课件', exact: true }).click();
   await page.getByText('互动课件已就绪', { exact: true }).waitFor();
@@ -493,6 +513,10 @@ try {
   assert.equal(await page.getByRole('button', { name: '普通对话', exact: true }).getAttribute('aria-pressed'), 'true');
   assert(await page.getByRole('button', { name: '发送消息', exact: true }).isEnabled());
   assert.equal(await composer.inputValue(), '保留此草稿');
+  await page.getByRole('button', {name:'引用材料', exact:true}).click();
+  await page.locator('dialog').getByRole('button', {name:'立体几何'}).click();
+  await page.getByLabel('材料版本').selectOption('2');
+  await page.getByRole('button', {name:'观察截面 v2'}).click();
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await page.getByText('普通对话已回复', { exact: true }).waitFor();
   assert.equal(commands, 0);

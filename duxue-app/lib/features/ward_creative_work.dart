@@ -1,3 +1,4 @@
+import 'material_picker.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -207,7 +208,9 @@ class _StoryState extends ConsumerState<WardStoryPage> {
   Widget build(BuildContext context) {
     final current = work;
     return Scaffold(
-        appBar: AppBar(title: Text(current?['title'] as String? ?? '绘本')),
+        appBar: AppBar(title: Text(current?['title'] as String? ?? '绘本'), actions: [
+          if (current?['version'] is int) MaterialSources(api: ref.read(apiProvider), id: widget.id, version: current!['version']),
+        ]),
         body: current == null
             ? Center(
                 child: error == null

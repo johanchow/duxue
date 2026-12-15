@@ -457,12 +457,27 @@ class ExpireTemporaryArtifactInput(BaseModel):
 
 #### 材料与交付查询（目标设计）
 
-`MaterialRef = {ref_type, ref_id, version, anchor_id?}`。产物版本使用不可变版本号，附件使用受控对象版本或内容摘要。片段在指定版本内定位，可指向块、页或已登记的原图区域。引用不能包含任意 URL、存储密钥或其他用户的原始数据。以下为内部 Query 签名，新增 HTTP 参数尚未发布。
+`MaterialRef = {ref_type, ref_id, version, anchor_id?}`。产物版本使用不可变版本号，附件使用受控对象版本或内容摘要。片段在指定版本内定位，可指向块、页或已登记的原图区域。引用不能包含任意 URL、存储密钥或其他用户的原始数据。以下为目标查询契约。材料查询的已实现范围见下节，受众交付接口仍待第三阶段实现。
 
 | Query | 返回 DTO 与用途 | 授权、一致性与失败 |
 |---|---|---|
 | `GetMaterialSlice(actor, ref, purpose)` | `{ref, content, media_refs[], content_hash, limitations[]}`，供本轮上下文按需加载原文 | 只读已提交版本与当前可见片段。缺失不改读最新，引用无权或不存在时对外统一为不可用。校验附件归属，拒绝越权跨线程访问 |
 | `GetArtifactDelivery(actor, artifact_id, version_no, audience, mode)` | `{artifact_id, version_no, audience, mode, blocks[], allowed_actions[], delivery_grade, warnings[]}`，仅返回允许呈现的字段及受控媒体 | 身份取自鉴权，用户指定受众与用途只能收窄权限。版本内容固定，访问权每次重查。未发布版本不冒充可用，非法组合返回 422，不安全的输出明确阻断 |
+
+#### 第二阶段材料读取与来源
+
+`GET /v1/agent/materials/{artifact_id}?version=2` 返回有权读取的版本列表、全文定位值、片段预览、原图定位值和该版本的来源。省略版本用于打开选择器，发送时必须携带确定版本。客户端直接使用返回的 [MaterialRef](../../duxue-server/app/application/ports/materials.py)，不能将标题、预览、URL 或存储键作为定位值。
+
+| 类型 | 定位方式 | 当前范围 |
+|---|---|---|
+| `artifact` | `ref_id` 为产物 ID，`version` 为正整数。省略 `anchor_id` 读取可见文本 | 成人文档块与空行分段、作品页、已保存课件的结构化步骤。块无稳定 ID 时使用版本内序号。课件 HTML 与内部核验数据不参与引用 |
+| `attachment` | `ref_id` 为持有原图的产物 ID，`version` 为图片数据 URL 的 SHA-256，`anchor_id` 标识原图页 | 有受控图片键及快照的成人文档原页。核验归属和摘要后固定本次读取的图片。暂不支持任意裁剪区域 |
+
+[读取实现](../../duxue-server/app/application/queries/materials.py)校验所有权、临时资源有效期和来源对话可见性。无权、已失效或版本不存在统一返回 404。未找到或无法唯一识别的片段返回 422。既有成果独立保存，来源失效时不能再读取原文。
+
+成人文档在不可变版本 JSON 中保存 `material_refs`。学生绘本保留原有页面数组，在根的 `version_sources` 中按版本编号记录来源。课件在根中保留初始制作来源。修订沿用原有出处，历史数据缺失时返回未知。记录粒度为本轮提供给制作流程的材料，尚未细化到生成结果的每句话或每个块。
+
+#### 受众交付接口（目标设计）
 
 目标接口为 `GET /v1/artifacts/{id}/versions/{version_no}/delivery?audience=…&mode=…`。沿用既有身份与归属校验。原详情接口用于有权编辑者，不可作为学生或投屏视图的失败回退。查询不入队、不修改游标、不写学习记录。若需要异步制作新文件，由独立写命令受理；本次不引入新的导出任务生命周期。
 

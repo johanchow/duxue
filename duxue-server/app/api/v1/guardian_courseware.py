@@ -386,6 +386,7 @@ def start_courseware_from_turn(
     command_id: str,
     prompt_text: str,
     attachment_keys: list[str],
+    material_refs=(),
     thread_id: str | None = None,
 ) -> str:
     """Create courseware draft and enqueue async production directly under the active skill span."""
@@ -397,6 +398,7 @@ def start_courseware_from_turn(
             guardian_id=guardian_id,
             command_id=command_id,
             prompt_text=prompt[:2400],
+            material_refs=list(material_refs),
             attachment_keys=attachment_keys,
         )
     )

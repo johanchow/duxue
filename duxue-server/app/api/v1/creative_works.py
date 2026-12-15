@@ -10,17 +10,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, current_ward, get_db
 from app.application.commands import creative_works as works
-from app.application.commands.companion_history import visible_threads
+from app.application.queries.materials import ward_work
 from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 from app.infrastructure.persistence.models import (
-    now,
-    CompanionMessage,
-    ConversationThread,
     CreativeWork,
     CreativeWorkCommand,
 )
@@ -37,38 +33,7 @@ class Mutation(BaseModel):
 
 
 def owned(db, actor, work_id, lock=False):
-    query = (
-        db.query(CreativeWork)
-        .filter_by(id=str(work_id), ward_id=actor.user_id)
-        .filter(
-            or_(
-                CreativeWork.saved.is_(True),
-                CreativeWork.expires_at.is_(None),
-                CreativeWork.expires_at > now(),
-            )
-        )
-    )
-    row = (query.with_for_update() if lock else query).populate_existing().one_or_none()
-    if row is None:
-        raise HTTPException(404, "work unavailable")
-    if not row.saved:
-        thread = (
-            visible_threads(db, actor.user_id)
-            .filter(ConversationThread.id == row.source_thread_id)
-            .first()
-        )
-        if thread is None or (
-            thread.clear_version
-            and not db.query(CompanionMessage.id)
-            .filter(
-                CompanionMessage.thread_id == thread.id,
-                CompanionMessage.thread_version > thread.clear_version,
-                CompanionMessage.interaction_ref["artifact_id"].as_string() == row.id,
-            )
-            .first()
-        ):
-            raise HTTPException(404, "work unavailable")
-    return row
+    return ward_work(db, actor.user_id, work_id, lock)
 
 
 @router.get("/{work_id}")

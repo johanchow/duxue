@@ -176,3 +176,4 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 
 - 2026-12-06，旧 Duxue 邮件可见而新 zhiya 邮件不可见的后续排查：变更仅显示名、主题、正文品牌，SMTP 信封地址不变；离线生成并按 SMTP policy 序列化/解析旧新邮件，MIME 无解析错误，字符集与传输编码一致。DirectMail 详情只有成功状态与简化 250 返回，缺少收件箱侧凭证，不能直接归因为 Gmail 垃圾邮件。准备旧版/仅改显示名/完整新版三份诊断草稿，实际投递需用户发送授权；本轮未发送邮件。格式比对与草稿在 ignored `duxue-server/var/qa/mail-delivery-20261206/`。
 - 2026-12-12，MathStage 的 DOM 点选由 Guardian Web 发起和消费。Flutter 桥接回归核对完整共享事件表，同时验证 App 转发四类生命周期事件并过滤点选事件。
+- 2026-12-16，Web 与 Flutter [选材与派生](../../docs/technical/domain-artifact-workspace.md#第二阶段材料读取与来源)使用服务端返回的引用。Flutter 版本选择器切换 Future 时应在 setState 外创建请求，回调只同步赋值，见 [组件回归](../../duxue-app/test/material_picker_test.dart)。

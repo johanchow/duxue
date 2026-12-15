@@ -127,7 +127,7 @@ def read_audio(db, row, block_id, version):
     raise HTTPException(404, "音频不可用")
 
 
-def create(db, doc, owner, thread, keys, role="guardian"):
+def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
     require_review(doc, "write")
     cls = (
         LessonPack
@@ -150,6 +150,8 @@ def create(db, doc, owner, thread, keys, role="guardian"):
     db.add(root)
     db.flush()
     version = {"title": doc.title, "blocks": doc.blocks, "context": doc.context or {}}
+    if material_refs:
+        version["material_refs"] = list(material_refs)
     db.add(
         ArtifactVersion(
             artifact_id=root.id,
@@ -238,6 +240,7 @@ def view(db, row, *, for_revision=False, version_no=None):
     return {
         **data,
         "blocks": blocks,
+        **({"material_refs": version["material_refs"]} if version.get("material_refs") else {}),
         "page_count": len(row.photos or []),
         "change_summary": version.get("change_summary"),
         "media_status": media_status,
@@ -357,6 +360,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
             "blocks": doc.blocks,
             "context": doc.context or {},
             "change_summary": workspace.delivery_summary(doc),
+            **({"material_refs": original["material_refs"]} if original.get("material_refs") else {}),
         }
     if body.action == "rename":
         artifact_workspace.rename_saved(db, row, body.instruction)
