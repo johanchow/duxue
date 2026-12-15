@@ -148,7 +148,8 @@ graph TB
 
 | 能力域 | 产品规格（PRD） | 领域技术契约（事实源） | 当前状态与演进说明 |
 | :--- | :--- | :--- | :--- |
-| **教育通用 Agent 与产物工作区** | [`prd-edu-agent.md`](prd-edu-agent.md) | [`topic-edu-agent.md`](../technical/domain-conversation.md)<br/>[`topic-mentor-courseware.md`](../technical/domain-artifact-workspace.md) | **目标演进设计已确认**；导师动态课件 P0-1 与主动保存基线已合入 `main`，后续平滑泛化为 `EduArtifact` 与双端通用 Agent |
+| **教育通用 Agent 与产物工作区** | [`prd-edu-agent.md`](prd-edu-agent.md) | [`domain-conversation.md`](../technical/domain-conversation.md)<br/>[`domain-artifact-workspace.md`](../technical/domain-artifact-workspace.md) | **目标演进设计已确认**；导师动态课件 P0-1 与主动保存基线已合入 `main`，后续平滑泛化为 `EduArtifact` 与双端通用 Agent |
+| **教育产物形态与积木体系** | [`prd-artifacts.md`](prd-artifacts.md) | [`domain-artifact-workspace.md`](../technical/domain-artifact-workspace.md)<br/>[`topic-mathstage-interactive.md`](../technical/topic-mathstage-interactive.md) | **基线已落地（4 类产物 + 9 种 Block）**；定义 K–12 全学科交付形态路由、教学/自学双视图及 `step_reveal`/`quiz_item`/`flashcard` 演进路线 |
 | **用户、身份与双端首页** | [`prd-user.md`](prd-user.md) | [`design-app.md`](../technical/design-app.md) | **身份、共管、安静首页与 Sprint 已落地**；将随 Phase 1/2/3 移除旧作业菜单并升级工作台与「我的资源库/作品」 |
 | **作业启发答疑与答案保护** | [`prd-edu-agent.md §4.2`](prd-edu-agent.md#42-作业启发答疑红线与教学方法论) | [`domain-tutoring.md`](../technical/domain-tutoring.md)<br/>[`domain-problem-solving.md`](../technical/domain-problem-solving.md)<br/>[`eval-offline.md`](../technical/eval-offline.md) | **主链路已落地**，原 `prd-companion.md` 核心方法论已并入 `prd-edu-agent.md §4.2`，作为 Ward 作业强护栏 Skill 保留复用 |
 | **主动专注挑战（Sprint）** | [`prd-schedule.md`](prd-schedule.md) | [`domain-study.md`](../technical/domain-study.md) | **原 `Planning` 线上计划与任务池已退场**；仅保留轻量主动 Sprint 与 `HelpOffer` |

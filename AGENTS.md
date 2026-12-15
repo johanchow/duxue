@@ -62,6 +62,7 @@ duxue/                          # 项目根目录
 | 用户、首页与晚间汇总报告 PRD | [`docs/product/prd-user.md`](docs/product/prd-user.md) | 角色选择、登录、共管绑定、Ward 安静首页+统一 Agent+可选 Sprint、成人端晚间分口径汇总报告（含解题凭证与创作足迹）与教育 Agent 工作台 |
 | 主动专注挑战（Sprint）PRD | [`docs/product/prd-schedule.md`](docs/product/prd-schedule.md) | 原线上计划与任务池已退场；保留 Ward 端自愿开启的轻量限时专注挑战（Sprint）及与专注态软边界的联动 |
 | 教育通用 Agent PRD | [`docs/product/prd-edu-agent.md`](docs/product/prd-edu-agent.md) | 双端统一教育通用 Agent + Role Policy（教师/伴学师/家长批改·课件·备课自验出题 + 学生作业启发方法论与自由画图故事探索） |
+| 教育产物形态与积木体系 PRD | [`docs/product/prd-artifacts.md`](docs/product/prd-artifacts.md) | 动静双轨制交付架构、4 类顶层产物与 9 种基线 Block、全学科形态路由、教学/自学双视图及主动回忆交互块演进路线 |
 | 学习观察与行为采集 PRD | [`docs/product/prd-supervise.md`](docs/product/prd-supervise.md) | L0 零操作感知底座、标准摄像头与共享网关、稀疏帧直传 OSS、持久队列补传、健康心跳与 45° 机位隐私防护 |
 | 孩子理解引擎与记忆系统 PRD | [`docs/product/prd-memory.md`](docs/product/prd-memory.md) | 纯后端智能底座、只收客观事实与独立兴趣信号、时间衰减演进、成人工作台显式受权只读边界 |
 | 用户核心价值与故事 | [`docs/product/user-story.md`](docs/product/user-story.md) | 四类角色（学生/家长/教师/伴学师）JTBD 与核心旅程 |
