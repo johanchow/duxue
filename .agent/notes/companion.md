@@ -89,3 +89,11 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-12 Guardian Web 课件工作台交互修复三项：（1）新增 `/chat/[threadId]` 动态路由并与 `Workspace` 通过 `history.pushState/replaceState` 及 `popstate` 双向同步，不卸载组件即可保留消息缓存与在途流式响应；（2）课件聚合根新增 `accepted_version_no` 与幂等 CAS 端点 `POST /guardian/courseware/{id}/accept`（复用 `edu_artifacts.payload` JSONB，无需建表迁移），点击「接受修改」持久化后刷新不再复现修订条，且低置信版本徽章如实转为 `人工已确认`（不伪装 AI `已核验`）；（3）互动课件打印/PDF 视图改为讲义排版（原题含原图 + 核心思路 + 完整解析 + 参考答案，移除沙箱首屏截图与重复工作台页头/修订日志），`GET /guardian/courseware/{id}/photos` 支持未保存课件回退读取 `attachment_keys`，打印前临时设置 `document.title` 为 `<标题>-v<版本>-<短ID>` 生成专属 PDF 文件名。
 
 - 2026-12-13，PR #147 的 Guardian Web 浏览器回归在「待人工复核」状态上触发 Playwright 严格模式，屏幕徽章和打印讲义均有该文案。测试按显示区域分别断言，已在本地复现并通过 Chromium 回归。
+
+- 2026-12-15，教师旅程与发卷后修订边界见[交付 PRD §3.8](../../docs/product/prd-artifacts.md#教师出题组卷或制作作业导出-pdf批改与授课)。通用 Agent 的[产品边界](../../docs/product/ARCHITECTURE.md#产品边界)优先于专项案例，跨产物复用见[交付 PRD §四](../../docs/product/prd-artifacts.md#四资源基线什么值得成为-eduartifact)。
+
+- 2026-12-15，[系统抽象图](../../docs/product/ARCHITECTURE.md#教育通用-agent-系统抽象图)按产品职责分层。修改图时从同目录 edu-agent-map.json 生成交互图并更新预览。
+
+- 2026-12-15，通用概念唯一归属见[产品架构 §三](../../docs/product/ARCHITECTURE.md#教育通用-agent-系统抽象图)，跨对话与跨版本行为见[产物复用验收](../../docs/product/prd-artifacts.md#产物的独立使用与复用验收)。
+
+- 2026-12-15，交付 PRD 按[九类教育需求](../../docs/product/prd-artifacts.md#三典型教育需求与通用能力验证)组织，新增[未预设需求验收](../../docs/product/prd-artifacts.md#82-未预设需求与中途转向)。案例编号不用于 Agent 路由。
