@@ -507,6 +507,8 @@ def run_main_step(
     units = load_definitions().units
     unit = units["edu.main-agent"]
     catalog = executable_catalog(evaluate_role_policy(role=normalized_role), planner_allowed_skills(units))
+    if locked_skill and locked_skill not in {item["id"] for item in catalog}:
+        raise PermissionError("skill unavailable")
     general_tools, general_tool_specs = general_tool_specs_for(
         normalized_role,
         keys=keys,
@@ -563,8 +565,6 @@ def run_main_step(
         if requested not in general_tools:
             return MainAgentStep(action="respond", teaching_policy=effective_policy,
                                  answer="当前无法执行这次查询，请补充材料或换一种方式。")
-    if locked_skill and locked_skill not in {item["id"] for item in catalog}:
-        raise PermissionError("skill unavailable")
     if locked_skill:
         return MainAgentStep(
             action="run_skill",

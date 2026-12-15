@@ -107,7 +107,7 @@ def _parts(snapshot):
                 step[k] for k in ("title", "action_what", "thinking_why") if step.get(k)
             )
             if text and step.get("step_id"):
-                yield step["step_id"], index, text, None
+                yield step["step_id"], index, text, None, False
         return
     blocks = snapshot if isinstance(snapshot, list) else snapshot.get("blocks", [])
     for index, block in enumerate(blocks):
@@ -127,11 +127,11 @@ def _parts(snapshot):
         if not text:
             continue
         anchor = block_anchor(block, index)
-        yield anchor, index, text, block.get("page")
+        yield anchor, index, text, block.get("page"), False
         paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
         if len(paragraphs) > 1:
             for number, part in enumerate(paragraphs, 1):
-                yield f"{anchor}:p{number}", index, part, None
+                yield f"{anchor}:p{number}", index, part, None, True
 
 
 def _photos(row):
@@ -166,7 +166,7 @@ def options(db, owner, role, identifier, version=None):
     return {
         "title": row.title,
         "version": version,
-        "versions": row.branch,
+        "versions": sorted(set(row.branch) | {version}),
         "ref": ref.wire(),
         "sources": sources,
         "parts": [
@@ -174,9 +174,10 @@ def options(db, owner, role, identifier, version=None):
                 "ref": {**ref.wire(), "anchor_id": anchor},
                 "index": i,
                 "preview": text[:100],
+                "is_paragraph": paragraph,
                 "page": page,
             }
-            for anchor, i, text, page in _parts(snapshot)
+            for anchor, i, text, page, paragraph in _parts(snapshot)
         ],
         "images": [
             {"page": i + 1, "ref": image.wire()} for i, image, _ in _photos(row)
@@ -203,7 +204,7 @@ class TurnMaterials:
         )
 
 
-def resolve(db, owner, role, refs, *, budget=6000):
+def resolve(db, owner, role, refs, *, budget=6000, pinned: TurnMaterials | None = None):
     texts, images, versions = [], {}, {}
     rows = {}
     for ref in refs:
@@ -216,7 +217,9 @@ def resolve(db, owner, role, refs, *, budget=6000):
             )
             if not match:
                 raise unavailable()
-            image = _image(owner, match)
+            image = (
+                pinned.images.get(match) if pinned is not None else _image(owner, match)
+            )
             if not image or sha256(image.encode()).hexdigest() != ref.version:
                 raise unavailable()
             images[match] = image
@@ -226,8 +229,8 @@ def resolve(db, owner, role, refs, *, budget=6000):
         parts = _parts(_snapshot(db, row, ref.version))
         selected = [
             text
-            for anchor, _, text, _ in parts
-            if (anchor == ref.anchor_id if ref.anchor_id else ":p" not in anchor)
+            for anchor, _, text, _, paragraph in parts
+            if (anchor == ref.anchor_id if ref.anchor_id else not paragraph)
         ]
         if not selected or (ref.anchor_id and len(selected) != 1):
             raise HTTPException(422, "无法定位材料片段，请重新选择")

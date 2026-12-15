@@ -359,3 +359,19 @@ def test_independent_recalculation_requires_current_image_and_worker(db):
     assert evening_evidence(db, ward.id, DAY)["verification"] == "unverified"
     assert consume_pending_learning_facts(db) == 1
     assert evening_evidence(db, ward.id, DAY)["verification"] == "verified_step"
+
+
+def test_verified_first_submission_does_not_verify_followup(db):
+    from app.application.commands.memory import LearningFactRecorded, SqlAlchemyMemoryCommandService
+    from app.application.queries.tutoring_evidence import evening_evidence
+    from app.infrastructure.persistence.models import uid
+
+    ward = create_ward(db)
+    _, _, rows = _evidence(db, ward)
+    rows[0].evidence_kind = "attempt"
+    SqlAlchemyMemoryCommandService(db).ingest_learning_fact(LearningFactRecorded(
+        ward_id=ward.id, source_type="step_check", source_id=uid(), event_type="tutoring.step_checked",
+        occurred_at=AT, scope={"message_id": rows[0].id, "step_id": "a"}, payload={"verdict": "verified"}))
+    assert evening_evidence(db, ward.id, DAY, cutoff_at=AT)["verification"] == "not_observed"
+    full = evening_evidence(db, ward.id, DAY)
+    assert full["verification"] == full["certificates"][0]["verification"] == "unverified"

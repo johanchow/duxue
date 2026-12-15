@@ -145,7 +145,7 @@ def run_turn(
             raise HTTPException(501, "学生端暂时无法制作互动课件，可以请我分步讲解。")
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
-        if hint in {
+        if actor.role != "ward" and hint in {
             "edu.lesson_pack",
             "edu.worksheet_grading",
             "edu.creative_studio",

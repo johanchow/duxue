@@ -357,3 +357,56 @@ def test_editor_links_and_original_media_do_not_grant_access(client, db, paper):
                 resp.status_code == (401 if ward else 404)
                 and b"Private" not in resp.content
             )
+
+
+def test_diagrams_render_after_release_only_for_selected_and_once(client, db, paper, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    from app.application.queries import artifact_delivery as delivery
+
+    headers, url, row = paper
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
+    db.get(ArtifactVersion, (row.id, 2)).payload = {"blocks": [
+        {"kind": "markdown", "text": "观察"},
+        {"kind": "diagram", "source": svg},
+        {"kind": "diagram", "source": svg},
+    ]}
+    db.commit()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    calls = []
+    def render(source):
+        calls.append(db.in_transaction())
+        buf = BytesIO()
+        Image.new("RGB", (10, 10)).save(buf, "PNG")
+        return buf.getvalue()
+    monkeypatch.setattr(delivery, "_render_svg_to_png_bytes", render)
+    assert client.get(url + "?audience=student&mode=study", headers=headers).is_success
+    assert calls == []
+    preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
+    assert len(preview["candidates"]) == 3
+    for _ in range(2):
+        result = client.get(url, headers=headers, params={"audience": "student", "mode": "study",
+                            "approved": preview["candidates"][1]["id"]})
+        assert result.json()["blocks"] == [preview["blocks"][1]]
+    assert calls == [False]
+
+
+def test_cache_coalesces_concurrent_renders_and_retries_failures(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.infrastructure.media.diagram_cache import raster
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    key = "ab" * 32
+    with pytest.raises(ValueError):
+        raster(key, lambda: None)
+    barrier = Barrier(4)
+    calls = []
+
+    def request(_):
+        barrier.wait(timeout=5)
+        return raster(key, lambda: calls.append(1) or b"png")
+
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(request, range(4))) == [b"png"] * 4
+    assert len(calls) == 1

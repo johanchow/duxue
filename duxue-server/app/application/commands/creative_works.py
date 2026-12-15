@@ -20,8 +20,12 @@ from app.infrastructure.persistence.models import (
 )
 
 
+def _supports_images():
+    return all(components.COMPONENTS.get(name).accepts_images for name in (GATE, AUTHOR))
+
+
 def generate(payload, *, images=None):
-    if images and not all(components.COMPONENTS.get(name).accepts_images for name in (GATE, AUTHOR)):
+    if images and not _supports_images():
         # Never judge a picture-based request from the instruction alone.
         return None
 
@@ -98,7 +102,8 @@ def create_candidate(db, invocation, *, images=None):
         )
     candidate = generate(payload, images=images) if keys else generate(payload)
     if candidate is None:
-        text = "可以从你自己的想法开始。你最想画哪一幕？"
+        text = ("当前创作功能暂不支持图片，请用文字描述你的想法。"
+                if keys and not _supports_images() else "可以从你自己的想法开始。你最想画哪一幕？")
         return WorkflowOutcome(
             run_status="closed",
             outcome_type="response",

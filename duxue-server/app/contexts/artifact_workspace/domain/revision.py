@@ -39,10 +39,11 @@ def checked_replacement(snapshot, visible, proposed, index):
     for i, (old, new) in enumerate(zip(visible, proposed, strict=True)):
         if not old.get("block_id") and new.get("block_id") == f"legacy-{i}":
             new = {k: v for k, v in new.items() if k != "block_id"}
+        # Display URLs can expire without any change to the referenced asset.
+        if old.get("asset_key") and new.get("asset_key"):
+            old = {k: v for k, v in old.items() if k != "data_url"}
+            new = {k: v for k, v in new.items() if k != "data_url"}
         if i != index:
-            # A hydrated display URL isn't part of a stored media reference.
-            if old.get("asset_key") and "data_url" not in new:
-                old = {k: v for k, v in old.items() if k != "data_url"}
             if old != new:
                 raise ValueError("修改涉及其他片段，请扩大复核范围")
             continue

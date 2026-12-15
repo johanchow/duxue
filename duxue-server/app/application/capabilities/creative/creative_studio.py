@@ -515,7 +515,7 @@ def build_creative_document(
             errors.append("删除目标已失效")
         for position, item in enumerate(draft.blocks, 1):
             raw = item.model_dump()
-            if "fragment_ref" in raw:
+            if raw.get("fragment_ref") is not None:
                 from app.application.capabilities.workspace.fragments import reuse
 
                 if prior:

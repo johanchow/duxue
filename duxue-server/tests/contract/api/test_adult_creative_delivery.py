@@ -680,6 +680,10 @@ def test_targeted_revision_is_versioned_and_atomic(client, adult_session, monkey
         )
         assert res.json()["blocks"] == (old if action == "undo" else doc)["blocks"]
     assert current()["block_sources"] == doc["block_sources"]
+    draft["blocks"][0]["text"] = "第二次改写"
+    revised = post(command_id="rewrite", expected_revision=4, target={**target, "version": 2}, material_refs=[])
+    assert revised.is_success, revised.text
+    assert first not in (revised.json().get("block_sources") or {})
     assert (
         client.get(path + "?version=1", headers=headers).json()["blocks"]
         == old["blocks"]
@@ -999,3 +1003,49 @@ def test_pre_selection_receipt_still_replays(client, db, adult_session, monkeypa
         json=json.loads(original),
     )
     assert reply.json() == {"version": 1, "receipt": "old"}
+
+
+def test_selected_hydrated_media_is_not_a_change():
+    from app.contexts.artifact_workspace.domain.revision import checked_replacement
+    for kind in ("photo", "illustration"):
+        stored = {"kind": kind, "block_id": "a", "asset_key": "ref"}
+        shown = {**stored, "data_url": "display"}
+        with pytest.raises(ValueError, match="未能"):
+            checked_replacement([stored], [shown], [stored], 0)
+
+
+def test_null_fragment_is_an_ordinary_block(adult_session, monkeypatch):
+    _, send = adult_session
+    monkeypatch.setattr(studio, "generate_creative_payload", lambda **kw: {
+        "title": "观察", "blocks": [{"kind": "markdown", "text": "天空", "fragment_ref": None}]})
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    result = send("制作讲义", skill_hint="edu.creative_studio")
+    assert result.is_success and result.json().get("artifact_id"), result.text
+
+
+def test_local_revision_reads_referenced_photo_once_outside_write_lock(client, db, adult_session, monkeypatch):
+    from app.application.capabilities.workspace.guardian_experience import media_prefix
+    from app.infrastructure.persistence.models import EduArtifact
+
+    headers, send = adult_session
+    draft = {"title": "记录", "blocks": [{"kind": "markdown", "text": "观察"}]}
+    monkeypatch.setattr(studio, "generate_creative_payload", lambda **kw: draft)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    identifier, source = [send("写一段", skill_hint="edu.creative_studio").json()["artifact_id"] for _ in range(2)]
+    row = db.get(EduArtifact, source)
+    row.payload = {**row.payload, "source_keys": [media_prefix(row.owner_id) + "old.png"]}
+    row.photos = ["data:image/png;base64,YWJj"]
+    db.commit()
+    ref = client.get("/v1/agent/materials/" + source, headers=headers).json()["images"][0]["ref"]
+    path = "/v1/artifacts/" + identifier
+    block = client.get(path, headers=headers).json()["blocks"][0]["block_id"]
+    calls = []
+    monkeypatch.setattr("app.infrastructure.storage.object_storage.storage.read_bytes",
+                        lambda key: calls.append(key) or b"abc")
+    draft["blocks"] = [{"kind": "markdown", "text": "新的观察", "block_id": block}]
+    result = client.post(path + "/commands", headers=headers, json={
+        "action": "revise", "command_id": "replace", "expected_revision": 1,
+        "instruction": "引用原图", "material_refs": [ref],
+        "target": {"ref_type": "artifact", "ref_id": identifier, "version": 1, "anchor_id": block}})
+    assert result.is_success, result.text
+    assert len(calls) == 1

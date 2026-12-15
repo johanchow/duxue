@@ -492,3 +492,20 @@ def test_ward_read_tool_loop_uses_shared_executor_and_stops_repeating(monkeypatc
     monkeypatch.setattr(ws, "run_main_step", plan)
     step = plan_ward_turn(owner="ward", content="月球", keys=[], previous={}, preloaded_images=[])
     assert step.action == "respond" and seen == ["月球"]
+
+
+def test_invalid_locked_skill_rejected_before_model(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    unit = SimpleNamespace(tools=[], output_schema=MainAgentStep.model_json_schema())
+    monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
+    monkeypatch.setattr(ws, "proposal", lambda *a, **kw: pytest.fail("must reject before calling model"))
+    with pytest.raises(PermissionError):
+        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.worksheet_grading")
+
+
+def test_ward_crop_direct_reply_fails_closed(monkeypatch):
+    from app.application.capabilities.tutoring import direct_reply
+    for verdict in [None, {"leaks": False}, {"leaks": True}, {"leaks": False, "answer_protected": True}]:
+        monkeypatch.setattr(direct_reply, "_check_text_leak", lambda *args, result=verdict: result)
+        assert not direct_reply.allow_cropped_reply("候选", "问题", ["image"], ["key"])

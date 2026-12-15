@@ -14,10 +14,11 @@ export function MaterialPicker({ current, choose, close, source }: {
   const { pick } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [library, setLibrary] = useState<Data[]>([]);
+  const [cursor, setCursor] = useState<string>();
   const [detail, setDetail] = useState<Data>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  async function load(id?: string, version?: number) {
+  async function load(id?: string, version?: number, next?: string) {
     setLoading(true);
     setError('');
     try {
@@ -25,14 +26,13 @@ export function MaterialPicker({ current, choose, close, source }: {
         const result = await api('v1/agent/materials/' + id + (version ? '?version=' + version : ''));
         setDetail(result);
       } else {
-        const items = [];
-        let cursor;
-        do {
-          const page = await api('v1/artifacts' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
-          items.push(...page.items);
-          cursor = page.next_cursor;
-        } while (cursor);
-        setLibrary(items);
+        const page = await api('v1/artifacts' + (next ? '?cursor=' + encodeURIComponent(next) : ''));
+        setLibrary(previous => {
+          const items = new Map((next ? previous : []).map(item => [item.artifact_id, item]));
+          for (const item of page.items) items.set(item.artifact_id, item);
+          return Array.from(items.values());
+        });
+        setCursor(page.next_cursor && page.next_cursor !== next ? page.next_cursor : undefined);
         setDetail(undefined);
       }
     } catch (e) {
@@ -49,6 +49,10 @@ export function MaterialPicker({ current, choose, close, source }: {
     choose?.({ ref, label: detail?.title + ' · v' + detail?.version + ' · ' + label });
     close();
   };
+  const sourceParts = source && detail && source.ref_type === 'artifact'
+    ? detail.parts.filter((part: Data) => source.anchor_id
+        ? part.ref.anchor_id === source.anchor_id : !part.is_paragraph)
+    : [];
   return <dialog ref={dialog} className="material-picker" onCancel={close}>
     <div className="tools">
       <strong>{detail?.title || pick('引用材料', 'Reference material')}</strong>
@@ -58,16 +62,18 @@ export function MaterialPicker({ current, choose, close, source }: {
       !detail ? <>
         {current && <button type="button" onClick={() => load(current)}>{pick('当前产物', 'Current artifact')}</button>}
         {library.map(item => <button type="button" key={item.artifact_id} onClick={() => load(item.artifact_id)}>{item.title}</button>)}
+        {cursor && <button type="button" onClick={() => load(undefined, undefined, cursor)}>{pick('加载更多', 'Load more')}</button>}
         {!current && !library.length && <p>{pick('暂无已保存的材料', 'No saved materials')}</p>}
       </> : source ? <>
         <strong>v{detail.version}</strong>
         {source.ref_type === 'attachment'
           ? <p>{detail.images.find((i: Data) => i.ref.version === source.version && i.ref.anchor_id === source.anchor_id)?.ref.anchor_id || pick('材料不可用', 'Unavailable')}</p>
-          : detail.parts.filter((p: Data) => source.anchor_id ? p.ref.anchor_id === source.anchor_id : !p.ref.anchor_id.includes(':p'))
-            .map((p: Data) => <p key={p.ref.anchor_id}>{p.preview}</p>)}
+          : sourceParts.length && (!source.anchor_id || sourceParts.length === 1)
+            ? sourceParts.map((p: Data) => <p key={p.ref.anchor_id}>{p.preview}</p>)
+            : <p>{pick('材料不可用', 'Unavailable')}</p>}
       </> : <>
         <div className="tools">
-          <button type="button" onClick={() => load()}>{pick('返回', 'Back')}</button>
+          <button type="button" onClick={() => setDetail(undefined)}>{pick('返回', 'Back')}</button>
           <select aria-label={pick('材料版本', 'Material version')} value={detail.version} onChange={e => load(detail.ref.ref_id, Number(e.target.value))}>
             {detail.versions.map((v: number) => <option key={v} value={v}>v{v}</option>)}
           </select>

@@ -320,8 +320,8 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
     exclude = set() if body.target else {"target", "material_refs"}
     digest = sha256(body.model_dump_json(exclude=exclude).encode()).hexdigest()
 
-    def checked():
-        row = owned(db, owner, artifact_id, lock=True)
+    def checked(*, lock=True):
+        row = owned(db, owner, artifact_id, lock=lock)
         receipt = db.get(ArtifactCommand, (row.id, body.command_id))
         if (
             receipt
@@ -332,7 +332,8 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
             raise HTTPException(409, "资源已更新，请刷新")
         return row, receipt
 
-    row, receipt = checked()
+    # Revision reads may load media. Recheck the revision and receipt under lock at publication.
+    row, receipt = checked(lock=body.action != "revise")
     if receipt:
         return receipt.result
     blocks = None
@@ -419,7 +420,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
             return receipt.result
         proposed = doc.blocks
         if selected:
-            resolve(db, owner, role, body.material_refs)
+            resolve(db, owner, role, body.material_refs, pinned=materials)
             try:
                 proposed = checked_replacement(
                     snapshot["blocks"], original["blocks"], doc.blocks, index
@@ -429,9 +430,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
         metadata = retained_metadata(snapshot, proposed)
         refs = list(snapshot.get("material_refs", []))
         if selected:
-            sources = list(
-                snapshot.get("block_sources", {}).get(selected.anchor_id, [])
-            )
+            sources = []
             for ref in body.material_refs:
                 if ref.wire() not in refs:
                     refs.append(ref.wire())

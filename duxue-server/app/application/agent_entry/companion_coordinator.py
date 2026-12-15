@@ -299,6 +299,11 @@ class CompanionCoordinator:
             and (bool(content.strip()) or bool(attachment_keys))
         )
 
+        from app.application.agent_entry.selected_skill import WardReadResults
+        from app.application.capabilities.tutoring.direct_reply import allow_cropped_reply, standard_reply
+
+        reads = WardReadResults()
+
         def classify(state):
             state["proposal"] = None
             state["switch_allowed"] = None
@@ -343,7 +348,7 @@ class CompanionCoordinator:
                         keys=attachment_keys,
                         previous={"window": window},
                         owner=ward_id,
-                        preloaded_images=state["images"],
+                        preloaded_images=state["images"], reads=reads,
                         locked_skill=skill_hint,
                     )
                     state["main_agent_step"] = main_step
@@ -545,24 +550,18 @@ class CompanionCoordinator:
                     run.agent_type == "tutoring"
                     and main_agent_step is not None
                     and main_agent_step.action == "respond"
-                    and main_agent_step.answer
+                    and (main_agent_step.answer or (reads.photo_ref and not attachment_keys))
                     and proposal is not None
                     and proposal.teaching_policy == "standard"
                     and not structured_command
-                    and not attachment_keys
+                    and not learner_action
+                    and (not attachment_keys or (
+                        reads.cropped and not focus_run
+                        and allow_cropped_reply(main_agent_step.answer, content, routing["images"], attachment_keys)
+                    ))
                 ):
-                    answer_text = main_agent_step.answer.strip()
-                    outcome = WorkflowOutcome(
-                        run_status="waiting_for_ward" if focus_run is not None else "closed",
-                        outcome_type="response",
-                        response={
-                            "protocol": "companion-interaction.v1",
-                            "kind": "text",
-                            "content": answer_text,
-                            "parts": [{"type": "text", "text": answer_text}],
-                            "actions": [],
-                        },
-                        context_refs=decision.context_refs,
+                    outcome = standard_reply(
+                        invocation, main_agent_step.answer, reads, continuing=focus_run is not None,
                     )
                 elif run.agent_type == "tutoring" and proposal and proposal.teaching_policy:
                     from app.application.agent_entry.selected_skill import execute_selected_skill

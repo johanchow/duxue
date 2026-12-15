@@ -127,11 +127,13 @@ def test_explicit_historical_slice_and_photo_are_independent(client, db, monkeyp
     )
     photo = info["images"][0]["ref"]
     assert send(photo, command="changed").status_code == 404
+    downloads = []
     monkeypatch.setattr(
-        "app.application.queries.materials._image",
-        lambda *_: "data:image/png;base64,YWJj",
+        "app.infrastructure.storage.object_storage.storage.read_bytes",
+        lambda key: downloads.append(key) or b"abc",
     )
     assert send(photo, command="photo").is_success
+    assert len(downloads) == 1
     db.delete(db.get(ArtifactVersion, (first, 2)))
     db.commit()
     assert send(ref).status_code == 404
@@ -170,3 +172,19 @@ def test_missing_or_ambiguous_slice_is_not_replaced_by_whole_document(db):
     with pytest.raises(HTTPException) as ambiguous:
         resolve(db, owner, "guardian", [ref.model_copy(update={"anchor_id": "same"})])
     assert ambiguous.value.status_code == 422
+
+
+def test_historical_version_is_selectable_and_anchor_syntax_is_not_semantic(db):
+    from app.application.ports.materials import MaterialRef
+    from app.application.queries.materials import options, resolve
+    owner = create_guardian(db).id
+    row = LessonPack(owner_id=owner, title="光", payload={}, branch=[1, 3], cursor=1, saved=True)
+    db.add(row)
+    db.flush()
+    db.add(ArtifactVersion(artifact_id=row.id, version_no=2, payload={
+        "blocks": [{"block_id": "abc:photo", "text": "甲\n\n乙"}]}))
+    db.commit()
+    detail = options(db, owner, "guardian", row.id, 2)
+    assert detail["versions"].count(2) == 1 and row.branch == [1, 3]
+    assert [x["is_paragraph"] for x in detail["parts"]] == [False, True, True]
+    assert resolve(db, owner, "guardian", [MaterialRef.model_validate(detail["ref"])]).texts == ["甲\n\n乙"]

@@ -366,7 +366,7 @@ def execute_turn(
                 with Session(bind) as writer:
                     row = thread_for(writer, principal, body.thread_id, lock=True)
                     if body.material_refs:
-                        resolve(writer, principal.user_id, principal.role, body.material_refs)
+                        resolve(writer, principal.user_id, principal.role, body.material_refs, pinned=materials)
                     cached = replay(writer, row)
                     if cached is not None:
                         return cached

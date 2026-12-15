@@ -41,7 +41,15 @@ def _read_step(choice):
     return None
 
 
-def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None):
+@dataclass
+class WardReadResults:
+    """Only server-resolved tool results, kept outside the model and transcript."""
+    cropped: bool = False
+    searcher: Any = None
+    photo_ref: str | None = None
+
+
+def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None, reads=None):
     """Only read tools may run during routing. The coordinator owns all writes."""
     from app.agent_specs.education_workspace import MainAgentStep
     from app.application.capabilities.workspace.education_workspace import run_main_step
@@ -85,12 +93,28 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
         tool_registry=tools, skill_registry=skills, max_steps=3, max_gate_repairs=0,
         gates=GateRunner({"tutoring.answer_protection": protected_route}),
     )
+    ctx = ToolContext(actor_id=owner, actor_role="ward", extras={"source_images": preloaded_images})
     outcome = engine.run(
-        ctx=ToolContext(actor_id=owner, actor_role="ward", extras={"source_images": preloaded_images}),
+        ctx=ctx,
         message=content, attachments=keys, planner=plan,
     )
     if outcome.status != "completed" or not choice:
         return MainAgentStep(action="run_skill", skill="edu.homework_tutoring", teaching_policy="homework")
+    if reads is not None and choice.action == "respond" and choice.teaching_policy == "standard":
+        for result in outcome.tool_results:
+            if result.status != "ok":
+                continue
+            if result.tool_id == "image.inspect_crop" and result.data.get("data_url"):
+                reads.cropped = True
+            if result.tool_id == "web.search":
+                for row in result.data.get("results") or []:
+                    if isinstance(row, dict) and isinstance(row.get("photo_ref"), str):
+                        reads.searcher = ctx.extras.get("web_search")
+                        reads.photo_ref = row["photo_ref"]
+                        break
+        if reads.photo_ref and choice.answer:
+            clean = _strip_internal_photo_refs(choice.answer)
+            choice = choice.model_copy(update={"answer": clean or None})
     return choice
 
 
@@ -713,20 +737,10 @@ def run_adult_composite_turn(
                 tool_results=state["tool_results"],
             )
             if gen_step.action == "call_read_tool" and search_count < 2:
-                if gen_step.inspect_crop:
+                read = _read_step(gen_step)
+                if read:
                     search_count += 1
-                    return OrchestratorStep(
-                        action="call_tool",
-                        tool_id="image.inspect_crop",
-                        tool_args=gen_step.inspect_crop.model_dump(),
-                    )
-                if gen_step.search:
-                    search_count += 1
-                    return OrchestratorStep(
-                        action="call_tool",
-                        tool_id="web.search",
-                        tool_args=gen_step.search.model_dump(),
-                    )
+                    return read
             media_items = _collect_inline_media(
                 state["tool_results"], composite_extras.get("web_search")
             )
@@ -881,25 +895,12 @@ def run_adult_composite_turn(
                         )
                     return _respond()
 
-                if action == "call_read_tool" and pending_choice.inspect_crop and search_count < 2:
-                    crop_args = pending_choice.inspect_crop.model_dump()
-                    search_count += 1
-                    pending_choice = None
-                    return OrchestratorStep(
-                        action="call_tool",
-                        tool_id="image.inspect_crop",
-                        tool_args=crop_args,
-                    )
-
-                if action == "call_read_tool" and pending_choice.search and search_count < 2:
-                    search_args = pending_choice.search.model_dump()
-                    search_count += 1
-                    pending_choice = None
-                    return OrchestratorStep(
-                        action="call_tool",
-                        tool_id="web.search",
-                        tool_args=search_args,
-                    )
+                if action == "call_read_tool" and search_count < 2:
+                    read = _read_step(pending_choice)
+                    if read:
+                        search_count += 1
+                        pending_choice = None
+                        return read
 
                 if action == "general_reply" or target == "general":
                     if not completed_steps:
@@ -914,20 +915,10 @@ def run_adult_composite_turn(
                                 tool_results=state["tool_results"],
                             )
                             if gen_step.action == "call_read_tool" and search_count < 2:
-                                if gen_step.inspect_crop:
+                                read = _read_step(gen_step)
+                                if read:
                                     search_count += 1
-                                    return OrchestratorStep(
-                                        action="call_tool",
-                                        tool_id="image.inspect_crop",
-                                        tool_args=gen_step.inspect_crop.model_dump(),
-                                    )
-                                if gen_step.search:
-                                    search_count += 1
-                                    return OrchestratorStep(
-                                        action="call_tool",
-                                        tool_id="web.search",
-                                        tool_args=gen_step.search.model_dump(),
-                                    )
+                                    return read
                             media_items = _collect_inline_media(
                                 state["tool_results"], composite_extras.get("web_search")
                             )
@@ -973,11 +964,6 @@ def run_adult_composite_turn(
             first_failure = HTTPException(422, "请按顺序上传需要批改的作业页")
             raise first_failure
 
-        active_id = state["active_skill"]["id"] if state["active_skill"] else None
-        if active_id != target:
-            return OrchestratorStep(action="load_skill", skill_id=target)
-
-        # Target skill is now loaded: consume pending_choice and execute.
         intermediate_only = bool(pending_choice and pending_choice.intermediate_only and not requested_skills and not skill_hint)
         # Courseware uses a single revision slot and command per turn.
         if target == "edu.interactive_courseware" and target in executed_skills:
@@ -985,6 +971,10 @@ def run_adult_composite_turn(
         step_key = (target, sub_goal.strip(), tuple(step_attachments), intermediate_only)
         if step_key in dispatched:
             return _respond()
+        active_id = state["active_skill"]["id"] if state["active_skill"] else None
+        if active_id != target:
+            return OrchestratorStep(action="load_skill", skill_id=target)
+
         dispatched.add(step_key)
         pending_choice = None
 

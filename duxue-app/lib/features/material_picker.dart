@@ -76,7 +76,26 @@ class _PickerState extends State<_Picker> {
     });
   }
 
-  late Future<Map<String, dynamic>> result = widget.api.listSavedCourseware();
+  late Future<Map<String, dynamic>> library = widget.api.listSavedCourseware();
+  late Future<Map<String, dynamic>> result = library;
+
+  void more(Map<String, dynamic> current) {
+    final cursor = current['next_cursor'] as String;
+    final next = widget.api.listSavedCourseware(cursor).then((page) {
+      final items = {
+        for (final item in [...current['items'], ...page['items']])
+          item['artifact_id']: item,
+      };
+      return <String, dynamic>{
+        ...page,
+        'items': items.values.toList(),
+        if (page['next_cursor'] == cursor) 'next_cursor': null,
+      };
+    });
+    library = next;
+    load(next);
+  }
+
   @override
   Widget build(BuildContext context) => SafeArea(
           child: FutureBuilder<Map<String, dynamic>>(
@@ -99,9 +118,7 @@ class _PickerState extends State<_Picker> {
                         load(widget.api.materialOptions(row['artifact_id']))),
               if (data['next_cursor'] != null)
                 TextButton(
-                    onPressed: () => load(
-                        widget.api.listSavedCourseware(data['next_cursor'])),
-                    child: const Text('下一页')),
+                    onPressed: () => more(data), child: const Text('下一页')),
             ]);
           }
           Widget option(String label, Map raw) => ListTile(
@@ -117,12 +134,11 @@ class _PickerState extends State<_Picker> {
           return ListView(children: [
             ListTile(
                 title: Text(data['title']),
-                leading: BackButton(
-                    onPressed: () => load(widget.api.listSavedCourseware())),
+                leading: BackButton(onPressed: () => load(library)),
                 trailing: DropdownButton<int>(
                     value: data['version'],
                     items: [
-                      for (final v in data['versions'])
+                      for (final v in {...data['versions'], data['version']})
                         DropdownMenuItem<int>(value: v, child: Text('v$v'))
                     ],
                     onChanged: (v) => load(
@@ -154,12 +170,16 @@ class MaterialSources extends StatelessWidget {
       tooltip: '查看来源',
       icon: const Icon(Icons.link),
       onPressed: () {
+        final requests = <(String, int?), Future<Map<String, dynamic>>>{};
+        Future<Map<String, dynamic>> read(String id, int? version) => requests
+            .putIfAbsent((id, version), () => api.materialOptions(id, version));
+        final root = sources == null
+            ? read(id, version)
+            : Future<Map<String, dynamic>>.value({'sources': sources});
         showModalBottomSheet<void>(
             context: context,
             builder: (_) => FutureBuilder<Map<String, dynamic>>(
-                future: sources == null
-                    ? api.materialOptions(id, version)
-                    : Future.value({'sources': sources}),
+                future: root,
                 builder: (context, state) {
                   if (state.hasError) return const Center(child: Text('材料不可用'));
                   if (!state.hasData) {
@@ -171,7 +191,7 @@ class MaterialSources extends StatelessWidget {
                     if (sources.isEmpty) const ListTile(title: Text('没有记录来源')),
                     for (final source in sources)
                       FutureBuilder<Map<String, dynamic>>(
-                          future: api.materialOptions(
+                          future: read(
                               source['ref_id'],
                               source['ref_type'] == 'artifact'
                                   ? source['version']
@@ -191,9 +211,7 @@ class MaterialSources extends StatelessWidget {
                                         item['ref']['version'] ==
                                             source['version'] &&
                                         (source['anchor_id'] == null
-                                            ? !item['ref']['anchor_id']
-                                                .toString()
-                                                .contains(':p')
+                                            ? item['is_paragraph'] != true
                                             : item['ref']['anchor_id'] ==
                                                 source['anchor_id']));
                             if (matches.isEmpty) {

@@ -511,3 +511,71 @@ def test_ward_reference_resolves_only_selected_page_before_authorship(client, db
     assert client.post(f"/v1/conversations/{old.id}/clear", headers=headers).is_success
     assert client.get(path, headers=headers).status_code == send().status_code == 404
     assert client.get("/v1/agent/materials/" + target, headers=headers).json()["sources"] == [ref]
+
+
+@pytest.mark.parametrize("mode", ["crop", "photo", "photo_only", "blocked_photo", "first_skill", "legacy_picture"])
+def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
+    from types import SimpleNamespace
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.capabilities.shared_tools import core_tools, image_tools
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+    from app.infrastructure.persistence.models import CompanionMessage
+
+    ward = create_ward(db)
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    units = {**entry.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    monkeypatch.setattr("app.api.v1.companion.storage.exists", lambda _: True)
+    monkeypatch.setattr(entry, "current_turn_images", lambda *_: ["data:image/png;base64,YWJj"])
+    monkeypatch.setattr(QwenLeakJudge, "leaks", lambda *a, **kw: {"leaks": False, "answer_protected": False})
+    monkeypatch.setattr(QwenLeakJudge, "visual_leaks", lambda *a, **kw: mode == "blocked_photo")
+    saved = []
+    monkeypatch.setattr("app.infrastructure.storage.object_storage.save_reviewed_photo",
+                        lambda owner, raw: saved.append(raw) or "approved-key")
+    def search(args, ctx):
+        ctx.extras["web_search"] = SimpleNamespace(photo=lambda ref: ("https://example.org", "月面", b"photo"))
+        return {"results": [{"photo_ref": "moon", "title": "月面"}]}
+    monkeypatch.setattr(core_tools, "handle_web_search", search)
+    monkeypatch.setattr(image_tools, "handle_image_inspect_crop",
+                        lambda args, ctx: {"data_url": "data:image/png;base64,YWJk", "ok": True})
+    def choose(**kw):
+        if mode in {"first_skill", "legacy_picture"}:
+            return MainAgentStep(action="run_skill", skill="edu.creative_studio", teaching_policy="standard")
+        if not kw.get("tool_results"):
+            if mode == "crop":
+                return MainAgentStep(action="call_read_tool", teaching_policy="standard",
+                                     inspect_crop={"image_ref": 0, "box": [0, 0, 1, 1]})
+            return MainAgentStep(action="call_read_tool", teaching_policy="standard",
+                                 search={"mode":"image", "query":"月面", "learning_purpose":"观察"})
+        if mode == "crop":
+            assert len(kw["preloaded_images"]) == 2
+        return MainAgentStep(action="respond", answer=None if mode == "photo_only" else "月面有环形山。", teaching_policy="standard")
+    monkeypatch.setattr(ws, "run_main_step", choose)
+    if mode == "first_skill":
+        monkeypatch.setattr(creative_works, "generate", lambda payload: story("月亮"))
+    if mode == "legacy_picture":
+        monkeypatch.setattr(creative_works.components.COMPONENTS, "get", lambda name: SimpleNamespace(accepts_images=False))
+    body = {"content": "观察月亮"}
+    if mode in {"crop", "legacy_picture"}:
+        body["attachment_keys"] = [f"ward/{ward.id}/companion/moon.png"]
+    if mode == "first_skill":
+        body["skill_hint"] = "edu.creative_studio"
+    result = client.post("/v1/agent/turns", headers=headers, json=body)
+    assert result.is_success, result.text
+    reply = result.json()["interaction"]
+    if mode == "first_skill":
+        assert reply["kind"] == "creative_work"
+    elif mode == "legacy_picture":
+        assert "图片" in reply["content"]
+    else:
+        if mode != "photo_only":
+            assert reply["content"] == "月面有环形山。"
+        if mode in {"photo", "photo_only"}:
+            assert reply["kind"] == "text_visual" and saved == [b"photo"]
+            assert db.query(CompanionMessage).filter_by(author_type="companion").one().attachment_refs == ["approved-key"]
+        else:
+            assert not saved and reply["kind"] == "text"

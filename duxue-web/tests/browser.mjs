@@ -15,6 +15,8 @@ try {
   });
   const sample = JSON.parse(readFileSync(new URL('../../contracts/render/delivery-example.json', import.meta.url)));
   const errors = [];
+  let extraMaterialRequests = 0;
+  let pagingMaterials = false;
   page.on('pageerror', (error) => errors.push(error.message));
   const sampleRawHtml = `<!DOCTYPE html>
   <html lang="zh-CN"><head><meta charset="UTF-8"><style>body{font-family:sans-serif;padding:20px;min-height:620px;}</style></head>
@@ -194,7 +196,7 @@ try {
       return reply({detail:'暂时无法读取测试报告'}, 503);
     if (workbench && path === 'v1/artifacts/' + reportId) return reply({
       media_status: sentMedia ? 'ready' : 'queued',
-      ...report, page_count: 2, active_version: 1, state_revision: 1, verification_status: 'verified',
+      ...report, material_refs:[{ref_type:'artifact',ref_id:id,version:2,anchor_id:'removed'}], page_count: 2, active_version: 1, state_revision: 1, verification_status: 'verified',
       blocks: [
         { kind: 'grading_item', page: 1, label: '第 1 题', status: 'correct', reference_answers: {}, stem: '第一题题干' },
         { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干', student_answer:'PrivateStudent', explanation:'PrivateExplanation', reference_answers:{main:'PrivateKey'} },
@@ -238,8 +240,13 @@ try {
     if (path === 'v1/conversations/' + id + '/messages')
       return reply({ items: workbench ? messageItems : [], title: '两页批改对话' });
     if (path === 'wards') return reply([]);
+    if (path === 'v1/artifacts' && new URL(route.request().url()).searchParams.get('cursor') === 'next material') {
+      extraMaterialRequests++;
+      return reply({items:[{artifact_id:reportId, title:'第二页材料'}]});
+    }
     if (path === 'v1/artifacts')
       return reply({
+        next_cursor: pagingMaterials ? 'next material' : undefined,
         items: [
           {
             artifact_id: id,
@@ -522,11 +529,22 @@ try {
   await page.locator('.paper table .katex').waitFor();
   assert.equal(await page.locator('.paper .katex-error').count(), 0);
   await page.getByRole('button', { name: '需订正 1' }).click();
+  pagingMaterials = true;
   await page.getByRole('button', {name:'引用材料', exact:true}).click();
+  const picker = page.locator('dialog.material-picker');
+  await picker.getByText('立体几何', {exact:true}).waitFor();
+  assert.equal(extraMaterialRequests, 0);
+  await picker.getByRole('button', {name:'加载更多'}).click();
+  await picker.getByText('第二页材料').waitFor();
+  pagingMaterials = false;
+  assert.equal(await picker.getByText('立体几何').count(), 1);
   await page.getByRole('button', {name:'当前产物', exact:true}).click();
   await page.getByRole('button', {name:'第二题题干'}).click();
   await page.locator('.material-chip').click();
   assert.equal(await page.locator('.material-chip').count(), 0);
+  await page.getByRole('button', {name:'来源 1', exact:true}).click();
+  await picker.getByText('材料不可用').waitFor();
+  await picker.getByRole('button', {name:'关闭'}).click();
   await more.click();
   await paper.getByRole('button',{name:'打印 / PDF'}).click();
   await page.getByLabel('PublicInterview').check();

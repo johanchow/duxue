@@ -97,21 +97,27 @@ def _group(rows):
             continue
         groups[problem.id].append(message)
         problems[problem.id] = problem
-    eligible = {}
-    for key, messages in groups.items():
-        guided = False
-        for message in messages:
-            if message.role == "assistant" and message.evidence_kind == "guide":
-                guided = True
-            if guided and message.role == "ward" and message.evidence_kind in ATTEMPTS:
-                eligible[key] = (problems[key], messages)
-                break
-    return eligible
+    return {
+        key: (problems[key], messages)
+        for key, messages in groups.items()
+        if _guided_attempts(messages)
+    }
 
 
-def _verified(db, ward_id, rows, cutoff_at=None):
+def _guided_attempts(messages):
+    guided = False
+    attempts = set()
+    for message in messages:
+        if message.role == "assistant" and message.evidence_kind == "guide":
+            guided = True
+        elif guided and message.role == "ward" and message.evidence_kind in ATTEMPTS:
+            attempts.add(message.id)
+    return attempts
+
+
+def _verified(db, ward_id, groups, cutoff_at=None):
     """Only independent, scoped checks. Competing latest verdicts remain unresolved."""
-    ids = {m.id for m, _ in rows if m.role == "ward" and m.evidence_kind in ATTEMPTS}
+    ids = {mid for _, messages in groups.values() for mid in _guided_attempts(messages)}
     if not ids:
         return set()
     query = (
@@ -169,7 +175,7 @@ def _entry(rows, problem_id):
 def evidence_detail(db, ward_id, day, problem_id):
     rows = _day_messages(db, ward_id, day, problem_id)
     problem, messages = _entry(rows, problem_id)
-    verified = _verified(db, ward_id, rows)
+    verified = _verified(db, ward_id, {problem_id: (problem, messages)})
     return {
         **_summary(problem),
         "messages": [
@@ -243,8 +249,8 @@ def evidence_image(db, ward_id, day, problem_id, message_id, index):
 def evening_evidence(db, ward_id, day, *, cutoff_at=None):
     rows = _day_messages(db, ward_id, day, cutoff_at=cutoff_at)
     asked = {p.id for m, p in rows if p and m.evidence_kind == "question"}
-    verified = _verified(db, ward_id, rows, cutoff_at)
     groups = _group(rows)
+    verified = _verified(db, ward_id, groups, cutoff_at)
     actions = Counter(
         action_of(m.evidence_kind)
         for m, _ in rows
