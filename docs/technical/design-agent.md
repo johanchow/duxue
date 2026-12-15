@@ -296,12 +296,12 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 - **渐进式加载与契约同源约束**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/application/agent/`）管理——首轮规划仅注入 `RolePolicy` 与当前端实际可执行集合共同过滤后的极简 Skill 目录（`id + description`），**严禁向 Planner 暴露输出 Schema 不接受或当前端未接入执行分支的 Skill ID**（同源集合与契约守卫详见 [domain-conversation.md](domain-conversation.md)）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Workflow。
 - **不命中已有 Skill 时的默认对话模式（Default General Mode / L1）与双端统一目标**：
   - 纳入 Admin 顶层通用编排 Workflow **`edu-skill-runner`**，由单一主入口 Agent **`edu.main-agent`**（取代历史拆分的 `edu.skill-planner` + `edu.general-agent`）统一承担路由规划、通用只读工具问答与复合技能编排，受 `RolePolicy.base_tools` 代码上限约束，采用**有界轻量 Loop**（纯问答 1 步直出，需检索/看图时 2–3 步收口，检索到的图片等媒体通过 `reply.media[]` 直接内联展示在聊天气泡中）；
-  - **双端统一目标与 Ward 端特殊边界**：Ward 与 Guardian 目标态**共用同一套 `edu-skill-runner`（`edu.main-agent`）+ `EduAgentOrchestrator` + 代码级 `RolePolicy` 架构**，不再为 Ward 单独维护平行路由或独立 LLM Planner Loop。绝大多数 Skill 与工具（`edu.homework_tutoring`、`edu.interactive_courseware`、`edu.creative_studio` 及 `web.search`、`math.compute`、`image.inspect_crop`、`media.generate_image`、`diagram.render_and_verify`、`artifact.*` 等）两端无差别共用；**`edu.main-agent` 契约保持极简，仅在 Ward 端增加唯一可选控制字段 `teaching_policy`（`homework | standard`）**（Sprint 控制后续收编为独立 Tool，推理深度 `thinking_effort` 由下游各专业 Workflow/Skill 自主决定），Ward 端特殊边界全部由代码级硬锁保障：
+  - **双端统一目标与 Ward 端特殊边界**：Ward 与 Guardian 目标态**共用同一套 `edu-skill-runner`（`edu.main-agent`）+ `EduAgentOrchestrator` + 代码级 `RolePolicy` 架构**，不再为 Ward 单独维护平行路由或独立 LLM Planner Loop。绝大多数 Skill 与工具（`edu.homework_tutoring`、`edu.interactive_courseware`、`edu.creative_studio` 及 `web.search`、`math.compute`、`image.inspect_crop`、`media.generate_image`、`diagram.render_and_verify`、`artifact.*` 等）两端无差别共用；**`edu.main-agent` 契约保持极简，仅在 Ward 端增加唯一可选控制字段 `teaching_policy`（`homework | pronunciation | standard`）**（Sprint 控制后续收编为独立 Tool，推理深度 `thinking_effort` 由下游各专业 Workflow/Skill 自主决定），Ward 端特殊边界全部由代码级硬锁保障：
     1. **代码确定性角色隔离**：服务端根据鉴权身份 `actor_role` 确定性裁决 `effective_policy = step.teaching_policy if actor_role == "ward" else None`；成人角色（`ADULT_ROLES`）无论模型输出什么都绝不进入 Ward 作业保护链路；
     2. **苏格拉底启发引导与防泄题/防代写红线**：Ward 端 `teaching_policy == "homework"`（面对具体待完成习题、作业或待交创作）时，代码硬锁禁止 `action="respond"` 直出，强制路由 `edu.homework_tutoring`（走 `tutoring.run_homework_turn` + `tutoring.answer_protection` 闭环）；作业创作强制过 `ward.anti_ghostwriting`；纯文字无活跃答疑会话的 `standard`（科普/概念/自由探索）允许直接回答，带图或活跃答疑会话续聊仍保留出口防泄题兜底；
     3. **防泄题与数据归属权限收口**：仅直接输出整卷标准答案/红笔批改或跨账号读学情的能力限定在 `ADULT_ROLES`（`edu.worksheet_grading`、`edu.lesson_pack`、`problem_solving.solve_and_verify`、`image.annotate_overlay`、`ward_context.read_summary`）；
     4. **专注态护栏**：Ward 处于主动 Sprint 时叠加 `study.get_focus_state` / `FocusGuard` 偏题软提醒。
-  - **当前演进状态**：代码级 `RolePolicy` 边界与 Guardian 端已切入 `edu.main-agent`；Ward 端仍处于过渡期（暂经 `companion` → `execute_selected_skill`），待收编至 `edu.main-agent` 后即可退场冗余的 Ward 专用顶层路由配置。
+  - **当前实现（审查基线 `ab6904c`）**：是否启用 `edu.main-agent` 取决于发布配置。学生入口能读取主 Agent 决策，后续仍有独立分派逻辑。成人复合入口保留旧 Planner 兼容分支。目标执行规则见[双端执行契约](domain-conversation.md#双端执行与重试目标设计)。
   - 默认路径**仅暴露安全只读基础工具 + 元工具**（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`），**严禁在默认路径直接挂接或调用创作类/产物写工具**；非强学科核验的长尾创作与多模态编辑统一经 `agent.load_skill("edu.creative_studio")`（L2）按需解锁正交原子工具，角色权限、教学核验责任与输出形态的正交解耦规则唯一归属 [domain-conversation.md](domain-conversation.md)；
   - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；新线程首轮同样适用。
 
@@ -309,6 +309,19 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
   - **5 Skills**：`edu.homework_tutoring`、`edu.worksheet_grading`、`edu.interactive_courseware`、`edu.lesson_pack`、`edu.creative_studio`；
   - **11 Tools**：`agent.load_skill`（元工具）、`problem_solving.solve_and_verify` / `math.compute`（`ProblemSolving`）、`tutoring.run_homework_turn`（`Tutoring` 强护栏状态机封装）、`artifact.create_or_revise` / `artifact.get_view`（`ArtifactWorkspace`）、`ward_context.read_summary` / `study.get_focus_state`（只读 ACL）、`image.inspect_crop` / `web.search` / `media.generate_image`（`Infrastructure`）；
   - **4 Gates**：`tutoring.answer_protection`、`ward.anti_ghostwriting`、`artifact.verification_honesty`、`media.script_sandbox_prerun`。
+
+### 4.6 双端能力注册与发布检查（目标设计）
+
+每个发布版本按角色计算可规划集合，取发布声明、代码授权上限、输出 Schema 可表示的动作与当前入口已注册执行器的交集。具备附件、需要指定媒体或依赖特定客户端时，另检查前置条件。显式按钮、重试和模型规划走同一检查。缺少必要输入时允许澄清，不能把普通附件一律当作作业。
+
+| 时点 | 责任与失败处理 |
+|---|---|
+| Admin 发布前 | 检查技能 ID、动作 Schema、工具处理器、必经 Gate 与各端支持矩阵。拒绝越权配置和声明可调用却缺失处理器的组合，报告具体角色与能力 |
+| Run 开始 | 固定配置版本和执行上限。Ward 每轮重新判定教学策略，发音走受保护的发音能力。未确定的作业策略不得降级为普通直答 |
+| 工具调用和交付前 | 再查当前授权、材料可见性与必经门禁。新发布不改变已开始的运行配置，撤权立即生效。安全门禁不可用时停止受影响动作，质量告警只能影响交付成色 |
+| 迁移与回退 | 同一请求仅启用一条有写权限的路径。用冻结样本比较新旧决策和门禁，不双写。按角色逐步切换，回退保留已提交结果和原命令回执 |
+
+能力组合与停止条件归 [Conversation](domain-conversation.md)。模型输出步骤指令，领域命令保留最终写入权。专项 Workflow 可在内部独立核验，不能跳过上层授权或扩大本轮预算。
 
 ## 五、执行、领域边界与观测
 
@@ -351,33 +364,33 @@ Agent 运行链路横跨模型网关、外部多模态服务、确定性工具�
 ```mermaid
 sequenceDiagram
     participant User as 用户 / Coordinator
-    participant Loop as Agent Loop
+    participant RUNNER as Agent Loop
     participant LLM as LLM 网关
     participant Exec as ToolExecutor
     participant Ext as 工具实现 / 外部服务
 
-    User->>Loop: 发起一轮对话 (建立共享预算)
+    User->>RUNNER: 发起一轮对话 (建立共享预算)
     loop 有界轮次 (未触顶且未取消)
-        Loop->>LLM: 请求规划或生成
+        RUNNER->>LLM: 请求规划或生成
         alt 系统运行级瞬态故障 (429 / 5xx / 流空闲断连)
             LLM-->>LLM: 网关内有界指数退避 + 抖动 + Retry-After
         else 不可重试 / 预算耗尽 / 用户取消
-            LLM-->>Loop: 返回 Agent 闭集 error_code
-            Loop-->>User: 保底收敛 / 诚实交付已有草稿
+            LLM-->>RUNNER: 返回 Agent 闭集 error_code
+            RUNNER-->>User: 保底收敛 / 诚实交付已有草稿
         end
-        LLM-->>Loop: 返回 tool_call 请求
-        Loop->>Exec: 调用 Tool (下传 remaining_model_time)
+        LLM-->>RUNNER: 返回 tool_call 请求
+        RUNNER->>Exec: 调用 Tool (下传 remaining_model_time)
         Exec->>Ext: 执行 Handler / 外部 HTTP
         alt 工具失败 (httpx 超时 / 5xx / 入参错 / 越权)
             Ext-->>Exec: 翻译为 TimeoutError / ToolExecutionError
-            Exec-->>Loop: ToolResult(status=tool_error, error_code=tool_timeout/tool_unavailable) + 埋点
-            Note over Loop: 不由代码死循环重试，回流给下一轮模型自主修参/换工具/降级
+            Exec-->>RUNNER: ToolResult(status=tool_error, error_code=tool_timeout/tool_unavailable) + 埋点
+            Note over RUNNER: 不由代码死循环重试，回流给下一轮模型自主修参/换工具/降级
         else 工具成功
             Ext-->>Exec: 返回校验后的结构化结果
-            Exec-->>Loop: ToolResult(status=ok, data=...)
+            Exec-->>RUNNER: ToolResult(status=ok, data=...)
         end
     end
-    Loop-->>User: 经出口 Gate 校验后交付最终结果
+    RUNNER-->>User: 经出口 Gate 校验后交付最终结果
 ```
 
 #### 2. 异步重任务链路（防重发 + 预声明语义降级）

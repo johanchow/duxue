@@ -864,7 +864,7 @@ And 已完成的 Companion Run、StudySession、TutoringSession 与 ProblemRecor
 
 ## Guardian 逐题推导记录查询
 
-已实现，用户已确认本轮交付；首页呈现归 [用户 PRD](../product/prd-user.md#71-孩子首页报告直接呈现)，物理映射归 [Server](design-server.md#guardian-推导记录查询迁移33)。这是已展示教学事实的只读投影，不是掌握认证。
+已实现，用户已确认本轮交付；首页呈现归 [用户 PRD](../product/prd-user.md#71-孩子首页晚间客观汇总报告直接呈现)，物理映射归 [Server](design-server.md#guardian-推导记录查询迁移33)。这是已展示教学事实的只读投影，不是掌握认证。
 
 - 仅成功通过出口检查的 work 回合，将 Ward/assistant 消息绑定实际 `TutoringProblem`，记录 question/attempt/guide/reply。实质尝试与引导来自生产 `TutorPermitPolicy.advance` 结果，不新增关键词/正则分类。非教学、发音、澄清、失败/安全回退不绑定，不修改原教学许可。
 - `GET /wards/{ward_id}/tutoring-evidence?date=YYYY-MM-DD` 返回当日可展示题目；`GET /wards/{ward_id}/tutoring-evidence/{problem_id}?date=...` 展开原文。当前 Guardian 必须仍绑定 Ward；只读本人孩子、上海当日边界内、同题同会话、未被安全拦截的教学消息。
@@ -872,6 +872,12 @@ And 已完成的 Companion Run、StudySession、TutoringSession 与 ProblemRecor
 - submitted 只表示孩子提交思路，abandoned 只表示换题/退出；均不映射 verified。历史关联未知保留为空，不按时间邻近猜题。真正微验证与证据版本化报告不在本轮新增能力内。
 
 ---
+
+### 多模态教学证据（目标扩展）
+
+`GetTutoringEvidence(actor, ward_id, local_date, timezone, cutoff_at) → {items[], missing_reasons[], as_of}`。Evaluation 使用限域系统身份，家长读取时复核当前绑定。按指定本地日与截止时刻读取已提交的关联消息。每条包含 `source_id, source_version, observed_at, assistance, learner_action, evidence_refs[], verification_scope, verification_status`。仅返回已授权的摘要与引用，不复制原始音视频、完整聊天或私有解。
+
+沿用现有教学回合提交命令及其教学许可。通过出口检查后，把 AI 引导、孩子实际表达和核验范围分别绑定来源。已确认的教学事实按[入站事实契约](domain-memory.md#51-learningfactrecordedv1入站-integration-event)发布，查询本身无副作用。纯图片或口语只有在可授权读取且能确认是实际尝试时才进入记录。附件存在、学生自称理解或完成一次操作都不能证明答对。无后续观察、已有尝试但未核验、仅局部核验通过分别表达。授权缺失时不展示受限证据，禁止从邻近消息补推。
 
 ## 九、答疑表达、结构化配图与联网检索契约
 

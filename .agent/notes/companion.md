@@ -97,3 +97,6 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-15，通用概念唯一归属见[产品架构 §三](../../docs/product/ARCHITECTURE.md#教育通用-agent-系统抽象图)，跨对话与跨版本行为见[产物复用验收](../../docs/product/prd-artifacts.md#产物的独立使用与复用验收)。
 
 - 2026-12-15，交付 PRD 按[九类教育需求](../../docs/product/prd-artifacts.md#三典型教育需求与通用能力验证)组织，新增[未预设需求验收](../../docs/product/prd-artifacts.md#82-未预设需求与中途转向)。案例编号不用于 Agent 路由。
+
+- 2026-12-15，基于 `ab6904c` 的[教育通用 Agent 架构演进方案](../../docs/technical/topic-edu-agent-evolution.md#五阶段技术路线)按五阶段组织，仍为评审稿。实施前按对应领域契约核对，不将建议视为已上线能力。
+- 2026-12-15，五阶段的[领域归属与契约索引](../../docs/technical/ddd-overview.md#五阶段演进的归属目标设计)沿用现有领域。评审时从索引进入各领域目标设计，运行回执、引用和交付接口的实现状态须另行核验。

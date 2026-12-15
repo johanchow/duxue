@@ -1,6 +1,6 @@
 # 读学系统 — DDD 系统级 Overview
 
-> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除；各领域实现状态见对应文档） · 版本 v3.1 · 2026-11-27。
+> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除；各领域实现状态见对应文档） · 版本 v3.2 · 2026-12-15。
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)。
 > 本文唯一维护全系统 Domain Inventory、Domain Map 与跨领域稳定契约目录。Domain 就是业务边界，Core/Supporting/Generic 是分类；不再嵌套 Subdomain / Bounded Context。既有代码目录名 contexts 不因此要求重命名。
 
@@ -15,6 +15,18 @@
 
 目标 ER 不是已迁移 Schema；实施时须同步物理事实源。**模型、Agent Loop、Skill、Tool、Worker、数据库表、UI 页面都不自动成为 Domain**；通用 Agent 编排（`EduAgentOrchestrator`）属于 Application 层 Process Manager。
 
+### 五阶段演进的归属（目标设计）
+
+[五阶段路线](topic-edu-agent-evolution.md)沿用以下十个领域。产品概念与领域没有一一对应关系。新增查询与可选引用不改变聚合根数量。
+
+| 阶段 | 主要职责与契约 | 协作边界 |
+|---|---|---|
+| 一 · Agent 决策与执行 | Conversation 应用层负责[调度、重试和取消](domain-conversation.md#双端执行与重试目标设计) | [Agent 配置](design-agent.md#46-双端能力注册与发布检查目标设计)声明可用能力，写入由目标领域的命令裁决 |
+| 二 · Context 与 Reference | Conversation [组装本轮上下文](domain-conversation.md#本轮上下文查询目标设计)，ArtifactWorkspace [解析版本与片段](domain-artifact-workspace.md#材料与交付查询目标设计) | 附件由接收入口验证。引用按值传递，不能凭引用取得访问权。跨对话复用无需读取另一线程的全部历史 |
+| 三 · Delivery | 即时回应归 Conversation，[产物视图](domain-artifact-workspace.md#材料与交付查询目标设计)归 ArtifactWorkspace，晚报归 [Evaluation](domain-evaluation.md) | 服务端按当前授权筛选内容，[客户端](ARCHITECTURE-frontend.md)按用途渲染 |
+| 四 · Artifact 通用能力 | ArtifactWorkspace 管理[派生、局部修订与不可变版本](domain-artifact-workspace.md#来源与局部修订目标设计) | 调用方指定来源与基础版本，工作区校验写入资格和版本冲突，派生不回写来源 |
+| 五 · Evidence 与 Memory | [Tutoring](domain-tutoring.md) 等行为发生领域确认事实，Evaluation 汇总，[Memory](domain-memory.md#多来源事实与个性化使用目标扩展)解释可长期使用的证据 | 事实可直接进入报告，个性化摘要不能反向证明事实 |
+
 ## 二、Domain Inventory
 
 全系统共 **10 个活跃 Domain**（原 `Planning` 已彻底退场；原 `Companion Orchestration` 收缩为极薄的 `Conversation` 对话载体，避免与 `Tutoring` 重叠）：
@@ -26,7 +38,7 @@
 | 3 | Study | Core | 轻量主动专注挑战（`Sprint`）、执行区间与观察触发求助邀请（`HelpOffer`）；不拥有任务池、图片解释或题目 | Behavior Query 与事件 → 本域；`GetWardFocusState` ACL → EduAgent；`HelpOfferReady.v1` → Conversation |
 | 4 | Tutoring | Core | **Ward 作业受保护教学域**：`TutoringSession`、`ProblemRecord`、答案保护状态机（`TutorPermitPolicy`）、独立泄露裁判、微验证、结构化配图（`visual`）与发音；作为通用 Agent 下的强护栏 Skill 被委派；不拥有通用对话路由或自由创作产物 | Study/Memory 受权 Query → 本域；ProblemSolving ACL；教学事实 → Memory；凭证 Query → Evaluation |
 | 5 | ProblemSolving | Core | `ProblemDossier`：结构化题面、多路共识解题路线、确定性算子核验锚点、采分点与置信度；统一服务答疑、整页批改核验、动态课件基线与出题自验 | Tutoring / EduAgent → 本域；`GetProblemDossier` 受权 Query |
-| 6 | ArtifactWorkspace（目标新增） | Core | `EduArtifact`（泛化既有 `MentorCourseware`）、不可变 `ArtifactVersion`、`ArtifactBlock`/`Patch`、核验诚实状态、Undo/Redo 与资产保留生命周期；承载动态课件、批改单、教案变式卷与 Ward 创意作品 | Identity / EduAgent Commands → 本域（与 ProblemSolving 零直接依赖）；Ward 创作发布 `CreationFootprintRecorded.v1` → Evaluation & Memory |
+| 6 | ArtifactWorkspace | Core | `EduArtifact`（泛化既有 `MentorCourseware`）、不可变 `ArtifactVersion`、`ArtifactBlock`/`Patch`、核验诚实状态、Undo/Redo 与资产保留生命周期；承载动态课件、批改单、教案变式卷与 Ward 创意作品 | Identity / EduAgent Commands → 本域（与 ProblemSolving 零直接依赖）；Ward 创作发布 `CreationFootprintRecorded.v1` → Evaluation & Memory |
 | 7 | Behavior Analysis | Supporting | ObservationWindow、ObservationDay、物理活动与被动学段；不判断主观感受、作业完成或掌握 | Device Query → 本域；`ObservationRevisionPublished.v1` + Query ACL → Study/Evaluation |
 | 8 | Evaluation | Core | 晚间客观汇总报告（有证据的学习活动、独立解题凭证、好奇心与创作足迹）；原 Ward `SelfReview` 自述已退场；不反写画像 | Behavior/Study/Tutoring/ArtifactWorkspace → 本域；授权报告 Query → Guardian/Coach 与成人工作台（只读） |
 | 9 | Memory & Understanding | Core | LearningEvidence、EpisodicMemory、`Interest Signal`（含自由创作足迹）与长期客观画像；不拥有 Runtime Working Memory；严禁成人工作台隐式写回 | 已确认客观事实与兴趣信号 → 本域；`MemoryBundle` Query ACL → Tutoring/Evaluation 及显式受权成人工作台（严格只读） |
@@ -45,7 +57,7 @@ flowchart LR
     ST[Study / Core]
     TU[Tutoring / Core<br/>作业启发 · 答案保护 · 凭证]
     PS[ProblemSolving / Core]
-    AW[ArtifactWorkspace / Core · 目标<br/>EduArtifact · 版本 · Patch]
+    AW[ArtifactWorkspace / Core<br/>产物版本 · 来源 · 受众视图]
     BA[Behavior Analysis / Supporting]
     EV[Evaluation / Core]
     MU[Memory & Understanding / Core]
@@ -59,7 +71,8 @@ flowchart LR
     ST -->|目标 HelpOfferReady.v1| CV
     CV -->|目标 HelpOfferPresented.v1| ST
     CV -->|作业启发强护栏委派| TU
-    CV -->|目标 Create/Revise/Save Command| AW
+    CV -->|创建与修订请求 ACL| AW
+    AW -->|目标 材料片段与交付 Query ACL| CV
     CV -->|求解 / 批改 / 出题自验 ACL| PS
     TU -->|RequestSolve / GetProblemDossier ACL| PS
     TU -->|教学事实 / 凭证 Query ACL| EV
@@ -88,7 +101,9 @@ flowchart LR
 | `ListAcceptedEvidence` / `ReadEvidenceManifest`（目标） | Device → Behavior | 已接收清单与稳定接收游标 |
 | `GetObservationDay` / `GetSupportCandidates` / `SceneWindow`（目标） | Behavior → Evaluation/Study | 物理观察、来源版本、freshness；不暴露家长实时图像 |
 | `GetStudySession` / `GetWardFocusState`（目标） | Study → Tutoring / EduAgent | 返回 Sprint 专注态与会话状态，支撑 Ward 专注态软边界 |
-| 教学证据与凭证 Query | Tutoring → Evaluation | 原题、启发、微验证与明确状态；缺失不是通过 |
+| `GetMaterialSlice`（目标） | ArtifactWorkspace → Conversation | 按版本和片段读取授权内容，见[材料与交付查询](domain-artifact-workspace.md#材料与交付查询目标设计) |
+| `GetArtifactDelivery`（目标） | ArtifactWorkspace → Conversation / Web / App | 按受众和用途收窄内容，受限字段不得交给客户端自行过滤 |
+| `GetTutoringEvidence`（目标扩展） | Tutoring → Evaluation | 引导、实际尝试、核验范围和来源版本，见[教学证据](domain-tutoring.md#guardian-逐题推导记录查询) |
 | `GetProblemDossier` / 无状态求解核验 | ProblemSolving → Tutoring / EduAgent | 私有解投影与置信度；Ward 侧永不解除答案保护 |
 | `MemoryBundle` | Memory → Tutoring / Evaluation / 成人工作台（显式受权只读） | 校验 `verify_ward_access`；成人工作台只读不写回 |
 | `GetRecentReportSummary`（目标） | Evaluation → 成人工作台（显式受权只读） | 仅在显式关联绑定 Ward 时返回摘要，不反写历史报告 |
@@ -101,7 +116,7 @@ flowchart LR
 flowchart TB
     ACT[Ward / Guardian / Teacher / Coach / Gateway]
     IF[Interface / FastAPI、SSE、consumer]
-    APP[Application / Commands、Queries、Process Managers]
+    APP[Application / Commands、Queries、Process Managers<br/>上下文组装 · 执行协调 · 交付筛选]
     DOM[Domain / Aggregate Roots、Value Objects、Domain Services]
     PORT[Ports / Repository、Query ACL、Model、Publisher]
     INF[Infrastructure / PostgreSQL、Outbox、Celery、OSS、模型网关]

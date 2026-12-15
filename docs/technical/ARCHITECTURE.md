@@ -1,6 +1,6 @@
 # 读学系统 — 全系统技术架构概览
 
-> 版本 v5.1 · 2026-11-28 | 本文档为读学系统（Duxue）的**系统级技术架构概览**，涵盖系统拓扑与端侧分工、核心数据流、权限模型、合规与性能基线。领域所有权与 Domain Map 由 [DDD 系统级 Overview](ddd-overview.md) 唯一维护；多对话与教育通用 Agent 编排见 [Conversation Domain](domain-conversation.md)；多形态可修订产物与 `MathStage` 渲染见 [ArtifactWorkspace Domain](domain-artifact-workspace.md)；物理 Schema 与绑定表由 [Server 端详细技术设计](design-server.md) 唯一维护。
+> 版本 v5.2 · 2026-12-15 | 本文档为读学系统（Duxue）的**系统级技术架构概览**，涵盖系统拓扑与端侧分工、核心数据流、权限模型、合规与性能基线。领域所有权与 Domain Map 由 [DDD 系统级 Overview](ddd-overview.md) 唯一维护；多对话与教育通用 Agent 编排见 [Conversation Domain](domain-conversation.md)；多形态可修订产物与 `MathStage` 渲染见 [ArtifactWorkspace Domain](domain-artifact-workspace.md)；物理 Schema 与绑定表由 [Server 端详细技术设计](design-server.md) 唯一维护。
 
 ---
 
@@ -51,7 +51,7 @@ graph TB
     subgraph SERVICES["服务端应用层 (FastAPI Application)"]
         API_AUTH["Identity & Relationship<br/>（JWT · 角色鉴权 · Guardian-Ward 绑定）"]
         API_DEV["Device & Ingestion<br/>（预签名 PUT URL · 帧元数据 · 心跳）"]
-        API_AGENT["Conversation & EduAgentOrchestrator<br/>（多对话 Thread · RolePolicy · Goal-Driven Loop · SSE）"]
+        API_AGENT["Conversation & EduAgentOrchestrator<br/>（目标：授权上下文 · 统一执行循环 · SSE）"]
         API_AW["ArtifactWorkspace<br/>（EduArtifact 版本链 · Patch 修订 · Undo/Redo · 保存）"]
         API_EVAL["Evaluation & Study<br/>（Sprint 专注态 · 晚间分口径报告 · 解题凭证 · 创作足迹）"]
     end
@@ -79,9 +79,11 @@ graph TB
     NGINX --> API_AUTH & API_AGENT & API_AW & API_EVAL
 
     %% 编排与核验
-    API_AGENT --> WORKER_PS & WORKER_TUT & WORKER_RENDER
+    API_AGENT --> WORKER_PS & WORKER_TUT
+    API_AGENT -->|目标：受权引用与产物操作| API_AW
+    API_AW -.->|目标：指定版本的受众视图| API_AGENT
     API_AGENT -.->|显式受权只读| MEMORY_ENGINE & API_EVAL
-    API_AW --> WORKER_RENDER
+    API_AW -->|产物制作与渲染| WORKER_RENDER
 
     %% 持久化与异步观察
     API_AUTH & API_DEV & API_AGENT & API_AW & API_EVAL --> PG & REDIS
@@ -92,6 +94,8 @@ graph TB
 
 ---
 
+**目标链路的读法**。图中箭头表示调用或数据流。双端共享应用层执行逻辑，保留各自的接入协议。简单回答可直接返回。需要复用成果时按版本读取，只有创建或修改才进入产物写流程。晚报仍可独立发布。领域所有权与事务边界见 [DDD 总览](ddd-overview.md)，实施优先级见[五阶段路线](topic-edu-agent-evolution.md)。
+
 ## 三、领域边界与详细设计
 
 为避免概览与领域文档分别维护 Context 图而漂移，领域所有权、跨 Domain 集成与统一语言唯一维护于 [DDD 系统级 Overview](ddd-overview.md)。
@@ -99,6 +103,7 @@ graph TB
 | 需要了解的内容 | 唯一详情文档 |
 |---|---|
 | Domain Inventory、Domain Map 与跨域稳定契约 | [DDD 系统级 Overview](ddd-overview.md) |
+| 双端执行、材料引用、交付与学习证据的改动建议及验收顺序 | [教育通用 Agent 架构演进方案（评审稿）](topic-edu-agent-evolution.md) |
 | 多对话 `ConversationThread`、`EduAgentOrchestrator`、`RolePolicy` 与 Skill/Tool 归属 | [Conversation Domain](domain-conversation.md) |
 | `EduArtifact` 多形态产物、版本链、局部修订、主动保存与 `MathStage` 渲染隔离 | [ArtifactWorkspace Domain](domain-artifact-workspace.md) |
 | Ward 作业强护栏答疑、答案保护、结构化配图（`visual`）与联网检索 | [Tutoring Domain](domain-tutoring.md) |

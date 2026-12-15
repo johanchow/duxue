@@ -6,7 +6,7 @@
 
 ### 9.1 边界与模型
 
-Evaluation 按日读取已授权的观察与答疑证据，展示主动保存的作品。报告只在存在对话内微验证时附解题凭证；本期不核算作业和探索分钟数。
+Evaluation 按日读取已授权的观察与答疑证据，展示主动保存的作品。报告按授予的可见范围展示有引导且有实质尝试的过程，仅在来源明确核验时标注通过范围；本期不核算作业和探索分钟数。
 
 | 对象 | Canonical type | Identity | 新属性/行为与不变量责任 |
 |---|---|---|---|
@@ -61,7 +61,7 @@ GetEveningReport(actor, ward_id, local_date, version?)
      observation: {estimated_activity_seconds?, still_seconds?, away_seconds?,
                    coverage, episodes, missing_reasons},
      tutoring: {asked_count?, verified_count?, certificates},
-     subjective_section?, source_freshness, supersedes_version?}
+     source_freshness, supersedes_version?}
 GetGuardianReportInbox(actor, after_cursor?, limit)
  -> {items: [{report_id, ward_id, local_date, latest_version, published_at}], next_cursor}
 ```
@@ -71,6 +71,12 @@ GetGuardianReportInbox(actor, after_cursor?, limit)
 凭证状态取源于 Tutoring 受权 Query 的教学判定，映射为 `verified`、`in_progress`、`unverified`。无提问时为空列表；来源查询失败时为 unavailable，不写“今天没有问题”。题目与微验证按 problem/session ID 去重，不能按聊天轮数计算卡点数。
 
 报告中的“观察学习活动”采用 Behavior 的指标名称与口径；没有基线或家长介入反馈时不展示“省下 90 分钟”“零介入已达成”。净省陪读时间、同量作业效率和干预因果属于效果实验，不由报告模型推测。
+
+#### 教学证据与补充发布（目标扩展）
+
+`PublishEveningReport` 通过 [GetTutoringEvidence](domain-tutoring.md#多模态教学证据目标扩展) 获取截止时刻的事实。将来源版本与缺失原因写入当前快照。教学尝试与创作足迹分区展示。未观察到后续尝试、尝试未核验、来源不可用分别说明。只有指定步骤被核验时才可对该步骤标注通过，禁止扩大成全题或长期掌握。
+
+沿用 §9.2 的本地发布命令和 §9.4 的对账机制。迟到图片获得授权且来源版本更新后，以新指纹发布补充版，原版保持不变；重复来源不发新版。Memory 延迟不阻塞报告，长期摘要不得替代缺失证据。读取历史详情也要重查当前权限，失效引用只说明不可用。
 
 ### 9.4 物理映射与 Infrastructure Design Card
 
