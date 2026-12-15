@@ -390,19 +390,22 @@ def test_browser_revises_then_downloads_via_authenticated_proxy(
                 sleep(0.1)
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            page = browser.new_page()
+            page = browser.new_page(locale="zh-CN")
             assert page.request.post(
                 url + "/api/auth/login",
                 headers={"Origin": url},
                 data={"email": "fixture@example.test", "password": "fixture"},
             ).ok
             page.goto(url)
-            page.get_by_role("button", name="▤资源库").click()
+            page.get_by_role("button", name="资源库", exact=True).click()
             page.get_by_role("button", name="Test Diagram", exact=False).click()
-            page.get_by_label("修订教学资源").fill("修改说明")
+            page.get_by_label("更多产物操作").click()
+            page.get_by_role("button", name="在对话中修订").click()
+            page.get_by_label("教学任务").fill("修改说明")
             page.get_by_role("button", name="提交修订").click()
             page.get_by_text("Changed caption", exact=True).first.wait_for()
             assert page.locator("figure.creative-diagram img").count() > 0
+            page.get_by_label("更多产物操作").click()
             with page.expect_download() as download:
                 page.get_by_role("link", name="导出 PDF").click()
             target = tmp_path / "download.pdf"
@@ -510,3 +513,67 @@ def test_audio_delivery_addresses_are_versioned_and_authorized(
     db.commit()
     other_headers = {"Authorization": "Bearer " + create_access_token(user_id=other.id, role="guardian")}
     assert client.get(old_url, headers=other_headers).status_code == 404
+
+
+@pytest.mark.parametrize("fail_after_first", [False, True])
+def test_repeated_creative_skill_commits_once_per_output(
+    db, adult_session, monkeypatch, fail_after_first
+):
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from app.infrastructure.persistence.models import CreativeWork
+
+    _, send = adult_session
+    created = []
+    def choose(**kwargs):
+        steps = kwargs.get("completed_steps", [])
+        if steps and fail_after_first:
+            raise ModelGatewayError("model_unavailable")
+        if len(steps) == 2:
+            return SkillChoice(action="finish", skill="general", answer="已完成")
+        return SkillChoice(action="run_skill", skill="edu.creative_studio",
+                           sub_goal=["工人", "工厂主"][len(steps)])
+
+    def generate(content, **kwargs):
+        created.append(content)
+        return {"title": content, "blocks": [{"kind": "markdown", "text": content}]}
+
+    monkeypatch.setattr(ws, "has_main_agent", lambda: False)
+    monkeypatch.setattr(ws, "choose_skill", choose)
+    monkeypatch.setattr(studio, "generate_creative_payload", generate)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    initial = db.query(CreativeWork).count()
+    response = send("制作两张角色卡", command_id="two-cards")
+    assert response.status_code == 200, response.text
+    reply = response.json()
+    assert send("制作两张角色卡", command_id="two-cards").json() == reply
+    assert bool(reply.get("partial_failure")) is fail_after_first
+    assert created == (["工人"] if fail_after_first else ["工人", "工厂主"])
+    assert len({a["artifact_id"] for a in reply["artifacts"]}) == len(created)
+    assert db.query(CreativeWork).count() - initial == len(created)
+
+
+def test_overlapping_turns_recheck_receipt_before_creating_documents(
+    db, adult_session, monkeypatch
+):
+    """Finish the retry between the original request's read and write transactions."""
+    from app.infrastructure.persistence.models import CreativeWork
+
+    _, send = adult_session
+    winner = []
+    attempts = []
+    def request():
+        return send("绘制月相", command_id="overlap", skill_hint="edu.creative_studio")
+
+    def generate(**kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            winner.append(request().json())
+        return {"title": "月相", "blocks": [{"kind": "markdown", "text": "月相变化"}]}
+
+    monkeypatch.setattr(studio, "generate_creative_payload", generate)
+    monkeypatch.setattr(studio, "review_delivery", lambda *args: None)
+    initial = db.query(CreativeWork).count()
+    reply = request()
+    assert reply.status_code == 200, reply.text
+    assert reply.json() == winner[0]
+    assert db.query(CreativeWork).count() == initial + 1

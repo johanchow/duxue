@@ -215,6 +215,13 @@ sequenceDiagram
 
 目标设计中，PostgreSQL 保存运行回执，Redis 传递实时通知。仅允许从 `running` 条件更新到 `completed`、`failed` 或 `cancelled`。完成与取消并发时，先提交者确定终态，另一方读取已有结果。只有成功转为取消时才发取消通知。执行器在下一次调用前重查状态，通知丢失也不能恢复已取消的运行。共享回执和终态竞争处理仍需实现与验证。
 
+#### 第一阶段实现边界
+
+- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/selected_skill.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
+- **重发与部分交付**　成人线程沿用 `GuardianConversationTurn` 唯一键，提交前锁定线程再读回执，文档和回复一起提交。新回执校验请求摘要、技能选择和历史代次。并发重发可能重复调用模型，已提交的文档只保存一次。课件命令按线程、代次和命令派生键，直接生图按创作步骤与工具参数派生键。后续规划失败时保留已通过核验的成果。清空对话使迟到回复失效。
+- **取消**　[通用循环](../../duxue-server/app/agent_runtime/loop.py)在规划返回和调用工具前检查取消，终态竞争由进程内运行记录的锁裁决。学生端另有持久化命令与 Run 校验。成人端能跨实例读取已提交的对话结果，在途运行仍未实现跨实例取消与恢复。取消不撤销已经提交的领域操作。
+- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权，显式请求返回 501，模型误选时提示当前限制。
+
 ### 3.2 State-change Trigger Matrix
 
 | Trigger and source | Trigger class | Interface / entrypoint | Receiving Command / PM | Aggregate / domain method | Local domain event | Outbox / next action | Consistency, idempotency, failure |

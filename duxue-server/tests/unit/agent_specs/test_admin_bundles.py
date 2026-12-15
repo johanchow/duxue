@@ -487,3 +487,18 @@ def test_retired_companion_workflow_compiles_without_scene_switch_gate():
         )
     assert seen == ["intent", "decide"]
     assert result["results"]["companion.final_route"] == {"target": "tutoring"}
+
+
+def test_execution_upgrade_changes_only_known_rules_and_preserves_custom_text():
+    from scripts.upgrade_agent_execution import OLD_RULE, REVIEW_SCOPE, STEP_RULE, upgrade_prompts
+
+    files = {
+        "agents/edu.main-agent.json": {"prompt": {"template": "前置。" + OLD_RULE + "。后置"}},
+        "agents/edu.skill-planner.json": {"prompt": {"template": "自定义规划规则"}},
+        "agents/edu.creative-review.json": {"prompt": {"template": "保留审核要求"}},
+    }
+    upgrade_prompts(files)
+    upgrade_prompts(files)
+    assert files["agents/edu.main-agent.json"]["prompt"]["template"] == "前置。" + STEP_RULE + "。后置"
+    assert files["agents/edu.skill-planner.json"]["prompt"]["template"] == "自定义规划规则"
+    assert files["agents/edu.creative-review.json"]["prompt"]["template"] == "保留审核要求\n" + REVIEW_SCOPE

@@ -1,6 +1,6 @@
 # 教育通用 Agent 架构演进方案
 
-> 评审稿 · 2026-12-15 · 代码审查基线 `ab6904c`。本文记录改动建议、依据和验收方法。下文的目标架构尚未实施，优先级为建议顺序。
+> 评审稿 · 2026-12-15 · 代码审查基线 `ab6904c`。本文记录改动建议、依据和验收方法。第一阶段首批改动已验收，第二阶段进入计划评审。
 
 ## 五阶段技术路线
 
@@ -56,11 +56,9 @@ flowchart TB
 
 **阶段目标**　学生与成人共用能力选择、调用和结果回传机制。各端只暴露有权且能够执行的能力，继续执行各自的教育与安全策略。
 
-### 现状与问题
+### 实施进度
 
-[通用循环](../../duxue-server/app/agent_runtime/loop.py)已有工具执行、策略和门禁。[成人复合入口](../../duxue-server/app/application/agent_entry/selected_skill.py#L858)默认每轮最多执行三个技能，并按技能名阻止再次调用。[现有契约测试](../../duxue-server/tests/contract/api/test_education_documents.py#L497)刻意覆盖防循环和部分失败交付。该规则也会阻止同一能力处理第二份不同材料。
-
-[学生端主 Agent](../../duxue-server/app/application/capabilities/workspace/education_workspace.py#L500)允许开放探索选择创作或互动课件。[学生端执行分支](../../duxue-server/app/application/agent_entry/companion_coordinator.py#L515)在有附件时排除直接创作，且该分支未见与成人端对等的互动课件执行入口。[主 Agent 路径](../../duxue-server/app/application/agent_entry/companion_coordinator.py#L323)还将 Sprint ID 置空，而[创作提醒](../../duxue-server/app/application/commands/creative_works.py#L51)依赖偏题标记与有效 Sprint。提醒是否漏触发需联调验证。
+审查基线中，成人入口按技能名阻止第二次调用，学生入口不能用附件创作，主 Agent 还会丢失 Sprint 标识。当前实现与限制见 [Conversation 第一阶段实现边界](domain-conversation.md#第一阶段实现边界)和 [Agent 配置与能力校验](design-agent.md#46-双端能力注册与发布检查目标设计)。学生端只能使用已接通的交付方式，互动课件仍需学生授权的创建、读取及展示路径。
 
 ### 技术方案
 

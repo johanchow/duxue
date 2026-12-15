@@ -1,6 +1,8 @@
 """Execute model-selected single or composite skills with domain-owned delivery results."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
+import json
 from typing import Any
 
 from fastapi import HTTPException
@@ -27,6 +29,82 @@ class CompositeTurnOutcome:
     summary_content: str | None = None
     completed_skills: tuple[str, ...] = ()
     partial_failure_note: str | None = None
+
+
+def _read_step(choice):
+    if choice.inspect_crop:
+        args = choice.inspect_crop.model_dump()
+        args["image_ref"] = str(args["image_ref"])
+        return OrchestratorStep(action="call_tool", tool_id="image.inspect_crop", tool_args=args)
+    if choice.search:
+        return OrchestratorStep(action="call_tool", tool_id="web.search", tool_args=choice.search.model_dump())
+    return None
+
+
+def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None):
+    """Only read tools may run during routing. The coordinator owns all writes."""
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.capabilities.workspace.education_workspace import run_main_step
+
+    tools, skills = build_default_registries()
+    calls = []
+    choice = None
+
+    def plan(state):
+        nonlocal choice
+        observations, images = [], list(preloaded_images)
+        for result in state["tool_results"]:
+            data = dict(result["data"])
+            if result["tool_id"] == "image.inspect_crop" and (crop := data.pop("data_url", None)):
+                images.append(crop)
+            observations.append({**result, "data": data})
+        choice = run_main_step(
+            content=content, keys=keys, previous=previous, role="ward", owner=owner,
+            preloaded_images=images, locked_skill=locked_skill, tool_results=observations,
+        )
+        if choice.action == "call_read_tool":
+            step = _read_step(choice)
+            spec = tools.get_spec(step.tool_id) if step else None
+            if (choice.teaching_policy == "standard" and spec and spec.access == "read"
+                    and step not in calls and len(calls) < 2):
+                calls.append(step)
+                return step
+            choice = MainAgentStep(action="respond", teaching_policy=choice.teaching_policy,
+                                   answer="暂时没有查到更多可靠资料，可以换个角度继续探索。")
+        # The coordinator consumes a decision, never an unguarded model reply.
+        return OrchestratorStep(action="respond", content=choice.action)
+
+    def protected_route(phase, candidate):
+        if phase != "respond" or not choice or candidate.content != choice.action:
+            return False
+        return choice.teaching_policy == "standard" or (
+            choice.action == "run_skill" and choice.skill == "edu.homework_tutoring"
+        )
+
+    engine = EduAgentOrchestrator(
+        tool_registry=tools, skill_registry=skills, max_steps=3, max_gate_repairs=0,
+        gates=GateRunner({"tutoring.answer_protection": protected_route}),
+    )
+    outcome = engine.run(
+        ctx=ToolContext(actor_id=owner, actor_role="ward", extras={"source_images": preloaded_images}),
+        message=content, attachments=keys, planner=plan,
+    )
+    if outcome.status != "completed" or not choice:
+        return MainAgentStep(action="run_skill", skill="edu.homework_tutoring", teaching_policy="homework")
+    return choice
+
+
+def _executable_ids(role, tools, skills):
+    from app.application.agent_entry.role_policy import evaluate_role_policy
+    from app.application.capabilities.workspace.education_workspace import (
+        executable_catalog, planner_allowed_skills,
+    )
+
+    return {
+        item["id"] for item in executable_catalog(
+            evaluate_role_policy(role=role), planner_allowed_skills(), registries=(tools, skills)
+        )
+    }
 
 
 def execute_selected_skill(
@@ -89,6 +167,8 @@ def execute_selected_skill(
         return evaluate
 
     tools, skills = build_default_registries()
+    if skill not in _executable_ids(role, tools, skills):
+        raise HTTPException(403, "skill not permitted")
     orchestrator = EduAgentOrchestrator(
         tool_registry=tools,
         skill_registry=skills,
@@ -125,7 +205,6 @@ def _collect_inline_media(
 ) -> list[dict[str, Any]]:
     """Materialize validated inline ChatMediaItem[] (image/audio/video) from tool results."""
     import base64
-    from hashlib import sha256
 
     items: list[dict[str, Any]] = []
     seen_keys: set[str] = set()
@@ -329,6 +408,7 @@ def run_adult_composite_turn(
     requested_skills=(),
     authorized_history_images=None,
     max_skills: int = MAX_SKILLS_PER_TURN,
+    command_scope: str | None = None,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
     from app.application.agent_entry.handoff_context import effective_attachments_for_step
@@ -344,6 +424,9 @@ def run_adult_composite_turn(
     documents: list[Any] = []
     completed_steps: list[dict[str, Any]] = []
     executed_skills: list[str] = []
+    # Scoped to this turn (and hence one active version/anchor). Reserve only
+    # after load_skill, since loading and dispatch use two planner passes.
+    dispatched: set[tuple[str, str, tuple[str, ...], bool]] = set()
     recommend_courseware = False
     courseware_prompt: str | None = None
     courseware_id: str | None = None
@@ -532,6 +615,11 @@ def run_adult_composite_turn(
             merged_prev = {**_merged_previous(), "original_request": message}
             if args.get("tool_results"):
                 merged_prev = {**merged_prev, "tool_results": list(args["tool_results"])}
+            if command_scope and target_skill == "edu.creative_studio":
+                identity = [command_scope, target_skill, sub_goal.strip(), step_attachments,
+                            active_artifact, bool(args.get("intermediate_only"))]
+                step_id = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+                _context = replace(_context, extras={**_context.extras, "step_id": step_id})
             doc = ws.build_document(
                 owner=owner,
                 content=sub_goal,
@@ -691,20 +779,10 @@ def run_adult_composite_turn(
                 main_step = ws.run_main_step(**main_kwargs)
 
                 if main_step.action == "call_read_tool" and search_count < 2:
-                    if main_step.inspect_crop:
+                    read = _read_step(main_step)
+                    if read:
                         search_count += 1
-                        return OrchestratorStep(
-                            action="call_tool",
-                            tool_id="image.inspect_crop",
-                            tool_args=main_step.inspect_crop.model_dump(),
-                        )
-                    if main_step.search:
-                        search_count += 1
-                        return OrchestratorStep(
-                            action="call_tool",
-                            tool_id="web.search",
-                            tool_args=main_step.search.model_dump(),
-                        )
+                        return read
 
                 if main_step.action == "respond" or not main_step.skill:
                     media_items = _collect_inline_media(
@@ -855,9 +933,15 @@ def run_adult_composite_turn(
                     return _respond()
 
         # action == "run_skill": code-enforced deduplication & preconditions.
-        if target in executed_skills or len(executed_skills) >= max_skills:
+        if len(executed_skills) >= max_skills:
             summary_content = _default_summary()
             return _respond()
+
+        if target not in executable_ids:
+            if documents or courseware_id:
+                partial_failure_note = "后续能力当前不可用，已保留完成的成果。"
+                return _respond()
+            raise HTTPException(403, "skill not permitted")
 
         step_attachments = effective_attachments_for_step(
             attachments, step_image_refs, authorized_history_images
@@ -877,6 +961,13 @@ def run_adult_composite_turn(
 
         # Target skill is now loaded: consume pending_choice and execute.
         intermediate_only = bool(pending_choice and pending_choice.intermediate_only and not requested_skills and not skill_hint)
+        # Courseware uses a single revision slot and command per turn.
+        if target == "edu.interactive_courseware" and target in executed_skills:
+            return _respond()
+        step_key = (target, sub_goal.strip(), tuple(step_attachments), intermediate_only)
+        if step_key in dispatched:
+            return _respond()
+        dispatched.add(step_key)
         pending_choice = None
 
         if target in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
@@ -944,7 +1035,7 @@ def run_adult_composite_turn(
                 summary_content = pending_choice.answer or _default_summary()
                 return _respond()
             next_target = pending_choice.skill
-            if next_target in executed_skills or next_target == "general":
+            if next_target == "general":
                 summary_content = _default_summary()
                 return _respond()
             return OrchestratorStep(action="load_skill", skill_id=next_target)
@@ -958,6 +1049,18 @@ def run_adult_composite_turn(
 
         summary_content = _default_summary()
         return _respond()
+
+    def bounded_plan(state):
+        from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
+
+        nonlocal partial_failure_note
+        try:
+            return planner(state)
+        except (ModelGatewayError, ModelTimeBudgetExceeded):
+            if not documents and not courseware_id:
+                raise
+            partial_failure_note = "已保留完成的成果，后续步骤暂时无法继续。"
+            return _respond()
 
     def _honesty_gate(phase, candidate):
         if phase == "write":
@@ -981,6 +1084,7 @@ def run_adult_composite_turn(
         return domain_reply is not None and bool(domain_reply.get("content"))
 
     tools, skills = build_default_registries()
+    executable_ids = _executable_ids(role, tools, skills)
     orchestrator = EduAgentOrchestrator(
         tool_registry=tools,
         skill_registry=skills,
@@ -1008,7 +1112,7 @@ def run_adult_composite_turn(
         ),
         message=message,
         attachments=attachments,
-        planner=planner,
+        planner=bounded_plan,
     )
     if isinstance(first_failure, PhotoUnavailable):
         last_tool = run.tool_results[-1] if run.tool_results else None

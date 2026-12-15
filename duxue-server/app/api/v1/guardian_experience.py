@@ -4,6 +4,7 @@
 严禁在此模块新增 HTTP 端点；严格隔离于 Ward 聚合。
 """
 
+import hashlib
 import secrets
 from datetime import datetime, timezone
 from typing import Annotated
@@ -107,6 +108,9 @@ def execute_turn(
     purpose = MENTOR_PURPOSE if body.mode == "guardian_explain" else "conversation"
     state = _state(body.state_token, principal, purpose) if body.state_token else {}
 
+    # Keep request identity in the private continuation, never in model input or public replies.
+    request_digest = hashlib.sha256(body.model_dump_json(exclude={"command_id"}).encode()).hexdigest()
+
     def replay(session, thread):
         past = (
             session.query(GuardianConversationTurn)
@@ -116,7 +120,9 @@ def execute_turn(
         if past is None:
             return None
         if (
-            past.content != body.content
+            past.continuation.get("_request_digest", request_digest) != request_digest
+            or ("_request_digest" not in past.continuation and body.active_artifact is not None)
+            or past.content != body.content
             or past.attachments != body.attachment_keys
             or past.mode != body.mode
             or past.reply.get("skill_hint") != skill_hint
@@ -131,6 +137,11 @@ def execute_turn(
     if body.thread_id:
         thread = thread_for(db, principal, body.thread_id)
         version = thread.version
+        # The courseware repository scopes commands to the owner, while turn
+        # commands are scoped to the thread. Keep long client IDs within 128 chars.
+        command_scope = hashlib.sha256(
+            f"{thread.id}:{thread.history_generation}:{body.command_id}".encode()
+        ).hexdigest()
         existing = replay(db, thread)
         if existing is None:
             recent = (
@@ -169,6 +180,7 @@ def execute_turn(
                 )
                 if not state.get("handoff"):
                     state = {**previous.continuation, "window": window}
+                    state.pop("_request_digest", None)
             elif not state.get("handoff"):
                 state = {}
 
@@ -218,7 +230,7 @@ def execute_turn(
 
                 return start_courseware_from_turn(
                     guardian_id=UUID(principal.user_id),
-                    command_id=f"turn-{body.command_id}",
+                    command_id=f"turn-{command_scope}",
                     prompt_text=prompt_text,
                     attachment_keys=attachment_keys,
                     thread_id=thread_id,
@@ -237,7 +249,7 @@ def execute_turn(
                 return revise_courseware_from_turn(
                     guardian_id=UUID(principal.user_id),
                     courseware_id=UUID(courseware_id),
-                    command_id=f"turn-rev-{body.command_id}",
+                    command_id=f"turn-rev-{command_scope}",
                     instruction=instruction,
                     base_version_no=base_version_no,
                     expected_state_revision=expected_state_revision,
@@ -266,6 +278,7 @@ def execute_turn(
                     active_artifact=active_artifact_ctx,
                     skill_hint=skill_hint,
                     requested_skills=requested_skills,
+                    command_scope=command_scope,
                 )
                 documents = composite.documents
                 if not documents:
@@ -429,7 +442,7 @@ def execute_turn(
                             content=body.content,
                             attachments=body.attachment_keys,
                             reply=answer,
-                            continuation=continuation,
+                            continuation={**continuation, "_request_digest": request_digest},
                         )
                     )
                     if row.title == "新对话" and body.content:

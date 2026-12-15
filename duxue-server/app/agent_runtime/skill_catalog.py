@@ -36,4 +36,7 @@ def configured_skills(files):
             raise ValueError(f"{path}: mandatory gates changed")
         if not set(declaration["tools"]).issubset(baseline["tools"]):
             raise ValueError(f"{path}: tool authority cannot expand")
+        for command in {"artifact.create_or_revise", "tutoring.run_homework_turn"} & set(baseline["tools"]):
+            if command not in declaration["tools"]:
+                raise ValueError(f"{path}: missing execution tool {command}")
     return declarations

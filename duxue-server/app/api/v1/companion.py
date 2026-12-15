@@ -232,7 +232,7 @@ def companion_messages(
 
 def companion_turn(
     body: CompanionTurnRequest, request: Request, response: Response,
-    principal: Principal = Depends(current_ward), db: Session = Depends(get_db),
+    principal: Principal = Depends(current_ward), db: Session = Depends(get_db), *, skill_hint: str | None = None,
 ):
     """Create or continue exactly one controlled companion domain Run (invoked by /v1/agent/turns)."""
     def invoke(db):
@@ -241,6 +241,7 @@ def companion_turn(
             result = CompanionCoordinator(db).handle(
                 ward_id=principal.user_id,
                 content=body.content,
+                skill_hint=skill_hint,
                 voice_display_text=body.voice_display_text,
                 thread_id=body.thread_id,
                 expected_thread_version=body.expected_thread_version,

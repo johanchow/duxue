@@ -233,7 +233,7 @@ class CompanionCoordinator:
     def handle(
         self, *, ward_id: str, content: str, thread_id: str | None,
         expected_thread_version: int | None, route_hint: str | None,
-        command_id: str | None = None,
+        command_id: str | None = None, skill_hint: str | None = None,
         study_session_id: str | None = None,
         tutoring_directive: str | None = None, tutoring_intent: str | None = None,
         attachment_keys: list[str] | None = None,
@@ -251,6 +251,8 @@ class CompanionCoordinator:
             "structured_command": structured_command,
         }
         fingerprint = {"thread_id": thread_id, "expected_version": expected_thread_version, "route_hint": route_hint, "turn": turn}
+        if skill_hint:
+            fingerprint["skill_hint"] = skill_hint
         if voice_display_text:
             fingerprint["voice_display_text"] = voice_display_text
         digest = self._digest(fingerprint)
@@ -297,12 +299,24 @@ class CompanionCoordinator:
                 self.db, ward_id=ward_id, thread_id=thread.id, exclude_turn_id=None,
             )
             state["images"] = current_turn_images(ward_id, attachment_keys)
+            sprint = None
+            if "off_sprint_topic" in intent_schema["properties"]:
+                sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
+            state["sprint_id"] = sprint.id if sprint else None
+
+            def classify_intent():
+                return self.classifier.propose(
+                    content=content, focus_agent_type=getattr(focus_run, "agent_type", None),
+                    recent_utterances=state["recent_utterances"], current_images=state["images"],
+                    **({"sprint_topic": sprint.topic} if sprint else {}),
+                )
+
             use_unified_main_agent = (
                 "edu.main-agent" in load_definitions().units
                 and type(self.classifier) is ModelIntentClassifier
             )
             if use_unified_main_agent:
-                from app.application.capabilities.workspace.education_workspace import run_main_step
+                from app.application.agent_entry.selected_skill import plan_ward_turn
 
                 window = [
                     {
@@ -312,38 +326,40 @@ class CompanionCoordinator:
                     for item in (state["recent_utterances"] or [])[-8:]
                 ]
                 try:
-                    main_step = run_main_step(
+                    main_step = plan_ward_turn(
                         content=content,
                         keys=attachment_keys,
                         previous={"window": window},
-                        role="ward",
                         owner=ward_id,
                         preloaded_images=state["images"],
+                        locked_skill=skill_hint,
                     )
                     state["main_agent_step"] = main_step
-                    state["sprint_id"] = None
+                    creative = (main_step.action == "run_skill"
+                                and main_step.teaching_policy == "standard"
+                                and main_step.skill == "edu.creative_studio")
+                    # The legacy intent model owns the published off-topic label.
+                    # Only consult it when a creative request meets a live Sprint.
+                    focus = classify_intent() if creative and sprint else None
+                    if focus and focus.teaching_policy != "standard":
+                        state["proposal"] = focus
+                        state.pop("main_agent_step", None)
+                        return
                     state["proposal"] = IntentProposal(
                         intent="unclear" if main_step.finish_reason == "needs_clarification" else "tutoring",
                         teaching_policy=main_step.teaching_policy or "homework",
                         history_image_ref="needed" if main_step.source_image_refs else "none",
                         thinking_effort="low",
-                        creative_work=(
-                            main_step.teaching_policy == "standard"
-                            and main_step.skill == "edu.creative_studio"
-                        ),
+                        creative_work=creative,
+                        off_sprint_topic=bool(focus and focus.off_sprint_topic),
                     )
                     return
                 except Exception:  # noqa: BLE001 - fall back cleanly to legacy companion.intent
-                    pass
-            sprint = None
-            if "off_sprint_topic" in intent_schema["properties"]:
-                sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
-            state["sprint_id"] = sprint.id if sprint else None
-            state["proposal"] = self.classifier.propose(
-                content=content, focus_agent_type=getattr(focus_run, "agent_type", None),
-                recent_utterances=state["recent_utterances"], current_images=state["images"],
-                **({"sprint_topic": sprint.topic} if sprint else {}),
-            )
+                    state.pop("main_agent_step", None)
+            fallback = classify_intent()
+            if skill_hint and fallback.teaching_policy == "standard":
+                fallback = fallback.model_copy(update={"creative_work": skill_hint == "edu.creative_studio"})
+            state["proposal"] = fallback
 
         def cross_scene(state):
             proposal = state["proposal"]
@@ -540,12 +556,12 @@ class CompanionCoordinator:
                     from app.application.agent_entry.selected_skill import execute_selected_skill
                     from app.application.commands.creative_works import create_candidate
                     creative = (proposal.creative_work and proposal.teaching_policy == "standard"
-                                and not structured_command and not attachment_keys)
+                                and not structured_command)
                     if creative:
                         tool, skill = "artifact.create_or_revise", "edu.creative_studio"
                         arguments = {"artifact_type": "creative_work"}
                         def invoke():
-                            return create_candidate(self.db, invocation)
+                            return create_candidate(self.db, invocation, images=routing.get("images"))
                     else:
                         tool, skill = "tutoring.run_homework_turn", "edu.homework_tutoring"
                         arguments = {"content": turn["content"]}

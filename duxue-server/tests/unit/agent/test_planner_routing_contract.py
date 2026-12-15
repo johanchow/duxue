@@ -70,3 +70,32 @@ def test_contract_error_preserves_validation_detail():
     assert exc_info.value.outcome == "contract_error"
     assert exc_info.value.detail is not None
     assert "edu.unknown_skill" in exc_info.value.detail
+
+
+def test_disabled_ward_courseware_never_claims_success_or_overrides_homework(monkeypatch):
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    unit = SimpleNamespace(tools=[], output_schema=MainAgentStep.model_json_schema())
+    monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
+    def propose(name, payload, images=None):
+        assert "edu.interactive_courseware" not in {item["id"] for item in payload["skills"]}
+        return MainAgentStep(action="run_skill", skill="edu.interactive_courseware",
+                             teaching_policy="standard", answer="已制作完成")
+    monkeypatch.setattr(ws, "proposal", propose)
+    step = ws.run_main_step(content="做互动演示", role="ward")
+    assert step.action == "respond" and "暂时" in step.answer
+    monkeypatch.setattr(ws, "proposal", lambda *a, **kw: MainAgentStep(
+        action="respond", answer="代写", teaching_policy="homework"))
+    step = ws.run_main_step(content="完成作业", role="ward", locked_skill="edu.creative_studio")
+    assert step.skill == "edu.homework_tutoring" and not step.answer
+
+
+def test_release_rejects_skill_missing_its_write_handler():
+    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
+    from copy import deepcopy
+
+    skills = deepcopy(bootstrap_skills())
+    skills["skills/edu.creative_studio.json"]["tools"].remove("artifact.create_or_revise")
+    with pytest.raises(ValueError, match="artifact.create_or_revise"):
+        configured_skills(skills)

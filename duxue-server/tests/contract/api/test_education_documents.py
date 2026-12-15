@@ -318,6 +318,11 @@ def test_adult_courseware_handoff_replays_through_unified_turn(client, db, monke
         client.post("/v1/agent/turns", json=request, headers=headers).json()
         == response.json()
     )
+    changed = {**request, "active_artifact": {
+        "artifact_id": response.json()["courseware_id"],
+        "artifact_type": "interactive_courseware", "base_version_no": 1,
+    }}
+    assert client.post("/v1/agent/turns", json=changed, headers=headers).status_code == 409
 
 
 def test_model_plans_general_search_and_uses_its_result(client, db, monkeypatch):

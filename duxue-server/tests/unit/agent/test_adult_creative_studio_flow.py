@@ -893,3 +893,32 @@ def test_creative_revision_with_no_valid_target_reports_plain_language():
         )
     assert failure.value.status_code == 422
     assert failure.value.detail == "这次修改未能定位到原稿中的段落，原稿已保留。请指出要修改的段落，或说明要新增的内容。"
+
+
+@pytest.mark.parametrize("main", [False, True])
+@pytest.mark.parametrize("goals, expected", [
+    (["工人", "工厂主", " 工厂主 "], ["工人", "工厂主"]),
+    (["工人", "工厂主", "记者", "医生"], ["工人", "工厂主", "记者"]),
+])
+def test_reuse_skill_for_distinct_outputs_only(monkeypatch, main, goals, expected):
+    from app.agent_specs.education_workspace import MainAgentStep, SkillChoice
+    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    choices = iter(goals)
+    def choose(**kwargs):
+        return (MainAgentStep if main else SkillChoice)(
+            action="run_skill", skill="edu.creative_studio", sub_goal=next(choices)
+        )
+
+    monkeypatch.setattr(ws, "has_main_agent", lambda: main)
+    monkeypatch.setattr(ws, "run_main_step" if main else "choose_skill", choose)
+    monkeypatch.setattr(
+        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        lambda content, **_: {"title": content, "blocks": [{"kind": "markdown", "text": content}]},
+    )
+    result = run_adult_composite_turn(
+        role="teacher", owner=str(uuid4()), thread_id=str(uuid4()),
+        message="制作角色卡", attachments=[], previous={}, invoke_domain=lambda: pytest.fail(),
+    )
+    assert [doc.title for doc in result.documents] == expected

@@ -506,24 +506,24 @@ def test_creative_loop_generates_image_via_tool_call_and_delivers_asset_handle(
             ],
         }
 
-    doc = build_creative_document(
-        content="帮我画一个百鸟朝凤样例",
-        owner="guardian-1",
-        generator=_generator,
-        tool_context=ToolContext(
-            actor_id="guardian-1",
-            actor_role="guardian",
-            extras={
-                "image_generator": lambda args, ctx: {
-                    "status": "ok",
-                    "data_url": data_url,
-                    "content_hash": "abc123",
-                    "model": "qwen-image-3.0",
-                }
-            },
-        ),
-    )
-    assert len(calls) == 2
+    keys = []
+
+    def provider(args, ctx):
+        keys.append(ctx.extras["idempotency_key"])
+        return {"status": "ok", "data_url": data_url, "content_hash": "abc123", "model": "qwen-image-3.0"}
+
+    for step_id in ("first", "first", "second"):
+        doc = build_creative_document(
+            content="帮我画一个百鸟朝凤样例",
+            owner="guardian-1",
+            generator=_generator,
+            tool_context=ToolContext(
+                actor_id="guardian-1", actor_role="guardian",
+                extras={"image_generator": provider, "step_id": step_id},
+            ),
+        )
+    assert len(calls) == 6
+    assert keys[0] == keys[1] != keys[2]
     assert doc.blocks[0]["kind"] == "image_asset"
     assert doc.blocks[0]["asset_key"] == "guardian/guardian-1/creative/abc123.png"
     assert "guardian/guardian-1/creative/abc123.png" in written

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from hashlib import sha256
 import json
 from typing import Any
 from uuid import uuid4
@@ -804,6 +805,11 @@ def build_creative_document(
                 and draft.tool_call is not None
                 and not force_respond
             ):
+                if step_id := loop_extras.get("step_id"):
+                    identity = [step_id, draft.tool_call.tool_id, draft.tool_call.args]
+                    loop_extras["idempotency_key"] = sha256(
+                        json.dumps(identity, sort_keys=True).encode()
+                    ).hexdigest()
                 try:
                     notify_node_started(draft.tool_call.tool_id)
                 except Exception:  # noqa: BLE001 - stage notification is best-effort

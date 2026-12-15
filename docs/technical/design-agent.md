@@ -301,7 +301,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
     2. **苏格拉底启发引导与防泄题/防代写红线**：Ward 端 `teaching_policy == "homework"`（面对具体待完成习题、作业或待交创作）时，代码硬锁禁止 `action="respond"` 直出，强制路由 `edu.homework_tutoring`（走 `tutoring.run_homework_turn` + `tutoring.answer_protection` 闭环）；作业创作强制过 `ward.anti_ghostwriting`；纯文字无活跃答疑会话的 `standard`（科普/概念/自由探索）允许直接回答，带图或活跃答疑会话续聊仍保留出口防泄题兜底；
     3. **防泄题与数据归属权限收口**：仅直接输出整卷标准答案/红笔批改或跨账号读学情的能力限定在 `ADULT_ROLES`（`edu.worksheet_grading`、`edu.lesson_pack`、`problem_solving.solve_and_verify`、`image.annotate_overlay`、`ward_context.read_summary`）；
     4. **专注态护栏**：Ward 处于主动 Sprint 时叠加 `study.get_focus_state` / `FocusGuard` 偏题软提醒。
-  - **当前实现（审查基线 `ab6904c`）**：是否启用 `edu.main-agent` 取决于发布配置。学生入口能读取主 Agent 决策，后续仍有独立分派逻辑。成人复合入口保留旧 Planner 兼容分支。目标执行规则见[双端执行契约](domain-conversation.md#双端执行与重试目标设计)。
+  - **当前实现**　主 Agent 和旧快照的兼容边界见 [Conversation 第一阶段实现边界](domain-conversation.md#第一阶段实现边界)。
   - 默认路径**仅暴露安全只读基础工具 + 元工具**（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`），**严禁在默认路径直接挂接或调用创作类/产物写工具**；非强学科核验的长尾创作与多模态编辑统一经 `agent.load_skill("edu.creative_studio")`（L2）按需解锁正交原子工具，角色权限、教学核验责任与输出形态的正交解耦规则唯一归属 [domain-conversation.md](domain-conversation.md)；
   - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；新线程首轮同样适用。
 
@@ -311,6 +311,10 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
   - **4 Gates**：`tutoring.answer_protection`、`ward.anti_ghostwriting`、`artifact.verification_honesty`、`media.script_sandbox_prerun`。
 
 ### 4.6 双端能力注册与发布检查（目标设计）
+
+当前 [能力目录](../../duxue-server/app/application/capabilities/workspace/education_workspace.py)供 API、规划和技能调度共用，校验角色、动作契约、工具访问类型和实际处理器。发布包缺少技能必需的写工具时拒绝编译。`MainAgentStep` 当前只提供检索和图片局部查看两种只读参数，专业 Workflow 仍可按授权调用计算工具。
+
+测试环境升级独立交付与学生绘本图片输入时，运行 [upgrade_agent_execution.py](../../duxue-server/scripts/upgrade_agent_execution.py)。脚本从 Admin 读取当前版本，更新逐步规划和逐份验收提示，校验防代写门禁能够接收图片，更新生成器的图片输入声明并核对工作草稿摘要。旧发布包仍可处理纯文字请求。发布前需用实际模型验证图片识别与教学保护。
 
 每个发布版本按角色计算可规划集合，取发布声明、代码授权上限、输出 Schema 可表示的动作与当前入口已注册执行器的交集。具备附件、需要指定媒体或依赖特定客户端时，另检查前置条件。显式按钮、重试和模型规划走同一检查。缺少必要输入时允许澄清，不能把普通附件一律当作作业。
 

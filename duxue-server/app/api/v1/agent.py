@@ -15,19 +15,13 @@ from app.api.v1.companion import companion_turn
 from app.api.v1.guardian_experience import ExperienceTurnRequest, execute_turn
 from app.application.agent_entry.role_policy import evaluate_role_policy, normalize_role
 from app.application.commands.conversations import get_turn_result
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.workspace.education_workspace import planner_allowed_skills
+from app.application.capabilities.workspace.education_workspace import executable_catalog, planner_allowed_skills
 
 router = APIRouter(prefix="/v1/agent", tags=["edu-agent"])
 
 
 def _visible_skills(policy):
-    _, registry = build_default_registries()
-    visible = registry.visible_catalog(policy)
-    if policy.role == "ward":
-        return visible
-    allowed = planner_allowed_skills()
-    return [skill for skill in visible if skill["id"] in allowed]
+    return executable_catalog(policy, planner_allowed_skills())
 
 
 @router.get("/catalog")
@@ -95,6 +89,8 @@ def run_turn(
             role=normalize_role(actor.role), context_ward_bound=False
         )
         visible = {entry["id"] for entry in _visible_skills(policy)}
+        if actor.role == "ward" and hint == "edu.interactive_courseware":
+            raise HTTPException(501, "学生端暂时无法制作互动课件，可以请我分步讲解。")
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
         if hint in {
@@ -118,7 +114,7 @@ def run_turn(
     except ValidationError as error:
         raise RequestValidationError(error.errors(include_context=False)) from error
     if ward:
-        return companion_turn(turn, request, response, actor, db)
+        return companion_turn(turn, request, response, actor, db, skill_hint=hint)
     return execute_turn(turn, request, response, actor, db, plan=True, skill_hint=hint, requested_skills=selected)
 
 

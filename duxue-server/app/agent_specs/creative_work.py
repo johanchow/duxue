@@ -26,7 +26,7 @@ class Story(BaseModel):
     pages: list[StoryPage] = Field(min_length=1, max_length=6)
 
 
-def contracts():
+def contracts(files=None):
     base = code_contract()["files"]
     result = {}
     for name, src, folder in (
@@ -57,6 +57,9 @@ def contracts():
             )
         else:
             doc["output_schema"] = Story.model_json_schema()
+            # Preserve the digest of text-only releases until Admin opts into vision.
+            if (files or {}).get(f"agents/{AUTHOR}.json", {}).get("accepts_images") is True:
+                doc["accepts_images"] = True
         result[f"{folder}/{name}.json"] = doc
     return result
 

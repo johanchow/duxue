@@ -74,6 +74,19 @@ class AgentRunStore:
                 rec.events.append(event)
                 rec.updated_at = datetime.now(timezone.utc)
 
+    def finish(self, run_id: str, *, result: dict | None = None, failure: str | None = None) -> bool:
+        """Publish a terminal result only if cancellation hasn't won the lock."""
+        with self._lock:
+            rec = self._runs[run_id]
+            if rec.status != "running":
+                return False
+            rec.status = "failed" if failure else "completed"
+            rec.result = result
+            rec.updated_at = datetime.now(timezone.utc)
+            rec.events.append({"event": "failed", "reason": failure} if failure else
+                              {"event": "completed", "run_id": run_id, "result": result})
+            return True
+
     def cancel(self, run_id: str, *, owner_id: str) -> AgentRunRecord | None:
         with self._lock:
             rec = self._runs.get(run_id)
@@ -192,8 +205,15 @@ class EduAgentOrchestrator:
                 "force_respond": force_respond,
             }
 
+        def _cancelled() -> AgentRunOutcome:
+            return AgentRunOutcome(
+                run_id=record.run_id, status="cancelled", content="", interaction_kind="text",
+                active_skill_id=active_skill.id if active_skill else None,
+                registered_gates=frozenset(registered_gates), tool_results=tuple(tool_results),
+                loaded_skills=tuple(loaded_skills),
+            )
+
         def _complete(step: OrchestratorStep, *, degraded: bool = False) -> AgentRunOutcome:
-            record.status = "completed"
             outcome = AgentRunOutcome(
                 run_id=record.run_id,
                 status="completed",
@@ -208,7 +228,7 @@ class EduAgentOrchestrator:
                 warnings=tuple(warnings),
                 degraded=degraded or bool(warnings),
             )
-            record.result = {
+            result = {
                 "content": outcome.content,
                 "interaction_kind": outcome.interaction_kind,
                 "active_skill_id": outcome.active_skill_id,
@@ -218,10 +238,8 @@ class EduAgentOrchestrator:
                 "warnings": list(outcome.warnings),
                 "degraded": outcome.degraded,
             }
-            self.run_store.push_event(
-                record.run_id,
-                {"event": "completed", "run_id": record.run_id, "result": record.result},
-            )
+            if not self.run_store.finish(record.run_id, result=result):
+                return _cancelled()
             set_observation_payload(
                 turn_span,
                 output={
@@ -250,20 +268,12 @@ class EduAgentOrchestrator:
             )
 
             for step_index in range(self.max_steps):
-                current = self.run_store.get(record.run_id)
-                if current and current.status == "cancelled":
-                    return AgentRunOutcome(
-                        run_id=record.run_id,
-                        status="cancelled",
-                        content="",
-                        interaction_kind="text",
-                        active_skill_id=active_skill.id if active_skill else None,
-                        registered_gates=frozenset(registered_gates),
-                        tool_results=tuple(tool_results),
-                        loaded_skills=tuple(loaded_skills),
-                    )
+                if record.status == "cancelled":
+                    return _cancelled()
 
                 step = planner(_planner_state(step_index))
+                if record.status == "cancelled":
+                    return _cancelled()
 
                 if step.action == "load_skill" and step.skill_id:
                     skill = self.skill_registry.get(step.skill_id)
@@ -354,8 +364,8 @@ class EduAgentOrchestrator:
                         if can_repair:
                             gate_repairs += 1
                             continue
-                        record.status = "failed"
-                        self.run_store.push_event(record.run_id, {"event": "failed", "reason": "gate_denied"})
+                        if not self.run_store.finish(record.run_id, failure="gate_denied"):
+                            return _cancelled()
                         return AgentRunOutcome(
                             record.run_id,
                             "failed",
@@ -369,6 +379,8 @@ class EduAgentOrchestrator:
                         )
 
                 if step.action == "call_tool" and step.tool_id:
+                    if record.status == "cancelled":
+                        return _cancelled()
                     res = self.executor.execute(
                         tool_id=step.tool_id,
                         args=step.tool_args,
@@ -393,7 +405,11 @@ class EduAgentOrchestrator:
 
             # Final synthesis pass when step budget is exhausted: give planner one
             # respond-only chance to summarize completed work, artifacts, and blockers.
+            if record.status == "cancelled":
+                return _cancelled()
             final_step = planner(_planner_state(self.max_steps, force_respond=True))
+            if record.status == "cancelled":
+                return _cancelled()
             if final_step.action == "respond" and final_step.content.strip():
                 evaluation = self.gates.evaluate(
                     registered_gates, phase="respond", candidate=final_step
@@ -403,11 +419,8 @@ class EduAgentOrchestrator:
                 if evaluation.allowed:
                     return _complete(final_step, degraded=True)
 
-            record.status = "failed"
-            self.run_store.push_event(
-                record.run_id,
-                {"event": "failed", "reason": "step_budget_exhausted"},
-            )
+            if not self.run_store.finish(record.run_id, failure="step_budget_exhausted"):
+                return _cancelled()
             return AgentRunOutcome(
                 run_id=record.run_id,
                 status="failed",
