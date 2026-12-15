@@ -1,6 +1,10 @@
 # 读学系统 — 产品架构（Product Architecture）
 
-> 版本 v5.0（2026-11-27） | 本文档是读学系统的**产品架构主文档**，涵盖：产品愿景与三大目标、统一教育通用 Agent 双端范式、可度量核心交付物、弱约束高可靠原则、核心角色、系统运转闭环、模块地图（§四）以及各能力规格文档路由（§五 → `prd-*.md` / `domain-*.md`）。
+## 核心价值主张
+
+**让孩子更独立地学习，让家长更放心地放手，让老师更轻松地教。**
+
+> 版本 v5.1（2026-12-15） | 本文档是读学系统的**产品架构主文档**，涵盖：产品愿景与四大目标、统一教育通用 Agent 双端范式、可度量核心交付物、弱约束高可靠原则、核心角色、系统运转闭环、模块地图（§四）以及各能力规格文档路由（§五 → `prd-*.md` / `domain-*.md`）。
 >
 > **重大架构演进声明**：旧版 `Planning`（线上计划、任务池与排期确认）与 `Reflection`（Ward 每日结构化自述复盘）已正式退场；系统全面收敛为**「L0 桌面静默观察底座 + 双端统一教育通用 Agent（Role Policy 差异化） + 晚间客观闭环交付」**。
 
@@ -25,16 +29,16 @@
 
 ### 1.2 核心可度量交付物（商业化价值锚点）
 
-用户不为抽象的“AI 概念”买单，只为**每晚可感知、可度量的确定性结果与高频生产力**买单：
+以用户能否完成真实任务衡量交付。四种生意、五种用户交付方式与六个核心场景的完成条件见[教育任务交付与学习体验体系](prd-artifacts.md)。下列编号是价值目标，不是文件类型或已实测的成效。
 
-1. **【P0-1 面向家长】每晚省下 90 分钟的《伴学闭环实况单》**
+1. **【P0-1 面向家长】减少陪坐和逐题复查的《伴学闭环实况单》**
    - 无需家长盯梢或随时讲题，每晚准时交付：有证据的学习活动、卡点解决记录与主动保存的作品。
 2. **【P0-2 面向孩子】作业提速赢回自由时间 + 自由探索与创作空间**
    - 作业时靠桌面卡壳雷达与可选专注挑战（Sprint）压缩垃圾时间；作业外通过教育通用 Agent（Ward 策略）画图、共创故事绘本、做互动数理实验与知识卡片，沉淀个人作品与「好奇心与创作足迹」。
-3. **【P0-3 面向学业定心丸】不抄答案、“真搞懂了”的《独立解题凭证》**
-   - 孩子在线下纸质作业中挑不会的难题提问，系统通过答案保护状态机分步启发，并在收尾引导孩子**在对话内独立说出/算出最终关键结果（对话内微验证）**，向家长交付防伪铁证。
-4. **【P0-4 面向家长与伴学师】双轨高频《教育通用 Agent 生产力工作台》**
-   - 面向 To C 家长与 To B2C 晚托班 Coach（1 人服务 15+ 人）：一站式完成整页作业拍照批改诊断、深度动态交互课件制作、备课教案与自验变式出题，并可在显式授权下只读绑定孩子近期卡点生成针对性讲义与家校沟通日报。
+3. **【P0-3 面向家庭】可追溯孩子实际推理的《独立解题凭证》**
+   - 区分 AI 提示与孩子实际完成的步骤，按[首页 PRD §7.1](prd-user.md#71-孩子首页晚间客观汇总报告直接呈现)呈现证据，不用一次作答推断长期掌握。
+4. **【P0-4 面向教师、伴学师与家长】教育通用 Agent 生产力工作台**
+   - 教师从原卷复核到讲评、出题和打印可连续完成，家长可按需讲题。伴学师另需验证多人场景下的优先协助、共性讲解和个别反馈；使用孩子学情须显式授权且只读。
 
 ### 1.3 核心设计信念
 
@@ -149,7 +153,7 @@ graph TB
 | 能力域 | 产品规格（PRD） | 领域技术契约（事实源） | 当前状态与演进说明 |
 | :--- | :--- | :--- | :--- |
 | **教育通用 Agent 与产物工作区** | [`prd-edu-agent.md`](prd-edu-agent.md) | [`domain-conversation.md`](../technical/domain-conversation.md)<br/>[`domain-artifact-workspace.md`](../technical/domain-artifact-workspace.md) | **目标演进设计已确认**；导师动态课件 P0-1 与主动保存基线已合入 `main`，后续平滑泛化为 `EduArtifact` 与双端通用 Agent |
-| **教育产物形态与积木体系** | [`prd-artifacts.md`](prd-artifacts.md) | [`domain-artifact-workspace.md`](../technical/domain-artifact-workspace.md)<br/>[`topic-mathstage-interactive.md`](../technical/topic-mathstage-interactive.md) | **基线已落地（4 类产物 + 9 种 Block）**；定义 K–12 全学科交付形态路由、教学/自学双视图及 `step_reveal`/`quiz_item`/`flashcard` 演进路线 |
+| **教育任务交付与学习体验体系** | [`prd-artifacts.md`](prd-artifacts.md) | [`domain-artifact-workspace.md`](../technical/domain-artifact-workspace.md)<br/>[`topic-mathstage-interactive.md`](../technical/topic-mathstage-interactive.md) | 以任务完成条件选择交付方式；4 类资源与 9 种 Block 为基线，场景目标与试点验证另列 |
 | **用户、身份与双端首页** | [`prd-user.md`](prd-user.md) | [`design-app.md`](../technical/design-app.md) | **身份、共管、安静首页与 Sprint 已落地**；将随 Phase 1/2/3 移除旧作业菜单并升级工作台与「我的资源库/作品」 |
 | **作业启发答疑与答案保护** | [`prd-edu-agent.md §4.2`](prd-edu-agent.md#42-作业启发答疑红线与教学方法论) | [`domain-tutoring.md`](../technical/domain-tutoring.md)<br/>[`domain-problem-solving.md`](../technical/domain-problem-solving.md)<br/>[`eval-offline.md`](../technical/eval-offline.md) | **主链路已落地**，原 `prd-companion.md` 核心方法论已并入 `prd-edu-agent.md §4.2`，作为 Ward 作业强护栏 Skill 保留复用 |
 | **主动专注挑战（Sprint）** | [`prd-schedule.md`](prd-schedule.md) | [`domain-study.md`](../technical/domain-study.md) | **原 `Planning` 线上计划与任务池已退场**；仅保留轻量主动 Sprint 与 `HelpOffer` |
