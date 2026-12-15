@@ -425,6 +425,9 @@ def run_adult_composite_turn(
 
     from app.application.capabilities.creative.creative_photos import PhotoUnavailable
 
+    from app.application.capabilities.workspace.fragments import collect
+
+    fragments = {}
     documents: list[Any] = []
     completed_steps: list[dict[str, Any]] = []
     executed_skills: list[str] = []
@@ -620,7 +623,15 @@ def run_adult_composite_turn(
         try:
             merged_prev = {**_merged_previous(), "original_request": message}
             if args.get("tool_results"):
-                merged_prev = {**merged_prev, "tool_results": list(args["tool_results"])}
+                merged_prev = {
+                    **merged_prev,
+                    "tool_results": list(args["tool_results"]),
+                }
+            if fragments and target_skill == "edu.creative_studio":
+                merged_prev["available_fragments"] = [
+                    item.describe(ref) for ref, item in fragments.items()
+                ]
+                _context = replace(_context, extras={**_context.extras, "turn_fragments":dict(fragments)})
             if command_scope and target_skill == "edu.creative_studio":
                 identity = [command_scope, target_skill, sub_goal.strip(), step_attachments,
                             active_artifact, bool(args.get("intermediate_only"))]
@@ -650,6 +661,7 @@ def run_adult_composite_turn(
         if not args.get("intermediate_only"):
             documents.append(doc)
         executed_skills.append(target_skill)
+        fragments.update(collect(doc, target_skill, len(completed_steps)+1, owner))
         summary = ws.summarize_document(doc)
         completed_steps.append(
             {

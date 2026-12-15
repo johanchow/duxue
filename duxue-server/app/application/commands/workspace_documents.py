@@ -1,17 +1,24 @@
 """Authorized, versioned commands for adult grading reports and lesson packs."""
 
+from copy import deepcopy
 from hashlib import sha256
 
 from fastapi import HTTPException
 
 from app.agent_runtime.gates import GateRunner
-from app.application.commands import artifact_media_async, artifact_workspace
+from app.agent_specs.execution_trace import private_materials
 from app.application.capabilities.creative.creative_tools import (
     render_mermaid,
     verify_mermaid_diagram,
     verify_svg_diagram,
 )
 from app.application.capabilities.workspace import education_workspace as workspace
+from app.application.commands import artifact_media_async, artifact_workspace
+from app.contexts.artifact_workspace.domain.revision import (
+    checked_replacement,
+    retained_metadata,
+    revision_anchors,
+)
 from app.infrastructure.persistence.models import (
     ArtifactCommand,
     ArtifactVersion,
@@ -150,6 +157,8 @@ def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
     db.add(root)
     db.flush()
     version = {"title": doc.title, "blocks": doc.blocks, "context": doc.context or {}}
+    if doc.fragment_origins:
+        version["fragment_origins"] = doc.fragment_origins
     if material_refs:
         version["material_refs"] = list(material_refs)
     db.add(
@@ -240,7 +249,17 @@ def view(db, row, *, for_revision=False, version_no=None):
     return {
         **data,
         "blocks": blocks,
-        **({"material_refs": version["material_refs"]} if version.get("material_refs") else {}),
+        "revision_anchors": revision_anchors(version["blocks"]),
+        **{
+            k: version[k]
+            for k in ("block_sources", "fragment_origins")
+            if version.get(k)
+        },
+        **(
+            {"material_refs": version["material_refs"]}
+            if version.get("material_refs")
+            else {}
+        ),
         "page_count": len(row.photos or []),
         "change_summary": version.get("change_summary"),
         "media_status": media_status,
@@ -295,7 +314,11 @@ def _record_revision_reply(db, row, owner, body, reply, origin_thread, generatio
 
 
 def change(db, owner, artifact_id, body, *, origin_thread=None):
-    digest = sha256(body.model_dump_json().encode()).hexdigest()
+    from app.application.queries.materials import resolve
+
+    # Preserve pre-selection command receipts exactly.
+    exclude = set() if body.target else {"target", "material_refs"}
+    digest = sha256(body.model_dump_json(exclude=exclude).encode()).hexdigest()
 
     def checked():
         row = owned(db, owner, artifact_id, lock=True)
@@ -315,52 +338,114 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
     blocks = None
     if body.action == "revise":
         query = _revision_thread(db, row, owner, origin_thread)
-        origin_generation = query.with_entities(ConversationThread.history_generation).scalar() if query is not None else None
+        origin_generation = (
+            query.with_entities(ConversationThread.history_generation).scalar()
+            if query is not None
+            else None
+        )
         original = view(db, row, for_revision=True)
+        snapshot = deepcopy(artifact_workspace.view(db, row)["pages"])
+        selected = body.target
+        instruction = body.instruction
         keys = row.payload["source_keys"]
         images = list(row.photos)
         thread_id = row.source_thread_id
         role = row.payload.get("owner_role", "guardian")
+        if selected:
+            if str(selected.ref_id) != row.id:
+                raise HTTPException(422, "修订目标不属于当前产物")
+            if selected.version != original["version"]:
+                raise HTTPException(409, "请重新选择当前版本的片段")
+            anchors = original["revision_anchors"]
+            if selected.anchor_id not in anchors:
+                raise HTTPException(422, "无法唯一定位可修订片段")
+            index = anchors.index(selected.anchor_id)
+            if original["media_status"] in ("queued", "running"):
+                raise HTTPException(409, "请等待素材生成完成再修改")
+            materials = resolve(db, owner, role, body.material_refs)
+            instruction = materials.include(instruction)
+            images.extend(materials.images.values())
+            original["revision_target"] = {
+                "index": index,
+                "anchor_id": selected.anchor_id,
+                "block_id": original["blocks"][index].get("block_id")
+                or f"legacy-{index}",
+            }
         db.commit()
-        from app.application.capabilities.creative.creative_photos import PhotoUnavailable
+        from app.application.capabilities.creative.creative_photos import (
+            PhotoUnavailable,
+        )
 
         try:
-            doc = workspace.prepare(
-                owner=owner,
-                content=body.instruction,
-                keys=keys,
-                skill_hint="edu.lesson_pack"
-                if original["artifact_type"] == "lesson_pack"
-                else "edu.creative_studio"
-                if original["artifact_type"] == "creative_work"
-                else "edu.worksheet_grading",
-                previous=original,
-                source_images=images,
-                thread_id=thread_id,
-                role=role,
-            )
+            with private_materials(body.material_refs):
+                doc = workspace.prepare(
+                    owner=owner,
+                    content=instruction,
+                    keys=keys,
+                    skill_hint="edu.lesson_pack"
+                    if original["artifact_type"] == "lesson_pack"
+                    else "edu.creative_studio"
+                    if original["artifact_type"] == "creative_work"
+                    else "edu.worksheet_grading",
+                    previous=deepcopy(original),
+                    source_images=images,
+                    thread_id=thread_id,
+                    role=role,
+                )
         except PhotoUnavailable as error:
             row, receipt = checked()
             if receipt:
                 return receipt.result
             reply = error.reply(revision=True)
-            message_id = _record_revision_reply(db, row, owner, body, reply, origin_thread, origin_generation)
+            message_id = _record_revision_reply(
+                db, row, owner, body, reply, origin_thread, origin_generation
+            )
             result = {**view(db, row), **reply}
             if message_id:
                 result["message_id"] = message_id
-            db.add(ArtifactCommand(artifact_id=row.id, command_id=body.command_id, digest=digest, result=result))
+            db.add(
+                ArtifactCommand(
+                    artifact_id=row.id,
+                    command_id=body.command_id,
+                    digest=digest,
+                    result=result,
+                )
+            )
             db.commit()
             return result
         require_review(doc, "write")
         row, receipt = checked()
         if receipt:
             return receipt.result
+        proposed = doc.blocks
+        if selected:
+            resolve(db, owner, role, body.material_refs)
+            try:
+                proposed = checked_replacement(
+                    snapshot["blocks"], original["blocks"], doc.blocks, index
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        metadata = retained_metadata(snapshot, proposed)
+        refs = list(snapshot.get("material_refs", []))
+        if selected:
+            sources = list(
+                snapshot.get("block_sources", {}).get(selected.anchor_id, [])
+            )
+            for ref in body.material_refs:
+                if ref.wire() not in refs:
+                    refs.append(ref.wire())
+                if ref.wire() not in sources:
+                    sources.append(ref.wire())
+            if sources:
+                metadata.setdefault("block_sources", {})[selected.anchor_id] = sources
         blocks = {
-            "title": doc.title,
-            "blocks": doc.blocks,
+            **metadata,
+            "title": snapshot["title"] if selected else doc.title,
+            "blocks": proposed,
             "context": doc.context or {},
             "change_summary": workspace.delivery_summary(doc),
-            **({"material_refs": original["material_refs"]} if original.get("material_refs") else {}),
+            **({"material_refs": refs} if refs else {}),
         }
     if body.action == "rename":
         artifact_workspace.rename_saved(db, row, body.instruction)

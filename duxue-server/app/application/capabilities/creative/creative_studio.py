@@ -98,6 +98,8 @@ def review_delivery(content, previous, title, blocks, images):
         len(blocks) == 1 and blocks[0].get("source_op") == "image_annotate"
     )
     payload = {"instruction": content, "context": previous}
+    if previous.get("revision_target"):
+        payload["review_scope"] = "复核整份修改后的内容。如果新条件或来源令未改的结论、图示或依据失效，或无法确认一致性，拒绝并说明需扩大修改的范围。"
     if is_worksheet_annotation:
         payload["review_scope"] = (
             "这是原图红笔批注。对照原图审查是否只在留白叠加红色勾叉，"
@@ -436,6 +438,9 @@ def build_creative_document(
     }
 
     base_extras = dict(getattr(tool_context, "extras", None) or {})
+    fragments = base_extras.pop("turn_fragments", {})
+    if fragments:
+        previous["fragment_format"] = "需要原样组合本轮素材时，在 blocks 的相应位置写入 kind 和 fragment_ref（available_fragments 的 ref）。不需要复用时省略。"
     loop_generated_assets: dict[str, bytes] = dict(
         base_extras.get("generated_assets") or {}
     )
@@ -500,6 +505,7 @@ def build_creative_document(
         removed = set(draft.remove_ids)
         touched = set()
         updated = dict(by_id)
+        origins = {}
         errors: list[str] = []
         photo_requests = set()
         explicit_placeholders = set()
@@ -509,6 +515,25 @@ def build_creative_document(
             errors.append("删除目标已失效")
         for position, item in enumerate(draft.blocks, 1):
             raw = item.model_dump()
+            if "fragment_ref" in raw:
+                from app.application.capabilities.workspace.fragments import reuse
+
+                if prior:
+                    raise HTTPException(422, "本轮组合不能覆盖原稿")
+                try:
+                    copied, origin = reuse(raw, fragments)
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                if copied["kind"] == "image_asset":
+                    from app.application.commands.artifact_media_async import media_view
+
+                    image = media_view([copied], owner)[0].get("data_url")
+                    if not image:
+                        raise HTTPException(422, "引用图示不可用")
+                    prior_images[copied["asset_key"]] = image
+                updated[copied["block_id"]] = copied
+                origins[copied["block_id"]] = origin
+                continue
             key = raw.get("target_block_id") or raw.get("block_id")
             if (
                 len(draft.blocks) == 1
@@ -620,6 +645,18 @@ def build_creative_document(
                 + f"原稿块 ID：{targets}。未修改的块无需输出。"
             )
         blocks = [b for key, b in updated.items() if key not in removed]
+        target = previous.get("revision_target")
+        if target:
+            if removed or touched != {target["block_id"]} or errors:
+                return None, "只允许原位替换所选片段，不能增删或修改其他内容"
+            if any(
+                b.get("kind") == "illustration"
+                and b.get("prompt")
+                and not b.get("asset_key")
+                for b in blocks
+            ):
+                return None, "局部修订需要可立即复核的图示，请先完成插画或改用整稿修订"
+            draft = draft.model_copy(update={"title": previous["title"]})
         if wrong_visual:
             if is_last_attempt:
                 raise PhotoUnavailable.clarification()
@@ -629,7 +666,7 @@ def build_creative_document(
             )
         if not blocks or len(blocks) > 20:
             return None, "；".join([*errors, "产物必须包含 1 至 20 个有效块"])
-        if errors and (not is_last_attempt or prior or not blocks):
+        if errors and (not is_last_attempt or prior or not blocks or origins):
             return None, "；".join(errors)
 
         available_data_urls = {**prior_images, **loop_generated_data_urls}
@@ -696,6 +733,8 @@ def build_creative_document(
                     content, review_context, draft.title, preview_blocks, images
                 )
                 if rejection:
+                    if target or origins:
+                        return None, rejection
                     last_candidate = (
                         draft.title,
                         blocks,
@@ -757,6 +796,7 @@ def build_creative_document(
                 note,
                 content,
                 context,
+                fragment_origins=origins or None,
             ),
             None,
         )
@@ -842,7 +882,7 @@ def build_creative_document(
             )
             return OrchestratorStep(action="respond", content="creative_failed")
 
-        if last_candidate is not None:
+        if last_candidate is not None and not previous.get("revision_target"):
             draft_title, draft_blocks, draft_assets, _draft_errors = last_candidate
             audio_write_failed = persist_assets(draft_blocks, draft_assets)
             review_note = (feedback or "交付验收提出修改建议，请查看后继续修订")[:300]

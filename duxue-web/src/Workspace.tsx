@@ -202,9 +202,13 @@ export default function Workspace({
     [artifactData, setArtifactData] = useState<Data>(),
     [outgoing, setOutgoing] = useState<Record<string, { text: string; files: File[] }>>({});
 
+  const [selection, setSelection] = useState<{id: string; anchor: string; index: number; version: number}>();
   const target = artifactData?.id === resource?.artifact_id && artifactData?.requested === resource?.version
     ? artifactData : undefined;
-  const revisionTarget = editing && target?.editable ? target : undefined;
+  const revisionTarget: Data | undefined = editing && target?.editable
+    ? selection ? {...target, blockTarget: {ref_type: 'artifact', ref_id: selection.id,
+        version: selection.version, anchor_id: selection.anchor}} : target
+    : undefined;
   const awaitingArtifact = editing && !!resource && !target;
   const conversation = useRef<HTMLDivElement>(null);
   const scrollThread = useRef(tid);
@@ -218,6 +222,7 @@ export default function Workspace({
   const sidebarExpanded = sidebarHovered || !!renamingThread || !!deletingThread;
 
   function showResource(next?: Resource) {
+    setSelection(undefined);
     setResource(next);
     if (next?.artifact_id !== resource?.artifact_id || next?.version !== resource?.version)
       setArtifactData(undefined);
@@ -570,7 +575,11 @@ export default function Workspace({
       return;
     }
     if (!derived && (awaitingArtifact || (editing && resource && !revision))) return;
-    if (revision && materialRefs.length) {
+    if (revision && selection && (revision.id !== selection.id || revision.number !== selection.version)) {
+      setError(pick('版本已变更，请重新选择片段', 'Version changed. Select a block again.'));
+      return;
+    }
+    if (revision && !selection && materialRefs.length) {
       setError(pick('引用材料请切换到普通对话', 'Switch to chat to use references'));
       return;
     }
@@ -654,7 +663,7 @@ export default function Workspace({
       status(pick('准备材料', 'Preparing materials'));
       const signature = JSON.stringify([
         id, text, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
-        effectiveRevision?.targetStepId,
+        effectiveRevision?.targetStepId, effectiveRevision?.blockTarget,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
       const result = await submit({ id, signature, materials, materialRefs, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
@@ -679,6 +688,7 @@ export default function Workspace({
       if (!alive.current) return;
       if (revision) {
         if (visible()) {
+          setSelection(undefined);
           setResource((current) => current?.artifact_id === revision.id ? { ...current, version: undefined } as Resource : current);
           setArtifactData((current) => current?.id === revision.id ? undefined : current);
           setArtifactEpoch((n) => n + 1);
@@ -1373,10 +1383,14 @@ export default function Workspace({
                         <button type="button" aria-pressed={editing} disabled={busy} onClick={() => setEditing(true)}>
                           {pick('修订当前产物', 'Revise Artifact')}
                         </button>
-                        <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}>
+                        <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => { setSelection(undefined); setEditing(false); }}>
                           {pick('普通对话', 'Normal Chat')}
                         </button>
                       </div>
+                      {editing && selection && <button type="button" className="material-chip" disabled={busy}
+                        onClick={() => setSelection(undefined)}>
+                        {pick(`只改第 ${selection.index + 1} 段`, `Edit block ${selection.index + 1}`)} ×
+                      </button>}
                       <p className="composer-mode-description" aria-live="polite">
                         {editing ? (
                           <>
@@ -1430,7 +1444,7 @@ export default function Workspace({
                   )}
                   {choosing && <MaterialPicker current={resource?.artifact_type !== 'interactive_courseware' ? resource?.artifact_id : undefined}
                     close={() => setChoosing(false)} choose={s => {
-                      setEditing(false);
+                      if (!selection) setEditing(false);
                       setPickedBlock(null);
                       setSelections(old => old.some(item => JSON.stringify(item.ref) === JSON.stringify(s.ref)) ? old : [...old, s]);
                     }}/>}
@@ -1538,6 +1552,11 @@ export default function Workspace({
             resource={resource}
             reload={artifactEpoch}
             loaded={(snapshot) => {
+              if (selection && snapshot?.id === selection.id && snapshot.number !== selection.version) {
+                setSelection(undefined);
+                setEditing(false);
+                setError(pick('版本已变更，请重新选择片段', 'Version changed. Select a block again.'));
+              }
               setArtifactData(snapshot);
               const shortTitle = typeof snapshot?.title === 'string' ? snapshot.title.trim() : '';
               if (
@@ -1587,7 +1606,9 @@ export default function Workspace({
               setWideArtifact(false);
               requestAnimationFrame(() => promptInput.current?.focus());
             }}
-            editInConversation={() => {
+            editInConversation={(part) => {
+              setSelection(part && {...part, id: resource.artifact_id});
+              setPickedBlock(null);
               sectionSet('workbench');
               setEditing(true);
               setMobilePaper(false);

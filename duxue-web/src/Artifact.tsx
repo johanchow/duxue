@@ -38,7 +38,7 @@ export function Artifact({
   reload: number;
   loaded: (snapshot?: Data) => void;
   selectVersion: (version?: number) => void;
-  editInConversation: () => void;
+  editInConversation: (selection?: {anchor: string; index: number; version: number}) => void;
   editRetryPrompt: (prompt: string) => void;
   close: () => void;
   refresh: () => void;
@@ -613,8 +613,17 @@ export function Artifact({
                   </div>
                 )}
                 {data.blocks?.map((block: ArtifactBlock, i: number) => (
-                  <BlockRenderer key={block.block_id || i} block={block} mediaMessage={data.media_message}
-                    busy={busy} reviewFilter={reviewFilter} setPage={setPage} continueFrom={continueFrom}/>
+                  <div key={block.block_id || i}>
+                    {!historical && data.revision_anchors?.[i] && (
+                      <button type="button" className="revise-block"
+                        disabled={busy || ['queued', 'running'].includes(data.media_status)}
+                        onClick={() => editInConversation({anchor: data.revision_anchors[i], index: i, version})}>
+                        {pick(`只改第 ${i + 1} 段`, `Edit block ${i + 1}`)}
+                      </button>
+                    )}
+                    <BlockRenderer block={block} mediaMessage={data.media_message}
+                      busy={busy} reviewFilter={reviewFilter} setPage={setPage} continueFrom={continueFrom}/>
+                  </div>
                 ))}
               </div>
             </div>

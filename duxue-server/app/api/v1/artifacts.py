@@ -10,12 +10,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import Principal, current_guardian, current_guardian_or_ward, get_db
 from app.application.commands import workspace_documents
+from app.application.ports.materials import MaterialRef, MaterialRefs
 from app.application.queries.artifact_delivery import Audience, Mode, get_delivery
 from app.application.queries.artifact_library import saved_artifacts
 
@@ -42,6 +43,9 @@ def library(
 
 
 class DocumentCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target: MaterialRef | None = None
+    material_refs: MaterialRefs = Field(default_factory=list)
     action: Literal["save", "revise", "undo", "redo", "rename"]
     command_id: str = Field(min_length=1, max_length=128)
     expected_revision: int = Field(ge=1)
@@ -49,6 +53,14 @@ class DocumentCommand(BaseModel):
 
     @model_validator(mode="after")
     def validate_instruction(self):
+        if self.target and (
+            self.action != "revise"
+            or self.target.ref_type != "artifact"
+            or not self.target.anchor_id
+        ):
+            raise ValueError("局部修订需要指定产物版本与片段")
+        if self.material_refs and not self.target:
+            raise ValueError("请先选择要修改的片段")
         if self.action == "revise" and not self.instruction.strip():
             raise ValueError("修订需要说明修改要求")
         return self

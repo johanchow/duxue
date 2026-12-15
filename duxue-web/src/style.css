@@ -2320,3 +2320,12 @@ dialog::backdrop {
   .delivery img, .delivery p, .write-space { break-inside: avoid; }
   .delivery p:has(+ img), .delivery p:has(+ .write-space) { break-after: avoid; }
 }
+
+.revise-block {
+  margin-top: 12px;
+  padding: 5px 10px;
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-radius: 8px;
+  font-size: 13px;
+}

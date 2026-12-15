@@ -36,6 +36,30 @@ class _Documents extends ApiClient {
 }
 
 void main() {
+  testWidgets('局部修订显示选区，取消后退出片段引用', (tester) async {
+    final api = _Documents();
+    api.doc.addAll({
+      'version': 1,
+      'revision_anchors': ['opening', 'discussion'],
+      'blocks': [
+        {'kind': 'markdown', 'text': '访谈开场'},
+        {'kind': 'markdown', 'text': '讨论提示'}
+      ]
+    });
+    await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(api)],
+        child: const MaterialApp(home: EducationDocumentPage(id: 'mixed'))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('只改第 2 段'));
+    await tester.pumpAndSettle();
+    expect(find.text('引用材料'), findsOneWidget);
+    expect(find.widgetWithText(InputChip, '只改第 2 段'), findsOneWidget);
+    tester.widget<InputChip>(find.byType(InputChip)).onDeleted!();
+    await tester.pumpAndSettle();
+    expect(find.text('引用材料'), findsNothing);
+  });
+
+
   testWidgets('未知块后继续显示 Markdown 公式、部分正确与零分', (tester) async {
     final api = _Documents();
     api.doc['blocks'] = [

@@ -29,6 +29,11 @@ class EducationDocumentPage extends ConsumerStatefulWidget {
 class _DocumentState extends ConsumerState<EducationDocumentPage> {
   late ArtifactKey resource = ArtifactKey(widget.id, widget.version);
   String? statusFilter;
+  List<MaterialSelection> sources = const [];
+  void selectBlock(int? index) {
+    sources = const [];
+    ref.read(artifactProvider(resource)).selectBlock(index);
+  }
 
   int currentPage = 0;
   bool deriving = false;
@@ -146,6 +151,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.id != widget.id || oldWidget.version != widget.version) {
       resource = ArtifactKey(widget.id, widget.version);
+      sources = const [];
       currentPage = 0;
       statusFilter = null;
       edit.clear();
@@ -166,7 +172,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     if (action == 'revise') editFocus.unfocus();
     final ok = await ref
         .read(artifactProvider(resource))
-        .change(action, text);
+        .change(action, text, sources: sources.map((s) => s.ref).toList());
     if (mounted && ok && action == 'revise') {
       edit.clear();
     }
@@ -233,10 +239,15 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                       '${gradingLabels[status] ?? "全部"} ${data.blocks.whereType<QuestionBlock>().where((q) => status == null || q.status == status).length}'),
                   onSelected: (_) => setState(() => statusFilter = status))
           ]),
-        for (final block in data.blocks)
+        for (final (index, block) in data.blocks.indexed)
           if (statusFilter == null ||
               block is! QuestionBlock ||
-              block.status == statusFilter)
+              block.status == statusFilter) ...[
+            if (!controller.historical && data.anchorAt(index) != null)
+              Align(alignment: Alignment.centerLeft, child: TextButton(
+                onPressed: busy || {'queued', 'running'}.contains(data.mediaStatus)
+                    ? null : () => selectBlock(index),
+                child: Text('只改第 ${index + 1} 段'))),
             BlockRenderer(block,
                 onPage:
                     data.pageCount > 0 ? (page) => showPage(page - 1) : null,
@@ -253,6 +264,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                             imageCount: 1,
                             initialIndex: 0,
                             loadImage: (_) async => bytes)))),
+        ],
         if (!controller.historical) ...[
           Wrap(children: [
             PopupMenuButton<String>(
@@ -335,6 +347,13 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
           ),
         ),
       Expanded(child: list),
+      if (controller.selectedIndex case final int index)
+        Row(children: [
+          InputChip(label: Text('只改第 ${index + 1} 段'),
+            onDeleted: busy ? null : () => selectBlock(null)),
+          Expanded(child: MaterialBar(api: ref.read(apiProvider), value: sources,
+            onChanged: busy ? null : (value) => setState(() => sources = value))),
+        ]),
       if (data != null && !controller.historical)
         SafeArea(
           top: false,

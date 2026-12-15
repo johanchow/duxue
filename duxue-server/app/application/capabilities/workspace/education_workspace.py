@@ -72,6 +72,7 @@ class Document:
     delivery_note: str | None = None
     instruction: str = ""
     context: dict | None = None
+    fragment_origins: dict | None = None
 
 
 def evidence_digest(block):
@@ -975,6 +976,19 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
         _run_author(state)
         _run_solve_verify(state)
         _run_honesty(state)
+    if previous.get("revision_target"):
+        from app.application.capabilities.creative.creative_studio import (
+            review_delivery,
+        )
+
+        candidate = holder["doc"]
+        reason = review_delivery(
+            request["request"], previous, previous["title"], candidate.blocks, images
+        )
+        if reason:
+            raise HTTPException(
+                422, "局部修改未通过整体复核，原稿已保留：" + str(reason)[:300]
+            )
     return holder["doc"]  # type: ignore[return-value]
 
 

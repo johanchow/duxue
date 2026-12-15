@@ -63,6 +63,7 @@ export function useChatTurn() {
                 action: 'revise',
                 instruction: content,
                 expected_revision: revision.stateRevision,
+                ...(revision.blockTarget ? {target: revision.blockTarget, material_refs: materialRefs} : {}),
               },
           { 'X-Duxue-Thread-Id': id },
         )

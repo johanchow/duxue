@@ -14,6 +14,7 @@ from app.application.capabilities.workspace.guardian_experience import (
 from app.application.commands import workspace_documents
 from app.application.commands.companion_history import visible_threads
 from app.application.ports.materials import MaterialRef
+from app.contexts.artifact_workspace.domain.revision import block_anchor
 from app.infrastructure.persistence.models import (
     ArtifactVersion,
     CompanionMessage,
@@ -125,7 +126,7 @@ def _parts(snapshot):
         text = "\n".join(x.strip() for x in fields if isinstance(x, str) and x.strip())
         if not text:
             continue
-        anchor = str(block.get("block_id") or f"block-{index + 1}")
+        anchor = block_anchor(block, index)
         yield anchor, index, text, block.get("page")
         paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
         if len(paragraphs) > 1:
