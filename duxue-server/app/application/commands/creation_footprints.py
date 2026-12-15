@@ -159,11 +159,14 @@ def list_evening_creation_footprints(
     ward_id: str,
     local_date: date,
     tz_name: str = "Asia/Shanghai",
+    cutoff_at: datetime | None = None,
 ) -> list[dict]:
     """Evaluation read-only projection of saved Ward creative works for a local day."""
     tz = ZoneInfo(tz_name)
     start_utc = datetime.combine(local_date, time.min, tz).astimezone(timezone.utc)
     end_utc = datetime.combine(local_date, time.max, tz).astimezone(timezone.utc)
+    if cutoff_at is not None:
+        end_utc = min(end_utc, cutoff_at.astimezone(timezone.utc))
     rows = (
         db.query(OutboxEvent)
         .filter(

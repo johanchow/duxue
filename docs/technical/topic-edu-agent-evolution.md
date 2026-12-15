@@ -149,9 +149,9 @@ flowchart TB
 
 **阶段目标**　让学生在答疑、口语、实验和共创中的实际表现支持后续教学。家长能追溯事实，学生可以获得与当前能力相符的帮助。
 
-### 现状与问题
+### 实现进展
 
-[家长端证据查询](../../duxue-server/app/application/queries/tutoring_evidence.py#L61)依赖同题引导后的文字尝试，当前跳过无文字图片。[晚间汇总](../../duxue-server/app/application/queries/tutoring_evidence.py#L121)也显式处理核验来源不可用的情况。
+已接入[学生本轮贡献与授权取图](domain-tutoring.md#多模态教学证据目标扩展)、[晚报截止与局部核验](domain-evaluation.md#教学证据与补充发布目标扩展)和[可撤回的口语纠正偏好](domain-memory.md#多来源事实与个性化使用目标扩展)。表达类型由学生主动标记。当前独立核验只覆盖能定位到本轮图片的转写计算，暂不推断发音、实验结论或长期掌握程度。
 
 ### 技术方案
 

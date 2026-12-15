@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'package:duxue_app/core/api_client.dart';
 import 'package:duxue_app/core/models.dart';
@@ -17,6 +18,15 @@ class _ReportApi extends ApiClient {
   Future<Map<String, dynamic>> eveningReport(String wardId, DateTime day,
           {int? version}) async =>
       {'status': 'pending'};
+  int imageReads = 0;
+
+  @override
+  Future<Uint8List> tutoringEvidenceImage(String wardId, DateTime day,
+      String problemId, String messageId, int index) async {
+    imageReads++;
+    throw StateError('expired');
+  }
+
   String status = 'ready';
   bool failReport = false;
   bool failEvidence = false;
@@ -68,6 +78,8 @@ class _ReportApi extends ApiClient {
             'id': 'attempt',
             'role': 'ward',
             'kind': 'attempt',
+            'image_count': 1,
+            'action': 'observation',
             'content': '我先画图，再自己列式。'
           },
         ]
@@ -120,12 +132,22 @@ void main() {
     expect(find.text('可能需要你的支持'), findsNothing);
     expect(find.byType(VoiceComposer), findsNothing);
     expect(find.byType(TextField), findsNothing);
-    expect(find.text('独立解题凭证'), findsOneWidget);
+    expect(find.text('学习过程记录'), findsOneWidget);
     expect(find.text('先比较两个数量的关系。'), findsNothing);
     await tester.tap(find.text('展开思考过程'));
     await tester.pumpAndSettle();
     expect(find.text('先比较两个数量的关系。'), findsOneWidget);
     expect(find.text('我先画图，再自己列式。'), findsOneWidget);
+    expect(find.text('查看图片 1'), findsOneWidget);
+    expect(find.text('我的观察'), findsOneWidget);
+    expect(find.text('核验状态未知'), findsOneWidget);
+    expect(api.imageReads, 0);
+    await tester.ensureVisible(find.text('查看图片 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看图片 1'));
+    await tester.pumpAndSettle();
+    expect(api.imageReads, 1);
+    expect(find.text('图片暂不可用'), findsOneWidget);
     expect(find.textContaining('已掌握'), findsNothing);
   });
 
@@ -134,7 +156,7 @@ void main() {
       (tester) async {
     await _home(tester, _ReportApi()..status = 'empty');
     expect(find.text('报告尚未生成'), findsOneWidget);
-    expect(find.text('独立解题凭证'), findsOneWidget);
+    expect(find.text('学习过程记录'), findsOneWidget);
     expect(find.textContaining('完成自我总结'), findsNothing);
     expect(find.text('查看完整报告'), findsNothing);
   });
@@ -146,7 +168,7 @@ void main() {
     await _home(tester, api);
     expect(find.text('报告加载失败'), findsOneWidget);
     expect(find.text('报告尚未生成'), findsNothing);
-    expect(find.text('独立解题凭证'), findsOneWidget);
+    expect(find.text('学习过程记录'), findsOneWidget);
     api.failReport = false;
     await tester.tap(find.text('重试报告'));
     await tester.pumpAndSettle();
@@ -177,7 +199,7 @@ void main() {
           ..noEvidence = true);
     expect(find.text('正在整理学习报告'), findsOneWidget);
     expect(find.text('报告尚未生成'), findsNothing);
-    expect(find.text('独立解题凭证'), findsNothing);
+    expect(find.text('学习过程记录'), findsNothing);
   });
 
   testWidgets(
@@ -185,13 +207,13 @@ void main() {
       (tester) async {
     final api = _ReportApi()..failEvidence = true;
     await _home(tester, api);
-    expect(find.text('解题凭证加载失败'), findsOneWidget);
+    expect(find.text('学习记录加载失败'), findsOneWidget);
     expect(find.textContaining('10分钟'), findsOneWidget);
     api.failEvidence = false;
-    await tester.tap(find.text('重试凭证'));
+    await tester.tap(find.text('重试加载记录'));
     await tester.pumpAndSettle();
-    expect(find.text('解题凭证加载失败'), findsNothing);
-    expect(find.text('独立解题凭证'), findsOneWidget);
+    expect(find.text('学习记录加载失败'), findsNothing);
+    expect(find.text('学习过程记录'), findsOneWidget);
   });
 
   testWidgets('history selects the same date for report and thinking evidence',

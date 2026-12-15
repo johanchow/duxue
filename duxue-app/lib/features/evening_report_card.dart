@@ -1,3 +1,4 @@
+import 'learning_contribution.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
@@ -56,6 +57,7 @@ class _EveningReportCardState extends ConsumerState<EveningReportCard> {
             if (version == null) latest = current;
             final observation = data['observation'] as Map?;
             final totals = observation?['totals'] as Map? ?? {};
+            final teaching = data['tutoring'] as Map?;
             final coverage = observation?['coverage'] as Map?;
             final ratio = coverage?['ratio'] as num?;
             return Card(
@@ -67,8 +69,13 @@ class _EveningReportCardState extends ConsumerState<EveningReportCard> {
                         Text('晚间实况 · 第 $current 版',
                             style: Theme.of(context).textTheme.titleMedium),
                         Text(data['summary'] as String? ?? ''),
-                        if ((data['tutoring'] as Map?)?['verified_count'] == 0)
-                          const Text('今日无可核验答疑'),
+                        if (teaching?['verification'] == null && teaching?['verified_count'] == 0)
+                          const Text('今日无可核验答疑')
+                        else
+                          Text(verificationLabel(teaching?['verification'])),
+                        for (final entry in (teaching?['contributions'] as Map? ?? {}).entries)
+                          if (contributionNames.containsKey(entry.key))
+                            Text('${contributionNames[entry.key]} · ${entry.value} 次'),
                         Text('报告截止：${data['cutoff_at']}'),
                         Text(ratio == null
                             ? '采集覆盖率暂不可确定'

@@ -875,6 +875,14 @@ And 已完成的 Companion Run、StudySession、TutoringSession 与 ProblemRecor
 
 ### 多模态教学证据（目标扩展）
 
+**已接入的来源**　学生通过 `POST /v1/agent/turns` 可选标记本轮为口语练习、预测或观察（`learner_action` 取 `oral_expression`、`prediction`、`observation`）。标记只说明表达用途。普通回合仍由原教学许可和出口检查判定是否有实质尝试。独立表达可单独计数，不能凭转写判定发音。引用材料的展开文本和对照用的历史图片均不计入本轮贡献。
+
+通过检查的尝试在 `TutoringMessage.media_urls` 保留本轮选中图片的内部引用，包含来源命令、对象键、内容指纹及版本。家长列表仅显示当日序号。详情把带标签的尝试兼容投影为 `kind=attempt`，另给出 `action`、`image_count` 和 `verification`。只有点开图片时才通过详情路径下的 `messages/{message_id}/images/{index}?date=…` 读取。每次检查绑定、学生、本地日期、引导后的尝试、原对话可见性及附件归属，直读对象并比对指纹。失效统一返回 404，响应禁止缓存。
+
+`tutoring.attempt_recorded` 记录本次贡献及此前同一教学问题的提示 ID。`tutoring.expression_recorded` 记录独立表达。独立执行器对本轮图片中转写的计算进行复算后才可发布 `tutoring.step_checked`，保留消息和步骤范围。三者沿用 Outbox，不向记忆传递原图、对象键、原文或计算内容。
+
+**目标查询契约**
+
 `GetTutoringEvidence(actor, ward_id, local_date, timezone, cutoff_at) → {items[], missing_reasons[], as_of}`。Evaluation 使用限域系统身份，家长读取时复核当前绑定。按指定本地日与截止时刻读取已提交的关联消息。每条包含 `source_id, source_version, observed_at, assistance, learner_action, evidence_refs[], verification_scope, verification_status`。仅返回已授权的摘要与引用，不复制原始音视频、完整聊天或私有解。
 
 沿用现有教学回合提交命令及其教学许可。通过出口检查后，把 AI 引导、孩子实际表达和核验范围分别绑定来源。已确认的教学事实按[入站事实契约](domain-memory.md#51-learningfactrecordedv1入站-integration-event)发布，查询本身无副作用。纯图片或口语只有在可授权读取且能确认是实际尝试时才进入记录。附件存在、学生自称理解或完成一次操作都不能证明答对。无后续观察、已有尝试但未核验、仅局部核验通过分别表达。授权缺失时不展示受限证据，禁止从邻近消息补推。

@@ -33,3 +33,31 @@ def guardian_evidence_detail(
 ):
     owned_ward(db, principal.user_id, ward_id)
     return evidence_detail(db, ward_id, day, problem_id)
+
+
+@router.get(
+    "/wards/{ward_id}/tutoring-evidence/{problem_id}/messages/{message_id}/images/{index}"
+)
+def guardian_evidence_image(
+    ward_id: str,
+    problem_id: str,
+    message_id: str,
+    index: int,
+    day: Annotated[date, Query(alias="date")],
+    principal: Annotated[Principal, Depends(current_guardian)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    from fastapi import Response
+
+    from app.application.queries.tutoring_evidence import evidence_image
+
+    owned_ward(db, principal.user_id, ward_id)
+    raw, mime = evidence_image(db, ward_id, day, problem_id, message_id, index)
+    return Response(
+        raw,
+        media_type=mime,
+        headers={
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

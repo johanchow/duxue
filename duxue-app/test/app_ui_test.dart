@@ -73,6 +73,7 @@ class _WardHomeApi extends ApiClient {
   bool showSprintProposal = false;
   Map<String, dynamic>? lastStructuredCommand;
   final deleted = <String>[];
+  final submittedLearnerActions = <String?>[];
   final turns = <({String content, List<String> attachmentKeys})>[];
 
   @override
@@ -112,12 +113,14 @@ class _WardHomeApi extends ApiClient {
     required int? expectedThreadVersion,
     String? routeHint,
     String? tutoringIntent,
+    String? learnerAction,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
     List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     void Function(String)? onStage,
   }) async {
+    submittedLearnerActions.add(learnerAction);
     submittedThreads.add(threadId);
     submittedCommands.add(commandId);
     lastStructuredCommand = structuredCommand;
@@ -1491,11 +1494,15 @@ void main() {
     expect(find.byKey(const Key('staged-image-strip')), findsOneWidget);
     expect(api.turns, isEmpty);
 
+    await tester.tap(find.text('本次表达 ▾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的观察'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('发送'));
     await tester.pump();
 
     expect(api.turns, hasLength(1));
-    expect(api.turns.single.content, '请看这张图片。');
+    expect(api.turns.single.content, isEmpty);
     expect(api.turns.single.attachmentKeys, ['ward/ward-1/companion/test.png']);
     expect(find.byKey(const Key('staged-image-strip')), findsNothing);
     expect(find.byKey(const ValueKey('sent-chat-image-0')), findsOneWidget);
@@ -1521,6 +1528,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.turns, hasLength(2));
     expect(api.turns.last.attachmentKeys, api.turns.first.attachmentKeys);
+    expect(api.submittedLearnerActions, ['observation', 'observation']);
+    expect(find.text('本次表达 ▾'), findsOneWidget);
     expect(api.submittedCommands.first, isNotNull);
     expect(api.submittedCommands.last, api.submittedCommands.first);
     expect(find.byKey(const ValueKey('sent-chat-image-0')), findsOneWidget);

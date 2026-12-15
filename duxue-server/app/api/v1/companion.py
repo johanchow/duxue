@@ -255,6 +255,7 @@ def companion_turn(
                 tutoring_directive=body.tutoring_directive,
                 tutoring_intent=body.tutoring_intent,
                 attachment_keys=body.attachment_keys,
+                learner_action=getattr(body, "learner_action", None),
                 structured_command=body.structured_command.model_dump() if body.structured_command else None,
             )
             return result.model_dump()

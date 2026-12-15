@@ -21,20 +21,29 @@ class ContextBuilder:
         context_refs: list[str],
         context_spec: ContextSpec | None = None,
         grade_stage: str | None = None,
+        learner_action: str | None = None,
     ) -> ContextEnvelope:
         spec = context_spec or ContextSpec()
-        bundle = self.memory.resolve_context(
-            MemoryContextRequest(
-                ward_id=ward_id,
-                actor_id=actor_id,
-                actor_role=actor_role,
-                use_case=agent_type,
-                memory_types=spec.memory_types,
-                visibility_scope={"ward", "system"},
-                item_budget=spec.item_budget,
-                token_budget=spec.token_budget,
-            )
+        request = MemoryContextRequest(
+            ward_id=ward_id,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            use_case=agent_type,
+            memory_types=spec.memory_types,
+            visibility_scope={"ward", "system"},
+            item_budget=spec.item_budget,
+            token_budget=spec.token_budget,
         )
+        session = {"learner_action": learner_action} if learner_action else {}
+        bundle, timing = self.memory.tutoring_context(
+            request,
+            oral_practice=learner_action == "oral_expression"
+            and agent_type == "tutoring",
+        )
+        if timing:
+            session.update(
+                feedback_timing=timing, current_instruction_takes_precedence=True
+            )
         actor: dict = {"ward_id": ward_id, "role": actor_role}
         if grade_stage:
             actor["grade_stage"] = grade_stage
@@ -46,12 +55,16 @@ class ContextBuilder:
             },
             actor=actor,
             objective={"agent_type": agent_type},
-            session={},
+            session=session,
             evidence_refs=bundle.evidence_refs,
             signals=bundle.active_signals,
             memory=bundle.episodic_memories,
             profile=bundle.profile_projection,
-            policy={"version": spec.policy_version, "max_model_calls": spec.max_model_calls, "max_tool_calls": spec.max_tool_calls},
+            policy={
+                "version": spec.policy_version,
+                "max_model_calls": spec.max_model_calls,
+                "max_tool_calls": spec.max_tool_calls,
+            },
             tools=[{"name": name} for name in sorted(spec.tool_allow_list)],
             truncated=bundle.truncated,
         )

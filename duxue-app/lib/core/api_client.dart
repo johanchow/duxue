@@ -297,6 +297,23 @@ class ApiClient {
               '/wards/$wardId/tutoring-evidence/$problemId',
               queryParameters: {'date': _day(day)}))
           .data as Map);
+  Future<Uint8List> tutoringEvidenceImage(String wardId, DateTime day,
+      String problemId, String messageId, int index) async {
+    final response = await dio.get<List<int>>(
+        '/wards/$wardId/tutoring-evidence/$problemId/messages/$messageId/images/$index',
+        queryParameters: {'date': _day(day)},
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(response.data!);
+  }
+
+  Future<Map<String, dynamic>> feedbackPreference() async =>
+      Map<String, dynamic>.from((await dio.get('/v1/agent/feedback-preference')).data as Map);
+
+  Future<void> setFeedbackPreference(String? timing, int version) async {
+    await dio.put('/v1/agent/feedback-preference',
+        data: {'timing': timing, 'expected_version': version});
+  }
+
   Future<Map<String, dynamic>> eveningReport(String wardId, DateTime day,
       {int? version}) async {
     final date =
@@ -450,6 +467,7 @@ class ApiClient {
     required int? expectedThreadVersion,
     String? routeHint,
     String? tutoringIntent,
+    String? learnerAction,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
     List<Map<String, dynamic>> materialRefs = const [],
@@ -464,6 +482,7 @@ class ApiClient {
           'expected_thread_version': expectedThreadVersion,
           if (routeHint != null) 'route_hint': routeHint,
           if (voiceDisplayText != null) 'voice_display_text': voiceDisplayText,
+          if (learnerAction != null) 'learner_action': learnerAction,
           if (tutoringIntent != null) 'tutoring_intent': tutoringIntent,
           if (structuredCommand != null) 'structured_command': structuredCommand,
           if (materialRefs.isNotEmpty) 'material_refs': materialRefs,

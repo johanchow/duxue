@@ -539,7 +539,7 @@ class _TutoringTurn:
             run_id=self.invocation.run_id, ward_id=self.invocation.ward_id, actor_id=self.invocation.ward_id,
             actor_role="ward", agent_type="tutoring", context_refs=self.invocation.context_refs,
             context_spec=policy.context_spec("tutoring"),
-            grade_stage=self.grade_stage,
+            grade_stage=self.grade_stage, learner_action=self.turn.get("learner_action"),
         )
         self.session = self.owner._find_session(self.invocation.ward_id, self.turn.get("study_session_id"))
         self.tutor = (
@@ -572,6 +572,7 @@ class _TutoringTurn:
             raise HTTPException(409, "study session is no longer open for tutoring")
 
         self.content = self.turn.get("content", "")
+        self.student_content = self.turn.get("student_content", self.content)
         if (
             self.tutor is not None
             and not self.invocation.resume_from_checkpoint
@@ -648,6 +649,15 @@ class _TutoringTurn:
             compare_previous=self.turn.get("tutoring_intent") == "compare_previous_image",
             select=self.owner.image_target_selector or self.owner._select_image_target,
         )
+        from app.agent_specs.image_refs import image_ref
+        from app.application.queries.run_transcript import ward_media_prefix
+
+        prefix = ward_media_prefix(self.invocation.ward_id)
+        keys = [k for k in self.turn.get("attachment_keys") or [] if k.startswith(prefix)]
+        self.current_media = [
+            {"key": key, "ref": image_ref(url), "version": 1, "command_id": self.invocation.command_id}
+            for key, url in zip(keys, self.images) if url and url in self.prepared.images
+        ]
         target = self.prepared.target
         with agent_step_span("check", "tutoring.image_target") as target_span:
             set_observation_payload(target_span, input={
@@ -836,9 +846,9 @@ class _TutoringTurn:
         )
 
     def open_messages(self):
-        self.session, self.tutor = self.owner._ensure_tutor(self.invocation.ward_id, self.session, self.tutor, self.content)
+        self.session, self.tutor = self.owner._ensure_tutor(self.invocation.ward_id, self.session, self.tutor, self.student_content)
         self.refs = [f"tutoring_session:{self.tutor.id}"]
-        self.ward_msg = self.owner._ward_message(self.tutor, self.content)
+        self.ward_msg = self.owner._ward_message(self.tutor, self.student_content)
 
     def fallback(self):
         self.open_messages()
@@ -969,8 +979,8 @@ class _TutoringTurn:
                     target_dossier_id = created_dos.dossier_id
 
         self.problem_status, self.hint_index, self.attempted, self.evidence_problem_id = self.owner._apply_problem(
-            self.tutor, self.problem_row, self.candidate, self.verdict, self.invocation, has_work_input=bool(self.content.strip() or self.images),
-            summary=self.content, planned_blueprint=planned_blueprint, planned_group=planned_group,
+            self.tutor, self.problem_row, self.candidate, self.verdict, self.invocation, has_work_input=bool(self.student_content.strip() or self.current_media),
+            summary=self.student_content, planned_blueprint=planned_blueprint, planned_group=planned_group,
             dossier_id=target_dossier_id,
         )
         return "applied"
@@ -986,9 +996,20 @@ class _TutoringTurn:
             text = f"{text.rstrip()}\n{REMINDER}"
 
         answer_protected = self.verdict.answer_protected
+        action = self.turn.get("learner_action") if self.student_content.strip() or self.attempted else None
+        if self.candidate.act in {"redirect", "clarify", "pronounce"} or (action == "oral_expression" and not self.student_content.strip()):
+            action = None
         if self.evidence_problem_id:
             self.ward_msg.problem_id = self.evidence_problem_id
             self.ward_msg.evidence_kind = "attempt" if self.attempted else "question"
+        if self.attempted:
+            self.ward_msg.media_urls = self.current_media
+            if action:
+                self.ward_msg.evidence_kind = f"try:{action}"
+        elif action and not self.evidence_problem_id:
+            self.ward_msg.evidence_kind = action
+        else:
+            action = None
         message = TutoringMessage(
             tutoring_session_id=self.tutor.id, role="assistant", content=text,
             problem_id=self.evidence_problem_id,
@@ -997,12 +1018,28 @@ class _TutoringTurn:
         self.owner.db.add(message)
         self.owner.db.flush()
         payload = {"tutoring_session_id": self.tutor.id, "study_session_id": self.session.id}
-        if self.attempted:
+        if self.attempted or action:
+            guide = None
+            if self.attempted and self.evidence_problem_id:
+                guide = (self.owner.db.query(TutoringMessage).filter_by(
+                    tutoring_session_id=self.tutor.id, problem_id=self.evidence_problem_id,
+                    role="assistant", evidence_kind="guide", safety_blocked=False,
+                ).filter(TutoringMessage.created_at < self.ward_msg.created_at)
+                    .order_by(TutoringMessage.created_at.desc(), TutoringMessage.id.desc()).first())
             publish_learning_fact(
-                self.owner.db, ward_id=self.session.ward_id, event_type="tutoring.attempt_recorded",
+                self.owner.db, ward_id=self.session.ward_id,
+                event_type="tutoring.attempt_recorded" if self.attempted else "tutoring.expression_recorded",
+                occurred_at=self.ward_msg.created_at,
                 source_type="tutoring_message", source_id=self.ward_msg.id, source="ward", visibility="ward",
-                payload={**payload, "directive": self.directive},
+                payload={**payload, "directive": self.directive, "action": action,
+                         "guide_id": guide.id if guide else None, "verification": "unverified",
+                         "has_text": bool(self.student_content.strip()), "image_count": len(self.ward_msg.media_urls)},
             )
+        if self.attempted and self.current_media:
+            from app.application.capabilities.tutoring.step_checks import publish_step_checks
+
+            publish_step_checks(self.owner.db, ward_id=self.session.ward_id,
+                                message=self.ward_msg, review=self.candidate.image_review)
         if work and self.hint_index is not None:
             publish_learning_fact(
                 self.owner.db, ward_id=self.session.ward_id, event_type="tutoring.hint_given",

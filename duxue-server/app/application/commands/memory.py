@@ -16,6 +16,7 @@ from app.infrastructure.persistence.models import (
     GuardianWard,
     LearningEvent,
     LongTermProfile,
+    Ward,
     now,
 )
 
@@ -122,11 +123,44 @@ class LearningFactRecorded(BaseModel):
     visibility: Literal["ward", "guardian", "system"] = "system"
 
 
+FeedbackTiming = Literal["after_speaking", "immediate"]
+
+
+class FeedbackConflict(Exception):
+    pass
+
+
+def _feedback(db, ward_id):
+    latest = (db.query(LearningEvent).filter_by(
+        ward_id=ward_id, source_id=ward_id, source_type="oral_feedback",
+        event_type="memory.feedback_changed", source="ward", visibility="ward",
+    ).order_by(LearningEvent.source_version.desc()).first())
+    timing = latest.payload.get("timing") if latest else None
+    return {"version": latest.source_version if latest else 0,
+            "timing": timing if timing in ("after_speaking", "immediate") else None}
+
+
 class SqlAlchemyMemoryCommandService:
     """Application boundary for idempotently ingesting stable learning facts."""
 
     def __init__(self, db: Session):
         self.db = db
+
+    def change_feedback(self, ward_id: str, timing: FeedbackTiming | None, expected_version: int):
+        self.db.query(Ward).filter_by(id=ward_id).with_for_update().one()
+        state = _feedback(self.db, ward_id)
+        if state["version"] == expected_version + 1 and state["timing"] == timing:
+            return state
+        if state["version"] != expected_version:
+            raise FeedbackConflict
+        if state["timing"] == timing:
+            return state
+        self.ingest_learning_fact(LearningFactRecorded(
+            ward_id=ward_id, source_id=ward_id, source_type="oral_feedback",
+            event_type="memory.feedback_changed", source="ward", visibility="ward",
+            occurred_at=now(), source_version=expected_version + 1, payload={"timing": timing},
+        ))
+        return {"version": expected_version + 1, "timing": timing}
 
     def ingest_learning_fact(self, fact: LearningFactRecorded) -> LearningEvent:
         return _record_learning_evidence(
@@ -368,6 +402,24 @@ class SqlAlchemyMemoryFacade:
     @staticmethod
     def _estimate_tokens(item: dict) -> int:
         return max(1, len(str(item)) // 4)
+
+    def tutoring_context(self, request: MemoryContextRequest, *, oral_practice: bool):
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            with self.db.begin_nested():
+                bundle = self.resolve_context(request)
+                timing = None
+                if oral_practice:
+                    timing = self.feedback(request.ward_id, request.actor_id, request.actor_role)["timing"]
+                return bundle, timing
+        except SQLAlchemyError:
+            return MemoryBundle(freshness="empty"), None
+
+    def feedback(self, ward_id, actor_id, actor_role):
+        if actor_role != "ward" or actor_id != ward_id:
+            raise MemoryAccessDenied
+        return _feedback(self.db, ward_id)
 
     def resolve_context(self, request: MemoryContextRequest) -> MemoryBundle:
         self._authorize(request)

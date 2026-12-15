@@ -237,7 +237,7 @@ class CompanionCoordinator:
         command_id: str | None = None, skill_hint: str | None = None,
         study_session_id: str | None = None,
         tutoring_directive: str | None = None, tutoring_intent: str | None = None,
-        attachment_keys: list[str] | None = None, material_refs=(),
+        attachment_keys: list[str] | None = None, material_refs=(), learner_action: str | None = None,
         structured_command: dict | None = None, voice_display_text: str | None = None,
     ) -> CoordinatorResult:
         started = perf_counter()
@@ -251,6 +251,8 @@ class CompanionCoordinator:
             "attachment_keys": attachment_keys or [],
             "structured_command": structured_command,
         }
+        if learner_action:
+            turn["learner_action"] = learner_action
         fingerprint = {"thread_id": thread_id, "expected_version": expected_thread_version, "route_hint": route_hint, "turn": turn}
         if skill_hint:
             fingerprint["skill_hint"] = skill_hint
@@ -281,6 +283,7 @@ class CompanionCoordinator:
         self.db.add(command)
         visible_content = content
         if material_refs:
+            turn["student_content"] = content
             content = materials.include(content)
             turn["content"] = content
         focus_run = self._focus_run(thread)
