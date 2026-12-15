@@ -1,3 +1,4 @@
+import { DeliveryView } from './features/artifact/DeliveryView';
 import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
@@ -156,6 +157,7 @@ export default function Workspace({
   initialPrompt?: string;
   initialThreadId?: string;
 }) {
+  const [delivery, setDelivery] = useState<{id: string; version: number}>();
   const { locale, isEn, t, pick } = useI18n();
   const kinds = getArtifactLabels(locale);
   const deliveryLabels = getDeliveryLabels(locale);
@@ -864,6 +866,7 @@ export default function Workspace({
     );
   }
 
+  if (delivery) return <DeliveryView {...delivery} close={() => setDelivery(undefined)} />;
   return (
     <div className="shell">
       <div className="sidebar-slot">
@@ -1530,6 +1533,7 @@ export default function Workspace({
         </div>
         {resource && (
           <Artifact
+            openDelivery={setDelivery}
             key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}
             reload={artifactEpoch}

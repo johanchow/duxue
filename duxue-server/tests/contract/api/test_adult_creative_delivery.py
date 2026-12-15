@@ -407,12 +407,25 @@ def test_browser_revises_then_downloads_via_authenticated_proxy(
             assert page.locator("figure.creative-diagram img").count() > 0
             page.get_by_label("更多产物操作").click()
             with page.expect_download() as download:
-                page.get_by_role("link", name="导出 PDF").click()
+                page.get_by_role("link", name="教师原稿 PDF").click()
             target = tmp_path / "download.pdf"
             download.value.save_as(target)
             with pymupdf.open(target) as doc:
                 assert "Changed caption" in doc[0].get_text()
                 assert "Original caption" not in doc[0].get_text()
+            page.get_by_label("更多产物操作").click()
+            page.get_by_role("button", name="打印 / PDF").click()
+            page.get_by_label("Changed caption").check()
+            page.locator(".delivery-review input").first.check()
+            page.get_by_role("button", name="学生打印预览").click()
+            with page.expect_download() as download:
+                page.get_by_role("link", name="下载 PDF").click()
+            filtered = tmp_path / "student.pdf"
+            download.value.save_as(filtered)
+            with pymupdf.open(filtered) as doc:
+                assert "Changed caption" in doc[0].get_text()
+                assert "Test Diagram" not in doc[0].get_text()
+                assert doc[0].get_image_info()
             browser.close()
     finally:
         process.terminate()

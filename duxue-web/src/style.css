@@ -1604,8 +1604,7 @@ small {
 .paper-menu-items > :is(button, a):hover {
   background: var(--surface-container);
 }
-.paper-version-select,
-.paper-print-answers {
+.paper-version-select {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1703,21 +1702,6 @@ figure svg {
 }
 .paper .tools input {
   width: auto;
-}
-.paper:fullscreen,
-.paper.presenting {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  margin: 0;
-  border-radius: 0;
-  overflow: auto;
-  padding: 4vh 7vw;
-  background: var(--surface);
-}
-.paper:fullscreen .rich,
-.presenting .rich {
-  font-size: 22px;
 }
 [role='alert'] {
   color: var(--error);
@@ -1926,12 +1910,6 @@ figure svg {
   border-radius: 16px;
   background: #fff;
 }
-.paper.presenting .mathstage-frame,
-.paper:fullscreen .mathstage-frame {
-  height: calc(100vh - 130px);
-  min-height: 600px;
-}
-
 /* Images & Preview Dialog */
 .image-preview {
   padding: 0;
@@ -1974,10 +1952,6 @@ dialog::backdrop {
   object-fit: contain;
 }
 
-.printonly,
-.print-answer {
-  display: none;
-}
 
 /* ---------- Desktop Dual-Pane Studio Layout ---------- */
 @media screen and (min-width: 761px) {
@@ -2239,297 +2213,6 @@ dialog::backdrop {
 }
 
 /* ---------- Print Styles ---------- */
-@media print {
-  @page {
-    size: A4;
-    margin: 13mm 14mm;
-  }
-  body,
-  .shell,
-  .desk,
-  .paper {
-    background: white;
-    display: block;
-    margin: 0;
-    padding: 0;
-    max-width: none;
-    border: 0;
-    box-shadow: none;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  .shell > aside,
-  .sidebar-slot,
-  .history-drawer,
-  .desk > :not(.paper),
-  .desk > .workbody,
-  .paper .tools,
-  .paper .editing,
-  .steps,
-  .mathstage-wrap,
-  .review-summary,
-  .paperhead .paper-actions,
-  .paper:has(.courseware-print) .paperhead,
-  .paper:has(.courseware-print) .version-note,
-  .review select,
-  dialog,
-  button {
-    display: none;
-  }
-  .desk.split {
-    display: block;
-  }
-  .paper article,
-  .paper :is(article, figure) {
-    break-inside: avoid;
-  }
-  .review {
-    display: block;
-  }
-  .review figure {
-    display: none;
-  }
-  details > * {
-    display: block;
-  }
-  .printonly {
-    display: block;
-  }
-  .courseware-print {
-    color: #1d2630;
-    font-size: 13.5px;
-    line-height: 1.65;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  .courseware-print > article {
-    break-inside: auto;
-  }
-  .courseware-print-header {
-    background: #f4f9f7;
-    border: 1px solid #d5e7e0;
-    border-top: 3px solid #145c4b;
-    border-radius: 10px;
-    padding: 14px 16px;
-    margin-bottom: 14px;
-    break-inside: avoid;
-  }
-  .courseware-print-kicker {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: #145c4b;
-    margin-bottom: 4px;
-  }
-  .courseware-print-header h3 {
-    margin: 0 0 8px;
-    font-size: 19px;
-    line-height: 1.35;
-    color: #122029;
-  }
-  .courseware-print-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .courseware-print .print-pill {
-    display: inline-block;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 500;
-    background: #e9eff2;
-    color: #364756;
-  }
-  .courseware-print .print-pill.status[data-status='verified'],
-  .courseware-print .print-pill.status[data-status='human_confirmed'] {
-    background: #d9f3e7;
-    color: #145c4b;
-  }
-  .courseware-print .print-pill.status[data-status='low_confidence'],
-  .courseware-print .print-pill.status[data-status='needs_manual_review'],
-  .courseware-print .print-pill.status[data-status='partial_needs_review'] {
-    background: #fef1d6;
-    color: #7a4f12;
-  }
-  .courseware-print .print-card {
-    border: 1px solid #e2e8ee;
-    border-radius: 10px;
-    padding: 12px 15px;
-    margin: 12px 0;
-    background: #ffffff;
-    break-inside: avoid;
-  }
-  .courseware-print .print-stem-card {
-    background: #f8fafc;
-    border-color: #dce5ee;
-    border-left: 3.5px solid #2b6cb0;
-    break-inside: auto;
-  }
-  .courseware-print .print-idea-card {
-    background: #fdf9f0;
-    border-color: #f0dfb8;
-    border-left: 3.5px solid #c98a2e;
-  }
-  .courseware-print .print-card-title,
-  .courseware-print .print-section-heading {
-    margin: 0 0 8px;
-    font-size: 14px;
-    font-weight: 700;
-    color: #173042;
-    break-after: avoid;
-  }
-  .courseware-print .print-section-heading {
-    margin-top: 16px;
-    padding-left: 8px;
-    border-left: 3px solid #145c4b;
-  }
-  .courseware-print .print-source-photos {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: 10px;
-  }
-  .courseware-print .print-source-photos img {
-    display: block;
-    max-width: 100%;
-    max-height: 320px;
-    width: auto;
-    height: auto;
-    object-fit: contain;
-    margin: 0 auto;
-    border: 1px solid #dbe2e8;
-    border-radius: 8px;
-    background: #ffffff;
-    padding: 4px;
-    break-inside: avoid;
-  }
-  .courseware-print .print-approach-card {
-    border: 1px solid #e2e8ee;
-    border-radius: 10px;
-    padding: 12px 14px;
-    margin: 10px 0 12px;
-    background: #ffffff;
-    break-inside: auto;
-  }
-  .courseware-print .print-approach-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding-bottom: 8px;
-    margin-bottom: 10px;
-    border-bottom: 1px dashed #dde4ea;
-    break-after: avoid;
-  }
-  .courseware-print .print-approach-badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    background: #e6f4ef;
-    color: #145c4b;
-    flex-shrink: 0;
-  }
-  .courseware-print .print-approach-head h5 {
-    margin: 0;
-    font-size: 13.5px;
-    font-weight: 700;
-    color: #172733;
-  }
-  .courseware-print .print-step-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  .courseware-print .print-step-item {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    margin-bottom: 10px;
-    break-inside: avoid;
-  }
-  .courseware-print .print-step-item:last-child {
-    margin-bottom: 0;
-  }
-  .courseware-print .print-step-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 999px;
-    background: #145c4b;
-    color: #ffffff;
-    font-size: 11px;
-    font-weight: 700;
-    flex-shrink: 0;
-    margin-top: 2px;
-  }
-  .courseware-print .print-step-body {
-    flex: 1;
-    min-width: 0;
-  }
-  .courseware-print .print-step-body p {
-    margin: 0 0 4px;
-  }
-  .courseware-print .print-step-title {
-    display: block;
-    margin-bottom: 3px;
-    color: #122029;
-  }
-  .courseware-print .print-step-target {
-    margin: 5px 0;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: #f3f7fa;
-    border-left: 2.5px solid #2b6cb0;
-    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-    font-size: 12.5px;
-    color: #163047;
-  }
-  .courseware-print .print-step-target p {
-    margin: 0;
-  }
-  .courseware-print .print-step-pitfall {
-    margin: 5px 0 0;
-    padding: 5px 9px;
-    border-radius: 6px;
-    background: #fff8eb;
-    border: 1px solid #f4dfb6;
-    font-size: 12px;
-    color: #7a4f12;
-  }
-  .courseware-print .print-final-answer {
-    border: 1px solid #bfe3d5;
-    border-left: 4px solid #145c4b;
-    background: #eff9f4;
-    break-inside: avoid;
-  }
-  .courseware-print .print-final-answer .print-card-title {
-    color: #145c4b;
-  }
-  .paper:has(.printonly article) > h3,
-  .paper:has(.printonly article) > .rich,
-  .paper:has(.printonly article) > figure,
-  .paper label,
-  .paper .answers {
-    display: none;
-  }
-  .paper.with-answers .print-answer {
-    display: block;
-  }
-  .paper.with-answers .answers {
-    display: none;
-  }
-  .paper.presenting {
-    position: static;
-  }
-  .paper details summary {
-    display: none;
-  }
-}
-
 .chat-media-audio,
 .creative-audio {
   display: grid;
@@ -2617,3 +2300,23 @@ dialog::backdrop {
 .material-picker > button { width:100%; overflow-wrap:anywhere; }
 .material-chip { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .material-picker > button:hover, .material-chip:hover { background:#dcefe3; }
+
+.delivery { height: 100dvh; overflow: auto; background: white; color: #182937; padding: 24px max(5vw, (100vw - 900px)/2); }
+.delivery article { margin: 24px auto; overflow-wrap: anywhere; }
+.delivery p { white-space: pre-wrap; line-height: 1.65; }
+.delivery img { max-width: 100%; max-height: 65vh; object-fit: contain; }
+.delivery label, .delivery-controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.delivery label { border-top: 1px solid #dde3e8; flex-wrap: nowrap; padding: 12px; cursor: pointer; }
+.delivery label img { max-width: 88%; }
+.delivery button, .delivery a { padding: 10px 15px; border: 1px solid #aac5c4; border-radius: 8px; }
+.delivery button:disabled { opacity: .45; }
+.delivery-preview { font-size: clamp(18px, 2vw, 32px); }
+.write-space { height: 32mm; border-bottom: 1px solid #666; }
+@media print {
+  @page { size: A4; margin: 13mm 14mm; }
+  .shell, .delivery-controls, .delivery-review { display: none !important; }
+  .delivery { height: auto; overflow: visible; padding: 0; color: black; }
+  .delivery-preview { font-size: 12pt; }
+  .delivery img, .delivery p, .write-space { break-inside: avoid; }
+  .delivery p:has(+ img), .delivery p:has(+ .write-space) { break-after: avoid; }
+}

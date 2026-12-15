@@ -1,3 +1,4 @@
+import 'api/models/artifact_delivery.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -827,9 +828,22 @@ class ApiClient {
     }, options: Options(headers:{'X-Duxue-Thread-Id':thread}, receiveTimeout:const Duration(minutes:5)));
   }
 
-  Future<Uint8List> exportArtifact(String id, String format) async {
+  Future<DeliveryView> delivery(DeliveryRequest request) async {
+    final res = await dio.get<Map<String, dynamic>>(request.path,
+        queryParameters: request.params);
+    return request.parse(res.data!);
+  }
+
+  Future<Uint8List> exportDelivery(DeliveryRequest request, String format) async {
+    final res = await dio.get<List<int>>('${request.path}/export',
+        queryParameters: {...request.params, 'format': format},
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(res.data!);
+  }
+
+  Future<Uint8List> exportArtifact(String id, String format, {int? version}) async {
     final res = await dio.get<List<int>>('/v1/artifacts/$id/export',
-        queryParameters: {'format': format},
+        queryParameters: {'format': format, 'audience': 'teacher', if (version != null) 'version': version},
         options: Options(responseType: ResponseType.bytes));
     return Uint8List.fromList(res.data!);
   }

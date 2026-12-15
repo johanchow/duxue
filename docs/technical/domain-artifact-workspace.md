@@ -457,12 +457,12 @@ class ExpireTemporaryArtifactInput(BaseModel):
 
 #### 材料与交付查询（目标设计）
 
-`MaterialRef = {ref_type, ref_id, version, anchor_id?}`。产物版本使用不可变版本号，附件使用受控对象版本或内容摘要。片段在指定版本内定位，可指向块、页或已登记的原图区域。引用不能包含任意 URL、存储密钥或其他用户的原始数据。以下为目标查询契约。材料查询的已实现范围见下节，受众交付接口仍待第三阶段实现。
+`MaterialRef = {ref_type, ref_id, version, anchor_id?}`。产物版本使用不可变版本号，附件使用受控对象版本或内容摘要。片段在指定版本内定位，可指向块、页或已登记的原图区域。引用不能包含任意 URL、存储密钥或其他用户的原始数据。两种查询的已实现范围见下文。
 
 | Query | 返回 DTO 与用途 | 授权、一致性与失败 |
 |---|---|---|
 | `GetMaterialSlice(actor, ref, purpose)` | `{ref, content, media_refs[], content_hash, limitations[]}`，供本轮上下文按需加载原文 | 只读已提交版本与当前可见片段。缺失不改读最新，引用无权或不存在时对外统一为不可用。校验附件归属，拒绝越权跨线程访问 |
-| `GetArtifactDelivery(actor, artifact_id, version_no, audience, mode)` | `{artifact_id, version_no, audience, mode, blocks[], allowed_actions[], delivery_grade, warnings[]}`，仅返回允许呈现的字段及受控媒体 | 身份取自鉴权，用户指定受众与用途只能收窄权限。版本内容固定，访问权每次重查。未发布版本不冒充可用，非法组合返回 422，不安全的输出明确阻断 |
+| `GetArtifactDelivery(actor, artifact_id, version_no, audience, mode)` | `{artifact_id, version, audience, mode, policy, title, blocks[], allowed_actions[], delivery_grade, warnings[], candidates?}`，仅返回允许呈现的字段及受控媒体 | 身份取自鉴权，用户指定受众与用途只能收窄权限。版本内容固定，访问权每次重查。未发布版本不冒充可用，非法组合返回 422，不安全的输出明确阻断 |
 
 #### 第二阶段材料读取与来源
 
@@ -477,9 +477,9 @@ class ExpireTemporaryArtifactInput(BaseModel):
 
 成人文档在不可变版本 JSON 中保存 `material_refs`。学生绘本保留原有页面数组，在根的 `version_sources` 中按版本编号记录来源。课件在根中保留初始制作来源。修订沿用原有出处，历史数据缺失时返回未知。记录粒度为本轮提供给制作流程的材料，尚未细化到生成结果的每句话或每个块。
 
-#### 受众交付接口（目标设计）
+#### 受众交付接口
 
-目标接口为 `GET /v1/artifacts/{id}/versions/{version_no}/delivery?audience=…&mode=…`。沿用既有身份与归属校验。原详情接口用于有权编辑者，不可作为学生或投屏视图的失败回退。查询不入队、不修改游标、不写学习记录。若需要异步制作新文件，由独立写命令受理；本次不引入新的导出任务生命周期。
+[交付查询](../../duxue-server/app/application/queries/artifact_delivery.py)使用 `GET /v1/artifacts/{id}/versions/{version}/delivery?audience=…&mode=…`。沿用既有身份与归属校验。原详情接口用于有权编辑者，不可作为学生或投屏视图的失败回退。查询不入队、不修改游标、不写学习记录。若需要异步制作新文件，由独立写命令受理；本次不引入新的导出任务生命周期。
 
 | 用途 | 允许的内容 | 必须排除或限制 |
 |---|---|---|
@@ -488,7 +488,12 @@ class ExpireTemporaryArtifactInput(BaseModel):
 | 自学与作业辅导 | 授权学习材料、按策略允许的提示或反馈 | 作业保护优先，不能通过重开、切换用途或媒体附件获取受限内容 |
 | 学生打印 / 教师打印 | 学生版仅含可分发内容与记录空间，教师版可另含答案和判据 | 学生版排除解析、答案和教师专用信息。两版独立生成，不能共用未区分受众的缓存 |
 
-按块与字段筛选，覆盖正文、原图、音频、替代文本、交互脚本和静态回退。混合内容无法安全拆分时要求复核或停用该出口，不能只隐藏按钮。呈现缓存额外区分受众、用途、有效授权范围与策略版本，命中前重查权限。预览和导出同一版本使用相同筛选结果。
+**当前范围（delivery-1）**
+
+- 成人以 `teacher/prepare` 读取本人可见版本。仅此组合返回可勾选的 `candidates`。片段标识绑定策略、所有者、产物、版本、位置和实际内容。自由文本按自然段复核，整段混有私密信息时需取消勾选或先修订。图示先转为去元数据的 PNG，像素内容由成人复核。原页、批注图、音频、外链、替代文本、脚本和未审核回退不进入候选。
+- 成人预览 `student/present`、`student/study` 和 `student/print` 时，用 `approved` 传逗号分隔的片段标识。服务端按原顺序重建，标识失配返回 409。授课按 `reveal` 逐步增加已选步骤，初值为 0。教师备注、判据和解析只在教师视图中出现。学生身份仅可用 `student/study` 阅读本人仍可见的绘本文字。片段选择不产生跨账号授权，原有辅导策略继续生效。
+- 只输出纯文本、内嵌 PNG 和记录空间。未知可选内容省略并提示，关键材料不可用或没有可展示内容时返回 `blocked`，禁用导出。这里的 `ready/static/blocked` 表达可呈现程度，教学内容核验仍由原版本负责。
+- 在同一路径追加 `/export`，限定 `mode=print` 和 `format=pdf|png`。每次重查权限与片段，输出标识区分身份、受众、版本、内容、格式及策略。教师版标注用途。旧 `/v1/artifacts/{id}/export` 只供成人下载原稿，支持固定版本。Office、SVG 不开放学生出口。
 
 #### `GetEduArtifactView`
 - **消费方**：`duxue-app` 与未来 Web 工作台产物详情页。

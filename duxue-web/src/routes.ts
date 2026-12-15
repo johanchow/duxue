@@ -15,6 +15,7 @@ const paths: Record<string, string[]> = {
     `v1/agent/materials/${id}`,
     `v1/artifacts/${id}`,
     `v1/artifacts/${id}/export`,
+    `v1/artifacts/${id}/versions/[1-9][0-9]*/delivery(/export)?`,
     `v1/artifacts/${id}/media-events`,
     `v1/artifacts/${id}/images/[0-3]`,
     `v1/artifacts/${id}/audio/${id}`,

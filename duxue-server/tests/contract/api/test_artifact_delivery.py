@@ -1,0 +1,359 @@
+import json
+from pathlib import Path
+
+import pymupdf
+import pytest
+
+from app.infrastructure.persistence.models import ArtifactVersion, LessonPack
+from app.infrastructure.security.tokens import create_access_token
+from tests.support.factories import create_guardian, create_ward
+
+
+def login(db, ward=False):
+    user = create_ward(db) if ward else create_guardian(db)
+    db.commit()
+    token = create_access_token(
+        user_id=user.id,
+        role="ward" if ward else "guardian",
+        **({"ward_session_version": 1} if ward else {}),
+    )
+    return user.id, {"Authorization": "Bearer " + token}
+
+
+@pytest.fixture
+def paper(db):
+    owner, headers = login(db)
+    doc = json.loads(
+        (
+            Path(__file__).resolve().parents[4]
+            / "contracts/render/delivery-example.json"
+        ).read_text()
+    )
+    row = LessonPack(
+        owner_id=owner, title="PrivateTitle", branch=[2, 3], cursor=1, payload={}
+    )
+    row.saved = True
+    db.add(row)
+    db.flush()
+    for number, payload in [
+        (2, doc),
+        (3, {"title": "Newest", "blocks": [{"kind": "markdown", "text": "Newest"}]}),
+    ]:
+        db.add(ArtifactVersion(artifact_id=row.id, version_no=number, payload=payload))
+    db.commit()
+    return headers, f"/v1/artifacts/{row.id}/versions/2/delivery", row
+
+
+def test_student_print_uses_reviewed_version_and_never_editor_fields(client, paper, db):
+    headers, url, row = paper
+    preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers)
+    assert preview.is_success, preview.text
+    candidates = preview.json()["candidates"]
+    assert [x["text"] for x in candidates] == [
+        "PublicInterview",
+        "PrivateMixed",
+        "PublicStem",
+    ]
+    approvals = ",".join(x["id"] for x in candidates if x["text"].startswith("Public"))
+    params = {"audience": "student", "mode": "print", "approved": approvals}
+    result = client.get(url, headers=headers, params=params)
+    assert result.is_success and "no-store" in result.headers["cache-control"]
+    assert "Private" not in result.text and "Newest" not in result.text
+    assert result.json()["version"] == 2 and "PublicInterview" in result.text
+    assert "PublicStem" in result.text and "write_space" in result.text
+    assert (
+        client.get(
+            url.replace("/2/", "/3/"), headers=headers, params=params
+        ).status_code
+        == 409
+    )
+    teacher = client.get(
+        url, headers=headers, params={"audience": "teacher", "mode": "print"}
+    )
+    for value in ("PrivateNotes", "PrivateKey", "PrivateExplanation"):
+        assert value in teacher.text
+    for role, query in [
+        ("student", params),
+        ("teacher", {"audience": "teacher", "mode": "print"}),
+    ]:
+        pdf = client.get(url + "/export", headers=headers, params=query)
+        assert pdf.is_success, pdf.content[:200]
+        with pymupdf.open(stream=pdf.content, filetype="pdf") as doc:
+            text = "".join(page.get_text() for page in doc)
+        assert "PublicStem" in text and "Newest" not in text
+        if role == "student":
+            assert (
+                "Private" not in text
+                and "Private" not in pdf.headers["content-disposition"]
+            )
+            key = pdf.headers["x-export-cache-key"]
+        else:
+            assert "PrivateKey" in text and "PrivateNotes" in text
+            assert pdf.headers["x-export-cache-key"] != key
+    row = db.get(LessonPack, row.id)
+    assert row.cursor == 1 and row.revision == 1
+    assert (
+        client.get(
+            url, headers=headers, params={"audience": "student", "mode": "study"}
+        ).json()["delivery_grade"]
+        == "blocked"
+    )
+    assert (
+        client.get(
+            url + "/export",
+            headers=headers,
+            params={"audience": "student", "mode": "print"},
+        ).status_code
+        == 422
+    )
+    for fmt in ("svg", "pptx", "docx"):
+        assert (
+            client.get(
+                url + "/export", headers=headers, params={**params, "format": fmt}
+            ).status_code
+            == 422
+        )
+
+
+def test_authorization_cannot_be_widened_by_delivery_query(client, db, paper):
+    headers, url, _ = paper
+    for ward in (False, True):
+        _, other = login(db, ward)
+        for path in (url, url + "/export"):
+            for audience in ("student", "teacher"):
+                resp = client.get(
+                    path, headers=other, params={"audience": audience, "mode": "print"}
+                )
+                assert resp.status_code in (403, 404) and "Private" not in resp.text
+    assert (
+        client.get(
+            url, headers=headers, params={"audience": "student", "mode": "prepare"}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            url.replace("/2/", "/99/"),
+            headers=headers,
+            params={"audience": "student", "mode": "study"},
+        ).status_code
+        == 404
+    )
+
+
+def test_project_steps_means_no_html_and_explicit_reveal(client, db):
+    from app.infrastructure.persistence.models import InteractiveCourseware
+
+    owner, headers = login(db)
+    row = InteractiveCourseware(
+        owner_id=owner,
+        title="PrivateName",
+        payload={
+            "baselines": {"h": {"stem_text": "Discuss", "summary_answer": "PrivateKey"}}
+        },
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        ArtifactVersion(
+            artifact_id=row.id,
+            version_no=1,
+            payload={
+                "baseline_hash": "h",
+                "html_document": "PrivateScript",
+                "fallback_summary": "PrivateFallback",
+                "steps": [
+                    {
+                        "title": "First",
+                        "action_what": "Observe",
+                        "thinking_why": "PrivateReason",
+                    },
+                    {"title": "Next", "action_what": "Compare"},
+                ],
+            },
+        )
+    )
+    db.commit()
+    url = f"/v1/artifacts/{row.id}/versions/1/delivery"
+    review = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
+    assert "PrivateKey" in str(review["blocks"])
+    ids = ",".join(item["id"] for item in review["candidates"])
+    for n in range(3):
+        res = client.get(
+            url,
+            headers=headers,
+            params={
+                "audience": "student",
+                "mode": "present",
+                "approved": ids,
+                "reveal": n,
+            },
+        )
+        assert res.is_success and "Private" not in res.text
+        assert (
+            "Discuss" in res.text
+            and ("Observe" in res.text) == (n > 0)
+            and ("Compare" in res.text) == (n > 1)
+        )
+        assert ("reveal_next" in res.json()["allowed_actions"]) == (n < 2)
+
+
+def test_ward_study_only_their_visible_story(client, db):
+    from app.infrastructure.persistence.models import ConversationThread, CreativeWork
+
+    owner, headers = login(db, True)
+    thread = ConversationThread(ward_id=owner)
+    db.add(thread)
+    db.flush()
+    row = CreativeWork(
+        owner_id=owner, source_thread_id=thread.id, title="Private", payload={}
+    )
+    db.add(row)
+    db.flush()
+    db.add(
+        ArtifactVersion(
+            artifact_id=row.id,
+            version_no=1,
+            payload=[{"text": "Story", "illustration": {"svg": "Private"}}],
+        )
+    )
+    db.commit()
+    url = f"/v1/artifacts/{row.id}/versions/1/delivery"
+    study = url + "?audience=student&mode=study"
+    view = client.get(study, headers=headers)
+    assert view.is_success and "Story" in view.text and "Private" not in view.text
+    assert (
+        client.get(url + "?audience=teacher&mode=prepare", headers=headers).status_code
+        == 403
+    )
+    assert client.get(study + "&approved=anything", headers=headers).status_code == 403
+    assert client.post(
+        f"/v1/conversations/{thread.id}/clear", headers=headers
+    ).is_success
+    assert client.get(study, headers=headers).status_code == 404
+
+
+def test_media_review_and_print_layout(client, db, paper):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image, PngImagePlugin
+
+    headers, url, row = paper
+    buf = BytesIO()
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text("Description", "PrivateMetadata")
+    Image.new("RGB", (180, 60), "black").save(buf, format="PNG", pnginfo=meta)
+    src = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    doc = {
+        "blocks": [
+            {"kind": "markdown", "text": "Context line\n" * 110},
+            {"kind": "markdown", "text": "ObserveDiagram"},
+            {
+                "kind": "image_asset",
+                "data_url": src,
+                "alt": "PrivateName",
+                "caption": "PrivateCaption",
+            },
+            {"kind": "image_asset", "source_op": "image_annotate", "data_url": src},
+            {"kind": "photo", "data_url": src},
+            {"kind": "variant_question", "stem": "DiscussTogether"},
+        ]
+    }
+    db.add(ArtifactVersion(artifact_id=row.id, version_no=4, payload=doc))
+    db.commit()
+    url = url.replace("/2/", "/4/")
+    preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
+    assert len(preview["candidates"]) == 4
+    params = {
+        "audience": "student",
+        "mode": "print",
+        "approved": ",".join(x["id"] for x in preview["candidates"]),
+    }
+    view = client.get(url, headers=headers, params=params)
+    assert "Private" not in view.text
+    blocks = view.json()["blocks"]
+    assert [b["kind"] for b in blocks] == [
+        "text",
+        "text",
+        "image_asset",
+        "text",
+        "write_space",
+    ]
+    data = base64.b64decode(blocks[2]["data_url"].split(",")[1])
+    assert b"PrivateMetadata" not in data
+    pdf = client.get(url + "/export", headers=headers, params=params)
+    with pymupdf.open(stream=pdf.content, filetype="pdf") as printed:
+        assert len(printed) > 1
+        pages = [p for p in printed if "ObserveDiagram" in p.get_text()]
+        assert len(pages) == 1 and pages[0].get_image_info()
+        assert "DiscussTogether" in pages[0].get_text()
+        gray = pages[0].get_pixmap(colorspace=pymupdf.csGRAY)
+        assert min(gray.samples) < 40 and max(gray.samples) == 255
+    png = client.get(
+        url + "/export", headers=headers, params={**params, "format": "png"}
+    )
+    assert png.content.startswith(b"\x89PNG") and b"Private" not in png.content
+
+
+@pytest.mark.parametrize(
+    "critical",
+    [
+        {"kind": "unregistered", "text": "PrivateUnknown", "required": True},
+        {
+            "kind": "image_asset",
+            "data_url": "data:image/png;base64,AAAA",
+            "required": True,
+        },
+        {
+            "kind": "diagram",
+            "source": "<svg><script>PrivateScript</script></svg>",
+            "required": True,
+        },
+    ],
+)
+def test_missing_required_material_blocks_even_teacher_print(
+    client, db, paper, critical
+):
+    headers, url, row = paper
+    db.add(
+        ArtifactVersion(
+            artifact_id=row.id,
+            version_no=4,
+            payload={"blocks": [{"kind": "text", "text": "Context"}, critical]},
+        )
+    )
+    db.commit()
+    url = url.replace("/2/", "/4/")
+    params = {"mode": "print", "audience": "teacher"}
+    res = client.get(url, headers=headers, params=params)
+    assert res.json()["delivery_grade"] == "blocked"
+    assert res.json()["blocks"] == [] and res.json()["allowed_actions"] == []
+    assert (
+        client.get(url + "/export", headers=headers, params=params).status_code == 422
+    )
+
+
+def test_editor_links_and_original_media_do_not_grant_access(client, db, paper):
+    headers, url, row = paper
+    row.photos = ["data:image/png;base64,UHJpdmF0ZQ=="]
+    db.commit()
+    root = url.split("/versions/")[0]
+    assert client.get(root + "/images/0", headers=headers).content == b"Private"
+    assert (
+        client.get(root + "/export?audience=student", headers=headers).status_code
+        == 422
+    )
+    assert client.get(root + "/export?mode=study", headers=headers).status_code == 422
+    for ward in (True, False):
+        _, other = login(db, ward)
+        for suffix in (
+            "/images/0",
+            "/audio/00000000-0000-0000-0000-000000000001?version=2",
+            "/export?version=2",
+        ):
+            resp = client.get(root + suffix, headers=other)
+            assert (
+                resp.status_code == (401 if ward else 404)
+                and b"Private" not in resp.content
+            )

@@ -13,6 +13,7 @@ try {
     locale: 'zh-CN',
     viewport: { width: 1440, height: 900 },
   });
+  const sample = JSON.parse(readFileSync(new URL('../../contracts/render/delivery-example.json', import.meta.url)));
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const sampleRawHtml = `<!DOCTYPE html>
@@ -53,6 +54,8 @@ try {
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
   const reportId = 'acc0ccbc-80e4-44c0-9667-722ecb315371';
   let workbench = false;
+  let deliveryDenied = false;
+  let mediaRequests = 0;
   let version = 1;
   let messageItems = [];
   let commands = 0;
@@ -91,6 +94,7 @@ try {
   assert.equal(await page.evaluate(() => window.captchaProof), 'test-captcha-proof');
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.slice(5);
+    if (path.includes('/audio/') || path.includes('/images/')) mediaRequests++;
     const reply = (json, status = 200) => route.fulfill({ status, json });
     if (path === 'auth/email-code/send') {
       assert.deepEqual(route.request().postDataJSON(), {email: 'teacher@example.test', captcha_scene: 'web', captcha_token: 'test-captcha-proof'});
@@ -108,6 +112,18 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (path.endsWith('/delivery')) {
+      if (deliveryDenied) return reply({},403);
+      const [, , artifact_id, , v] = path.split('/');
+      const {audience,mode,approved,reveal} = Object.fromEntries(new URL(route.request().url()).searchParams);
+      const candidates = sample.blocks[0].text.split('\n\n').map((text,i) => ({kind:'text',text,id:String(i).repeat(24)}));
+      const common = {artifact_id,version:Number(v),audience,mode,policy:'delivery-1',warnings:[],
+        delivery_grade:'static',title:'学习材料',allowed_actions:[],blocks:[]};
+      if (mode === 'prepare') return reply({...common,candidates,blocks:candidates});
+      assert.equal(approved,'0'.repeat(24));
+      return reply({...common,blocks:[{kind:'text',text:'PublicInterview'},...(reveal ? [{kind:'text',text:'PublicStep'}] : [])],
+        allowed_actions:mode === 'print' ? ['export_pdf'] : reveal ? [] : ['reveal_next']});
+    }
     if (workbench && path === 'v1/agent/materials/' + id) {
       const version = Number(new URL(route.request().url()).searchParams.get('version') || 3);
       const ref = {ref_type:'artifact', ref_id:id, version};
@@ -181,12 +197,13 @@ try {
       ...report, page_count: 2, active_version: 1, state_revision: 1, verification_status: 'verified',
       blocks: [
         { kind: 'grading_item', page: 1, label: '第 1 题', status: 'correct', reference_answers: {}, stem: '第一题题干' },
-        { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干' },
+        { kind: 'grading_item', page: 2, label: '第 2 题', status: 'incorrect', stem: '第二题题干', student_answer:'PrivateStudent', explanation:'PrivateExplanation', reference_answers:{main:'PrivateKey'} },
         { kind: 'image_asset', data_url: 'data:image/png;base64,' + png.toString('base64'), caption: '红笔批注图' },
         { kind: 'diagram', title: '无源结构图' },
         { kind: 'audio_asset', data_url: audioUrl, title: '朗读示例', caption: '节奏跟读' },
         { kind: 'photo', source_url: 'javascript:void(0)', source_title: '无效来源', data_url: 'data:image/png;base64,AAAA', caption: '损坏照片' },
         { kind: 'photo', source_url: 'https://example.org/picture' },
+        sample.blocks[1],
         { kind: 'future_block' },
         { kind: 'markdown', text: '|元素|式子|\n|---|---|\n|水|$\\ce{H2O}$|\n\n' + '教学补充内容。'.repeat(500) },
       ],
@@ -376,12 +393,21 @@ try {
   await paper.getByRole('button', { name: '打印 / PDF' }).waitFor();
   await more.press('Escape');
   assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
-  await page.getByRole('button', { name: '全屏授课' }).click();
-  await page.getByRole('button', { name: '退出授课' }).click();
+  async function present() {
+    await page.getByRole('button', { name: '全屏授课' }).click();
+    await page.getByLabel('PublicInterview').check();
+    await page.getByRole('button', {name:'开始授课'}).click();
+    await page.getByText('PublicInterview').waitFor();
+    assert.equal(await page.locator('.shell, iframe, audio, img').count(),0);
+    assert.equal(await page.getByText('PublicStep').count(),0);
+    await page.getByRole('button', {name:'展示下一步'}).click();
+    await page.getByText('PublicStep').waitFor();
+    await page.getByRole('button', {name:'返回复核'}).click();
+    await page.getByRole('button', {name:'返回编辑'}).click();
+  }
+  await present();
   await page.emulateMedia({ media: 'print' });
-  assert(await page.locator('.printonly article').last().isVisible());
-  assert(await page.locator('.courseware-print .print-pill[data-status="low_confidence"]')
-    .getByText('待人工复核', { exact: true }).isVisible());
+  assert.equal(await page.locator('.shell').isVisible(),false);
   await page.emulateMedia({ media: 'screen' });
   noBridge = true;
   await page.getByRole('button', { name: '关闭资源' }).click();
@@ -465,7 +491,7 @@ try {
   await page.emulateMedia({ media: 'screen' });
   assert.equal(await page.getByRole('button', {name:'重新读取'}).count(), 0);
   assert.equal(await page.getByRole('img', {name:'无源结构图'}).count(), 0);
-  assert.equal(await page.locator('.paper details.answers').count(), 0);
+  assert.equal(await page.locator('.paper details.answers').count(), 1);
   assert.equal(await page.getByRole('link', {name:'无效来源'}).count(), 0);
   await page.getByRole('link', {name:'example.org'}).waitFor();
   await page.locator('figure').filter({hasText:'损坏照片'}).getByText('照片暂不可用').waitFor();
@@ -501,6 +527,31 @@ try {
   await page.getByRole('button', {name:'第二题题干'}).click();
   await page.locator('.material-chip').click();
   assert.equal(await page.locator('.material-chip').count(), 0);
+  await more.click();
+  await paper.getByRole('button',{name:'打印 / PDF'}).click();
+  await page.getByLabel('PublicInterview').check();
+  const beforePreview = mediaRequests;
+  await page.getByRole('button',{name:'学生打印预览'}).click();
+  await page.getByRole('link',{name:'下载 PDF'}).waitFor();
+  assert.equal(await page.locator('.shell, iframe, audio, img').count(),0);
+  assert.doesNotMatch(await page.locator('body').ariaSnapshot(), /Private/);
+  const printed = execFileSync(process.env.MATHSTAGE_PYTHON || 'python3',
+    ['-c','import sys,pymupdf;print("".join(p.get_text() for p in pymupdf.open(stream=sys.stdin.buffer.read(),filetype="pdf")))'],
+    {input:await page.pdf(),encoding:'utf8'});
+  assert.match(printed,/PublicInterview/);
+  assert.doesNotMatch(printed,/Private/);
+  assert.equal(mediaRequests,beforePreview);
+  await page.context().setOffline(true);
+  await page.getByText('连接恢复后重新验证权限').waitFor();
+  assert.equal(await page.locator('.delivery-preview').count(),0);
+  deliveryDenied = true;
+  await page.context().setOffline(false);
+  await page.getByText('无法验证交付权限或版本，请返回重试').waitFor();
+  assert.equal(await page.locator('.shell, .delivery-preview').count(),0);
+  deliveryDenied = false;
+  await page.getByRole('button',{name:'返回复核'}).click();
+  await page.getByRole('button',{name:'返回编辑'}).click();
+  await page.getByRole('button',{name:'需订正 1'}).waitFor();
   await page.getByLabel('教学任务').fill('保留此草稿');
   await page.getByRole('button', { name: '制作讲解课件', exact: true }).click();
   await page.getByText('互动课件已就绪', { exact: true }).waitFor();
@@ -537,10 +588,7 @@ try {
   await page.getByLabel('产物版本').selectOption('1');
   await page.getByLabel('更多产物操作').click();
   await page.getByLabel('产物版本').selectOption('');
-  await page.getByRole('button', { name: '全屏授课' }).click();
-  assert.equal(await frame.locator('#ask').isVisible(), false);
-  await frame.locator('#ask').evaluate((control) => control.click());
-  await page.getByRole('button', { name: '退出授课' }).click();
+  await present();
   assert.equal(await composer.inputValue(), '');
   assert.equal(commands, 1);
   await page.reload();

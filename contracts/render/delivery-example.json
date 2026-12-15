@@ -1,0 +1,10 @@
+{
+  "title": "PrivateName",
+  "blocks": [
+    {"kind":"markdown","text":"PublicInterview\n\nPrivateMixed","source_url":"https://invalid.example/PrivateURL"},
+    {"kind":"teaching_notes","text":"PrivateNotes"},
+    {"kind":"grading_item","stem":"PublicStem","label":"PrivateName","reference_answers":{"main":"PrivateKey"},"explanation":"PrivateExplanation","student_answer":"PrivateStudent","score_earned":2,"status":"correct"},
+    {"kind":"audio_asset","title":"PrivateVoice","data_url":"PrivateAudio"},
+    {"kind":"future_block","text":"PrivateUnknown"}
+  ]
+}

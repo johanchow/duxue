@@ -1,3 +1,4 @@
+import '../artifact/delivery_page.dart';
 import '../material_picker.dart';
 import '../../core/api/models/courseware_failure.dart';
 import '../../core/api/models/artifact_ref.dart';
@@ -811,13 +812,9 @@ class _GuardianCoursewarePageState
           ),
         if (cv != null) ...[
           const SizedBox(height: 12),
-          if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
-            Align(alignment: Alignment.centerRight, child: TextButton.icon(
-              icon: const Icon(Icons.fullscreen), label: const Text('全屏授课'),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                Scaffold(appBar: AppBar(title: const Text('全屏授课')), body: SafeArea(
-                  child: SizedBox.expand(child: MathStageHost(html: html,
-                    screenshot: cv['fallback_screenshot'] as String?, summary: cv['fallback_summary'] as String?)))))))),
+          if (_coursewareId != null && cv['version_no'] is int)
+            Align(alignment: Alignment.centerRight, child: DeliveryButton(
+              id: _coursewareId!, version: cv['version_no'], present: true)),
           if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
             MathStageHost(key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
               html: html, summary: cv['fallback_summary'] as String?,

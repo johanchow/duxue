@@ -1,3 +1,4 @@
+import 'artifact/delivery_page.dart';
 import 'material_picker.dart';
 import 'package:gal/gal.dart';
 import 'package:dio/dio.dart';
@@ -100,7 +101,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     try {
       final bytes = await ref
           .read(apiProvider)
-          .exportArtifact(widget.id, format == 'gallery' ? 'png' : format);
+          .exportArtifact(widget.id, format == 'gallery' ? 'png' : format,
+              version: ref.read(artifactProvider(resource)).doc?.version);
       if (format == 'gallery') {
         await Gal.putImageBytes(bytes,
             name: '知芽-${DateTime.now().millisecondsSinceEpoch}');
@@ -254,7 +256,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
         if (!controller.historical) ...[
           Wrap(children: [
             PopupMenuButton<String>(
-                tooltip: '导出与分享',
+                tooltip: '导出教师原稿',
                 enabled: !exporting &&
                     !{'queued', 'running', 'failed', 'incomplete'}
                         .contains(data.mediaStatus),
@@ -273,8 +275,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                         PopupMenuItem(
                             value: fmt,
                             child: Text(fmt == "gallery"
-                                ? "保存图片到相册"
-                                : fmt.toUpperCase()))
+                                ? "教师原稿保存到相册"
+                                : "教师原稿 ${fmt.toUpperCase()}"))
                     ]),
             TextButton(
                 onPressed: busy || data.saved ? null : () => change('save'),
@@ -396,6 +398,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     ]);
     return Scaffold(
         appBar: AppBar(title: Text(data?.title ?? '教学资源'), actions: [
+          if (data?.version != null) DeliveryButton(id: widget.id, version: data!.version!),
           if (data?.version != null) MaterialSources(api: ref.read(apiProvider), id: widget.id, version: data!.version!),
         ]),
         body: wideReview

@@ -103,9 +103,9 @@ flowchart TB
 
 **阶段目标**　同一内容版本可以用于备课、授课、自学和打印。服务端决定允许交付的内容，Web、Flutter 和 PDF 导出器依据同一份可见内容排版。
 
-### 现状与问题
+### 已验证的问题与实现范围
 
-[Web 打印选项](../../duxue-web/src/Artifact.tsx#L367)控制参考答案，[BlockRenderer](../../duxue-web/src/renderers/blocks/BlockRenderer.tsx#L145)将教学备注与普通正文同样渲染，解析也位于答案控件外。仅关闭参考答案存在暴露教师内容的风险。此次未实际复现 PDF 泄露。
+用两页模拟报告复现了旧编辑页打印风险。关闭参考答案后，四页 PDF 仍包含个人作答、解析和教师备注。现在由[受众交付查询](domain-artifact-workspace.md#受众交付接口)按版本筛选，[双端独立预览](ARCHITECTURE-frontend.md#多端交付与权限切换)和导出使用同一契约。互动课件当前只投放复核后的静态步骤，跨账号分发授权和可交互的学生舞台尚未开放。
 
 ### 技术方案
 
