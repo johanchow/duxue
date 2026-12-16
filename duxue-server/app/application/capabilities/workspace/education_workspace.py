@@ -357,7 +357,7 @@ def _load_turn_images(
     owner: str | None,
     keys: tuple[str, ...] | list[str] = (),
     *,
-    limit: int = 4,
+    limit: int = 8,
 ) -> list[str]:
     if not owner or not keys:
         return []

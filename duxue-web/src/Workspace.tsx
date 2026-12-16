@@ -1,4 +1,5 @@
 import { DeliveryView } from './features/artifact/DeliveryView';
+import { useDeliveryQueue } from './features/artifact/useDeliveryQueue';
 import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
@@ -157,7 +158,6 @@ export default function Workspace({
   initialPrompt?: string;
   initialThreadId?: string;
 }) {
-  const [delivery, setDelivery] = useState<{id: string; version: number}>();
   const { locale, isEn, t, pick } = useI18n();
   const kinds = getArtifactLabels(locale);
   const deliveryLabels = getDeliveryLabels(locale);
@@ -288,12 +288,19 @@ export default function Workspace({
     setLibrary((await list('v1/artifacts')) as Resource[]);
   }
 
+  const {
+    deliveryQueue, queueDraft, restored, ordering, instruction, setInstruction,
+    suggestOrder, moveEarlier, clearQueue, openDelivery, startQueue,
+    navigateDeliveryQueue, closeDelivery, toggleQueueDraft,
+  } = useDeliveryQueue(setError);
+
   function syncThreadUrl(id: string, mode: 'push' | 'replace' | 'none' = 'push') {
     if (mode === 'none' || typeof window === 'undefined') return;
     const target = chatPathFor(id);
     if (window.location.pathname === target) return;
-    if (mode === 'replace') window.history.replaceState(null, '', target);
-    else window.history.pushState(null, '', target);
+    const nextUrl = target + window.location.search;
+    if (mode === 'replace') window.history.replaceState(null, '', nextUrl);
+    else window.history.pushState(null, '', nextUrl);
   }
 
   async function open(id: string, historyMode: 'push' | 'replace' | 'none' = 'push') {
@@ -342,14 +349,14 @@ export default function Workspace({
   openRef.current = open;
 
   useEffect(() => {
-    const onPopState = () => {
+    const syncFromLocation = () => {
       const nextId = parseChatThreadId(window.location.pathname);
       if (nextId !== active.current.id) {
         openRef.current(nextId, 'none').catch(fail);
       }
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
   }, []);
 
   useEffect(() => {
@@ -483,12 +490,12 @@ export default function Workspace({
           !['image/jpeg', 'image/png', 'image/webp'].includes(f.type) ||
           f.size > 10 * 1024 * 1024,
       ) ||
-      files.length + input.length > 4
+      files.length + input.length > 8
     ) {
       setError(
         pick(
-          '每次最多 4 张 JPG、PNG 或 WebP 图片，每张不超过 10 MB。',
-          'Up to 4 JPG, PNG, or WebP images per turn, max 10 MB each.',
+          '每次最多 8 张 JPG、PNG 或 WebP 图片，每张不超过 10 MB。',
+          'Up to 8 JPG, PNG, or WebP images per turn, max 10 MB each.',
         ),
       );
       return;
@@ -876,7 +883,16 @@ export default function Workspace({
     );
   }
 
-  if (delivery) return <DeliveryView {...delivery} close={() => setDelivery(undefined)} />;
+  if (deliveryQueue && deliveryQueue.items.length > 0)
+    return (
+      <DeliveryView
+        restored={restored}
+        queue={deliveryQueue.items}
+        index={deliveryQueue.index}
+        onNavigate={navigateDeliveryQueue}
+        close={closeDelivery}
+      />
+    );
   return (
     <div className="shell">
       <div className="sidebar-slot">
@@ -901,7 +917,13 @@ export default function Workspace({
                     key={s}
                     aria-label={label}
                     title={label}
-                    onClick={() => nav(s)}
+                    onClick={event => {
+                      if (event.detail > 0) {
+                        event.currentTarget.blur();
+                        setSidebarHovered(false);
+                      }
+                      nav(s);
+                    }}
                     disabled={creating}
                   >
                     <WorkbenchIcon path={navigationIcons[i]} />
@@ -1111,6 +1133,63 @@ export default function Workspace({
                   </button>
                 ))}
               </div>
+              {queueDraft.length > 0 && (
+                <div className="library-queue-bar" role="region" aria-label={pick('连讲播放队列', 'Delivery playback queue')}>
+                  <div className="library-queue-items">
+                    {queueDraft.map((item, idx) => (
+                      <span key={item.artifact_id} className="library-queue-chip">
+                        <span className="library-queue-order">{idx + 1}.</span>
+                        <span className="library-queue-title">{item.title || pick('教学资源', 'Resource')}</span>
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            className="library-queue-chip-btn"
+                            aria-label={pick('上移', 'Move up')}
+                            title={pick('上移', 'Move up')}
+                            onClick={() => moveEarlier(idx)}
+                          >
+                            ↑
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="library-queue-chip-btn"
+                          aria-label={pick('移出队列', 'Remove from queue')}
+                          title={pick('移出队列', 'Remove')}
+                          onClick={() => toggleQueueDraft(item)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="library-queue-actions">
+                    {queueDraft.length > 1 && <>
+                      <input aria-label={pick('排序要求', 'Order instructions')}
+                        placeholder={pick('由浅入深，先讲前置知识', 'Prerequisites first')}
+                        maxLength={400} value={instruction}
+                        onChange={e => setInstruction(e.target.value)} />
+                      <button type="button" onClick={suggestOrder} disabled={ordering}>
+                        {ordering ? pick('排序中…', 'Ordering…') : pick('AI 排序', 'AI order')}
+                      </button>
+                    </>}
+                    <button
+                      type="button"
+                      onClick={clearQueue}
+                    >
+                      {pick('清空', 'Clear')}
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={startQueue}
+                      disabled={ordering}
+                    >
+                      {pick(`连续讲解 (${queueDraft.length})`, `Present Queue (${queueDraft.length})`)}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="cards">
                 {filteredLibrary.map((r) => {
                   const updated = formatDate((r as Data).updated_at || (r as Data).created_at, locale);
@@ -1149,13 +1228,18 @@ export default function Workspace({
                       </form>
                     );
                   }
+                  const queuePos = queueDraft.findIndex((x) => x.artifact_id === r.artifact_id);
+                  const queued = queuePos >= 0;
                   return (
-                    <div key={r.artifact_id} className="library-card">
+                    <div
+                      key={r.artifact_id}
+                      className={['library-card', queued && 'library-card-selected'].filter(Boolean).join(' ')}
+                    >
                       <button
                         type="button"
                         className="library-card-main"
                         data-artifact-id={r.artifact_id}
-                        onClick={() => showResource(r)}
+                        onClick={() => showResource({ ...r, version: undefined })}
                       >
                         <div className="library-card-top">
                           <small>{kinds[r.artifact_type] || pick('教学资源', 'Resource')}</small>
@@ -1164,6 +1248,19 @@ export default function Workspace({
                         <h3>{r.title}</h3>
                       </button>
                       <div className="library-card-actions">
+                        <label
+                          className="library-card-check"
+                          title={pick('加入连讲队列', 'Add to delivery queue')}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={queued}
+                            aria-label={pick(`选择「${r.title || '教学资源'}」加入连讲队列`, `Select ${r.title || 'resource'} for queue`)}
+                            onChange={() => toggleQueueDraft(r)}
+                          />
+                          <span>{queued ? `#${queuePos + 1}` : pick('连讲', 'Queue')}</span>
+                        </label>
                         <button
                           type="button"
                           className="card-action-btn"
@@ -1374,7 +1471,7 @@ export default function Workspace({
                 >
                   {dragging && (
                     <div className="composer-drop-hint" aria-live="polite">
-                      {pick('松开以上传教学材料（JPG / PNG / WebP，最多 4 张）', 'Drop to upload materials (JPG / PNG / WebP, up to 4 files)')}
+                      {pick('松开以上传教学材料（JPG / PNG / WebP，最多 8 张）', 'Drop to upload materials (JPG / PNG / WebP, up to 8 files)')}
                     </div>
                   )}
                   {resource && (
@@ -1547,7 +1644,7 @@ export default function Workspace({
         </div>
         {resource && (
           <Artifact
-            openDelivery={setDelivery}
+            openDelivery={openDelivery}
             key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}
             reload={artifactEpoch}

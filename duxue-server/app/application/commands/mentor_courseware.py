@@ -35,7 +35,7 @@ class CreateMentorCoursewareInput(BaseModel):
     command_id: str = Field(min_length=1, max_length=128)
     prompt_text: str = Field(default="", max_length=2400)
     material_refs: MaterialRefs = Field(default_factory=list)
-    attachment_keys: list[str] = Field(default_factory=list, max_length=4)
+    attachment_keys: list[str] = Field(default_factory=list, max_length=8)
     target_grade_hint: str | None = Field(default=None, max_length=64)
     media_profile: Literal["interactive", "narrated"] = "interactive"
 

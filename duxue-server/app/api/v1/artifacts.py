@@ -42,6 +42,30 @@ def library(
     )
 
 
+class DeliveryTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    version: int = Field(strict=True, ge=1, le=2147483647)
+
+
+class DeliveryOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[DeliveryTarget] = Field(min_length=2, max_length=12)
+    instruction: str = Field(min_length=1, max_length=400)
+
+
+@router.post("/delivery-order")
+def delivery_order(
+    body: DeliveryOrder,
+    actor: Annotated[Principal, Depends(current_guardian)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    from app.application.queries.delivery_order import suggest_order
+
+    items = [item.model_dump(mode="json") for item in body.items]
+    return {"items": suggest_order(db, actor, items, body.instruction)}
+
+
 class DocumentCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target: MaterialRef | None = None
@@ -191,10 +215,11 @@ def delivery(
     db: Annotated[Session, Depends(get_db)],
     approved: Annotated[str, Query(max_length=6000)] = "",
     reveal: Annotated[int, Query(ge=0)] = 0,
+    stage: Annotated[str, Query(max_length=64)] = "",
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return get_delivery(
-        db, actor, artifact_id, version, audience, mode, approved, reveal
+        db, actor, artifact_id, version, audience, mode, approved, reveal, stage
     )
 
 

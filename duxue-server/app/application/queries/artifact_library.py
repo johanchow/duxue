@@ -69,6 +69,11 @@ def saved_artifacts(
                 "title": row.title,
                 "updated_at": row.updated_at,
                 "state_revision": row.revision,
+                "version": (
+                    row.branch[row.cursor]
+                    if row.branch and 0 <= row.cursor < len(row.branch)
+                    else None
+                ),
             }
             for row in page
         ],

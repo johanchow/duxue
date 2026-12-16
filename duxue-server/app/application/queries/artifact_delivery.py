@@ -165,8 +165,57 @@ def _segments(snapshot):
             )
 
 
+def _verified_stage(snapshot):
+    return (
+        snapshot.get("delivery_grade") == "verified"
+        and snapshot.get("verification_status") == "verified"
+        and isinstance(snapshot.get("html_document"), str)
+        and bool(snapshot["html_document"].strip())
+    )
+
+
+def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage):
+    from app.infrastructure.media.html_sandbox import (
+        assemble_sandbox_html,
+        check_html_static_safety,
+    )
+
+    source = snapshot["html_document"]
+    if check_html_static_safety(source):
+        raise HTTPException(409, "互动内容未通过检查，请改用静态步骤")
+    try:
+        html = assemble_sandbox_html(
+            source, snapshot.get("runtime_libs"), guardian_view=False
+        )
+    except (ValueError, OSError, TypeError) as exc:
+        raise HTTPException(409, "互动资源不可用，请改用静态步骤") from exc
+    # Approve the actual student runtime, including the CSP and bundled libraries.
+    key = sha256(
+        json.dumps(
+            [POLICY, str(actor.user_id), str(artifact_id), version, "stage", html],
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    if mode == "present" and key != stage:
+        raise HTTPException(409, "互动内容已变化，请重新复核")
+    return {
+        "artifact_id": str(artifact_id),
+        "version": version,
+        "mode": mode,
+        "audience": audience,
+        "policy": POLICY,
+        "title": "互动演示",
+        "stage": {"id": key, "html": html},
+        "blocks": [],
+        "warnings": [],
+        "delivery_grade": "ready",
+        "allowed_actions": [],
+        **({"candidates": []} if mode == "prepare" else {}),
+    }
+
+
 def get_delivery(
-    db, actor, artifact_id, version, audience, mode, approved="", reveal=0
+    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage=""
 ):
     ward = actor.role == "ward"
     if ward and (audience != "student" or mode != "study" or approved or reveal):
@@ -182,6 +231,15 @@ def get_delivery(
         and mode != "present"
     ):
         raise HTTPException(422, "受众与用途不匹配")
+    if stage and (
+        approved
+        or reveal
+        or not (
+            (mode == "prepare" and stage == "preview")
+            or (mode == "present" and len(stage) == 64)
+        )
+    ):
+        raise HTTPException(422, "请单独复核整份互动内容")
     if not 1 <= version <= 2147483647:
         raise HTTPException(422, "无效版本")
     row, snapshot = _load(db, actor, artifact_id, version)
@@ -189,6 +247,13 @@ def get_delivery(
     interactive = isinstance(row, InteractiveCourseware)
     # Read-only HTTP projection. Copy the last ORM fields before returning the connection.
     db.close()
+    can_preview = interactive and _verified_stage(snapshot)
+    if stage:
+        if not can_preview:
+            raise HTTPException(409, "互动版本不可用，请改用静态步骤")
+        return _project_stage(
+            actor, artifact_id, version, audience, mode, snapshot, stage
+        )
     teacher = audience == "teacher"
     selected = set(approved.split(",")) if approved else set()
     blocks, candidates, warnings = [], [], set()
@@ -306,5 +371,6 @@ def get_delivery(
             if steps > reveal
             else []
         ),
+        **({"stage_available": True} if can_preview and mode == "prepare" else {}),
         **({"candidates": candidates} if mode == "prepare" else {}),
     }

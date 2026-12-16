@@ -359,7 +359,9 @@ def test_editor_links_and_original_media_do_not_grant_access(client, db, paper):
             )
 
 
-def test_diagrams_render_after_release_only_for_selected_and_once(client, db, paper, monkeypatch, tmp_path):
+def test_diagrams_render_after_release_only_for_selected_and_once(
+    client, db, paper, monkeypatch, tmp_path
+):
     from io import BytesIO
 
     from PIL import Image
@@ -368,27 +370,38 @@ def test_diagrams_render_after_release_only_for_selected_and_once(client, db, pa
 
     headers, url, row = paper
     svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
-    db.get(ArtifactVersion, (row.id, 2)).payload = {"blocks": [
-        {"kind": "markdown", "text": "观察"},
-        {"kind": "diagram", "source": svg},
-        {"kind": "diagram", "source": svg},
-    ]}
+    db.get(ArtifactVersion, (row.id, 2)).payload = {
+        "blocks": [
+            {"kind": "markdown", "text": "观察"},
+            {"kind": "diagram", "source": svg},
+            {"kind": "diagram", "source": svg},
+        ]
+    }
     db.commit()
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     calls = []
+
     def render(source):
         calls.append(db.in_transaction())
         buf = BytesIO()
         Image.new("RGB", (10, 10)).save(buf, "PNG")
         return buf.getvalue()
+
     monkeypatch.setattr(delivery, "_render_svg_to_png_bytes", render)
     assert client.get(url + "?audience=student&mode=study", headers=headers).is_success
     assert calls == []
     preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
     assert len(preview["candidates"]) == 3
     for _ in range(2):
-        result = client.get(url, headers=headers, params={"audience": "student", "mode": "study",
-                            "approved": preview["candidates"][1]["id"]})
+        result = client.get(
+            url,
+            headers=headers,
+            params={
+                "audience": "student",
+                "mode": "study",
+                "approved": preview["candidates"][1]["id"],
+            },
+        )
         assert result.json()["blocks"] == [preview["blocks"][1]]
     assert calls == [False]
 
@@ -490,3 +503,98 @@ def test_long_teaching_notes_start_on_title_page():
     with pymupdf.open(stream=content, filetype="pdf") as doc:
         assert "Observation 0" in doc[0].get_text()
         assert "Observation 89" in doc[-1].get_text()
+
+
+def test_stage_requires_exact_review_and_verified_version(client, db):
+    from app.infrastructure.persistence.models import InteractiveCourseware
+
+    owner, headers = login(db)
+    row = InteractiveCourseware(owner_id=owner, title="Private", payload={}, branch=[1])
+    db.add(row)
+    db.flush()
+    item = ArtifactVersion(
+        artifact_id=row.id,
+        version_no=1,
+        payload={
+            "html_document": "<html><head></head><body><button>Play</button></body></html>",
+            "verification_status": "verified",
+            "delivery_grade": "verified",
+            "steps": [{"title": "Demo", "thinking_why": "Secret"}],
+        },
+    )
+    db.add(item)
+    db.commit()
+    url = f"/v1/artifacts/{row.id}/versions/1/delivery"
+
+    def get(mode="present", stage="", auth=headers):
+        return client.get(
+            url,
+            headers=auth,
+            params={
+                "mode": mode,
+                "audience": "teacher" if mode == "prepare" else "student",
+                "stage": stage,
+            },
+        )
+
+    assert "html" not in get("prepare").text
+    review = get("prepare", "preview").json()["stage"]
+    assert "Content-Security-Policy" in review["html"]
+    assert "Play" in review["html"] and "Secret" not in review["html"]
+    assert get(stage="preview").status_code == 422
+    key = review["id"]
+    presented = get(stage=key)
+    assert presented.json()["stage"] == review
+    assert "Private" not in presented.text and "Secret" not in presented.text
+    assert get("study", key).status_code == 422
+    assert get(stage=key, auth=login(db)[1]).status_code == 404
+    assert get(stage=key, auth=login(db, True)[1]).status_code == 403
+    db.add(item)
+    item.payload = {
+        **item.payload,
+        "html_document": "<html><body>changed</body></html>",
+    }
+    db.commit()
+    assert get(stage=key).status_code == 409
+    db.add(item)
+    item.payload = {**item.payload, "delivery_grade": "draft_needs_review"}
+    db.commit()
+    assert get("prepare", "preview").status_code == 409
+    assert "stage" not in get("prepare").json()
+
+
+def test_queue_order_only_accepts_permutation_of_owned_versions(
+    client, paper, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    headers, _, row = paper
+    items = [{"id": row.id, "version": v} for v in (2, 3)]
+    calls = []
+
+    def order(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(action="respond", answer="[2,1]")
+
+    monkeypatch.setattr(ws, "run_main_step", order)
+
+    def post(items):
+        return client.post(
+            "/v1/artifacts/delivery-order",
+            headers=headers,
+            json={"items": items, "instruction": "由浅入深"},
+        )
+
+    assert post(items).json() == {"items": items[::-1]}
+    assert "Newest" in str(calls) and "PrivateMixed" not in str(calls)
+    assert post([items[0], items[0]]).status_code == 422
+    assert post([items[0], dict(items[1], version=9)]).status_code == 404
+    assert len(calls) == 1
+    monkeypatch.setattr(
+        ws,
+        "run_main_step",
+        lambda **kw: SimpleNamespace(action="respond", answer="[1,1]"),
+    )
+    assert post(items).status_code == 502
