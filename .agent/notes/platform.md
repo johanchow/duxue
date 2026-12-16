@@ -152,6 +152,8 @@
 
 ## 注意
 
+- 2026-12-16，PR #150 的 Server CI 使用 `ubuntu-latest` 分配到 Ubuntu 26.04，预置的 Microsoft APT 软件源返回 403，导致 FFmpeg 和 Noto CJK 的安装步骤在测试前退出。Server CI 固定到 Ubuntu 24.04，与 Guardian Web CI 使用相同的系统版本。升级 runner 时先验证系统依赖安装和 Chromium 回归。
+
 - 2026-12-16，PR #149 的 Guardian Web 浏览器回归在提取 Chromium 打印 PDF 的文字时因缺少 PyMuPDF 失败。浏览器任务需显式安装测试依赖，本地和 CI 共用 [依赖清单](../../duxue-web/tests/requirements.txt)。PDF 内容断言继续核对公开内容存在、私有内容未进入学生版。
 
 - 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
