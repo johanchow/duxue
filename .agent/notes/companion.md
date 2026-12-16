@@ -114,3 +114,7 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-16，部分图片核验的范围提示和逐项正文共用 1200 字上限。先预留提示长度，超限时优先在附近的完整条目或句末截断并标省略号，避免只剩计数。回归覆盖刚好装满、仅超一字和多条反馈。
 - 2026-12-16，图片复核不能只用题号去重。同一分组标题可能有多个不同原式，同一行也可能同时出现在 questions 和 arithmetic_rows。Probe B 的原图复测还发现原式被重复放进 submitted。判定前对齐转写，补读返回旧候选时同步恢复对应记录。边界见[连续图片与逐题核验](../../docs/technical/domain-tutoring.md#连续图片与逐题核验)。
 - 2026-12-16，提交作答后收到的普通反馈也可成为下次纠正的基线。测试须在入队前创建 reply，不能先拿 guide 入队再改类型。关闭评估时在查询反馈前退出。
+- 2026-12-16　[独立成果与受众交付](../../docs/technical/domain-artifact-workspace.md#受众交付接口)回归需要同时覆盖单选中间段和多选整块。给每段直接冠标题会导致打印重复，复核时保留上下文，交付时只在该块首个入选段显示。普通正文标题不参与授权判断。
+- 2026-12-16，成人端多图片上传与批改上限在服务端、Guardian Web（含 `/api` 代理白名单 `images/[0-7]`）和 App 统一提至 8 张，App 相册支持 `pickMultiImage` 一次多选；Guardian Web 资源库新增 URL 驱动的纯 Delivery 播放队列（`?delivery=<id>:<ver>,...&index=<n>`），刷新页面或打开链接仅保留队列与位置，切换条目时保持投屏受众，`saved_artifacts` 只读投影补出当前 `version`。
+
+- 2026-12-16，[资源库连续讲解](../../docs/technical/domain-artifact-workspace.md#资源库连续讲解)按版本隔离复核与揭示进度。投屏切换不能重置到教师模式。复选框与标题点击区要分开，绝对定位会挡住资源卡片。回归入口为 Web 的 `npm run test:browser` 和服务端带认证代理的交付测试。

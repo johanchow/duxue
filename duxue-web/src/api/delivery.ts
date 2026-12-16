@@ -4,6 +4,7 @@ export type Scope = {
   mode: 'prepare' | 'print' | 'study' | 'present';
   approved: string[];
   reveal: number;
+  stage?: string;
 };
 export type Segment =
   | { kind: 'text'; text: string }
@@ -11,6 +12,8 @@ export type Segment =
   | { kind: 'write_space' };
 export type Delivery = {
   title: string;
+  stage_available?: boolean;
+  stage?: { id: string; html: string };
   blocks: Segment[];
   candidates?: (Segment & { id: string })[];
   warnings: string[];
@@ -27,6 +30,7 @@ export function deliveryPath(
     audience: scope.audience,
     mode: scope.mode,
   });
+  if (scope.stage) params.set('stage', scope.stage);
   if (scope.approved.length) params.set('approved', scope.approved.join(','));
   if (scope.reveal) params.set('reveal', String(scope.reveal));
   if (format) params.set('format', format);
@@ -48,6 +52,17 @@ export function readDelivery(
   scope: Scope,
 ): Delivery {
   if (
+    (scope.stage
+      ? !data.stage ||
+        !/^[a-f0-9]{64}$/.test(data.stage.id) ||
+        typeof data.stage.html !== 'string' ||
+        !data.stage.html ||
+        data.delivery_grade !== 'ready' ||
+        !(
+          (scope.mode === 'prepare' && scope.stage === 'preview') ||
+          (scope.mode === 'present' && data.stage.id === scope.stage)
+        )
+      : 'stage' in data) ||
     data.policy !== 'delivery-1' ||
     data.artifact_id !== target.id ||
     data.version !== target.version ||

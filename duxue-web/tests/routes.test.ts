@@ -13,11 +13,17 @@ test('only explicitly routed methods and resources receive a Guardian session', 
   ])
     assert.equal(allowed('POST', path), false);
   assert.equal(allowed('GET', 'v1/artifacts/' + id + '/images/0'), true);
+  assert.equal(allowed('GET', 'v1/artifacts/' + id + '/images/7'), true);
+  assert.equal(allowed('GET', 'v1/artifacts/' + id + '/images/8'), false);
+  assert.equal(allowed('GET', 'v1/conversations/' + id + '/messages/' + id + '/images/7'), true);
+  assert.equal(allowed('GET', 'v1/conversations/' + id + '/messages/' + id + '/images/8'), false);
   assert.equal(allowed('DELETE', 'v1/artifacts'), false);
   assert.equal(allowed('DELETE', 'v1/conversations/' + id), true);
   assert.equal(allowed('DELETE', 'v1/conversations'), false);
   assert.equal(allowed('PATCH', 'v1/conversations/' + id), true);
   assert.equal(allowed('POST', 'v1/agent/turns'), true);
+  assert.equal(allowed('POST', 'v1/artifacts/delivery-order'), true);
+  assert.equal(allowed('GET', 'v1/artifacts/delivery-order'), false);
   assert.equal(allowed('GET', 'v1/agent/turns'), false);
 });
 

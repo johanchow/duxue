@@ -70,7 +70,7 @@ class ExperienceTurnRequest(BaseModel):
     thread_id: UUID | None = None
     command_id: str | None = Field(default=None, min_length=1, max_length=128)
     state_token: str | None = Field(default=None, max_length=64000)
-    attachment_keys: list[str] = Field(default_factory=list, max_length=4)
+    attachment_keys: list[str] = Field(default_factory=list, max_length=8)
     mode: ExperienceMode = "student_guide"
     active_artifact: ActiveArtifactContext | None = None
     material_refs: MaterialRefs = Field(default_factory=list)
@@ -127,8 +127,8 @@ def execute_turn(
     request_digest = hashlib.sha256(body.model_dump_json(exclude=excluded).encode()).hexdigest()
     materials = resolve(db, principal.user_id, principal.role, body.material_refs)
     input_keys = list(dict.fromkeys([*body.attachment_keys, *materials.keys])) if body.material_refs else body.attachment_keys
-    if len(input_keys) > 4:
-        raise HTTPException(422, "每次最多引用或上传四张图片")
+    if len(input_keys) > 8:
+        raise HTTPException(422, "每次最多引用或上传八张图片")
     instruction = materials.include(body.content)
 
     def replay(session, thread):

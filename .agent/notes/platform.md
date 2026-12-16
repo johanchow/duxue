@@ -152,6 +152,8 @@
 
 ## 注意
 
+- 2026-12-16，PR #150 的 Server CI 使用 `ubuntu-latest` 分配到 Ubuntu 26.04，预置的 Microsoft APT 软件源返回 403，导致 FFmpeg 和 Noto CJK 的安装步骤在测试前退出。Server CI 固定到 Ubuntu 24.04，与 Guardian Web CI 使用相同的系统版本。升级 runner 时先验证系统依赖安装和 Chromium 回归。
+
 - 2026-12-16，PR #149 的 Guardian Web 浏览器回归在提取 Chromium 打印 PDF 的文字时因缺少 PyMuPDF 失败。浏览器任务需显式安装测试依赖，本地和 CI 共用 [依赖清单](../../duxue-web/tests/requirements.txt)。PDF 内容断言继续核对公开内容存在、私有内容未进入学生版。
 
 - 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
@@ -454,3 +456,4 @@
 
 - 2026-12-16，测试 Admin 工作草稿 revision 7（a4f672556c23）已回读和预检，旧进程无法加载新契约，重新加载本机 8011 后核对一致。联调库 duxue-test 已备份并核对 20261216_53。评估开关和升级方式见[配置与迁移](../../docs/technical/design-agent.md#教学闭环的配置与迁移)。真实模型回放发现离线裁判会把概念解释缺少反问误判为失败，也会混淆不同轮次的请求。按请求与实际交付逐轮配对，保留分歧供校准。案例见[教学闭环回归](../../docs/technical/eval-offline.md#教学闭环回归与度量)。
 - 2026-12-16，测试 Admin 工作草稿 rev11（89e1e82b132c）回读及预检通过。图片核验使用独立证据提示和 low 思考强度，普通文字沿用原配置。证据诊断为可选字段，缺失时不放宽拒绝。两次原图回放交付可见两题，故意错判第二题的反例被定位到 row=2、verdict。小样本不足以评估整体误拒率，参见[回放设计](../../docs/technical/eval-offline.md#现有链路缺陷回归)。
+- 2026-12-16　测试 Admin 工作草稿 rev13（4c5dc4038245）更新 edu.main-agent、edu.creative-author、edu.creative-review，已核对运行回执并预检，未发布。相同校园调查图片及指令逐块复评，rev11 混入答案，rev12 仍有需手删的教师说明，rev13 独立学生单与带示范的自学卡均通过。单例结果尚不能保证不同模型和任务都能稳定满足用途。见[评审方法](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。

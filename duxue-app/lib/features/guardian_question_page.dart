@@ -288,20 +288,36 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
 
   Future<void> _pick() async {
     final session = _cur;
-    if (session.busy || session.pictures.length >= 4) return;
+    final remaining = 8 - session.pictures.length;
+    if (session.busy || remaining <= 0) return;
     final epoch = session.generation;
     try {
       final source = await chooseChatImageSource(context);
       if (!mounted || source == null || epoch != session.generation) return;
-      final file = await ImagePicker().pickImage(
-          source: source, maxWidth: 1920, imageQuality: 85);
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      if (!mounted || epoch != session.generation) return;
-      final extension =
-          file.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-      setState(() =>
-          session.pictures.add((bytes: bytes, extension: extension, key: null)));
+      final picker = ImagePicker();
+      final List<XFile> picked;
+      if (source == ImageSource.gallery && remaining >= 2) {
+        picked = await picker.pickMultiImage(
+          maxWidth: 1920,
+          imageQuality: 85,
+          limit: remaining,
+        );
+      } else {
+        final file = await picker.pickImage(
+            source: source, maxWidth: 1920, imageQuality: 85);
+        picked = file == null ? const [] : [file];
+      }
+      if (picked.isEmpty) return;
+      final added = <_PickedPicture>[];
+      for (final file in picked.take(remaining)) {
+        final bytes = await file.readAsBytes();
+        if (!mounted || epoch != session.generation) return;
+        final extension =
+            file.name.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
+        added.add((bytes: bytes, extension: extension, key: null));
+      }
+      if (added.isEmpty) return;
+      setState(() => session.pictures.addAll(added));
     } catch (e) {
       if (mounted && epoch == session.generation) {
         showMessage(context, '暂时无法拍照：${userErrorMessage(e)}');
@@ -871,7 +887,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                       tooltip: '拍照',
                       onPressed: session.busy ||
                               session.expired ||
-                              session.pictures.length >= 4
+                              session.pictures.length >= 8
                           ? null
                           : _pick,
                       icon: const Icon(Icons.camera_alt_outlined)),

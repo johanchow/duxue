@@ -179,3 +179,5 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-16，Web 与 Flutter [选材与派生](../../docs/technical/domain-artifact-workspace.md#第二阶段材料读取与来源)使用服务端返回的引用。Flutter 版本选择器切换 Future 时应在 setState 外创建请求，回调只同步赋值，见 [组件回归](../../duxue-app/test/material_picker_test.dart)。
 
 - 2026-12-16　材料选择器按弹窗生命周期复用详情请求，切换版本按资源与版本区分。回归覆盖重建、追加分页和分支外历史引用，避免 DropdownButton 找不到当前选项。
+
+- 2026-12-16　Flutter 3.47.7 集成测试在构建前从 namespace 解析 Android 包名。只改 applicationIdSuffix 时，独立验收包安装被拒，Flutter 默认清理误卸载真机上的 com.duxue.app。已将[双角色验收](../../docs/technical/eval-offline.md#android-双角色联调)入口移出默认测试发现路径，临时副本统一三个包标识且关闭自动卸载，模拟器验证学生、家长、另一学生。不得将误卸载当成登录态已保留或已恢复。

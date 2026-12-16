@@ -120,7 +120,7 @@ def _segments(snapshot):
         for answer in baseline.get("final_answers", []):
             yield "teacher", _text(answer)
         return
-    for block in snapshot.get("blocks", []):
+    for block_index, block in enumerate(snapshot.get("blocks", [])):
         kind = block.get("kind")
         if block.get("required") and (
             kind in ("markdown", "text")
@@ -131,8 +131,15 @@ def _segments(snapshot):
             yield "missing", "缺少必要正文"
             continue
         if kind in ("markdown", "text"):
+            # A paragraph may be approved on its own. Bind its heading to
+            # the same reviewed text (including the selection digest).
+            heading = _text(block.get("heading"))
             for part in _text(block.get("text") or block.get("content")).split("\n\n"):
-                yield "body", part.strip()
+                text = part.strip()
+                if heading and text:
+                    yield "paragraph", (block_index, heading, text)
+                else:
+                    yield "body", text
         elif kind in ("variant_question", "grading_item"):
             yield "prompt", _text(block.get("stem"))
             answers = block.get("reference_answers")
@@ -158,8 +165,57 @@ def _segments(snapshot):
             )
 
 
+def _verified_stage(snapshot):
+    return (
+        snapshot.get("delivery_grade") == "verified"
+        and snapshot.get("verification_status") == "verified"
+        and isinstance(snapshot.get("html_document"), str)
+        and bool(snapshot["html_document"].strip())
+    )
+
+
+def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage):
+    from app.infrastructure.media.html_sandbox import (
+        assemble_sandbox_html,
+        check_html_static_safety,
+    )
+
+    source = snapshot["html_document"]
+    if check_html_static_safety(source):
+        raise HTTPException(409, "互动内容未通过检查，请改用静态步骤")
+    try:
+        html = assemble_sandbox_html(
+            source, snapshot.get("runtime_libs"), guardian_view=False
+        )
+    except (ValueError, OSError, TypeError) as exc:
+        raise HTTPException(409, "互动资源不可用，请改用静态步骤") from exc
+    # Approve the actual student runtime, including the CSP and bundled libraries.
+    key = sha256(
+        json.dumps(
+            [POLICY, str(actor.user_id), str(artifact_id), version, "stage", html],
+            ensure_ascii=False,
+        ).encode()
+    ).hexdigest()
+    if mode == "present" and key != stage:
+        raise HTTPException(409, "互动内容已变化，请重新复核")
+    return {
+        "artifact_id": str(artifact_id),
+        "version": version,
+        "mode": mode,
+        "audience": audience,
+        "policy": POLICY,
+        "title": "互动演示",
+        "stage": {"id": key, "html": html},
+        "blocks": [],
+        "warnings": [],
+        "delivery_grade": "ready",
+        "allowed_actions": [],
+        **({"candidates": []} if mode == "prepare" else {}),
+    }
+
+
 def get_delivery(
-    db, actor, artifact_id, version, audience, mode, approved="", reveal=0
+    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage=""
 ):
     ward = actor.role == "ward"
     if ward and (audience != "student" or mode != "study" or approved or reveal):
@@ -175,6 +231,15 @@ def get_delivery(
         and mode != "present"
     ):
         raise HTTPException(422, "受众与用途不匹配")
+    if stage and (
+        approved
+        or reveal
+        or not (
+            (mode == "prepare" and stage == "preview")
+            or (mode == "present" and len(stage) == 64)
+        )
+    ):
+        raise HTTPException(422, "请单独复核整份互动内容")
     if not 1 <= version <= 2147483647:
         raise HTTPException(422, "无效版本")
     row, snapshot = _load(db, actor, artifact_id, version)
@@ -182,6 +247,13 @@ def get_delivery(
     interactive = isinstance(row, InteractiveCourseware)
     # Read-only HTTP projection. Copy the last ORM fields before returning the connection.
     db.close()
+    can_preview = interactive and _verified_stage(snapshot)
+    if stage:
+        if not can_preview:
+            raise HTTPException(409, "互动版本不可用，请改用静态步骤")
+        return _project_stage(
+            actor, artifact_id, version, audience, mode, snapshot, stage
+        )
     teacher = audience == "teacher"
     selected = set(approved.split(",")) if approved else set()
     blocks, candidates, warnings = [], [], set()
@@ -193,6 +265,7 @@ def get_delivery(
         warnings.add("内容尚待复核")
     blocked = False
     steps = 0
+    last_section = None
     for index, (kind, value) in enumerate(_segments(snapshot)):
         if not value:
             continue
@@ -203,6 +276,9 @@ def get_delivery(
         if kind == "teacher" and not teacher:
             continue
         prefix = ""
+        if kind == "paragraph":
+            section, heading, text = value
+            value = text if text.splitlines()[0] == heading else f"{heading}\n{text}"
         if kind == "image":
             if value["kind"] == "diagram":
                 # Preselect by source, then require the exact reviewed pixels as well.
@@ -248,6 +324,12 @@ def get_delivery(
                 if key not in selected:
                     continue
                 selected.remove(key)
+        if kind == "paragraph":
+            # Show the heading on the first selected paragraph only. Each
+            # candidate still carries the full context when reviewed alone.
+            if section == last_section:
+                block = {"kind": "text", "text": text}
+            last_section = section
         if kind == "step" and mode == "present":
             steps += 1
             if steps > reveal:
@@ -289,5 +371,6 @@ def get_delivery(
             if steps > reveal
             else []
         ),
+        **({"stage_available": True} if can_preview and mode == "prepare" else {}),
         **({"candidates": candidates} if mode == "prepare" else {}),
     }

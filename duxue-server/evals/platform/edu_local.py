@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
@@ -11,8 +13,8 @@ from uuid import uuid4
 import httpx
 
 from evals.exams.transport import local_url
+from evals.platform.client import connect, dataset_items
 from evals.platform.edu_agent import execute_case, request
-from evals.platform.edu_cases import built_in_cases, courseware_cases
 from evals.review import digest
 
 
@@ -134,15 +136,45 @@ def _runtime(base_url, *, channel=None):
     return snapshot, runtime
 
 
+def local_cases(client, items, selected):
+    from evals.platform.execution import edu_case_row, materialize_assets
+    from evals.platform.protocol import hydrate
+
+    cases = {}
+    for item in items:
+        if item.status != "ACTIVE" or item.input.get("execution_target") != "edu_agent":
+            continue
+        key = item.input["record"]["id"]
+        if selected and key not in selected:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,150}", key) or key in cases:
+            raise ValueError(f"Invalid or duplicate case key: {key}")
+        record = hydrate(item)
+        with tempfile.TemporaryDirectory() as tmp:
+            materialize_assets(client, item, Path(tmp))
+            row = edu_case_row(item, record, Path(tmp))
+            row["label_status"] = record.get("label_status", "proposed")
+            row["url"] = ""
+            row["dataset"] = "edu-agent-evolution"
+            row["source_item_id"] = item.id
+            row["source_version"] = str(getattr(item, "version", "") or "")
+            cases[key] = row
+    if unknown := set(selected or ()) - cases.keys():
+        raise ValueError(f"Unknown cases: {sorted(unknown)}")
+    if not cases:
+        raise ValueError("No active edu_agent cases")
+    return list(cases.values())
+
+
 def run(args):
     from evals.review.edu_page import render
 
     base_url = local_url(args.base_url)
-    cases = built_in_cases() + courseware_cases()
-    if args.case:
-        if unknown := set(args.case) - {row["key"] for row in cases}:
-            raise ValueError(f"Unknown cases: {sorted(unknown)}")
-        cases = [row for row in cases if row["key"] in args.case]
+    client, _ = connect()
+    try:
+        cases = local_cases(client, dataset_items(client, "edu-agent-evolution"), args.case)
+    finally:
+        client.shutdown()
     destination = Path(args.out).resolve()
     destination.mkdir(parents=True, exist_ok=False)
     runs = destination / "runs"
@@ -151,10 +183,10 @@ def run(args):
     snapshot, runtime = _runtime(base_url, channel=args.config_channel)
     write_json(destination / "config-snapshot.json", snapshot)
     write_json(destination / "runtime.json", runtime)
-    guardian = _guardian()
 
     def run_one(row):
         try:
+            guardian = _guardian()
             with (
                 httpx.Client(
                     base_url=base_url,

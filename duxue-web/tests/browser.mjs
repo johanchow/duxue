@@ -410,6 +410,10 @@ try {
     await page.getByRole('button', {name:'展示下一步'}).click();
     await page.getByText('PublicStep').waitFor();
     await page.getByRole('button', {name:'返回复核'}).click();
+    await page.getByRole('button', {name:'进入复核'}).waitFor();
+    assert.equal(await page.locator('.delivery-review, .delivery-preview').count(), 0);
+    await page.getByRole('button', {name:'进入复核'}).click();
+    assert.equal(await page.getByLabel('PublicInterview').isChecked(), true);
     await page.getByRole('button', {name:'返回编辑'}).click();
   }
   await present();
