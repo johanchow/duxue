@@ -120,7 +120,7 @@ def _segments(snapshot):
         for answer in baseline.get("final_answers", []):
             yield "teacher", _text(answer)
         return
-    for block in snapshot.get("blocks", []):
+    for block_index, block in enumerate(snapshot.get("blocks", [])):
         kind = block.get("kind")
         if block.get("required") and (
             kind in ("markdown", "text")
@@ -131,8 +131,15 @@ def _segments(snapshot):
             yield "missing", "缺少必要正文"
             continue
         if kind in ("markdown", "text"):
+            # A paragraph may be approved on its own. Bind its heading to
+            # the same reviewed text (including the selection digest).
+            heading = _text(block.get("heading"))
             for part in _text(block.get("text") or block.get("content")).split("\n\n"):
-                yield "body", part.strip()
+                text = part.strip()
+                if heading and text:
+                    yield "paragraph", (block_index, heading, text)
+                else:
+                    yield "body", text
         elif kind in ("variant_question", "grading_item"):
             yield "prompt", _text(block.get("stem"))
             answers = block.get("reference_answers")
@@ -193,6 +200,7 @@ def get_delivery(
         warnings.add("内容尚待复核")
     blocked = False
     steps = 0
+    last_section = None
     for index, (kind, value) in enumerate(_segments(snapshot)):
         if not value:
             continue
@@ -203,6 +211,9 @@ def get_delivery(
         if kind == "teacher" and not teacher:
             continue
         prefix = ""
+        if kind == "paragraph":
+            section, heading, text = value
+            value = text if text.splitlines()[0] == heading else f"{heading}\n{text}"
         if kind == "image":
             if value["kind"] == "diagram":
                 # Preselect by source, then require the exact reviewed pixels as well.
@@ -248,6 +259,12 @@ def get_delivery(
                 if key not in selected:
                     continue
                 selected.remove(key)
+        if kind == "paragraph":
+            # Show the heading on the first selected paragraph only. Each
+            # candidate still carries the full context when reviewed alone.
+            if section == last_section:
+                block = {"kind": "text", "text": text}
+            last_section = section
         if kind == "step" and mode == "present":
             steps += 1
             if steps > reveal:

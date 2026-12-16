@@ -361,7 +361,9 @@ def test_editor_links_and_original_media_do_not_grant_access(client, db, paper):
 
 def test_diagrams_render_after_release_only_for_selected_and_once(client, db, paper, monkeypatch, tmp_path):
     from io import BytesIO
+
     from PIL import Image
+
     from app.application.queries import artifact_delivery as delivery
 
     headers, url, row = paper
@@ -394,6 +396,7 @@ def test_diagrams_render_after_release_only_for_selected_and_once(client, db, pa
 def test_cache_coalesces_concurrent_renders_and_retries_failures(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
+
     from app.infrastructure.media.diagram_cache import raster
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
@@ -410,3 +413,80 @@ def test_cache_coalesces_concurrent_renders_and_retries_failures(tmp_path, monke
     with ThreadPoolExecutor(4) as pool:
         assert list(pool.map(request, range(4))) == [b"png"] * 4
     assert len(calls) == 1
+
+
+def test_heading_stays_with_each_reviewed_paragraph_and_only_approved_pdf(client, db):
+    owner, headers = login(db)
+    row = LessonPack(
+        owner_id=owner, title="PrivateTitle", branch=[1], cursor=0, payload={}
+    )
+    row.saved = True
+    db.add(row)
+    db.flush()
+    db.add(
+        ArtifactVersion(
+            artifact_id=row.id,
+            version_no=1,
+            payload={
+                "blocks": [
+                    {
+                        "kind": "markdown",
+                        "heading": "TeacherOnly",
+                        "text": "PrivateTotals",
+                    },
+                    {
+                        "kind": "markdown",
+                        "heading": "Observe",
+                        "text": "FirstLine\n\nSecondLine",
+                    },
+                    {"kind": "markdown", "heading": "Unused", "text": " "},
+                    {
+                        "kind": "teaching_notes",
+                        "heading": "Secret",
+                        "text": "PrivateNotes",
+                    },
+                ]
+            },
+        )
+    )
+    db.commit()
+    url = f"/v1/artifacts/{row.id}/versions/1/delivery"
+    review = client.get(
+        url, headers=headers, params={"audience": "teacher", "mode": "prepare"}
+    )
+    choices = review.json()["candidates"]
+    assert [item["text"] for item in choices] == [
+        "TeacherOnly\nPrivateTotals",
+        "Observe\nFirstLine",
+        "Observe\nSecondLine",
+    ]
+    params = {"audience": "student", "mode": "print", "approved": choices[2]["id"]}
+    preview = client.get(url, headers=headers, params=params).json()
+    assert [item["text"] for item in preview["blocks"]] == ["Observe\nSecondLine"]
+    pdf = client.get(url + "/export", headers=headers, params=params)
+    with pymupdf.open(stream=pdf.content, filetype="pdf") as doc:
+        text = "".join(page.get_text() for page in doc)
+    assert "Observe" in text and "SecondLine" in text
+    assert all(
+        word not in text for word in ("TeacherOnly", "Private", "FirstLine", "Unused")
+    )
+    params["approved"] = ",".join(item["id"] for item in choices[1:])
+    together = client.get(url, headers=headers, params=params).json()
+    assert [item["text"] for item in together["blocks"]] == [
+        "Observe\nFirstLine",
+        "SecondLine",
+    ]
+
+
+def test_long_teaching_notes_start_on_title_page():
+    from app.application.capabilities.creative.creative_tools import (
+        compile_artifact_bytes,
+    )
+
+    notes = "\n".join(f"Observation {i}" for i in range(90))
+    content, _ = compile_artifact_bytes(
+        title="Workshop", blocks=[{"kind": "text", "text": notes}], fmt="pdf"
+    )
+    with pymupdf.open(stream=content, filetype="pdf") as doc:
+        assert "Observation 0" in doc[0].get_text()
+        assert "Observation 89" in doc[-1].get_text()

@@ -15,7 +15,7 @@ from typing import Any
 from app.agent_runtime.registry import ToolContext
 
 RENDERER_VERSION = "duxue-export-v1"
-TEMPLATE_VERSION = "duxue-doc-template-v1"
+TEMPLATE_VERSION = "duxue-doc-template-v2"
 
 _ALLOWED_SVG_DRAW_TAGS = frozenset(
     {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text"}
@@ -269,7 +269,8 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
         "h2 { font-size: 16px; margin: 18px 0 8px; color: #111827; }"
         "h3 { font-size: 15px; margin: 0 0 6px; }"
         ".write-space { height: 32mm; border-bottom: 1px solid #777; break-before: avoid; break-inside: avoid; }"
-        ".text-block { overflow-wrap: anywhere; break-inside: avoid; }"
+        ".text-block { overflow-wrap: anywhere; orphans: 2; widows: 2; }"
+        "h1, h2, h3 { break-after: avoid; }"
         ".image-block { break-before: avoid; break-inside: avoid; }"
         ".image-block img { max-height: 130mm; object-fit: contain; }"
         "figure { margin: 16px 0; padding: 14px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafafa; text-align: center; }"
@@ -308,11 +309,15 @@ def compile_artifact_bytes(
         raise ValueError("当前产物不包含可导出的 SVG 图表")
 
     if normalized == "pptx":
-        from app.application.capabilities.shared_tools.office_export import compile_artifact_pptx
+        from app.application.capabilities.shared_tools.office_export import (
+            compile_artifact_pptx,
+        )
 
         return compile_artifact_pptx(title=title, blocks=blocks)
     if normalized == "docx":
-        from app.application.capabilities.shared_tools.office_export import compile_artifact_docx
+        from app.application.capabilities.shared_tools.office_export import (
+            compile_artifact_docx,
+        )
 
         return compile_artifact_docx(title=title, blocks=blocks)
 
@@ -327,7 +332,7 @@ def compile_artifact_bytes(
     ):
         data_url = str(blocks[0].get("data_url") or "")
         if data_url.startswith("data:image/"):
-            header, _, encoded = data_url.partition(",")
+            encoded = data_url.partition(",")[2]
             raw_bytes = base64.b64decode(encoded, validate=True)
             if raw_bytes.startswith(b"\x89PNG"):
                 return raw_bytes, "image/png"
@@ -412,7 +417,9 @@ def handle_media_generate_image(
     if callable(delegate):
         result = delegate(args, ctx)
     else:
-        from app.application.capabilities.shared_tools.image_tools import call_image_model
+        from app.application.capabilities.shared_tools.image_tools import (
+            call_image_model,
+        )
 
         result = call_image_model(
             prompt=prompt,
