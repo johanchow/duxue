@@ -152,6 +152,8 @@
 
 ## 注意
 
+- 2026-12-16，PR #149 的 Guardian Web 浏览器回归在提取 Chromium 打印 PDF 的文字时因缺少 PyMuPDF 失败。浏览器任务需显式安装测试依赖，本地和 CI 共用 [依赖清单](../../duxue-web/tests/requirements.txt)。PDF 内容断言继续核对公开内容存在、私有内容未进入学生版。
+
 - 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
 
 - 2026-12-14 `SMS_PROVIDER` 改为显式配置后，Server CI 未启用 SMS，手机号注册、验证码风控和 PostgreSQL 并发注册共四例提前返回 400。PNVS 合约和集成测试使用 `enable_pnvs` fixture 设置供应商，测试结束后恢复环境变量。

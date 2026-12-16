@@ -1,0 +1,2 @@
+# Extract text from Chromium's PDF output in the browser regression.
+PyMuPDF==1.28.2
