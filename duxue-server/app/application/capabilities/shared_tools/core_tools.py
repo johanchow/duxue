@@ -187,6 +187,8 @@ def handle_artifact_create_or_revise(
             action="revise",
             command_id=str(args.get("command_id") or f"tool-revise-{artifact_id}"),
             expected_revision=int(args.get("expected_revision") or 1),
+            target=args.get("target"),
+            material_refs=args.get("material_refs", []),
             instruction=str(args.get("instruction") or "").strip(),
         )
         return workspace_documents.change(

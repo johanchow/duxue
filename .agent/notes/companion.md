@@ -89,3 +89,28 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-12 Guardian Web 课件工作台交互修复三项：（1）新增 `/chat/[threadId]` 动态路由并与 `Workspace` 通过 `history.pushState/replaceState` 及 `popstate` 双向同步，不卸载组件即可保留消息缓存与在途流式响应；（2）课件聚合根新增 `accepted_version_no` 与幂等 CAS 端点 `POST /guardian/courseware/{id}/accept`（复用 `edu_artifacts.payload` JSONB，无需建表迁移），点击「接受修改」持久化后刷新不再复现修订条，且低置信版本徽章如实转为 `人工已确认`（不伪装 AI `已核验`）；（3）互动课件打印/PDF 视图改为讲义排版（原题含原图 + 核心思路 + 完整解析 + 参考答案，移除沙箱首屏截图与重复工作台页头/修订日志），`GET /guardian/courseware/{id}/photos` 支持未保存课件回退读取 `attachment_keys`，打印前临时设置 `document.title` 为 `<标题>-v<版本>-<短ID>` 生成专属 PDF 文件名。
 
 - 2026-12-13，PR #147 的 Guardian Web 浏览器回归在「待人工复核」状态上触发 Playwright 严格模式，屏幕徽章和打印讲义均有该文案。测试按显示区域分别断言，已在本地复现并通过 Chromium 回归。
+
+- 2026-12-15，教师旅程与发卷后修订边界见[交付 PRD §3.8](../../docs/product/prd-artifacts.md#教师出题组卷或制作作业导出-pdf批改与授课)。通用 Agent 的[产品边界](../../docs/product/ARCHITECTURE.md#产品边界)优先于专项案例，跨产物复用见[交付 PRD §四](../../docs/product/prd-artifacts.md#四资源基线什么值得成为-eduartifact)。
+
+- 2026-12-15，[系统抽象图](../../docs/product/ARCHITECTURE.md#教育通用-agent-系统抽象图)按产品职责分层。修改图时从同目录 edu-agent-map.json 生成交互图并更新预览。
+
+- 2026-12-15，通用概念唯一归属见[产品架构 §三](../../docs/product/ARCHITECTURE.md#教育通用-agent-系统抽象图)，跨对话与跨版本行为见[产物复用验收](../../docs/product/prd-artifacts.md#产物的独立使用与复用验收)。
+
+- 2026-12-15，交付 PRD 按[九类教育需求](../../docs/product/prd-artifacts.md#三典型教育需求与通用能力验证)组织，新增[未预设需求验收](../../docs/product/prd-artifacts.md#82-未预设需求与中途转向)。案例编号不用于 Agent 路由。
+
+- 2026-12-15，基于 `ab6904c` 的[教育通用 Agent 架构演进方案](../../docs/technical/topic-edu-agent-evolution.md#五阶段技术路线)按五阶段组织，仍为评审稿。实施前按对应领域契约核对，不将建议视为已上线能力。
+- 2026-12-15，五阶段的[领域归属与契约索引](../../docs/technical/ddd-overview.md#五阶段演进的归属目标设计)沿用现有领域。评审时从索引进入各领域目标设计，运行回执、引用和交付接口的实现状态须另行核验。
+- 2026-12-16，第一阶段实现及未覆盖范围见 [Conversation](../../docs/technical/domain-conversation.md#第一阶段实现边界)。验证复用技能要同时检查独立成果 ID、回执重放与 Admin 规划提示，旧提示曾禁止再次选中已成功的技能。
+- 2026-12-16，第二阶段[显式引用](../../docs/technical/domain-conversation.md#第二阶段显式引用)已验收。复现跨对话问题优先检查[版本与片段定位](../../docs/technical/domain-artifact-workspace.md#第二阶段材料读取与来源)、本轮摘要和来源对话代次。学生临时作品还需检查清空边界。空引用不能改变旧回执摘要。
+- 2026-12-16，第三阶段[受众交付](../../docs/technical/domain-artifact-workspace.md#受众交付接口)与[双端切换](../../docs/technical/ARCHITECTURE-frontend.md#多端交付与权限切换)。排查泄露时用共享样例同时检查响应、无障碍树和最终 PDF。关闭参考答案仍可能打印个人作答与教师备注。仅含 viewBox 的 SVG 放入自适应行内容器时实测宽高均为 0，离线转图要给出明确宽度。真实代理下载回归在 Web 构建后启用 CREATIVE_WEB_E2E=1。
+- 2026-12-16，第四阶段[片段组合和定向修订](../../docs/technical/domain-artifact-workspace.md#第四阶段实现边界)及[双端选区](../../docs/technical/ARCHITECTURE-frontend.md#成人文档局部修订)。旧命令会忽略未声明的目标字段，测试应同时验证目标进请求摘要和旧回执可重放。媒体展示 URL 随版本变化，比较修改范围时核对资产标识，未改内容从存储快照取回。回归入口见 `test_adult_creative_delivery.py`。
+
+- 2026-12-16　学生裁剪和搜图要走[学生端只读结果审核](../../docs/technical/domain-conversation.md#第一阶段实现边界)。附件复核要在真实 storage.read_bytes 边界计数，替换图片解析函数会绕过已有的请求缓存。局部修订提交时重新加锁校验版本。交付轮询的[图示缓存与复核边界](../../docs/technical/domain-artifact-workspace.md#受众交付接口)须同时验证冷启动并发与渲染期间数据库连接已释放。
+
+- 2026-12-16　[教学闭环](../../docs/technical/domain-tutoring.md#以学生理解证据为驱动的教学闭环)与[行动提议](../../docs/technical/domain-conversation.md#行动提议与执行授权)为目标设计。实时回复不等待异步评估，评估截止于学生反馈。高成本行动只接受结构化授权，旧推荐卡片仅作兼容。历史窗口映射单独修复。
+
+- 2026-12-16，Ward 主决策的历史取自 recent_utterances 的 author/text。用同一真实会话两次请求验证，不能只测模型适配层。学生提交后再订正，提示和尝试的增量必须与重开的初始计数比较。异步评估还需取最近实际反馈，避免把中间回复提供的推理归给学生。边界见[教学闭环](../../docs/technical/domain-tutoring.md#以学生理解证据为驱动的教学闭环)。
+- 2026-12-16，脱式复算应与批量执行共用一个实现。短路比较会把前一步错误、后一步无法解析的转写误判为已核验错误。图片补读不能挤掉反馈生成的最后一次调用。见[连续图片与逐题核验](../../docs/technical/domain-tutoring.md#连续图片与逐题核验)。
+- 2026-12-16，部分图片核验的范围提示和逐项正文共用 1200 字上限。先预留提示长度，超限时优先在附近的完整条目或句末截断并标省略号，避免只剩计数。回归覆盖刚好装满、仅超一字和多条反馈。
+- 2026-12-16，图片复核不能只用题号去重。同一分组标题可能有多个不同原式，同一行也可能同时出现在 questions 和 arithmetic_rows。Probe B 的原图复测还发现原式被重复放进 submitted。判定前对齐转写，补读返回旧候选时同步恢复对应记录。边界见[连续图片与逐题核验](../../docs/technical/domain-tutoring.md#连续图片与逐题核验)。
+- 2026-12-16，提交作答后收到的普通反馈也可成为下次纠正的基线。测试须在入队前创建 reply，不能先拿 guide 入队再改类型。关闭评估时在查询反馈前退出。

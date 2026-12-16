@@ -155,16 +155,24 @@ def run(args):
 
     def run_one(row):
         try:
-            with httpx.Client(
-                base_url=base_url,
-                timeout=300,
-                trust_env=False,
-                headers={"Authorization": f"Bearer {guardian}"},
-            ) as client:
+            with (
+                httpx.Client(
+                    base_url=base_url,
+                    timeout=300,
+                    trust_env=False,
+                    headers={"Authorization": f"Bearer {guardian}"},
+                ) as guardian_client,
+                httpx.Client(
+                    base_url=base_url,
+                    timeout=300,
+                    trust_env=False,
+                    headers={"Authorization": f"Bearer {guardian}"},
+                ) as client,
+            ):
                 is_ward = row["input"]["parameters"]["role"] == "ward"
                 context_id = None
-                if is_ward or row["input"]["setup"] == "ward_context":
-                    context_id, token = _ward(client, row["title"], signin=is_ward)
+                if is_ward or row["input"].get("setup") == "ward_context":
+                    context_id, token = _ward(guardian_client, row["title"], signin=is_ward)
                     if token:
                         client.headers["Authorization"] = f"Bearer {token}"
                 result = execute_case(
@@ -173,6 +181,7 @@ def run(args):
                     runs,
                     context_ward_id=context_id,
                     snapshot=_ward_snapshot,
+                    guardian_client=guardian_client,
                     wait=args.artifact_wait,
                 )
         except (

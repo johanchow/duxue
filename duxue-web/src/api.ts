@@ -72,6 +72,10 @@ export async function turn(body: object, progress: (stage: string) => void) {
   });
   const locale = getActiveLocale();
   if (response.status === 401) window.dispatchEvent(new Event('session-ended'));
+  if (!response.ok && 'material_refs' in body && [404, 409, 422].includes(response.status)) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    throw new Error(typeof detail === 'string' ? detail : '材料不可用，请重新选择');
+  }
   if (!response.ok || !response.body)
     throw new Error(
       locale === 'en-US'

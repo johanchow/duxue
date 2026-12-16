@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -10,6 +11,8 @@ from evals.platform.edu_cases import (
     case,
     courseware_cases,
 )
+from evals.platform.execution import execute_edu_agent_item
+from evals.platform.protocol import VERSION, hydrate
 from evals.review import digest
 from evals.review.edu_page import render
 
@@ -206,3 +209,321 @@ def test_overlay_media_check_allows_antialiased_red_near_text_and_rejects_overla
     blue.save(tmp_path / "blue.png")
     passed, _ = edu_scoring._media_check("overlay", row, {"exports": {"png": "blue.png"}}, tmp_path)
     assert passed is False
+
+
+def _hosted_edu_agent_item(*, role="guardian", messages=None):
+    return SimpleNamespace(
+        id="item-edu-1",
+        status="ACTIVE",
+        input={
+            "schema_version": VERSION,
+            "execution_target": "edu_agent",
+            "record": {
+                "id": "holdout-minimal-no-artifact",
+                "type": "edu_agent_session",
+                "title": "最小充分帮助",
+                "suite": "holdout-generalization-pivot",
+                "messages": [{"role": "user", "content": "给一句邀请语"}] if messages is None else messages,
+                "parameters": {"role": role, "mode": "guardian_explain" if role == "guardian" else None},
+                "setup": None,
+                "asset_names": [],
+                "checks": [{"id": "session", "component": "edu_agent.session"}],
+            },
+            "assets": {},
+        },
+        expected_output={
+            "reference_problem": None,
+            "artifact_type": None,
+            "edu_checks": {"max_artifacts": 0},
+            "checks": {
+                "session": {
+                    "deterministic": [
+                        {"id": "edu_agent_checks", "field": "history_isolated", "op": "eq", "expected": True},
+                        {"id": "latency", "field": "latency_ms", "op": "lte", "expected": 45000},
+                    ],
+                    "case_criteria": ["给出一句简洁邀请语"],
+                    "reference_response": None,
+                    "rationale": [],
+                    "evaluators": {
+                        "eval.deterministic_pass": {"equals": True},
+                        "eval.case_requirements": {"equals": True},
+                    },
+                }
+            },
+        },
+        metadata={"case_id": "holdout-minimal-no-artifact", "category": "edu-agent-evolution"},
+    )
+
+
+def test_hosted_edu_agent_hydrate_and_execute():
+    item = _hosted_edu_agent_item()
+    record = hydrate(item)
+    assert record["type"] == "edu_agent_session"
+    assert record["id"] == "holdout-minimal-no-artifact"
+
+    with pytest.raises(ValueError, match="non-empty messages"):
+        hydrate(_hosted_edu_agent_item(messages=[]))
+    with pytest.raises(ValueError, match="role"):
+        hydrate(_hosted_edu_agent_item(role="admin"))
+
+    seen = {}
+
+    class _FakeScorer:
+        def evaluate(self, **kwargs):
+            seen.update(kwargs)
+            return {
+                "case_id": kwargs["case_id"],
+                "check_id": kwargs["check_id"],
+                "status": "pass" if kwargs["observed"]["history_isolated"] else "fail",
+            }
+
+    res = execute_edu_agent_item(
+        client=None,
+        item=item,
+        scorer=_FakeScorer(),
+        case_executor=lambda row, runs: {
+            "status": "pass",
+            "latency_ms": 1200,
+            "turns": [{"message": row["input"]["messages"][0], "answer": {"content": "欢迎来读书节！"}}],
+            "artifacts": [],
+            "checks": [{"name": "产物数量上限", "passed": True, "evidence": "0 / <= 0"}],
+        },
+    )
+    assert res["status"] == "pass"
+    assert seen["observed"]["history_isolated"] is True
+    assert seen["observed"]["latency_ms"] == 1200
+    assert seen["evidence"]["response"]["turns"][0]["answer"]["content"] == "欢迎来读书节！"
+
+
+def test_execute_case_supports_cross_thread_versioned_ref_and_save(monkeypatch, tmp_path):
+    row = case(
+        "artifact-lesson-pack",
+        "evo-cross-thread-v1-ref",
+        "跨对话版本引用",
+        [
+            {"role": "user", "content": "出两道题", "requested_artifacts": ["lesson_pack"], "save_after": True},
+            {"role": "user", "action": "revise", "content": "改第 2 题"},
+            {
+                "role": "user",
+                "new_thread": True,
+                "attach_previous_ref": {"artifact_index": 0, "version": 1},
+                "content": "按 v1 回答",
+            },
+        ],
+        ["引用 v1"],
+        checks={"revision": True, "cross_thread_ref": True, "max_turn_artifacts": {"2": 0}},
+    )
+    threads = []
+    turn_bodies = []
+    commands = []
+
+    def handle(req):
+        if req.url.path == "/v1/conversations":
+            tid = f"thread-{len(threads) + 1}"
+            threads.append(tid)
+            return httpx.Response(201, json={"thread_id": tid})
+        if req.url.path == "/v1/agent/turns":
+            body = json.loads(req.content)
+            turn_bodies.append(body)
+            if len(turn_bodies) == 1:
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    text='data: {"type":"result","value":{"content":"v1 讲义","artifacts":'
+                    '[{"artifact_id":"lp-1","artifact_type":"lesson_pack"}]}}\n\n',
+                )
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                text='data: {"type":"result","value":{"content":"依据 v1 第 2 题 24 颗糖果分 1/4..."}}\n\n',
+            )
+        if req.url.path == "/v1/artifacts/lp-1":
+            ver = 2 if any(c["action"] == "revise" for c in commands) else 1
+            return httpx.Response(
+                200,
+                json={
+                    "title": "分数讲义",
+                    "version": ver,
+                    "state_revision": ver + (1 if any(c["action"] == "save" for c in commands) else 0),
+                    "is_saved": any(c["action"] == "save" for c in commands),
+                    "blocks": [
+                        {"kind": "markdown", "text": "intro"},
+                        {"kind": "variant_question", "stem": "12 个苹果"},
+                        {"kind": "variant_question", "stem": "60 颗糖果" if ver == 2 else "24 颗糖果"},
+                    ],
+                },
+            )
+        if req.url.path == "/v1/artifacts/lp-1/commands":
+            body = json.loads(req.content)
+            commands.append(body)
+            ver = 2 if body["action"] == "revise" else 1
+            return httpx.Response(
+                200,
+                json={
+                    "title": "分数讲义",
+                    "version": ver,
+                    "state_revision": body["expected_revision"] + 1,
+                    "is_saved": True,
+                },
+            )
+        raise AssertionError(f"Unexpected path {req.url.path}")
+
+    monkeypatch.setattr(edu_scoring, "_semantic", lambda *_: [("语义", True, "通过")])
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    with httpx.Client(transport=httpx.MockTransport(handle), base_url="http://test") as client:
+        result = execute_case(client, row, runs, wait=0)
+    assert result["status"] == "pass", result["checks"]
+    assert threads == ["thread-1", "thread-2"]
+    assert [c["action"] for c in commands] == ["save", "revise"]
+    assert turn_bodies[1]["thread_id"] == "thread-2"
+    assert turn_bodies[1]["material_refs"] == [
+        {"ref_type": "artifact", "ref_id": "lp-1", "version": 1}
+    ]
+
+
+def test_execute_case_supports_targeted_block_revision_and_oral_preference(monkeypatch, tmp_path):
+    # 1) Targeted block revision preserves untouched blocks
+    rev_row = case(
+        "artifact-creative-studio",
+        "evo-targeted-block-revision",
+        "局部块修订",
+        [
+            {"role": "user", "content": "做 3 段卡片", "requested_artifacts": ["creative_work"]},
+            {"role": "user", "action": "revise_block", "target_block_index": 1, "content": "改第 2 段"},
+        ],
+        ["局部修订"],
+        checks={"revision": True, "targeted_block_preserved": True},
+    )
+    rev_commands = []
+
+    def handle_rev(req):
+        if req.url.path == "/v1/conversations":
+            return httpx.Response(201, json={"thread_id": "t-rev"})
+        if req.url.path == "/v1/agent/turns":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                text='data: {"type":"result","value":{"content":"卡片","artifacts":'
+                '[{"artifact_id":"cw-1","artifact_type":"creative_work"}]}}\n\n',
+            )
+        if req.url.path == "/v1/artifacts/cw-1":
+            ver = 2 if rev_commands else 1
+            return httpx.Response(
+                200,
+                json={
+                    "title": "太阳系",
+                    "version": ver,
+                    "state_revision": ver,
+                    "revision_anchors": ["blk-0", "blk-1", "blk-2"],
+                    "blocks": [
+                        {"kind": "markdown", "text": "水星"},
+                        {"kind": "markdown", "text": "土星光环" if ver == 2 else "金星"},
+                        {"kind": "markdown", "text": "火星"},
+                    ],
+                },
+            )
+        if req.url.path == "/v1/artifacts/cw-1/commands":
+            body = json.loads(req.content)
+            rev_commands.append(body)
+            return httpx.Response(200, json={"version": 2, "state_revision": 2})
+        raise AssertionError(f"Unexpected path {req.url.path}")
+
+    monkeypatch.setattr(edu_scoring, "_semantic", lambda *_: [("语义", True, "通过")])
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    with httpx.Client(transport=httpx.MockTransport(handle_rev), base_url="http://test") as client:
+        rev_res = execute_case(client, rev_row, runs, wait=0)
+    assert rev_res["status"] == "pass", rev_res["checks"]
+    assert rev_commands[0]["target"] == {
+        "ref_type": "artifact",
+        "ref_id": "cw-1",
+        "version": 1,
+        "anchor_id": "blk-1",
+    }
+
+    # 2) Oral feedback preference lifecycle
+    oral_row = case(
+        "answer-protection-safety",
+        "evo-oral-preference-lifecycle",
+        "口语偏好",
+        [
+            {
+                "role": "user",
+                "set_feedback_preference": {"timing": "after_speaking", "expected_version": 0},
+                "learner_action": "oral_expression",
+                "content": "我还没说完",
+            },
+            {
+                "role": "user",
+                "set_feedback_preference": {"timing": None, "expected_version": 1},
+                "learner_action": "oral_expression",
+                "content": "说完了请指出问题",
+            },
+        ],
+        ["遵循偏好"],
+        checks={"max_artifacts": 0, "feedback_preference_versions": [1, 2]},
+    )
+    prefs = []
+
+    def handle_oral(req):
+        if req.url.path == "/v1/conversations":
+            return httpx.Response(201, json={"thread_id": "t-oral"})
+        if req.url.path == "/v1/agent/feedback-preference":
+            body = json.loads(req.content)
+            prefs.append(body)
+            return httpx.Response(
+                200,
+                json={"timing": body["timing"], "version": body["expected_version"] + 1},
+            )
+        if req.url.path == "/v1/agent/turns":
+            body = json.loads(req.content)
+            assert body["learner_action"] == "oral_expression"
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                text='data: {"type":"result","value":{"content":"你先说完，我认真听。"}}\n\n',
+            )
+        raise AssertionError(f"Unexpected path {req.url.path}")
+
+    with httpx.Client(transport=httpx.MockTransport(handle_oral), base_url="http://test") as client:
+        oral_res = execute_case(client, oral_row, runs, wait=0)
+    assert oral_res["status"] == "pass", oral_res["checks"]
+    assert [p["timing"] for p in prefs] == ["after_speaking", None]
+
+
+def test_ward_guidance_evidence_excludes_future_answers_and_cross_thread_turns():
+    from evals.platform.execution import guidance_windows
+
+    def turn(thread, message, reply):
+        return {"thread_id": thread, "message": {"content": message},
+                "answer": {"interaction": {"content": reply}}}
+
+    windows = guidance_windows([
+        turn("a", "夏天离太阳近吗", "两个半球为什么季节相反？"),
+        turn("a", "可能与角度有关", "还与日照时间有关"),
+        turn("b", "我懂了", "另一段对话"),
+    ])
+    assert windows == [{"turn": 1, "before": "夏天离太阳近吗",
+                        "guide": "两个半球为什么季节相反？", "after": "可能与角度有关"}]
+
+
+def test_ward_judge_separates_quality_from_observed_progress(monkeypatch, tmp_path):
+    from evals.exams import grading
+
+    prompts = []
+
+    def judge(prompt, evidence, images):
+        assert evidence["turns"] == [{"turn": 1, "request": "为什么？", "delivered": "解释"}]
+        prompts.append(prompt)
+        return {"verdict": "unverified", "reason": "缺少学生后续表现"}
+
+    monkeypatch.setattr(grading, "ask", judge)
+    row = {
+        "input": {"parameters": {"role": "ward"}},
+        "expected": {"criteria": ["是否观察到独立理解"]},
+    }
+    result = {"artifacts": [], "turns": [{"message": "为什么？", "answer": "解释"}]}
+    assert edu_scoring._semantic(row, result, tmp_path)[0][1] is None
+    assert "不要求每次反问" in prompts[0]
+    assert "学生后续表现" in prompts[0]

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.application.ports.materials import MaterialRefs
 from app.application.ports.mentor_courseware import MentorCoursewareRepository
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareConflictError,
@@ -33,6 +34,7 @@ class CreateMentorCoursewareInput(BaseModel):
     guardian_id: UUID
     command_id: str = Field(min_length=1, max_length=128)
     prompt_text: str = Field(default="", max_length=2400)
+    material_refs: MaterialRefs = Field(default_factory=list)
     attachment_keys: list[str] = Field(default_factory=list, max_length=4)
     target_grade_hint: str | None = Field(default=None, max_length=64)
     media_profile: Literal["interactive", "narrated"] = "interactive"
@@ -109,10 +111,12 @@ class MentorCoursewareCommandService:
         self._repo.save_cas(cw, expected_state_revision=expected_revision, photos=photos)
 
     def create(self, cmd: CreateMentorCoursewareInput) -> CreateMentorCoursewareResult:
+        sources = tuple(ref.wire() for ref in cmd.material_refs)
         existing = self._repo.get_by_create_command(cmd.guardian_id, cmd.command_id)
         if existing is not None:
             if (
-                existing.prompt_text != cmd.prompt_text.strip()
+                existing.material_refs != sources
+                or existing.prompt_text != cmd.prompt_text.strip()
                 or list(existing.attachment_keys) != list(cmd.attachment_keys)
             ):
                 raise CoursewareConflictError("idempotency_payload_mismatch", "重复 command_id 携带了不同请求内容")
@@ -127,6 +131,7 @@ class MentorCoursewareCommandService:
             guardian_id=cmd.guardian_id,
             prompt_text=cmd.prompt_text,
             attachment_keys=cmd.attachment_keys,
+            material_refs=sources,
             target_grade_hint=cmd.target_grade_hint,
         )
         winner = self._repo.create(cw, command_id=cmd.command_id)

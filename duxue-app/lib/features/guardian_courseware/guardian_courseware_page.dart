@@ -1,3 +1,5 @@
+import '../artifact/delivery_page.dart';
+import '../material_picker.dart';
 import '../../core/api/models/courseware_failure.dart';
 import '../../core/api/models/artifact_ref.dart';
 import '../artifact_destination.dart';
@@ -471,6 +473,9 @@ class _GuardianCoursewarePageState
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           actions: [
+            if (verNo is int && _coursewareId != null && _view?['material_refs'] != null)
+              MaterialSources(api: ref.read(apiProvider), id: _coursewareId!, version: verNo,
+                  sources: List<Map<String, dynamic>>.from(_view!['material_refs'])),
             if ((history['version_summaries'] as List? ?? []).length > 1)
               PopupMenuButton<int>(tooltip: '历史版本', icon: const Icon(Icons.history),
                 onSelected: (number) {
@@ -807,13 +812,9 @@ class _GuardianCoursewarePageState
           ),
         if (cv != null) ...[
           const SizedBox(height: 12),
-          if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
-            Align(alignment: Alignment.centerRight, child: TextButton.icon(
-              icon: const Icon(Icons.fullscreen), label: const Text('全屏授课'),
-              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                Scaffold(appBar: AppBar(title: const Text('全屏授课')), body: SafeArea(
-                  child: SizedBox.expand(child: MathStageHost(html: html,
-                    screenshot: cv['fallback_screenshot'] as String?, summary: cv['fallback_summary'] as String?)))))))),
+          if (_coursewareId != null && cv['version_no'] is int)
+            Align(alignment: Alignment.centerRight, child: DeliveryButton(
+              id: _coursewareId!, version: cv['version_no'], present: true)),
           if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
             MathStageHost(key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
               html: html, summary: cv['fallback_summary'] as String?,

@@ -48,9 +48,10 @@ class EveningReportCommands:
         # Keep its provenance and do not invent a pass result.
         try:
             with db.begin_nested():
-                teaching = evening_evidence(db, ward_id, day)
+                teaching = evening_evidence(db, ward_id, day, cutoff_at=cutoff)
         except Exception:
             teaching = {
+                "verification": "source_unavailable",
                 "asked_count": None,
                 "verified_count": None,
                 "certificates": [],
@@ -59,7 +60,7 @@ class EveningReportCommands:
             }
         if teaching["missing_reason"]:
             missing.append(teaching["missing_reason"])
-        footsteps = list_evening_creation_footprints(db, ward_id=ward_id, local_date=day, tz_name=setting.timezone)
+        footsteps = list_evening_creation_footprints(db, ward_id=ward_id, local_date=day, tz_name=setting.timezone, cutoff_at=cutoff)
         source_vector = {
             "creation_footprints": digest(footsteps),
             "observation": observation.revision if observation else 0,

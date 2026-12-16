@@ -37,6 +37,39 @@ class _Api extends ApiClient {
 }
 
 void main() {
+  test('local edit pins the version and changes retry identity with selection',
+      () async {
+    final api = _LocalApi();
+    final c = ArtifactController(api, ArtifactKey('work', null));
+    await c.load();
+    c.selectBlock(0);
+    for (var i = 0; i < 2; i++) {
+      expect(await c.change('revise', '改写'), isFalse);
+    }
+    expect(api.commands[0], api.commands[1]);
+    c.selectBlock(1);
+    expect(
+        await c.change('revise', '改写', sources: [
+          {'ref_id': 'other'}
+        ]),
+        isTrue);
+    expect(api.commands.last['command_id'],
+        isNot(api.commands.first['command_id']));
+    expect(api.commands.last['target'], {
+      'ref_type': 'artifact',
+      'ref_id': 'work',
+      'version': 2,
+      'anchor_id': 'b'
+    });
+    expect(api.commands.last['material_refs'], [
+      {'ref_id': 'other'}
+    ]);
+    expect(c.selectedIndex, isNull);
+    c.dispose();
+    await api.events.stream.listen(null).cancel();
+    await api.events.close();
+  });
+
   test('terminal media event refreshes once and preserves the decoded picture',
       () async {
     final api = _Api();
@@ -58,7 +91,8 @@ void main() {
     await api.events.close();
   });
 
-  test('media disconnect polls at 1500ms and disposal cancels the timer', () async {
+  test('media disconnect polls at 1500ms and disposal cancels the timer',
+      () async {
     final api = _Api();
     final controller = ArtifactController(api, ArtifactKey('work', null));
     await controller.load();
@@ -73,4 +107,26 @@ void main() {
     expect(controller.poll?.isActive, isFalse);
     await api.events.close();
   });
+}
+
+class _LocalApi extends _Api {
+  final commands = <Map<String, dynamic>>[];
+  @override
+  Future<Map<String, dynamic>> educationDocument(String id) async => {
+        'version': 2,
+        'state_revision': 3,
+        'revision_anchors': ['a', 'b'],
+        'blocks': [
+          {'kind': 'markdown', 'text': '开场'},
+          {'kind': 'markdown', 'text': '讨论'}
+        ]
+      };
+
+  @override
+  Future<Map<String, dynamic>> changeEducationDocument(
+      String id, Map<String, dynamic> body) async {
+    commands.add(body);
+    if (commands.length <= 2) throw StateError('timeout');
+    return {...await educationDocument(id), 'version': 3, 'state_revision': 4};
+  }
 }

@@ -6,6 +6,9 @@ class EduArtifactView {
         blocks = (data['blocks'] as List? ?? const [])
             .map(ArtifactBlock.parse)
             .toList(),
+        revisionAnchors = (data['revision_anchors'] as List? ?? const [])
+            .map((v) => v is String && v.isNotEmpty ? v : null)
+            .toList(),
         revision = data['state_revision'] as int?,
         version = data['version'] as int?,
         activeVersion =
@@ -25,5 +28,8 @@ class EduArtifactView {
   final int pageCount;
   final bool saved, canUndo, canRedo, grading;
   final List<ArtifactBlock> blocks;
+  final List<String?> revisionAnchors;
+  String? anchorAt(int index) =>
+      revisionAnchors.length == blocks.length ? revisionAnchors[index] : null;
   final List<int> versions;
 }

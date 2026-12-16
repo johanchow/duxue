@@ -2,7 +2,6 @@
 
 from uuid import uuid4
 
-from fastapi import HTTPException
 from app.application.commands.artifact_workspace import apply as apply, delete_saved as delete_saved, rename_saved as rename_saved, view as view
 
 from app.agent_specs.catalog import load_catalog
@@ -18,14 +17,21 @@ from app.infrastructure.persistence.models import (
     CreativeWorkVersion,
     CompanionMessage,
     Sprint,
-    now,
 )
 
 
-def generate(payload):
+def _supports_images():
+    return all(components.COMPONENTS.get(name).accepts_images for name in (GATE, AUTHOR))
+
+
+def generate(payload, *, images=None):
+    if images and not _supports_images():
+        # Never judge a picture-based request from the instruction alone.
+        return None
+
     def invoke(name):
         spec = components.COMPONENTS.get(name)
-        user = build_context(name, payload=payload)
+        user = build_context(name, payload=payload, **({"images": images} if images else {}))
         return components.invoke_json_component(spec=spec, user=user)
 
     def check(state):
@@ -74,7 +80,7 @@ def focus_reminder(db, invocation):
     }
 
 
-def create_candidate(db, invocation):
+def create_candidate(db, invocation, *, images=None):
     reminder = focus_reminder(db, invocation)
     if reminder:
         return WorkflowOutcome(
@@ -88,9 +94,16 @@ def create_candidate(db, invocation):
     )
     payload = {"instruction": invocation.turn["content"], "recent": rows}
     db.commit()
-    candidate = generate(payload)
+    keys = invocation.turn.get("attachment_keys") or []
+    if keys and (len(images or []) != len(keys) or not all(images)):
+        return WorkflowOutcome(
+            run_status="closed", outcome_type="response",
+            response={"kind": "text", "content": "图片没有读完整，请重新上传后再试。"},
+        )
+    candidate = generate(payload, images=images) if keys else generate(payload)
     if candidate is None:
-        text = "可以从你自己的想法开始。你最想画哪一幕？"
+        text = ("当前创作功能暂不支持图片，请用文字描述你的想法。"
+                if keys and not _supports_images() else "可以从你自己的想法开始。你最想画哪一幕？")
         return WorkflowOutcome(
             run_status="closed",
             outcome_type="response",
@@ -107,9 +120,10 @@ def create_candidate(db, invocation):
     )
 
 
-def persist_candidate(db, thread, interaction):
+def persist_candidate(db, thread, interaction, *, sources=()):
     story = Story.model_validate(interaction.pop("candidate"))
     work = CreativeWork(
+        payload={"version_sources": {"1": sources}} if sources else {},
         ward_id=thread.ward_id, source_thread_id=thread.id, title=story.title, expires_at=None
     )
     db.add(work)

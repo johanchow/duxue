@@ -24,6 +24,7 @@ from app.agent_specs.subworkflows import (
     math_review_step,
     review_workflow_id,
 )
+from app.agent_specs.worksheet_review import ISSUES, EvidenceIssue
 from app.application.capabilities.tutoring.tutor_shape import lint_shape
 from app.application.capabilities.tutoring.tutor_tools import (
     TutorToolbox,
@@ -111,6 +112,7 @@ class Vetting:
     visual_need: str | None = None
     visual_feedback: str | None = None
     confirmation_evidence_missing: bool = False
+    evidence_issues: tuple[EvidenceIssue, ...] = ()
 
 
 _FINAL_VERDICT_OPS = frozenset({"equivalent", "solve", "solve_system", "solve_inequality"})
@@ -162,7 +164,11 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
     payload = review_evidence.model_dump(mode="json")
     verdict_allowed = _verdict_assertion_allowed(envelope, image_review=review_evidence, ledger=ledger)
     if verdict_allowed:
+        for row, question in zip(payload["questions"], review_evidence.questions, strict=True):
+            if question._calculation_status:
+                row["calculation_status"] = question._calculation_status
         return {
+            "coverage_summary": review_evidence.coverage_summary(),
             "kind": "verified_image_review",
             "verdict_assertion_allowed": True,
             "verified_question_refs": [
@@ -171,8 +177,9 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
                 if review_evidence._visual_review_passed and q.verdict in {"correct", "incorrect"}
             ],
             "response_constraint": (
-                "仅按报告逐题反馈已核验的结论；uncertain/unreadable及未覆盖题不得确认对错。"
-                "部分核验应保留已核验反馈并具体请求补图，不得概括全对；不得新增报告之外的结论。"
+                "仅按报告逐题反馈已核验的结论。correct 项确认已写步骤，不得要求纠正；incorrect 项只指出有据的错误，"
+                "不要把跨项相似算式的错误套到正确项。uncertain/unreadable及未覆盖题不得确认对错。"
+                "部分核验应保留已核验反馈，分别说明无法核验和未覆盖的范围。仅对看不清的位置请求补图，不得概括全对或新增结论。"
             ),
             "image_review": payload,
         }
@@ -182,8 +189,12 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
             row["basis"] = "未经过独立工具核验，不得直接确认对错"
     return {
         "kind": "verified_image_review",
+        "coverage_summary": review_evidence.coverage_summary(),
         "verdict_assertion_allowed": False,
-        "response_constraint": _UNVERIFIED_IMAGE_RESPONSE_CONSTRAINT,
+        "response_constraint": (
+            _UNVERIFIED_IMAGE_RESPONSE_CONSTRAINT
+            + "分别说明看不清和未覆盖的范围，未覆盖不能当作已检查，数量未知时不要推测。"
+        ),
         "image_review": payload,
     }
 
@@ -202,6 +213,8 @@ def call_tutor_model(
     repair: str | None = repair_error
     ledger = getattr(tools, "math_verification", None)
     worksheet = getattr(tools, "worksheet_verification", None) or ledger
+    if worksheet is not None and review_evidence is None:
+        worksheet.select_worksheet(None)
     observations: list[dict] = ([{"tool": "math", **record} for record in ledger.records.values()]
                                 if ledger is not None else [])
     if review_evidence is not None:
@@ -226,9 +239,15 @@ def call_tutor_model(
     used_calls = 0
 
     def result(candidate, failure=None):
+        if worksheet is not None and candidate is partial_candidate and candidate is not None:
+            worksheet.select_worksheet(candidate.image_review)
         return ModelCall(candidate, failure, used_calls)
 
     for _ in range(call_limit):
+        # The last call expresses the independently checked evidence, even if
+        # the reread used a crop or returned malformed output.
+        if partial_candidate is not None and used_calls + 1 >= call_limit:
+            return result(partial_candidate)
         used_calls += 1
         call_envelope = dict(envelope)
         if getattr(tools, "inspected_crops", None) and review_evidence is None:
@@ -284,7 +303,10 @@ def call_tutor_model(
                         photo = SearchPhoto.from_result(raw.get("photo_caption"), tools.web_search.photo(raw["photo_ref"]))
                         candidate = candidate.model_copy(update={"visual": photo})
                     if review_evidence is not None:
-                        candidate = candidate.model_copy(update={"image_review": review_evidence})
+                        candidate = candidate.model_copy(update={
+                            "image_review": review_evidence,
+                            "content": review_evidence.disclose_gap(candidate.content),
+                        })
                     elif candidate.image_review is not None and worksheet is None:
                         from app.application.capabilities.tutoring.image_review import (
                             reconcile_calculations,
@@ -316,7 +338,9 @@ def call_tutor_model(
                 set_observation_payload(span, output={"result": "accepted"})
         except (ValidationError, ValueError) as error:
             error_type, field = schema_error_diagnostic(error)
-            from app.application.capabilities.tutoring.image_review import ImageReviewProtocolError
+            from app.application.capabilities.tutoring.image_review import (
+                ImageReviewProtocolError,
+            )
             record_tutor_candidate_rejection(
                 error_type=error_type, field=field,
                 retrying=used_calls < call_limit and (repair is None or isinstance(error, ImageReviewProtocolError)),
@@ -330,16 +354,16 @@ def call_tutor_model(
             repair = format_schema_error(error)
             continue
         report = candidate.image_review
+        if partial_candidate is not None and (
+            report is None or not report.preserves_review(partial_candidate.image_review)
+        ):
+            return result(partial_candidate)
         if (review_evidence is None and report and report.conclusion != "not_checking"
-                and report.expected_count is not None and len(report.questions) != report.expected_count
-                and not getattr(tools, "coverage_rechecked", False) and used_calls + 1 < call_limit):
+                and not getattr(tools, "coverage_rechecked", False) and used_calls + 1 < call_limit
+                and (reread := report.reread_request())):
             tools.coverage_rechecked = True
             partial_candidate = candidate
-            repair = json.dumps({
-                "kind": "image_coverage_gap", "transcribed": len(report.questions),
-                "expected": report.expected_count,
-                "instruction": "逐题区核对原图数量，定位缺口后可用 inspect_image 局部补读。返回完整累计题项，仍有缺口则标 partial。",
-            }, ensure_ascii=False)
+            repair = reread
             continue
         with agent_step_span("check", "tutoring.visual_schema") as visual_span:
             set_observation_payload(visual_span, input={"visual": raw.get("visual")})
@@ -494,7 +518,8 @@ def _leak_repair(vetting: Vetting) -> str:
         image_review and vetting.candidate.shown_text.strip() == "待核验"
     )
     if (reason == "premature_conclusion" and image_review) or is_evidence_placeholder:
-        return json.dumps({"kind": "image_review_recheck", "instruction":
+        return json.dumps({"kind": "image_review_recheck",
+            "issues": [issue.model_dump() for issue in vetting.evidence_issues], "instruction":
             "核对原图题区、行位置与转写。仅对无法辨清或有缺口的局部补读；仍不能确认全覆盖时提交 partial，指出未核验位置。"},
             ensure_ascii=False)
     if reason == "math_inconsistent":
@@ -978,10 +1003,15 @@ def run_tutor_turn(
                 if explicit_calls:
                     transition("tutoring", MATH_NODE, VET_NODE, "math_allowed")
 
-            checked_summary = (
-                json.dumps({"problem": problem_summary, **ledger.context(candidate.math_claims)}, ensure_ascii=False)
-                if ledger is not None else problem_summary
-            )
+            checked_summary = problem_summary
+            if ledger is not None:
+                try:
+                    context = json.loads(problem_summary or "{}")
+                except (ValueError, TypeError):
+                    context = None
+                if not isinstance(context, dict) or "current_request" not in context:
+                    context = {"problem": problem_summary}
+                checked_summary = json.dumps({**context, **ledger.context(candidate.math_claims)}, ensure_ascii=False)
             actor_stage = (envelope.get("actor") or {}).get("grade_stage") if isinstance(envelope, dict) else None
             verdict_allowed = _verdict_assertion_allowed(
                 envelope if isinstance(envelope, dict) else None,
@@ -1023,6 +1053,7 @@ def run_tutor_turn(
         preload_svg_guidelines: bool = False,
         approved_text_vetting: Vetting | None = None,
         presentation_vetting: Vetting | None = None,
+        disputed: Vetting | None = None,
     ) -> tuple[ModelCall, Vetting | None]:
         transition("tutoring", "tutoring.model_loop" if kind == "primary" else "tutoring.exit_gate",
                    "tutoring.attempt", None if kind == "primary" else "retry")
@@ -1054,11 +1085,22 @@ def run_tutor_turn(
                     report = previous.candidate.image_review
                     if report is not None and report._visual_review_passed:
                         redraw_evidence = report
-            proposal = call_tutor_model(
-                current_model, attempt_envelope, instruction, window, images, tools,
-                repair_error=repair_error, preload_svg_guidelines=preload_svg_guidelines,
-                review_evidence=redraw_evidence,
+            narrowed = (
+                disputed.candidate.image_review.for_recheck(disputed.evidence_issues)
+                if disputed and disputed.evidence_issues and not disputed.candidate.math_claims else None
             )
+            if narrowed is not None:
+                # Use this repair slot to reassess a strict subset. No old approval survives.
+                worksheet = getattr(tools, "worksheet_verification", None)
+                if worksheet is not None:
+                    worksheet.select_worksheet(narrowed)
+                proposal = ModelCall(disputed.candidate.model_copy(update={"image_review": narrowed}), None, 0)
+            else:
+                proposal = call_tutor_model(
+                    current_model, attempt_envelope, instruction, window, images, tools,
+                    repair_error=repair_error, preload_svg_guidelines=preload_svg_guidelines,
+                    review_evidence=redraw_evidence,
+                )
             if proposal.candidate is not None:
                 transition("tutoring", "tutoring.attempt", "tutoring.exit_gate", "candidate")
             candidate = proposal.candidate
@@ -1087,16 +1129,21 @@ def run_tutor_turn(
                         if len(statuses) == len(evidence.questions):
                             return proposal, Vetting(candidate, None, "worksheet_unavailable")
                     notify_node_started(checking_stage)
-                    from app.application.capabilities.tutoring.image_review import review_problem
+                    from app.application.capabilities.tutoring.image_review import (
+                        review_problem,
+                    )
                     summary = json.loads(review_problem(problem_summary, candidate, list(judge_images or [])))
                     summary['image_review_phase'] = 'evidence_only'
-                    ledger = getattr(tools, "math_verification", None)
+                    ledger = getattr(tools, "worksheet_verification", None) or getattr(tools, "math_verification", None)
                     if ledger is not None:
                         summary["math_records"] = list(ledger.records.values())
+                    issues = ()
                     try:
                         evidence_result = _check_text_leak(leak_judge, '', task_title,
                                                           json.dumps(summary, ensure_ascii=False), list(judge_images or []), phase='evidence')
                         rejected, reason = _text_leak_result(evidence_result)
+                        if rejected is True and reason == "premature_conclusion" and isinstance(evidence_result, dict):
+                            issues = tuple(ISSUES.validate_python(evidence_result.get("evidence_issues", [])))
                         if rejected is True and reason in {"choice_verdict", "final_answer", "complete_solution"}:
                             # Defensive guard: empty reply in evidence_only cannot leak reply text.
                             rejected, reason = False, None
@@ -1104,8 +1151,12 @@ def run_tutor_turn(
                         rejected, reason = None, None
                     if rejected is not False:
                         review = Vetting(candidate, None, 'leak_check_failed' if rejected is None else 'leak_detected',
-                                         reason or 'premature_conclusion')
-                        set_observation_payload(span, output={"phase": "image_review_evidence", "failure": review.failure, "leak_reason": review.leak_reason})
+                                         reason or ('premature_conclusion' if rejected else None), evidence_issues=issues)
+                        set_observation_payload(span, output={
+                            "phase": "image_review_evidence", "failure": review.failure,
+                            "leak_reason": review.leak_reason,
+                            "issues": [item.model_dump() for item in issues],
+                        })
                         return proposal, review
                     evidence._visual_review_passed = True
                     remaining = load_catalog().spec('tutoring').limits['model_calls'] - proposal.used_calls
@@ -1180,7 +1231,7 @@ def run_tutor_turn(
             state["original_failure"], state["original_reason"] = review.failure, review.leak_reason
             state["retried"] = True
             record_tutor_leak_retry(reason=review.failure)
-            proposal, checked = attempt(model, "repair", repair_error=_leak_repair(review))
+            proposal, checked = attempt(model, "repair", repair_error=_leak_repair(review), disputed=review)
             if checked is not None:
                 state["call"], state["vetting"] = proposal, checked
             return
@@ -1258,7 +1309,7 @@ def run_tutor_turn(
         proposal, checked = attempt(
             model,
             "repair",
-            repair_error=merged_repair,
+            repair_error=merged_repair, disputed=review,
             preload_svg_guidelines=need_svg_hint,
         )
         if checked is not None:

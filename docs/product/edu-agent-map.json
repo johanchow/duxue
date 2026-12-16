@@ -1,0 +1,264 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "读学 · 教育通用 Agent 系统抽象图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "components": [
+    {
+      "id": "user",
+      "type": "external",
+      "label": "用户 · User",
+      "sublabel": "学生、家长、教师与伴学师",
+      "pos": [
+        36,
+        278
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "thread",
+      "type": "frontend",
+      "label": "对话 · Conversation",
+      "sublabel": "表达需求，追问或改变方向",
+      "pos": [
+        386,
+        278
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "教育通用 Agent · EduAgent",
+      "sublabel": "理解意图，决定如何帮助",
+      "pos": [
+        736,
+        278
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "delivery",
+      "type": "frontend",
+      "label": "交付 · Delivery",
+      "sublabel": "回答、活动、展示、导出或反馈",
+      "pos": [
+        1086,
+        278
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "label": "策略 · Policy",
+      "sublabel": "权限、安全、教育原则与核验",
+      "pos": [
+        386,
+        38
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "material",
+      "type": "database",
+      "label": "材料 · Material",
+      "sublabel": "原始输入、参考资料或已有作品",
+      "pos": [
+        736,
+        38
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "artifact",
+      "type": "database",
+      "label": "产物 · Artifact",
+      "sublabel": "可独立打开、修订和复用的成果",
+      "pos": [
+        1086,
+        38
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "evidence",
+      "type": "database",
+      "label": "证据 · Evidence",
+      "sublabel": "实际尝试、表达与观察记录",
+      "pos": [
+        36,
+        518
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "记忆 · Memory",
+      "sublabel": "有依据、可更新的长期理解",
+      "pos": [
+        386,
+        518
+      ],
+      "size": [
+        220,
+        84
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "label": "能力 · Skills / Tools",
+      "sublabel": "检索、核验、演示与多模态创作",
+      "pos": [
+        736,
+        518
+      ],
+      "size": [
+        220,
+        84
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "user-thread",
+      "from": "user",
+      "to": "thread",
+      "label": "提出需求",
+      "variant": "emphasis"
+    },
+    {
+      "id": "thread-agent",
+      "from": "thread",
+      "to": "agent",
+      "label": "结合上下文",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-delivery",
+      "from": "agent",
+      "to": "delivery",
+      "label": "直接帮助",
+      "variant": "emphasis",
+      "labelAt": [
+        1021,
+        346
+      ]
+    },
+    {
+      "id": "policy-thread",
+      "from": "policy",
+      "to": "thread",
+      "label": "约束交互与执行",
+      "variant": "security",
+      "labelAt": [
+        496,
+        200
+      ]
+    },
+    {
+      "id": "material-agent",
+      "from": "material",
+      "to": "agent",
+      "label": "按需引用",
+      "variant": "dashed",
+      "labelAt": [
+        846,
+        200
+      ]
+    },
+    {
+      "id": "artifact-material",
+      "from": "artifact",
+      "to": "material",
+      "label": "再次引用",
+      "variant": "dashed"
+    },
+    {
+      "id": "artifact-delivery",
+      "from": "artifact",
+      "to": "delivery",
+      "label": "按用途呈现",
+      "variant": "dashed",
+      "labelAt": [
+        1196,
+        200
+      ]
+    },
+    {
+      "id": "agent-artifact",
+      "from": "agent",
+      "to": "artifact",
+      "label": "创建或修订",
+      "variant": "dashed"
+    },
+    {
+      "id": "user-evidence",
+      "from": "user",
+      "to": "evidence",
+      "label": "实际行为",
+      "variant": "dashed",
+      "labelAt": [
+        146,
+        440
+      ]
+    },
+    {
+      "id": "evidence-memory",
+      "from": "evidence",
+      "to": "memory",
+      "label": "筛选更新",
+      "variant": "dashed"
+    },
+    {
+      "id": "memory-thread",
+      "from": "memory",
+      "to": "thread",
+      "label": "授权后使用",
+      "variant": "dashed"
+    },
+    {
+      "id": "agent-tools",
+      "from": "agent",
+      "to": "tools",
+      "label": "按需调用",
+      "variant": "dashed",
+      "labelAt": [
+        846,
+        440
+      ]
+    }
+  ]
+}

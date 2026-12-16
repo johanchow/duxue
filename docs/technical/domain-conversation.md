@@ -1,6 +1,6 @@
 # 读学系统 — Conversation Domain & 教育通用 Agent 编排设计
 
-> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.3 · 2026-12-07  
+> 状态：目标演进设计（取代原 `Companion Orchestration` 三分类路由，对齐双端统一教育通用 Agent 与 `1:N` 多对话） · 版本 v1.4 · 2026-12-15
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [ArtifactWorkspace 领域](domain-artifact-workspace.md) · [Tutoring 领域](domain-tutoring.md) · [ProblemSolving](domain-problem-solving.md) · [Agent 配置设计](design-agent.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
@@ -39,7 +39,7 @@
 | :--- | :--- | :--- |
 | `ConversationThread` | 本域唯一聚合根，代表归属某账号/角色的一条独立对话线程（支持 `1:N`） | 业务学习会话（`TutoringSession`）或教育产物（`EduArtifact`） |
 | `ConversationMessage` | 线程内单条可见消息实体（含文本、私有附件引用、关闭词汇表 `interaction_envelope`） | 领域事实账本或模型原始草稿 |
-| `AgentRun` | 单次用户输入在 `EduAgentOrchestrator` 内的有界执行实例（Redis 运行态进度与取消句柄） | 新的业务 Domain 或持久化聚合根 |
+| `AgentRun` | 单次用户输入在 `EduAgentOrchestrator` 内的有界执行实例（共享回执记录终态，Redis 传递进度与取消通知） | 新的业务 Domain 或持久化聚合根 |
 | `RolePolicy` | 代码级强制的角色能力与护栏策略，按 `guardian \| ward` 锁定工具白名单与必经 Gates | 前端隐藏按钮或可被 Prompt 覆盖的软提示 |
 | `EduSkill` | 统一声明式教育技能 SOP（元数据 + Markdown `instructions`），详细契约见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象) | 独立业务 Domain |
 | `FocusBoundaryState` | Ward 是否处于进行中 Sprint 或存在未完成受保护作业题的只读快照 | 强制锁屏或硬封禁状态 |
@@ -70,7 +70,7 @@
 
 ### 2.4 Aggregate Internal UML & Lifecycle
 
-- **图源**：本文 §2.4 Mermaid（与 §2.3 Entity Inventory 严格一致；不变量由 `ConversationThread` 聚合根与 `RolePolicy` 领域服务守卫）。
+- **图源**：本文 §2.4 Mermaid（与 §2.3 Entity Inventory 严格一致；线程不变量由 `ConversationThread` 守卫，应用层在调用前执行 `RolePolicy` 授权）。
 
 ```mermaid
 classDiagram
@@ -113,7 +113,7 @@ stateDiagram-v2
     active --> deleted: DeleteConversationThread (终态，拒绝迟到写入，不删已保存 EduArtifact)
 ```
 
-### 2.5 Domain Service：`RolePolicy`（代码级强制，不可被配置或 Prompt 绕过）
+### 2.5 应用层授权策略：`RolePolicy`（代码级强制，不可被配置或 Prompt 绕过）
 
 - **输入 / 输出**：`(owner_role, focus_state?, bound_ward_id?) -> RolePolicyDecision`
 
@@ -140,38 +140,46 @@ sequenceDiagram
     actor U as Teacher / Coach / Guardian / Ward
     participant IF as Interface (FastAPI / SSE)
     participant ENTRY as agent_entry/ (Coordinator + RolePolicy + FocusGuard)
-    participant LOOP as agent_runtime/loop.py (动态 Loop 引擎)
+    participant ENGINE as agent_runtime/loop.py (动态 Loop 引擎)
     participant REG as agent_runtime/registry.py (SkillRegistry + ToolExecutor)
     participant GATE as agent_runtime/gates.py (protected 硬拦截 / standard 软警示)
     participant CAP as capabilities/<业务>/ (Tool & Workflow 积木)
     participant CV as ConversationThread Commands
+    participant Q as 受权上下文查询
 
     U->>IF: 自然语言 + 多图输入（可选 thread_id / context_ward_id）
     IF->>ENTRY: StartAgentRun(actor, role, thread_id?, message, attachments)
     ENTRY->>CV: 确保/加载 ConversationThread 并追加用户消息（短事务）
+    ENTRY->>Q: 按身份与线程代次加载材料、专注状态和已授权摘要
+    Q-->>ENTRY: 版本化片段或缺失原因
     ENTRY->>ENTRY: RolePolicy 裁剪角色上限 + FocusGuard 专注态判断
     alt Ward 处于专注态且意图为偏题娱乐创作（未显式确认切换）
         ENTRY->>CV: 追加 focus_guard_prompt 温和专注提醒
     else 正常执行（首轮仅暴露极简 Skill 目录 + 安全只读基础工具）
-        ENTRY->>LOOP: 启动有界 Agent Loop（max_steps / timeout / token 预算）
+        ENTRY->>ENGINE: 启动有界 Agent Loop（max_steps / timeout / token 预算）
         loop 有界规划与工具循环（支持错误回流与改写）
-            LOOP->>REG: 可选调用 agent.load_skill 注入 SOP 与专属工具，或调受权 Tool
-            REG->>CAP: 执行业务积木（轻量 Tool 或内部调 graph.py 跑子 Workflow）
+            ENGINE->>REG: 可选调用 agent.load_skill 注入 SOP 与专属工具，或调受权 Tool
+            REG->>GATE: 执行前复核权限、取消、预算和写入门禁
+            break 拒绝或已取消
+                GATE-->>ENTRY: 不执行该动作，保留已提交结果
+            end
+            REG->>CAP: 调用已授权能力，写操作由所属领域命令处理
             CAP-->>REG: 结构化结果或 ToolErrorCode（不因单次 tool_error 直接终止 Run）
-            REG-->>LOOP: ToolResult 回流至上下文，由模型决定重试、绕行或降级
-            opt 触发写操作或最终 respond 前检查
-                LOOP->>GATE: 执行本轮登记的 required_gates
+            REG-->>ENGINE: ToolResult 回流至上下文，由模型决定重试、绕行或降级
+            opt 产生待交付候选时，必须检查
+                ENGINE->>GATE: 执行本轮登记的 required_gates
                 alt protected Gate 返回 deny（硬红线）
-                    GATE-->>LOOP: 返回结构化 reason_code 回流上下文，触发有界改写（至多 2 次）
+                    GATE-->>ENGINE: 返回结构化 reason_code 回流上下文，触发有界改写（至多 2 次）
                 else standard Gate 返回 deny / unknown（软质量）
-                    GATE-->>LOOP: 放行并附带 warning / review_notes，不丢弃草稿
+                    GATE-->>ENGINE: 放行并附带 warning / review_notes，不丢弃草稿
                 end
             end
         end
         opt 步数或调用预算耗尽且尚未 respond
-            LOOP->>LOOP: 执行 1 次保底收敛步（Final Synthesis：总结已完成部分、已落盘草稿与卡点）
+            ENGINE->>ENGINE: 执行 1 次保底收敛步（Final Synthesis：总结已完成部分、已落盘草稿与卡点）
         end
-        LOOP-->>ENTRY: AgentRunOutcome（正文 + artifacts[] + warnings[]）
+        ENGINE->>GATE: 复核最终交付，含保底回复，强制门禁失败时仅返回安全提示
+        ENGINE-->>ENTRY: AgentRunOutcome（正文 + artifacts[] + warnings[]）
         ENTRY->>CV: 按 expected_generation 追加助手回复与关闭词汇表信封（短事务）
     end
     ENTRY-->>IF: SSE 流式进度 + 最终回复 + Artifact 引用卡片（含交付成色与审校提示）
@@ -183,12 +191,65 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | Teacher / Coach / Guardian / Ward | Actor | 发起对话、新建/切换线程、下达复合教育或创作目标 |
 | Interface (FastAPI / SSE) | Interface | 鉴权、参数与 `verify_ward_access` 校验、SSE 推送与错误映射 |
-| `agent_entry/`（`Coordinator` + `RolePolicy` + `FocusGuard`） | Application Entry / ACL | 对话总控台：代码级裁剪角色工具/Skill/Gate 白名单、Ward 专注态检查、装配参数驱动 `loop.py` 及结果落库 |
-| `agent_runtime/loop.py` | Runtime Engine | 零业务逻辑的动态有界循环：管理规划、工具错误回流、Hard Gate 反馈改写与预算耗尽时的保底收敛步 |
-| `agent_runtime/registry.py` | Runtime Infrastructure | 统一 `SkillRegistry` / `ToolRegistry` / `ToolExecutor`：Schema 校验、鉴权、超时隔离、闭集 `ToolErrorCode` 翻译与 Langfuse 埋点 |
-| `agent_runtime/gates.py` | Runtime Gate Runner | 共用 `GateVerdict` / `GatePolicy` 执行 `protected`（硬拦截）与 `standard`（软警示）门禁 |
-| `capabilities/<业务>/` | Application Capabilities | 按业务能力垂直内聚的 Python 积木（Tool Handlers + Workflow 节点实现），经 `commands/` 写业务事实 |
+| `agent_entry/`（`Coordinator` + `RolePolicy` + `FocusGuard`） | Process Manager | 对话总控台：代码级裁剪角色工具/Skill/Gate 白名单、Ward 专注态检查、装配参数驱动 `loop.py` 及结果落库 |
+| `agent_runtime/loop.py` | Infrastructure | 零业务逻辑的动态有界循环：管理规划、工具错误回流、Hard Gate 反馈改写与预算耗尽时的保底收敛步 |
+| `agent_runtime/registry.py` | Infrastructure | 统一 `SkillRegistry` / `ToolRegistry` / `ToolExecutor`：Schema 校验、鉴权、超时隔离、闭集 `ToolErrorCode` 翻译与 Langfuse 埋点 |
+| `agent_runtime/gates.py` | Infrastructure | 共用 `GateVerdict` / `GatePolicy` 执行 `protected`（硬拦截）与 `standard`（软警示）门禁 |
+| `capabilities/<业务>/` | Command / Query | 按业务能力垂直内聚的 Python 积木（Tool Handlers + Workflow 节点实现），经 `commands/` 写业务事实 |
+| 受权上下文查询 | Query | 按需组合授权的材料、Study、Memory 与 Evaluation 查询 |
 | `ConversationThread Commands` | Command | 短事务管理多对话线程、消息追加与 `history_generation` 守卫 |
+
+#### 双端执行与重试（目标设计）
+
+服务端按[能力注册与发布检查](design-agent.md#46-双端能力注册与发布检查目标设计)确定可用集合。学生与成人可用的技能不同，但都通过同一执行器处理直接回答、只读工具、技能调用与澄清。用户目标随对话更新，`sub_goal` 仅表达单步指令。执行器只维护本轮进度，专业领域独立检查并提交业务结果。
+
+| 情况 | 处理与一致性 |
+|---|---|
+| 同一轮重发 | `owner + thread_id + history_generation + command_id` 定位回执。摘要覆盖消息、附件、显式选择与引用。首次受理时绑定线程与代次，重发先按账号和命令查绑定，禁止跨代重放。相同请求返回原进度或结果，同键异载报冲突 |
+| 同一技能多次使用 | 接受新步骤时分配稳定的 `step_id`，写命令由轮次与步骤派生幂等键。不同片段、输出对象或修订可复用技能。执行预算按实际调用累计，不能因重选技能重置 |
+| 无进展或响应丢失 | 同一动作、规范化输入、来源版本、目标片段及结果状态没有变化时停止重复调度。结果不明先查原回执，可重试失败沿用原键。不可恢复时说明缺口。参数变化也不能突破总预算 |
+| 输入或权限变化 | 新一轮重算授权与教学策略。撤权、取消后停止后续调用。清空线程按代次拦截迟到消息，产物写回另按修订槽与版本校验。取消不撤销已提交的其他领域结果 |
+| 部分完成 | 区分已交付、制作中、待澄清、失败与取消。重新连接按线程和命令重取已提交结果。工具已受理不能宣称成果已就绪，中间结果默认留在执行上下文 |
+
+执行记录与幂等回执属于应用过程状态。模型调用在事务外完成，写入前重新验证，任一已完成步骤都不依赖整轮长事务。多实例恢复须能查到共享回执，进程内运行缓存只用于加速。回归覆盖同一技能制作两份角色卡、同一请求网络重发、第二步失败及取消后迟到。
+
+目标设计中，PostgreSQL 保存运行回执，Redis 传递实时通知。仅允许从 `running` 条件更新到 `completed`、`failed` 或 `cancelled`。完成与取消并发时，先提交者确定终态，另一方读取已有结果。只有成功转为取消时才发取消通知。执行器在下一次调用前重查状态，通知丢失也不能恢复已取消的运行。共享回执和终态竞争处理仍需实现与验证。
+
+#### 第一阶段实现边界
+
+- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/selected_skill.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
+- **重发与部分交付**　成人线程沿用 `GuardianConversationTurn` 唯一键，提交前锁定线程再读回执，文档和回复一起提交。新回执校验请求摘要、技能选择和历史代次。并发重发可能重复调用模型，已提交的文档只保存一次。课件命令按线程、代次和命令派生键，直接生图按创作步骤与工具参数派生键。后续规划失败时保留已通过核验的成果。清空对话使迟到回复失效。
+- **取消**　[通用循环](../../duxue-server/app/agent_runtime/loop.py)在规划返回和调用工具前检查取消，终态竞争由进程内运行记录的锁裁决。学生端另有持久化命令与 Run 校验。成人端能跨实例读取已提交的对话结果，在途运行仍未实现跨实例取消与恢复。取消不撤销已经提交的领域操作。
+- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权，显式请求返回 501，模型误选时提示当前限制。
+- **学生端只读结果**　普通回复可使用本轮裁剪观察。带附件直答仅在无专注限制时开放，须完成裁剪，并由独立审核结合原图明确排除答案泄露和作业保护场景，否则进入受保护辅导。搜图只展示本轮检索且通过图片审核的照片，审核不通过时保留可用文字。
+
+#### 行动提议与执行授权
+
+**目标设计，双端共用。** 在 `MainAgentStep.action` 的 `respond / call_read_tool / run_skill` 之外增加 `propose`。Conversation 定义不可变的 `ActionProposal` 值对象，随回复保存。提议本身没有工具调用权，无需专用 Tool、Agent、Workflow 或空 Artifact。关联的待确认状态与回执由 Conversation 管理。
+
+**确定性授权。** Prompt 可以建议行动。服务端按已注册能力的成本档位、执行方式、角色及预算判定是否需要授权。高成本制作和异步制作均需有效的结构化授权，未知成本的制作按需确认处理。模型声明、自然语言、`skill_hint` 和内部派发参数均不能充当授权凭据。禁止用关键词推断用户已确认。
+
+| 可验证输入 | 服务端执行策略 |
+| --- | --- |
+| 已鉴权的用户制作操作，如本轮显式选择的 `requested_artifacts` | 校验角色、类型及材料范围，为选中项生成 `explicit_request` 授权，直接执行并展示进度 |
+| 用户确认仍有效的提议 | 校验绑定范围后生成 `confirmed_proposal` 授权，只执行提议中的行动 |
+| 仅有自然语言制作请求，或 Agent 主动建议制作 | 对需授权的制作统一先提议，给出即时帮助、用途、预计等待和「制作 / 继续讲解」选择 |
+| 已登记的低成本同步说明、内联图示 | 可随回复交付，仍须通过角色与内容审核 |
+| 能力不可用或角色无权 | 不展示可确认按钮，提供现有能力能完成的帮助 |
+| 对外分享或发布 | 另行授权，制作许可不涵盖传播 |
+
+服务端构造 `ExecutionAuthorization(source, skill_id, scope)`，范围绑定用户、对话代次、请求或提议 ID、目标操作、材料版本和预算。只信任用户命令入口校验后的原始结构化选择，不能从模型生成或内部补全的字段反推授权。每次写入或入队前检查范围，复合任务新增的其他高成本步骤须分别授权。缺授权的 `run_skill` 转为提议，不能先制作后确认。
+
+受保护辅导先走 Tutoring，审核后的回复可以附带同一提议。当前 Ward 尚无成人课件写入权，四季演示须等学生可用的原理演示能力及审核路径上线后才可提议。
+
+**协议与恢复**
+
+1. 模型输出 `answer` 与 `proposal{skill, title, description, instruction}`，仅 `propose` 携带提议。服务端固定用户、对话代次、来源消息、授权材料及版本、指令摘要与失效时间，生成 `proposal_id`。客户端只接收展示信息、标识及有效期。预计耗时由系统依据历史估计，数据不足时只提示需要等待。
+2. 提议随本轮回复提交为 `pending`，结束当前 Run。确认命令只带提议 ID、选择及幂等命令 ID。客户端不能改写 Skill、指令、来源或权限。用户修改要求时废弃旧提议，按新请求决策。拒绝后继续讲解，换话题不触发执行，过期或清空后失效。
+3. 确认时重验身份、代次、引用、角色、专注策略、预算与当前版本兼容性。权限撤回时拒绝，材料或范围变更时重新提议。条件更新 `pending → accepted` 与写入执行命令同事务，以提议 ID 去重。并发确认、重发与断线恢复返回同一回执。确认和拒绝竞态只允许一个结果。
+4. Runtime 用已校验指令启动既有 Skill，无需模型重新规划。展示进度，允许继续对话。完成后按原会话代次关联产物，失败或取消时返回真实状态，迟到结果不得写回已清空的会话。只有后续可归属的学生表现才进入[教学闭环](domain-tutoring.md#以学生理解证据为驱动的教学闭环)。
+
+**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/selected_skill.py)与[讲解入口](../../duxue-server/app/application/capabilities/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
 
 ### 3.2 State-change Trigger Matrix
 
@@ -199,7 +260,7 @@ sequenceDiagram
 | 用户删除对话 | User/API intent | `DELETE /v1/conversations/{id}` | `DeleteConversationThread` | `soft_delete()` | `ConversationThreadDeleted` | 作废在途旧回调，**不删已保存产物/学习事实/记忆** | 短事务；幂等返回 `204` |
 | 用户清空当前对话可见历史 | User/API intent | `POST /v1/conversations/{id}/clear` | `ClearThreadHistory` | `clear_visible_history()` | `ThreadHistoryCleared` | 递增 `history_generation` | 短事务；幂等键 `thread_id + command_id` |
 | 用户发起对话或复合任务 | User/API intent | `POST /v1/agent/turns` | `StartAgentRun` → `EduAgentOrchestrator` | `append_message()` + `RolePolicy` | `AgentRunStarted` | SSE 推送进度；委派 `Tutoring` / `ArtifactWorkspace` | `command_id` 幂等；迟到写入校验 `thread_id + history_generation` |
-| 用户取消在途长任务 | User/API intent | `POST /v1/agent/runs/{id}/cancel` | `CancelAgentRun` | 更新 Redis 取消标志 | `AgentRunCancelled` | 终止后续模型/工具调用 | 幂等返回 `200`，已提交数据不回滚 |
+| 用户取消在途长任务 | User/API intent | `POST /v1/agent/runs/{id}/cancel` | `CancelAgentRun` | 条件提交取消终态，再通知执行器 | `AgentRunCancelled` | 终止后续模型/工具调用 | 幂等返回 `200`，已提交数据不回滚 |
 | Study 推送卡壳求助邀请 | Cross-domain event | Outbox Consumer (`HelpOfferReady.v1`) | `PresentHelpOffer` | 追加 `help_offer` 信封至活跃 Ward 线程 | `HelpOfferPresented` | Outbox 发 `HelpOfferPresented.v1` → `Study` | 幂等键 `offer_id + version`；不抢占正在进行的答疑回复权 |
 
 Guardian Web 的 `POST /v1/agent/turns` 支持可选 `requested_artifacts`，可选值为 `grading_report`、`lesson_pack`、`interactive_courseware`。有选择时要求已授权的成人工作对话、`guardian_explain` 模式，与单一 `skill_hint` 互斥。按批改、练习、课件交付顺序复用已加载 Skill 与核验门禁；课件返回制作指令后，宿主以该轮消息 ID 幂等启动制作并读取实际版本。缺省或空集合沿用自主规划。重复提交同一命令时校验所选交付物一致。
@@ -251,13 +312,14 @@ class StartAgentRunInput(BaseModel):
     message_text: str = Field(max_length=4000)
     attachment_keys: list[str] = Field(default_factory=list, max_length=8)
     context_ward_id: UUID | None = None
+    material_refs: MaterialRefs = Field(default_factory=list)  # 见 §4.1
     confirm_leave_focus: bool = False    # Ward 收到专注提醒后显式确认切换自由探索
 
 class CancelAgentRunInput(BaseModel):
     owner_id: UUID
     run_id: UUID
 ```
-- **事务与失败**：`StartAgentRun` 短事务落用户消息并创建 `run_id`，随后在事务外执行有界 Agent Loop；回复写回时严格校验 `thread_id + history_generation`，若线程已删或清空则丢弃迟到结果；`CancelAgentRun` 置取消标志并幂等返回 `200`。
+- **事务与失败**：`StartAgentRun` 短事务落用户消息并创建 `run_id`，随后在事务外执行有界 Agent Loop；回复写回时严格校验 `thread_id + history_generation`，若线程已删或清空则丢弃迟到结果；`CancelAgentRun` 幂等返回 `200` 和实际终态。
 
 #### 5. `PresentHelpOffer`（入站集成事件 Command）
 ```python
@@ -348,6 +410,22 @@ flowchart TD
 
 ### 4.1 Queries（输入/输出契约、来源与一致性）
 
+#### 本轮上下文查询（目标设计）
+
+`GetTurnContext(actor, thread_id, history_generation, material_refs[], budget) → {window, materials[], focus?, memory?, report?, missing[], freshness}`。应用层按当前身份、线程所有权和代次组装。会话与授权取当前值，材料锁定指定版本，记忆与报告保留来源版本、新鲜度及覆盖范围。组装结果仅在本轮受权范围内使用，不能据此直接写聚合。
+
+1. 优先保留本轮原话、显式材料和必要保护信息，再加入当前窗口、相关历史与工具摘要。预算不足先省略低相关摘要，明确缺失项。必要片段放不下时分段读取或澄清。
+2. 附件沿用所有权检查和临时编号。跨对话只读取用户指定的受权资源，按[材料与交付查询](domain-artifact-workspace.md#材料与交付查询目标设计)解析 `MaterialRef`，不拼接另一线程全文。临时编号和模型给出的引用仅为候选。歧义请用户选定，指定版本不可用时禁止换成最新版。
+3. 学生按 [Study](domain-study.md) 获取当前 Sprint。成人未显式关联学生时省略学生数据。可选摘要超时允许继续一般交流；依赖特定材料或授权的操作必须等确认。日志仅记耗时、引用数量、缺失类型及脱敏关联号。
+#### 第二阶段显式引用
+
+[统一回合入口](../../duxue-server/app/api/v1/agent.py)接受可选的 `material_refs[]`。Web 与 App 从[受权材料查询](domain-artifact-workspace.md#第二阶段材料读取与来源)取得定位值。用户可从其他对话保存的资源中选择，服务端只读所选内容，不加载来源线程的消息。原有客户端继续使用附件和活动产物参数。
+
+- 每轮最多提交 12 个定位值，保序去重。同一产物指定不同版本，或同时提交只读材料和修订目标，返回 409。成人带引用的请求需要线程，原图与新图合计最多四张。成人材料正文总计 6000 字，学生 3000 字，超限返回 422 并提示缩小选择范围。现阶段一次读取所选片段，按需多次读取和跨对话搜索留待后续。
+- [成人端](../../duxue-server/app/api/v1/guardian_experience.py)将所选材料提供给规划和执行，省略上一份产物的自动摘要。派生沿用创建路径。原作修订走原有命令，继续校验版本与状态。异步课件创建只持久化定位值与制作要求，制作前重新解析来源。
+- [学生端](../../duxue-server/app/application/agent_entry/companion_coordinator.py)先解析自己作品的选定页，再进行教学策略、专注与创作审核。原话保留在对话记录中。提交前若引用已失效，关闭本轮并提示重新选择，丢弃候选成果。
+- 规范化引用纳入命令摘要。空引用保留旧摘要算法。重新提交前检查当前权限，重复命令异载返回 409。引用回合关闭执行轨迹中的正文采集，避免把选中材料写入调试审计与模型输入输出日志。
+
 #### `ListConversationThreads`
 - **消费方**：双端「历史对话」抽屉/列表。
 - **来源与一致性**：直读 `conversation_threads`（`status='active'`），创建/重命名/删除后**强一致**。
@@ -415,7 +493,7 @@ GET    /v1/conversations/{thread_id}/ward-summary → 显式绑定且仍有权�
 
 ---
 
-当前 App 在 POST 请求中通过 SSE 接收实时进度。若传输中断，客户端按原线程和命令读取已提交结果。Ward 按清空版本、成人按会话代次控制可见性。当前成人工作台既有实现采用两层有界复合编排：外层由 `edu.skill-planner` 依据原始意图与前序 `completed_steps` 结构化摘要逐轮裁决 `run_skill | call_read_tool | finish`，内层各 Skill 走确定性核验管线（目标演进按 §3.3 由本轮交付契约决定 `artifacts[]` 归并或独立交付，不强制每步都对外暴露独立 `EduArtifact`）；代码层强制执行 `MAX_SKILLS_PER_TURN=3` 预算、同 Skill 防重入、前置条件校验、门禁累加与部分失败优雅交付，单轮消息支持返回多份产物引用（`artifacts[]`）及聚焦课件入口。通用模式可调用只读检索并根据结果继续规划。Ward 的本轮意图提议直接驱动单主路径 Skill 选择。两端共用 `EduAgentOrchestrator`、`ToolExecutor` 和 `GateRunner`，领域执行器负责求解、创作与核验。Admin 草稿的 `skills/` 声明可以调整 SOP 并收窄角色和工具权限，服务端强制执行代码权限上限和必需门禁。
+**基线实现（ab6904c）**。以下同 Skill 防重入与学生单主路径描述迁移前行为，目标见[双端执行与重试](#双端执行与重试目标设计)。当前 App 在 POST 请求中通过 SSE 接收实时进度。若传输中断，客户端按原线程和命令读取已提交结果。Ward 按清空版本、成人按会话代次控制可见性。当前成人工作台既有实现采用两层有界复合编排：外层由 `edu.skill-planner` 依据原始意图与前序 `completed_steps` 结构化摘要逐轮裁决 `run_skill | call_read_tool | finish`，内层各 Skill 走确定性核验管线（目标演进按 §3.4 由本轮交付契约决定 `artifacts[]` 归并或独立交付，不强制每步都对外暴露独立 `EduArtifact`）；代码层强制执行 `MAX_SKILLS_PER_TURN=3` 预算、同 Skill 防重入、前置条件校验、门禁累加与部分失败优雅交付，单轮消息支持返回多份产物引用（`artifacts[]`）及聚焦课件入口。通用模式可调用只读检索并根据结果继续规划。Ward 的本轮意图提议直接驱动单主路径 Skill 选择。两端共用 `EduAgentOrchestrator`、`ToolExecutor` 和 `GateRunner`，领域执行器负责求解、创作与核验。Admin 草稿的 `skills/` 声明可以调整 SOP 并收窄角色和工具权限，服务端强制执行代码权限上限和必需门禁。
 
 当前 `edu.interactive_courseware` 在复合编排中交付的是聚焦编辑器入口，生成仍由用户打开编辑器后触发。该步骤记录 `status=ready_to_generate` 与 `generation_status=not_started`；响应摘要由代码据实际产物和入口组成，在课件尚未生成时不得透传模型声称“已制作”的结束文案。
 

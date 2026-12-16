@@ -39,6 +39,7 @@ def _integer(name: str, default: str) -> int:
 
 @dataclass(frozen=True)
 class Settings:
+    tutoring_assessment_mode: str = os.getenv("TUTORING_ASSESSMENT_MODE", "off").lower()
     database_url: str = _required("DATABASE_URL").replace("postgresql+asyncpg://", "postgresql+psycopg://")
     secret_key: str = os.getenv("JWT_SECRET_KEY", "").strip() or os.getenv("SECRET_KEY", "").strip()
     access_token_minutes: int = _integer("ACCESS_TOKEN_MINUTES", "15")
@@ -157,6 +158,10 @@ class Settings:
         if missing:
             raise ConfigurationError(
                 "Missing required runtime configuration: " + ", ".join(missing),
+            )
+        if self.tutoring_assessment_mode not in {"off", "shadow", "active"}:
+            raise ConfigurationError(
+                "TUTORING_ASSESSMENT_MODE must be one of off, shadow, active"
             )
         if (
             not self.auto_create_schema

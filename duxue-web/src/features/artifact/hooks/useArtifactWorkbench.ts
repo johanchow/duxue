@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { readArtifact } from '../../../api/artifacts';
 import type { Data, Resource } from '../../../api/resources';
 import { getActiveLocale } from '../../../i18n/messages.ts';
@@ -12,6 +12,7 @@ export function useArtifactWorkbench(
   reload: number,
   loaded: (snapshot?: Data) => void,
 ) {
+  const onLoaded = useEffectEvent(loaded);
   const cw = resource.artifact_type === 'interactive_courseware',
     path =
       (cw ? 'guardian/courseware/' : 'v1/artifacts/') + resource.artifact_id;
@@ -42,7 +43,7 @@ export function useArtifactWorkbench(
         setData(d);
         const number = cw ? d.current_version?.version_no : d.version;
         const latest = d.active_version ?? number;
-        loaded({
+        onLoaded({
           id: resource.artifact_id,
           requested: resource.version,
           title: d.title,
@@ -146,7 +147,7 @@ export function useArtifactWorkbench(
       mediaEvents?.close();
       clearTimeout(timer);
     };
-  }, [path, epoch, cw, resource.version, reload, loaded]);
+  }, [path, epoch, cw, resource.version, reload]);
   return {
     cw,
     path,

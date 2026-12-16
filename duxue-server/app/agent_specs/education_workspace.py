@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent_specs.configuration import code_contract
+from app.agent_specs.learning_assessment import ASSESSOR, Assessment
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
@@ -263,6 +264,7 @@ CREATIVE_UNITS = {
     "edu.creative-review": DeliveryReview,
 }
 OPTIONAL_UNITS = {
+    ASSESSOR: Assessment,
     **CREATIVE_UNITS,
     "edu.main-agent": MainAgentStep,
     "edu.skill-planner": SkillChoice,
@@ -529,7 +531,7 @@ def contracts(files=None, *, include_audio=True):
     result = {}
     for name, model in UNITS.items():
         path = f"agents/{name}.json"
-        if files is None and name in {"edu.skill-planner", "edu.general-agent"}:
+        if files is None and name in {"edu.skill-planner", "edu.general-agent", ASSESSOR}:
             continue
         if files and name in OPTIONAL_UNITS and path not in files:
             continue

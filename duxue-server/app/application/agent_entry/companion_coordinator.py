@@ -22,6 +22,7 @@ from app.application.ports.companion import (
     SceneSwitchVerifier,
     WorkflowOutcome,
 )
+from app.application.queries.materials import resolve
 from app.application.queries.run_transcript import current_turn_images
 from app.contexts.companion.domain.intent_router import IntentRouter
 from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
@@ -233,10 +234,10 @@ class CompanionCoordinator:
     def handle(
         self, *, ward_id: str, content: str, thread_id: str | None,
         expected_thread_version: int | None, route_hint: str | None,
-        command_id: str | None = None,
+        command_id: str | None = None, skill_hint: str | None = None,
         study_session_id: str | None = None,
         tutoring_directive: str | None = None, tutoring_intent: str | None = None,
-        attachment_keys: list[str] | None = None,
+        attachment_keys: list[str] | None = None, material_refs=(), learner_action: str | None = None,
         structured_command: dict | None = None, voice_display_text: str | None = None,
     ) -> CoordinatorResult:
         started = perf_counter()
@@ -250,9 +251,18 @@ class CompanionCoordinator:
             "attachment_keys": attachment_keys or [],
             "structured_command": structured_command,
         }
+        if learner_action:
+            turn["learner_action"] = learner_action
         fingerprint = {"thread_id": thread_id, "expected_version": expected_thread_version, "route_hint": route_hint, "turn": turn}
+        if skill_hint:
+            fingerprint["skill_hint"] = skill_hint
         if voice_display_text:
             fingerprint["voice_display_text"] = voice_display_text
+        if material_refs:
+            if structured_command:
+                raise HTTPException(422, "交互命令不能携带引用")
+            materials = resolve(self.db, ward_id, "ward", material_refs, budget=3000)
+            fingerprint["material_refs"] = [ref.wire() for ref in material_refs]
         digest = self._digest(fingerprint)
         lock_history(self.db, ward_id)
         cached = self._restore_idempotent(command_id, ward_id, digest)
@@ -272,6 +282,10 @@ class CompanionCoordinator:
         command = CompanionCommand(id=command_id, ward_id=ward_id, thread_id=thread.id, payload_digest=digest)
         self.db.add(command)
         visible_content = content
+        if material_refs:
+            turn["student_content"] = content
+            content = materials.include(content)
+            turn["content"] = content
         focus_run = self._focus_run(thread)
         from app.agent_specs.runtime import execute_workflow, notify_node_started
 
@@ -285,6 +299,11 @@ class CompanionCoordinator:
             and (bool(content.strip()) or bool(attachment_keys))
         )
 
+        from app.application.agent_entry.selected_skill import WardReadResults
+        from app.application.capabilities.tutoring.direct_reply import allow_cropped_reply, standard_reply
+
+        reads = WardReadResults()
+
         def classify(state):
             state["proposal"] = None
             state["switch_allowed"] = None
@@ -297,53 +316,67 @@ class CompanionCoordinator:
                 self.db, ward_id=ward_id, thread_id=thread.id, exclude_turn_id=None,
             )
             state["images"] = current_turn_images(ward_id, attachment_keys)
+            sprint = None
+            if "off_sprint_topic" in intent_schema["properties"]:
+                sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
+            state["sprint_id"] = sprint.id if sprint else None
+
+            def classify_intent():
+                return self.classifier.propose(
+                    content=content, focus_agent_type=getattr(focus_run, "agent_type", None),
+                    recent_utterances=state["recent_utterances"], current_images=state["images"],
+                    **({"sprint_topic": sprint.topic} if sprint else {}),
+                )
+
             use_unified_main_agent = (
                 "edu.main-agent" in load_definitions().units
                 and type(self.classifier) is ModelIntentClassifier
             )
             if use_unified_main_agent:
-                from app.application.capabilities.workspace.education_workspace import run_main_step
+                from app.application.agent_entry.selected_skill import plan_ward_turn
 
                 window = [
                     {
-                        "role": "assistant" if item.get("author_type") in {"assistant", "companion", "tutor"} else "user",
-                        "content": str(item.get("content") or "")[:400],
+                        "role": "assistant" if item.get("author") in {"assistant", "companion", "tutor"} else "user",
+                        "content": str(item.get("text") or "")[:400],
                     }
                     for item in (state["recent_utterances"] or [])[-8:]
                 ]
                 try:
-                    main_step = run_main_step(
+                    main_step = plan_ward_turn(
                         content=content,
                         keys=attachment_keys,
                         previous={"window": window},
-                        role="ward",
                         owner=ward_id,
-                        preloaded_images=state["images"],
+                        preloaded_images=state["images"], reads=reads,
+                        locked_skill=skill_hint,
                     )
                     state["main_agent_step"] = main_step
-                    state["sprint_id"] = None
+                    creative = (main_step.action == "run_skill"
+                                and main_step.teaching_policy == "standard"
+                                and main_step.skill == "edu.creative_studio")
+                    # The legacy intent model owns the published off-topic label.
+                    # Only consult it when a creative request meets a live Sprint.
+                    focus = classify_intent() if creative and sprint else None
+                    if focus and focus.teaching_policy != "standard":
+                        state["proposal"] = focus
+                        state.pop("main_agent_step", None)
+                        return
                     state["proposal"] = IntentProposal(
                         intent="unclear" if main_step.finish_reason == "needs_clarification" else "tutoring",
                         teaching_policy=main_step.teaching_policy or "homework",
                         history_image_ref="needed" if main_step.source_image_refs else "none",
                         thinking_effort="low",
-                        creative_work=(
-                            main_step.teaching_policy == "standard"
-                            and main_step.skill == "edu.creative_studio"
-                        ),
+                        creative_work=creative,
+                        off_sprint_topic=bool(focus and focus.off_sprint_topic),
                     )
                     return
                 except Exception:  # noqa: BLE001 - fall back cleanly to legacy companion.intent
-                    pass
-            sprint = None
-            if "off_sprint_topic" in intent_schema["properties"]:
-                sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
-            state["sprint_id"] = sprint.id if sprint else None
-            state["proposal"] = self.classifier.propose(
-                content=content, focus_agent_type=getattr(focus_run, "agent_type", None),
-                recent_utterances=state["recent_utterances"], current_images=state["images"],
-                **({"sprint_topic": sprint.topic} if sprint else {}),
-            )
+                    state.pop("main_agent_step", None)
+            fallback = classify_intent()
+            if skill_hint and fallback.teaching_policy == "standard":
+                fallback = fallback.model_copy(update={"creative_work": skill_hint == "edu.creative_studio"})
+            state["proposal"] = fallback
 
         def cross_scene(state):
             proposal = state["proposal"]
@@ -517,35 +550,29 @@ class CompanionCoordinator:
                     run.agent_type == "tutoring"
                     and main_agent_step is not None
                     and main_agent_step.action == "respond"
-                    and main_agent_step.answer
+                    and (main_agent_step.answer or (reads.photo_ref and not attachment_keys))
                     and proposal is not None
                     and proposal.teaching_policy == "standard"
                     and not structured_command
-                    and not attachment_keys
+                    and not learner_action
+                    and (not attachment_keys or (
+                        reads.cropped and not focus_run
+                        and allow_cropped_reply(main_agent_step.answer, content, routing["images"], attachment_keys)
+                    ))
                 ):
-                    answer_text = main_agent_step.answer.strip()
-                    outcome = WorkflowOutcome(
-                        run_status="waiting_for_ward" if focus_run is not None else "closed",
-                        outcome_type="response",
-                        response={
-                            "protocol": "companion-interaction.v1",
-                            "kind": "text",
-                            "content": answer_text,
-                            "parts": [{"type": "text", "text": answer_text}],
-                            "actions": [],
-                        },
-                        context_refs=decision.context_refs,
+                    outcome = standard_reply(
+                        invocation, main_agent_step.answer, reads, continuing=focus_run is not None,
                     )
                 elif run.agent_type == "tutoring" and proposal and proposal.teaching_policy:
                     from app.application.agent_entry.selected_skill import execute_selected_skill
                     from app.application.commands.creative_works import create_candidate
                     creative = (proposal.creative_work and proposal.teaching_policy == "standard"
-                                and not structured_command and not attachment_keys)
+                                and not structured_command)
                     if creative:
                         tool, skill = "artifact.create_or_revise", "edu.creative_studio"
                         arguments = {"artifact_type": "creative_work"}
                         def invoke():
-                            return create_candidate(self.db, invocation)
+                            return create_candidate(self.db, invocation, images=routing.get("images"))
                     else:
                         tool, skill = "tutoring.run_homework_turn", "edu.homework_tutoring"
                         arguments = {"content": turn["content"]}
@@ -606,7 +633,7 @@ class CompanionCoordinator:
                 run_id=invocation.run_id, thread_id=invocation.thread_id, ward_id=ward_id,
                 turn_id=invocation.turn_id, attempt=invocation.attempt, outcome=outcome,
                 decision=decision, duration_ms=duration_ms, command_id=command_id,
-                build_result=True,
+                build_result=True, material_refs=material_refs,
             )
         if not accepted or result is None:
             raise HTTPException(409, "conversation changed before reply completed")
@@ -626,7 +653,7 @@ class CompanionCoordinator:
     def _persist_outcome(self, *, run_id: str, thread_id: str, ward_id: str, turn_id: str, attempt: int,
                          outcome: WorkflowOutcome, decision: RouteDecision, duration_ms: int,
                          command_id: str | None = None,
-                         build_result: bool = False) -> tuple[bool, CoordinatorResult | None]:
+                         material_refs=(), build_result: bool = False) -> tuple[bool, CoordinatorResult | None]:
         ward = lock_history(self.db, ward_id)
         self.db.expire_all()
         run = self.db.get(AgentRun, run_id)
@@ -646,6 +673,18 @@ class CompanionCoordinator:
                 )
                 self.db.commit()
             return False, None
+        if material_refs:
+            try:
+                resolve(self.db, ward_id, "ward", material_refs, budget=3000)
+            except HTTPException as exc:
+                if exc.status_code not in (404, 422):
+                    raise
+                # Routing already committed the user turn. Close the run without
+                # publishing generated content or leaving a pending command.
+                outcome = WorkflowOutcome(
+                    run_status="closed", outcome_type="response",
+                    response={"kind": "text", "content": "材料已不可用，请重新选择。"},
+                )
         run.status = outcome.run_status
         run.graph_checkpoint_ref = outcome.checkpoint_ref
         run.context_refs = outcome.context_refs
@@ -653,7 +692,7 @@ class CompanionCoordinator:
         interaction = outcome.response or outcome.next_interaction or {}
         if interaction.get("kind") == "creative_work":
             from app.application.commands.creative_works import persist_candidate
-            persist_candidate(self.db, thread, interaction)
+            persist_candidate(self.db, thread, interaction, sources=[ref.wire() for ref in material_refs])
         run.outcome = {
             "type": outcome.outcome_type,
             "resume_action": outcome.resume_action,
@@ -696,7 +735,8 @@ class CompanionCoordinator:
                 self.db.add(checkpoint)
         self._write_stream_event(run, outcome)
         self._trace(
-            thread=thread, run=run, decision=decision, snapshot=outcome.context_snapshot or {},
+            thread=thread, run=run, decision=decision,
+            snapshot={"material_count": len(material_refs)} if material_refs else outcome.context_snapshot or {},
             outcome={"run_status": outcome.run_status, "failure": outcome.failure or {}}, duration_ms=duration_ms,
         )
         version = self._advance_thread(thread)

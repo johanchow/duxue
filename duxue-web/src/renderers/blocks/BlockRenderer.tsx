@@ -149,12 +149,6 @@ export function BlockRenderer(props: Props) {
       case 'variant_question':
         return (
           <>
-            {b.label && (
-              <strong className="printonly">
-                {b.page ? pick('第 ' + b.page + ' 页 · ', 'Page ' + b.page + ' · ') : ''}
-                {b.label}
-              </strong>
-            )}
             {b.page && (
               <button onClick={() => setPage(b.page!)}>
                 {pick(`第 ${b.page} 页 · ${b.label}`, `Page ${b.page} · ${b.label}`)}
@@ -175,20 +169,12 @@ export function BlockRenderer(props: Props) {
             <Rich text={b.explanation} />
             {b.reference_answers &&
               Object.keys(b.reference_answers).length > 0 && (
-                <>
-                  <div className="print-answer">
-                    <strong>{pick('参考答案', 'Reference Answer')}</strong>
-                    <Rich
-                      text={Object.values(b.reference_answers).join('；')}
-                    />
-                  </div>
                   <details className="answers">
                     <summary>{pick('参考答案', 'Reference Answer')}</summary>
                     <Rich
                       text={Object.values(b.reference_answers).join('；')}
                     />
                   </details>
-                </>
               )}
             {b.kind === 'grading_item' &&
               (b.status === 'incorrect' || b.status === 'partial') &&

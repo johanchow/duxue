@@ -1,3 +1,4 @@
+import 'learning_contribution.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -159,7 +160,7 @@ class _GuardianReportViewState extends ConsumerState<GuardianReportView>
                 child: LinearProgressIndicator()),
             error: (_, __) => Padding(
                 padding: const EdgeInsets.only(top: 24),
-                child: _ReadError('解题凭证加载失败', '重试凭证',
+                child: _ReadError('学习记录加载失败', '重试加载记录',
                     () => ref.invalidate(tutoringEvidenceProvider(key)))),
             data: (items) => items.isEmpty
                 ? const SizedBox.shrink()
@@ -167,7 +168,7 @@ class _GuardianReportViewState extends ConsumerState<GuardianReportView>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Divider(height: 36),
-                      Text('独立解题凭证', style: titleStyle),
+                      Text('学习过程记录', style: titleStyle),
                       const SizedBox(height: 12),
                       for (final item in items)
                         Padding(
@@ -289,6 +290,24 @@ class _ThinkingEvidence extends ConsumerStatefulWidget {
 
 class _ThinkingEvidenceState extends ConsumerState<_ThinkingEvidence> {
   bool expanded = false;
+
+  Future<void> _showImage(String messageId, int index) async {
+    try {
+      final bytes = await ref.read(apiProvider).tutoringEvidenceImage(
+          widget.wardId, widget.date, widget.item['id'] as String, messageId, index);
+      if (!mounted || !expanded) return;
+      await showDialog<void>(context: context, builder: (dialog) => Dialog(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: InteractiveViewer(child: Image.memory(bytes,
+              errorBuilder: (_, __, ___) => const Text('图片暂不可用')))),
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('关闭')),
+        ]),
+      ));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('图片暂不可用')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final key = (
@@ -341,11 +360,18 @@ class _ThinkingEvidenceState extends ConsumerState<_ThinkingEvidence> {
                                         .textTheme
                                         .labelMedium),
                                 const SizedBox(height: 4),
-                                ChatMarkdownBody(
-                                    text: message['content'] as String),
+                                if (contributionNames.containsKey(message['action']))
+                                  Text(contributionNames[message['action']]!),
+                                if ((message['content'] as String).isNotEmpty)
+                                  ChatMarkdownBody(text: message['content'] as String),
+                                for (var i = 0; i < (message['image_count'] as int? ?? 0); i++)
+                                  TextButton(onPressed: () => _showImage(message['id'] as String, i),
+                                      child: Text('查看图片 ${i + 1}')),
+                                if (message['kind'] == 'attempt')
+                                  Text(verificationLabel(message['verification'])),
                               ])),
                     const SizedBox(height: 16),
-                    Text('保留本题的引导与尝试；尚无独立核验结论。',
+                    Text('仅记录当时的引导和尝试，不能据此判断是否掌握。',
                         style: Theme.of(context).textTheme.bodySmall),
                   ]),
             )

@@ -39,7 +39,8 @@ class _Api extends ApiClient {
   Future<Map<String, dynamic>> guardianExperienceTurn(
       {required String content,
       String? stateToken, String? threadId, String? commandId, String? skillHint, String? requestedArtifact,
-      List<String> attachmentKeys = const [],
+      List<Map<String, dynamic>> materialRefs = const [],
+    List<String> attachmentKeys = const [],
       String mode = 'student_guide', void Function(String)? onStage}) async {
     stageListener = onStage;
     if (mode == 'guardian_explain') onStage?.call('read');

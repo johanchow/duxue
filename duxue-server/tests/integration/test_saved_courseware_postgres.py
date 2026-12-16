@@ -36,6 +36,15 @@ def verify_courseware_transactions(engine):
         ).json()["courseware_id"]
     )
     v1 = repo.get(cid)
+    from fastapi import HTTPException
+    from sqlalchemy.orm import Session
+    from app.application.ports.materials import MaterialRef
+    from app.application.queries.materials import options, resolve
+
+    with Session(engine) as db:
+        with pytest.raises(HTTPException) as error:
+            options(db, str(owner), "guardian", cid)
+        assert error.value.status_code == 404
 
     def unavailable(keys):
         raise OSError("temporary object unavailable")
@@ -69,6 +78,14 @@ def verify_courseware_transactions(engine):
     )
     revised = fresh.get(cid)
     assert revised.current_version.version_no == 2
+    with Session(engine) as db:
+        part = options(db, str(owner), "guardian", cid, 1)["parts"][0]
+        ref = MaterialRef.model_validate(part["ref"])
+        assert ref.anchor_id == v1.current_version.steps[0].step_id
+        assert ref.version == 1
+        assert resolve(db, str(owner), "guardian", [ref]).texts[0].startswith(part["preview"])
+        with pytest.raises(HTTPException):
+            resolve(db, str(uuid4()), "guardian", [ref])
     for op, expected in [("undo", 1), ("redo", 2)]:
         assert (
             client.post(

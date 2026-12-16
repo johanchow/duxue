@@ -521,6 +521,7 @@ class MentorCourseware:
         guardian_id: UUID,
         prompt_text: str,
         attachment_keys: tuple[str, ...] = (),
+        material_refs: tuple[dict, ...] = (),
         target_grade_hint: str | None = None,
         status: CoursewareStatus = "drafting",
         cursor: int = -1,
@@ -543,6 +544,7 @@ class MentorCourseware:
         self.guardian_id = guardian_id
         self.prompt_text = prompt_text
         self.attachment_keys = attachment_keys
+        self.material_refs = deepcopy(material_refs)
         self.target_grade_hint = target_grade_hint
         self.status: CoursewareStatus = status
         self.cursor = cursor
@@ -570,6 +572,7 @@ class MentorCourseware:
         guardian_id: UUID,
         prompt_text: str,
         attachment_keys: list[str] | tuple[str, ...] = (),
+        material_refs: tuple[dict, ...] = (),
         target_grade_hint: str | None = None,
         courseware_id: UUID | None = None,
     ) -> MentorCourseware:
@@ -579,6 +582,7 @@ class MentorCourseware:
             guardian_id=guardian_id,
             prompt_text=prompt_text.strip(),
             attachment_keys=tuple(attachment_keys),
+            material_refs=material_refs,
             target_grade_hint=target_grade_hint,
         )
         agg.domain_events.append(
@@ -892,6 +896,7 @@ class MentorCourseware:
             "guardian_id": str(self.guardian_id),
             "prompt_text": self.prompt_text,
             "attachment_keys": list(self.attachment_keys),
+            **({"material_refs": deepcopy(list(self.material_refs))} if self.material_refs else {}),
             "target_grade_hint": self.target_grade_hint,
             "status": self.status,
             "cursor": self.cursor,
@@ -925,6 +930,7 @@ class MentorCourseware:
             guardian_id=UUID(str(raw["guardian_id"])),
             prompt_text=str(raw.get("prompt_text") or ""),
             attachment_keys=tuple(raw.get("attachment_keys") or ()),
+            material_refs=tuple(raw.get("material_refs") or ()),
             target_grade_hint=raw.get("target_grade_hint"),
             status=raw.get("status", "drafting"),
             cursor=int(raw.get("cursor", -1)),

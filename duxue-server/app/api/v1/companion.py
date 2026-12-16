@@ -232,15 +232,20 @@ def companion_messages(
 
 def companion_turn(
     body: CompanionTurnRequest, request: Request, response: Response,
-    principal: Principal = Depends(current_ward), db: Session = Depends(get_db),
+    principal: Principal = Depends(current_ward), db: Session = Depends(get_db), *, skill_hint: str | None = None,
 ):
     """Create or continue exactly one controlled companion domain Run (invoked by /v1/agent/turns)."""
+    from app.agent_specs.execution_trace import private_materials
+
+    @private_materials(getattr(body, "material_refs", ()))
     def invoke(db):
         try:
             _companion_attachments(principal.user_id, body.attachment_keys)
             result = CompanionCoordinator(db).handle(
                 ward_id=principal.user_id,
                 content=body.content,
+                skill_hint=skill_hint,
+                material_refs=getattr(body, "material_refs", ()),
                 voice_display_text=body.voice_display_text,
                 thread_id=body.thread_id,
                 expected_thread_version=body.expected_thread_version,
@@ -250,6 +255,7 @@ def companion_turn(
                 tutoring_directive=body.tutoring_directive,
                 tutoring_intent=body.tutoring_intent,
                 attachment_keys=body.attachment_keys,
+                learner_action=getattr(body, "learner_action", None),
                 structured_command=body.structured_command.model_dump() if body.structured_command else None,
             )
             return result.model_dump()

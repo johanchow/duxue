@@ -1,3 +1,5 @@
+import { DeliveryView } from './features/artifact/DeliveryView';
+import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
 import { ChatMediaGallery } from './renderers/ChatMediaGallery';
@@ -155,6 +157,7 @@ export default function Workspace({
   initialPrompt?: string;
   initialThreadId?: string;
 }) {
+  const [delivery, setDelivery] = useState<{id: string; version: number}>();
   const { locale, isEn, t, pick } = useI18n();
   const kinds = getArtifactLabels(locale);
   const deliveryLabels = getDeliveryLabels(locale);
@@ -170,6 +173,8 @@ export default function Workspace({
     [messages, setMessages] = useState<Data[]>([]),
     [initializing, setInitializing] = useState(true),
     [loadingThread, setLoadingThread] = useState(''),
+    [selections, setSelections] = useState<Selection[]>([]),
+    [choosing, setChoosing] = useState(false),
     [draft, setDraft] = useState(initialPrompt),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
@@ -197,9 +202,13 @@ export default function Workspace({
     [artifactData, setArtifactData] = useState<Data>(),
     [outgoing, setOutgoing] = useState<Record<string, { text: string; files: File[] }>>({});
 
+  const [selection, setSelection] = useState<{id: string; anchor: string; index: number; version: number}>();
   const target = artifactData?.id === resource?.artifact_id && artifactData?.requested === resource?.version
     ? artifactData : undefined;
-  const revisionTarget = editing && target?.editable ? target : undefined;
+  const revisionTarget: Data | undefined = editing && target?.editable
+    ? selection ? {...target, blockTarget: {ref_type: 'artifact', ref_id: selection.id,
+        version: selection.version, anchor_id: selection.anchor}} : target
+    : undefined;
   const awaitingArtifact = editing && !!resource && !target;
   const conversation = useRef<HTMLDivElement>(null);
   const scrollThread = useRef(tid);
@@ -213,6 +222,7 @@ export default function Workspace({
   const sidebarExpanded = sidebarHovered || !!renamingThread || !!deletingThread;
 
   function showResource(next?: Resource) {
+    setSelection(undefined);
     setResource(next);
     if (next?.artifact_id !== resource?.artifact_id || next?.version !== resource?.version)
       setArtifactData(undefined);
@@ -288,13 +298,15 @@ export default function Workspace({
 
   async function open(id: string, historyMode: 'push' | 'replace' | 'none' = 'push') {
     const n = ++generation.current;
-    if (tid) drafts.current.set(tid, { text: draft, files });
+    if (tid) drafts.current.set(tid, { text: draft, files, selections });
     const saved = id ? drafts.current.get(id) : undefined;
     setTid(id);
     syncThreadUrl(id, historyMode);
     showResource();
     setDraft(saved?.text || '');
     setFiles(saved?.files || []);
+    setSelections(saved?.selections || []);
+    setChoosing(false);
     setError('');
     sectionSet('workbench');
     setMobileHistoryOpen(false);
@@ -544,10 +556,11 @@ export default function Workspace({
     return () => { live = false; clearTimeout(timer); };
   }, [tid, section, refreshingDelivery]);
 
-  async function send(derived?: { prompt: string; files: File[]; kind: string }) {
+  async function send(derived?: { prompt: string; refs: Data[]; kind: string }) {
     const text = derived?.prompt ?? draft;
-    const materials = derived?.files ?? files;
-    const picked = derived ? null : pickedBlock;
+    const materials = derived ? [] : files;
+    const materialRefs = derived?.refs ?? selections.map(s => s.ref);
+    const picked = derived || materialRefs.length ? null : pickedBlock;
     const revision = derived
       ? undefined
       : revisionTarget ||
@@ -562,6 +575,14 @@ export default function Workspace({
       return;
     }
     if (!derived && (awaitingArtifact || (editing && resource && !revision))) return;
+    if (revision && selection && (revision.id !== selection.id || revision.number !== selection.version)) {
+      setError(pick('版本已变更，请重新选择片段', 'Version changed. Select a block again.'));
+      return;
+    }
+    if (revision && !selection && materialRefs.length) {
+      setError(pick('引用材料请切换到普通对话', 'Switch to chat to use references'));
+      return;
+    }
     if (revision && (materials.length || !text.trim())) return;
     const initialId = tid;
     inFlight.current.add(initialId);
@@ -573,7 +594,7 @@ export default function Workspace({
         : revision;
     const activeArtifact =
       !derived &&
-      !effectiveRevision &&
+      !materialRefs.length && !effectiveRevision &&
       resource?.artifact_type === 'interactive_courseware' &&
       artifactData?.id === resource.artifact_id
         ? {
@@ -641,11 +662,11 @@ export default function Workspace({
       setCreating(false);
       status(pick('准备材料', 'Preparing materials'));
       const signature = JSON.stringify([
-        id, text, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
-        effectiveRevision?.targetStepId,
+        id, text, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
+        effectiveRevision?.targetStepId, effectiveRevision?.blockTarget,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      const result = await submit({ id, signature, materials, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
+      const result = await submit({ id, signature, materials, materialRefs, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
         status, isAlive: () => alive.current });
       if (!result) return;
       const { keys, answer } = result;
@@ -661,11 +682,13 @@ export default function Workspace({
       if (visible() && !derived) {
         setDraft('');
         setFiles([]);
+        setSelections([]);
       }
       complete(id, !derived);
       if (!alive.current) return;
       if (revision) {
         if (visible()) {
+          setSelection(undefined);
           setResource((current) => current?.artifact_id === revision.id ? { ...current, version: undefined } as Resource : current);
           setArtifactData((current) => current?.id === revision.id ? undefined : current);
           setArtifactEpoch((n) => n + 1);
@@ -853,6 +876,7 @@ export default function Workspace({
     );
   }
 
+  if (delivery) return <DeliveryView {...delivery} close={() => setDelivery(undefined)} />;
   return (
     <div className="shell">
       <div className="sidebar-slot">
@@ -1359,10 +1383,14 @@ export default function Workspace({
                         <button type="button" aria-pressed={editing} disabled={busy} onClick={() => setEditing(true)}>
                           {pick('修订当前产物', 'Revise Artifact')}
                         </button>
-                        <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => setEditing(false)}>
+                        <button type="button" aria-pressed={!editing} disabled={busy} onClick={() => { setSelection(undefined); setEditing(false); }}>
                           {pick('普通对话', 'Normal Chat')}
                         </button>
                       </div>
+                      {editing && selection && <button type="button" className="material-chip" disabled={busy}
+                        onClick={() => setSelection(undefined)}>
+                        {pick(`只改第 ${selection.index + 1} 段`, `Edit block ${selection.index + 1}`)} ×
+                      </button>}
                       <p className="composer-mode-description" aria-live="polite">
                         {editing ? (
                           <>
@@ -1414,6 +1442,14 @@ export default function Workspace({
                       </div>
                     </div>
                   )}
+                  {choosing && <MaterialPicker current={resource?.artifact_type !== 'interactive_courseware' ? resource?.artifact_id : undefined}
+                    close={() => setChoosing(false)} choose={s => {
+                      if (!selection) setEditing(false);
+                      setPickedBlock(null);
+                      setSelections(old => old.some(item => JSON.stringify(item.ref) === JSON.stringify(s.ref)) ? old : [...old, s]);
+                    }}/>}
+                  {selections.map((s, i) => <button key={i} type="button" className="material-chip" disabled={busy}
+                    onClick={() => setSelections(old => old.filter((_, j) => i !== j))}>{s.label} ×</button>)}
                   <textarea
                     ref={promptInput}
                     aria-label={pick('教学任务', 'Teaching prompt')}
@@ -1482,6 +1518,8 @@ export default function Workspace({
                     >
                       {pick('＋ 上传材料', '+ Upload Materials')}
                     </button>
+                    <button type="button" className="composer-upload-btn" disabled={busy || selections.length >= 12}
+                      onClick={() => setChoosing(true)}>{pick('引用材料', 'Reference')}</button>
                     <span className="composer-hint">
                       {draft.length > maxPromptLength * 0.75
                         ? `${draft.length} / ${maxPromptLength}`
@@ -1509,10 +1547,16 @@ export default function Workspace({
         </div>
         {resource && (
           <Artifact
+            openDelivery={setDelivery}
             key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}
             reload={artifactEpoch}
             loaded={(snapshot) => {
+              if (selection && snapshot?.id === selection.id && snapshot.number !== selection.version) {
+                setSelection(undefined);
+                setEditing(false);
+                setError(pick('版本已变更，请重新选择片段', 'Version changed. Select a block again.'));
+              }
               setArtifactData(snapshot);
               const shortTitle = typeof snapshot?.title === 'string' ? snapshot.title.trim() : '';
               if (
@@ -1546,12 +1590,12 @@ export default function Workspace({
             close={() => showResource()}
             selectVersion={(version) => showResource({ ...resource, version })}
             refresh={() => refresh().catch(fail)}
-            derive={(prompt, kind, material) => {
+            derive={(prompt, kind, refs) => {
               if (section !== 'workbench') {
                 sectionSet('workbench');
                 active.current.section = 'workbench';
               }
-              void send({ prompt, kind, files: material ? [material] : [] });
+              void send({ prompt, kind, refs });
             }}
             editRetryPrompt={(prompt) => {
               if (draft || busy || files.length) return;
@@ -1562,7 +1606,9 @@ export default function Workspace({
               setWideArtifact(false);
               requestAnimationFrame(() => promptInput.current?.focus());
             }}
-            editInConversation={() => {
+            editInConversation={(part) => {
+              setSelection(part && {...part, id: resource.artifact_id});
+              setPickedBlock(null);
               sectionSet('workbench');
               setEditing(true);
               setMobilePaper(false);
@@ -1574,7 +1620,7 @@ export default function Workspace({
                 sectionSet('workbench');
                 active.current.section = 'workbench';
               }
-              await send({ prompt: prompt.slice(0, 2400), kind: 'interactive_courseware', files: [] });
+              await send({ prompt: prompt.slice(0, 2400), kind: 'interactive_courseware', refs: [] });
             }}
           />
         )}

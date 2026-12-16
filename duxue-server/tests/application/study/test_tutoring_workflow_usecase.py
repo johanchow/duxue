@@ -794,3 +794,81 @@ def test_current_homework_turn_handles_provider_rejection_without_learning_facts
     assert result.next_interaction["answer_protected"]
     assert db.query(TutoringProblem).count() == 0
     assert not _events(db)
+
+
+def test_current_image_attempt_keeps_only_source_reference(db, monkeypatch):
+    from app.application.queries.tutoring_evidence import evidence_detail, evening_evidence
+    from app.contexts.study.domain.calendar import local_day
+    from app.infrastructure.persistence.models import TutoringMessage
+
+    ward, session = _setup(db)
+    key = f"ward/{ward.id}/companion/{'a'*32}.jpg"
+    monkeypatch.setattr("app.application.queries.run_transcript._default_reader",
+                        lambda _: "data:image/jpeg;base64,YXV0aG9yaXplZA==")
+    workflow, _ = _workflow(db, ATTEMPT, ATTEMPT)
+    _ask(db, workflow, session, "我先写出条件")
+    _ask(db, workflow, session, "", attachment_keys=[key], learner_action="observation")
+    problem = db.query(TutoringProblem).one()
+    day = local_day(db.query(TutoringMessage).first().created_at)
+    detail = evidence_detail(db, ward.id, day, problem.id)
+    attempt = detail["messages"][-2]
+    assert attempt["image_count"] == 1 and attempt["action"] == "observation"
+    assert key not in str(detail)
+    snapshot = evening_evidence(db, ward.id, day)
+    assert snapshot["contributions"] == {"observation": 1}
+    assert key not in str(snapshot) and "我先写出条件" not in str(snapshot)
+    facts = [e.payload for e in db.query(OutboxEvent) if e.payload.get("event_type") == "tutoring.attempt_recorded"]
+    assert key not in str(facts)
+    assert any(f["payload"].get("guide_id") == detail["messages"][1]["id"] for f in facts)
+
+
+def test_action_labels_and_oral_preference_reach_only_relevant_turns(db):
+    from app.application.commands.memory import SqlAlchemyMemoryCommandService
+    from app.application.queries.tutoring_evidence import evening_evidence
+    from app.contexts.study.domain.calendar import local_day
+    from app.infrastructure.persistence.models import TutoringMessage
+
+    ward, session = _setup(db)
+    SqlAlchemyMemoryCommandService(db).change_feedback(ward.id, "after_speaking", 0)
+    workflow, model = _workflow(db, KNOWLEDGE, KNOWLEDGE, KNOWLEDGE)
+    _ask(db, workflow, session, "I saw a rainbow", learner_action="oral_expression")
+    assert model.calls[-1]["envelope"]["session"]["feedback_timing"] == "after_speaking"
+    _ask(db, workflow, session, "我觉得会浮起来", learner_action="prediction")
+    assert "feedback_timing" not in model.calls[-1]["envelope"]["session"]
+    _ask(db, workflow, session, "它沉下去了", learner_action="observation")
+    day = local_day(db.query(TutoringMessage).first().created_at)
+    result = evening_evidence(db, ward.id, day)
+    assert result["contributions"] == {"oral_expression": 1, "prediction": 1, "observation": 1}
+    assert result["verification"] == "unverified" and not result["certificates"]
+    assert "rainbow" not in str(result)
+
+
+def test_referenced_text_alone_does_not_count_as_work(db):
+    from app.application.queries.tutoring_evidence import list_evidence
+    from app.contexts.study.domain.calendar import local_day
+    from app.infrastructure.persistence.models import TutoringMessage
+
+    ward, session = _setup(db)
+    workflow, _ = _workflow(db, ATTEMPT, ATTEMPT)
+    _ask(db, workflow, session, "我先把已知条件写出来")
+    _ask(db, workflow, session, "仅有引用的原文", student_content="")
+    day = local_day(db.query(TutoringMessage).first().created_at)
+    assert list_evidence(db, ward.id, day)["items"] == []
+    assert _events(db).count("tutoring.attempt_recorded") == 1
+
+
+def test_comparing_history_keeps_only_current_attachment_as_evidence(db, monkeypatch):
+    from app.infrastructure.persistence.models import TutoringMessage
+
+    ward, session = _setup(db)
+    workflow, _ = _workflow(db, ATTEMPT, ATTEMPT)
+    _ask(db, workflow, session, "我先写出已知条件")
+    old = "data:image/jpeg;base64,YWJj"
+    current = "data:image/jpeg;base64,YWJk"
+    key = f"ward/{ward.id}/companion/{'f'*32}.jpg"
+    monkeypatch.setattr("app.application.queries.run_transcript._default_reader", lambda _: current)
+    monkeypatch.setattr("app.application.queries.run_transcript.load_visible_utterances",
+                        lambda *a, **kw: [{"author": "ward", "image_urls": [old], "text": "之前的记录"}])
+    _ask(db, workflow, session, "", attachment_keys=[key], tutoring_intent="compare_previous_image")
+    latest = db.query(TutoringMessage).filter_by(role="ward").order_by(TutoringMessage.created_at.desc()).first()
+    assert [item["key"] for item in latest.media_urls] == [key]

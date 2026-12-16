@@ -30,6 +30,8 @@ def normalize_judge(unit_id: str, payload: dict | None, *, phase: str = "respons
         schema = load_definitions().units[unit_id].provider_output_schema
         if not Draft202012Validator(schema).is_valid(payload):
             return GateVerdict(verdict="unknown", reason_code="invalid_judge_output")
+        if payload.get("evidence_issues") and (phase != "evidence" or not payload["premature_conclusion"]):
+            return GateVerdict(verdict="unknown", reason_code="inconsistent_evidence_issues")
         if phase == "evidence":
             # In evidence_only phase, reply is empty (""): only image-review factual
             # reliability (premature_conclusion) applies; reply-level leak flags are ignored.

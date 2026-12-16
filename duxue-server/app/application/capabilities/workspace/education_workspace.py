@@ -72,6 +72,7 @@ class Document:
     delivery_note: str | None = None
     instruction: str = ""
     context: dict | None = None
+    fragment_origins: dict | None = None
 
 
 def evidence_digest(block):
@@ -389,6 +390,29 @@ def planner_allowed_skills(units: dict | None = None) -> frozenset[str]:
     return frozenset(allowed)
 
 
+def executable_catalog(policy, allowed, *, registries=None):
+    """Intersect active schema, role, installed command and entrypoint support."""
+    from app.application.capabilities.shared_tools.core_tools import build_default_registries
+
+    tools, skills = registries or build_default_registries()
+    catalog = []
+    for item in skills.visible_catalog(policy):
+        skill_id = item["id"]
+        if skill_id not in allowed:
+            continue
+        if policy.role == "ward" and skill_id == "edu.interactive_courseware":
+            # The current courseware writer and reader require a Guardian owner.
+            continue
+        command = ("tutoring.run_homework_turn" if skill_id == "edu.homework_tutoring"
+                   else "artifact.create_or_revise")
+        spec = tools.get_spec(command)
+        if (spec and spec.access == "command" and policy.role in spec.allowed_roles
+                and command in policy.all_permitted_tools and command in skills.get(skill_id).tools
+                and tools.get_handler(spec.handler_id) is not None):
+            catalog.append(item)
+    return catalog
+
+
 def has_main_agent() -> bool:
     try:
         return "edu.main-agent" in load_definitions().units
@@ -434,6 +458,10 @@ def general_tool_specs_for(
         tid = _ADMIN_TO_RUNTIME_READ_TOOL.get(raw_tid, raw_tid)
         if tid not in policy.base_tools or tid == "agent.load_skill":
             continue
+        tool = tools.get_spec(tid)
+        if (not tool or tool.access != "read" or policy.role not in tool.allowed_roles
+                or tools.get_handler(tool.handler_id) is None):
+            continue
         if tid == "image.inspect_crop" and not keys:
             continue
         if tid not in general_tools:
@@ -474,24 +502,22 @@ def run_main_step(
         normalize_role,
         resolve_effective_teaching_policy,
     )
-    from app.application.capabilities.shared_tools.core_tools import build_default_registries
 
     normalized_role = normalize_role(role)
     units = load_definitions().units
     unit = units["edu.main-agent"]
-    _, skills = build_default_registries()
-    executable = planner_allowed_skills(units)
-    catalog = [
-        item
-        for item in skills.visible_catalog(evaluate_role_policy(role=normalized_role))
-        if item["id"] in executable
-    ]
+    catalog = executable_catalog(evaluate_role_policy(role=normalized_role), planner_allowed_skills(units))
+    if locked_skill and locked_skill not in {item["id"] for item in catalog}:
+        raise PermissionError("skill unavailable")
     general_tools, general_tool_specs = general_tool_specs_for(
         normalized_role,
         keys=keys,
         configured_tools=unit.tools,
         allow_tools=len(tool_results or []) < 2,
     )
+    # MainAgentStep currently has only search and inspect_crop argument schemas.
+    general_tools = [tool for tool in general_tools if tool in {"web.search", "image.inspect_crop"}]
+    general_tool_specs = [item for item in general_tool_specs if item["id"] in general_tools]
     payload: dict[str, Any] = {
         "actor_role": normalized_role,
         "message": content,
@@ -507,7 +533,7 @@ def run_main_step(
             "当前用户为学生（ward），必须填写 teaching_policy："
             "1) homework：面对具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
             "2) pronunciation：只想听单词或句子读法，选 action=run_skill 且 skill=edu.homework_tutoring；"
-            "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或选 edu.creative_studio / edu.interactive_courseware）。"
+            "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或从 skills 中选择可执行的能力。当前学生端暂时无法制作互动课件，若用户需要，请说明并提供分步探索建议）。"
         )
     if completed_steps is not None:
         payload["completed_steps"] = completed_steps
@@ -524,14 +550,6 @@ def run_main_step(
     images = list(preloaded_images) if preloaded_images is not None else _load_turn_images(owner, keys)
     step = proposal("edu.main-agent", payload, images=images or None)
     effective_policy = resolve_effective_teaching_policy(normalized_role, step.teaching_policy)
-    if locked_skill:
-        return MainAgentStep(
-            action="run_skill",
-            skill=locked_skill,
-            sub_goal=step.sub_goal or content,
-            source_image_refs=list(step.source_image_refs or ()),
-            teaching_policy=effective_policy,
-        )
     if normalized_role == "ward" and effective_policy in {"homework", "pronunciation"}:
         # Code-locked Ward guardrail: homework/pronunciation can never bypass tutoring via direct respond.
         return MainAgentStep(
@@ -542,10 +560,23 @@ def run_main_step(
             teaching_policy=effective_policy,
             finish_reason=step.finish_reason if step.finish_reason == "needs_clarification" else None,
         )
+    if step.action == "call_read_tool" and not locked_skill:
+        requested = "image.inspect_crop" if step.inspect_crop else "web.search" if step.search else None
+        if requested not in general_tools:
+            return MainAgentStep(action="respond", teaching_policy=effective_policy,
+                                 answer="当前无法执行这次查询，请补充材料或换一种方式。")
+    if locked_skill:
+        return MainAgentStep(
+            action="run_skill",
+            skill=locked_skill,
+            sub_goal=step.sub_goal or content,
+            source_image_refs=list(step.source_image_refs or ()),
+            teaching_policy=effective_policy,
+        )
     if step.action == "run_skill" and step.skill not in {item["id"] for item in catalog}:
         return MainAgentStep(
             action="respond",
-            answer=step.answer,
+            answer="当前暂时无法使用这项能力。可以换一种方式继续探索。",
             teaching_policy=effective_policy,
         )
     if step.teaching_policy != effective_policy:
@@ -596,18 +627,11 @@ def choose_skill(
     locked_skill=None,
 ):
     from app.application.agent_entry.role_policy import evaluate_role_policy
-    from app.application.capabilities.shared_tools.core_tools import build_default_registries
 
     units = load_definitions().units
     if "edu.skill-planner" not in units:
         return SkillChoice(skill=locked_skill or "edu.homework_tutoring")
-    _, skills = build_default_registries()
-    executable = planner_allowed_skills(units)
-    catalog = [
-        item
-        for item in skills.visible_catalog(evaluate_role_policy(role=role))
-        if item["id"] in executable
-    ]
+    catalog = executable_catalog(evaluate_role_policy(role=role), planner_allowed_skills(units))
     general_tools, general_tool_specs = general_tool_specs_for(
         role,
         keys=keys,
@@ -952,6 +976,19 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
         _run_author(state)
         _run_solve_verify(state)
         _run_honesty(state)
+    if previous.get("revision_target"):
+        from app.application.capabilities.creative.creative_studio import (
+            review_delivery,
+        )
+
+        candidate = holder["doc"]
+        reason = review_delivery(
+            request["request"], previous, previous["title"], candidate.blocks, images
+        )
+        if reason:
+            raise HTTPException(
+                422, "局部修改未通过整体复核，原稿已保留：" + str(reason)[:300]
+            )
     return holder["doc"]  # type: ignore[return-value]
 
 

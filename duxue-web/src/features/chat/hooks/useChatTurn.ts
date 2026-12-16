@@ -1,3 +1,4 @@
+import type { Selection } from '../MaterialPicker';
 import { useRef } from 'react';
 import { api, turn } from '../../../api';
 import type { Data } from '../../../api/resources';
@@ -6,13 +7,14 @@ export function useChatTurn() {
   const attempts = useRef(
     new Map<string, { signature: string; command: string; keys: string[] }>(),
   );
-  const drafts = useRef(new Map<string, { text: string; files: File[] }>());
+  const drafts = useRef(new Map<string, { text: string; files: File[]; selections: Selection[] }>());
   async function submit({
     id,
     signature,
     materials,
     content,
     revision,
+    materialRefs,
     activeArtifact,
     kind,
     status,
@@ -23,6 +25,7 @@ export function useChatTurn() {
     materials: File[];
     content: string;
     revision?: Data;
+    materialRefs?: Data[];
     activeArtifact?: Data;
     kind?: string;
     status: (value: string) => void;
@@ -60,6 +63,7 @@ export function useChatTurn() {
                 action: 'revise',
                 instruction: content,
                 expected_revision: revision.stateRevision,
+                ...(revision.blockTarget ? {target: revision.blockTarget, material_refs: materialRefs} : {}),
               },
           { 'X-Duxue-Thread-Id': id },
         )
@@ -70,6 +74,7 @@ export function useChatTurn() {
             mode: 'guardian_explain',
             content,
             attachment_keys: keys,
+            ...(materialRefs?.length ? { material_refs: materialRefs } : {}),
             ...(activeArtifact ? { active_artifact: activeArtifact } : {}),
             ...(kind ? { requested_artifacts: [kind] } : {}),
           },

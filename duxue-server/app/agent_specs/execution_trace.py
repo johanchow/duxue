@@ -11,10 +11,28 @@ from enum import Enum
 from functools import wraps
 from uuid import UUID
 
+_private_materials = ContextVar("private_materials", default=False)
+
+
+@contextmanager
+def private_materials(enabled):
+    token = _private_materials.set(bool(enabled) or _private_materials.get())
+    try:
+        yield
+    finally:
+        _private_materials.reset(token)
+
+
+def materials_private():
+    return _private_materials.get()
+
+
 _current = ContextVar("agent_debug_trace", default=None)
 
 
 def payload(value, depth=0):
+    if materials_private():
+        return "[private materials]"
     if depth > 12:
         return {"truncated": True}
     if value is None or isinstance(value, (bool, int, float)):

@@ -402,10 +402,11 @@ sequenceDiagram
     participant CA as Memory Consumer Adapter
     participant H as IngestLearningFact Handler
     participant L as LearningEvidence Aggregate
-    participant SW as Settlement Worker
+    participant JOB as Memory Worker
+    participant SW as SettleEpisodicMemory
     participant SP as EpisodicSettlementPolicy
     participant E as EpisodicMemory Aggregate
-    participant EW as Signal Evolution Worker
+    participant EW as Signal Evolution Commands
     participant DP as SignalEvolutionPolicy
     participant D as DerivedSignal Aggregate
     participant P as LongTermProfileView
@@ -414,7 +415,7 @@ sequenceDiagram
     I->>C: HandleCompanionTurn(ward, content, directive)
     C->>T: RunInvocation(one authorized tutoring Run)
     T->>A: StartOrResumeTutoring / ApplyTutorTurn
-    A->>S: load by study_session_id; verify Ward and status
+    A->>S: load by study_session_id， verify Ward and status
     alt session absent, belongs to another Ward, or already closed
         S-->>A: reject command
         A-->>T: safe WorkflowOutcome
@@ -445,18 +446,22 @@ sequenceDiagram
             H->>L: create once by source four-tuple
 
             opt Fact is tutoring.session_closed
+                JOB->>SW: SettleEpisodicMemory
                 SW->>L: select same Ward + tutoring_session_id facts
                 SW->>SP: decide eligibility and aggregate_ref
                 alt closed Fact plus at least one interaction Fact
                     SP-->>SW: controlled TutoringEpisodePayload
-                    SW->>E: load/create; attach evidence; settle()
-                    E-->>EW: EpisodicMemorySettled
+                    SW->>E: load/create， attach evidence， settle()
+                    E-->>SW: EpisodicMemorySettled
+                    SW-->>JOB: after commit via local outbox
+                    JOB->>EW: ProposeCandidateSignal
                     EW->>DP: evaluate candidate eligibility across Episodes
                     opt minimum independent evidence is met
                         DP-->>EW: candidate proposal
                         EW->>D: propose() / attach_evidence()
                         D-->>EW: SignalProposed (candidate)
                     end
+                    JOB->>EW: EvolveSignals on scheduled evaluation
                     EW->>DP: evaluate activation / challenge / expiry
                     opt scope is long_term and all guards are met
                         DP-->>EW: activate
@@ -465,7 +470,7 @@ sequenceDiagram
                         EW->>P: rebuild from active + long_term Signals
                     end
                 else incomplete or ineligible evidence
-                    SP-->>SW: defer; await more valid evidence
+                    SP-->>SW: defer， await more valid evidence
                 end
             end
         end
@@ -485,13 +490,18 @@ Outbox 投递、Fact 入账、Episode 结算、Signal 演进与 Profile 重建�
 | Ward App / ASR | Actor | 发起受权学习交互 |
 | CompanionTurnEndpoint | Interface | 转换 HTTP/SSE 输入，不直接写领域状态 |
 | CompanionCoordinator | Process Manager | 路由一次受权 Run，不拥有 Tutoring 或 Memory Aggregate |
-| Tutoring Workflow / Tutoring Application Service | Use Case | 校验并在 Tutoring 本地事务写入稳定 Fact 与 Outbox |
+| Tutoring Workflow | Process Manager | 协调受限辅导流程 |
+| Tutoring Application Service | Command | 校验并在 Tutoring 本地事务写入稳定 Fact 与 Outbox |
+| PolicyValidator | Domain Service | 校验辅导行为与状态变更规则 |
+| TutoringSession | Aggregate Root | 守卫会话归属与状态 |
 | Tutoring Outbox | Infrastructure | 可靠投递跨 Context `LearningFactRecorded.v1` |
 | Memory Consumer Adapter | Interface | 验证 transport/schema、去重投递 `IngestLearningFact` |
-| IngestLearningFact | Use Case | ACL、来源四元组幂等和本地事务 |
+| IngestLearningFact | Command | ACL、来源四元组幂等和本地事务 |
 | LearningEvidence / EpisodicMemory / DerivedSignal | Aggregate Root | 分别保证证据、情境、理解主张的不变量 |
-| Settlement / Signal Worker | Infrastructure | 只触发 Memory Use Case，不直接改 Aggregate |
-| LongTermProfileView | Projection | 从 Active long-term Signal 重建读模型 |
+| Memory Worker | Infrastructure | 投递结算、候选与演进命令 |
+| SettleEpisodicMemory / Signal Evolution Commands | Command | 分别结算情境、提出候选和评估 Signal，每次独立提交 |
+| EpisodicSettlementPolicy / SignalEvolutionPolicy | Domain Service | 判断结算资格和信号演进条件 |
+| LongTermProfileView | Query | 从 Active long-term Signal 重建读模型 |
 
 #### 3.2.1 跨 Context 事实入账与情境结算
 
@@ -502,7 +512,8 @@ sequenceDiagram
     participant A as Memory Consumer Adapter
     participant H as IngestLearningFact Handler
     participant L as LearningEvidence Aggregate
-    participant W as Settlement Worker
+    participant JOB as Memory Worker
+    participant W as SettleEpisodicMemory
     participant P as EpisodicSettlementPolicy
     participant M as EpisodicMemory Aggregate
     participant MO as Memory Outbox / Projection
@@ -513,7 +524,8 @@ sequenceDiagram
     H->>H: deduplicate source four-tuple / ACL
     H->>L: create once in local transaction
     H-->>A: consumption recorded
-    Note over L,W: Evidence is a local Aggregate; its recorded event may trigger local work only.
+    Note over L,W: Evidence is a local Aggregate， its recorded event may trigger local work only.
+    JOB->>W: SettleEpisodicMemory
     W->>L: select eligible related evidence
     W->>P: decide(event IDs, aggregate_ref)
     P-->>W: settlement decision + controlled payload
@@ -530,11 +542,12 @@ sequenceDiagram
 | Upstream Context | Actor | 已在自己的事务中发布稳定 Integration Event |
 | Upstream Outbox | Infrastructure | 重试投递，不共享事务给 Memory |
 | Memory Consumer Adapter | Interface | 传输验证与投递，不解释业务意图 |
-| IngestLearningFact | Use Case | 校验 ACL/版本/幂等并创建 LearningEvidence |
+| IngestLearningFact | Command | 校验 ACL/版本/幂等并创建 LearningEvidence |
 | LearningEvidence / EpisodicMemory | Aggregate Root | 保证证据不可变性及 Episode 结算不变量 |
-| Settlement Worker | Infrastructure | 启动可重试的 `SettleEpisodicMemory` Use Case |
+| Memory Worker | Infrastructure | 触发可重试的结算命令 |
+| SettleEpisodicMemory | Command | 加载证据并提交情境与本地事件 |
 | EpisodicSettlementPolicy | Domain Service | 决定证据是否可归并为受控 Episode |
-| Memory Outbox / Projection | Infrastructure / Projection | 提交后驱动本地投影或后续工作 |
+| Memory Outbox / Projection | Infrastructure | 提交后驱动本地投影或后续工作 |
 
 #### 3.2.2 Ward 纠正与长期画像收敛
 
@@ -568,7 +581,7 @@ sequenceDiagram
 | ChallengeSignal Handler | Use Case | 在同一 Memory 本地事务记录纠正证据、加载 Signal 并调用领域行为 |
 | LearningEvidence / DerivedSignal | Aggregate Root | 保证纠正证据不可变，及 Signal 状态/反证不变量 |
 | Memory Outbox / Profile Worker | Infrastructure | 提交后触发可重试投影 |
-| LongTermProfileView | Projection | 仅由 Active long-term Signal 重建 |
+| LongTermProfileView | Query | 仅由 Active long-term Signal 重建 |
 
 #### 3.2.3 Ward 总结的直接召回
 
@@ -641,6 +654,22 @@ class MemoryQueryService(Protocol):
 `MemoryContextRequest` 必须包含 `actor_id`、`actor_role`、`ward_id`、`use_case`、`visibility_scope`、`item_budget` 与 `token_budget`。授权失败返回 `Forbidden`，预算为零或没有可见证据时返回结构正确的空 Bundle，投影未赶上时返回明确 freshness 标记；不得因查询失败回退为原始聊天或 Aggregate。
 
 `MemoryBundle` 仅含经允许的 Episodic/Signal/Profile 摘要、来源可追溯 ID 与 freshness，不含 `LearningEvidence.payload` 原文、其他 Ward 数据、Working Memory 或 Aggregate 内部状态。`ChallengeSignal` 由受权 Ward 对自己的 Signal 发起；它在同一 Memory 本地事务中调用 `RecordSignalChallengeEvidence`，再调用 `DerivedSignal.challenge()`，重复键为 `signal_id + correction_evidence_id`。
+
+### 多来源事实与个性化使用（目标扩展）
+
+**首个落地偏好**　学生在对话输入区选择“口语纠正偏好”。`GET /v1/agent/feedback-preference` 读取本人当前值与版本。`PUT` 提交 `expected_version` 及 `timing`，支持 `after_speaking`、`immediate` 或显式 `null` 撤回。服务端从当前学生凭据确定主体，锁定学生行后将 `memory.feedback_changed` 直接追加到 Memory 自有账本。重试同一次更改返回已有版本，过期且不一致的写入返回 409。始终读取最新版本，包括撤回记录。
+
+仅在学生本人标记的口语练习中，`MemoryFacade` 向教学上下文提供纠正时机与当轮指令优先标志，普通问答、预测和观察不读取偏好。读取数据库失败时回滚查询保存点并使用空记忆，权限拒绝仍生效。此偏好不进入能力画像或教学许可。没有音频级证据时不评价发音。
+
+沿用 §3 的消费命令、§5.1 的来源四元组及 §5.2 的授权 Query。多种表达形式通过带版本的事实载荷描述，不按学科新建聚合。新增载荷版本必须声明可消费字段与兼容范围，旧消费者不能猜测含义。
+
+| 上游依据 | 允许的用途 | 禁止推断 |
+|---|---|---|
+| Tutoring 确认的表达、提示和核验范围 | 在可比情境中调节下一步帮助，保留是否获得提示 | 一次局部正确推断长期掌握 |
+| 主动保存或修订的创作足迹 | 独立兴趣信号，可用于选择例子 | 作品中的 AI 内容属于孩子独立作答 |
+| 经授权的观察事实 | 补充活动背景并标明覆盖范围 | 静止、离屏或拖动等同于理解、失败或分心 |
+
+同源重复交付不增加证据权重。旧版晚到不覆盖已接受的新版；更正后依来源重算受影响的判断，重算未完成时抑制冲突摘要。解绑立即停止向该成人返回数据，主体删除依 §6 清理并防止重放恢复。偏好只调整交互方式，不能改变教学保护或充当能力证据。成人试用、预览与共讲不得隐式写入个人记忆。
 
 ## 六、基础设施、留存与删除
 

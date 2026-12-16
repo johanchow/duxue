@@ -519,6 +519,7 @@ class TutoringMessage(Base):
     tutoring_session_id: Mapped[str] = mapped_column(ForeignKey("tutoring_sessions.id"), index=True)
     problem_id: Mapped[str | None] = mapped_column(ForeignKey("tutoring_problems.id", name="fk_tutoring_message_problem"), nullable=True, index=True)
     evidence_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    assessment_context: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     role: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
     media_urls: Mapped[list] = mapped_column(JSON, default=list)

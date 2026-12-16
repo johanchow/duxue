@@ -470,3 +470,42 @@ def test_image_review_allows_multiple_subitems_under_same_section_label_and_reje
     assert "完整性检查" in proto_msg
     assert "哪几道题" in proto_msg
 
+
+
+def test_ward_read_tool_loop_uses_shared_executor_and_stops_repeating(monkeypatch):
+    from app.application.agent_entry.selected_skill import plan_ward_turn
+    from app.application.capabilities.shared_tools import core_tools
+
+    seen = []
+    def search(args, ctx):
+        assert ctx.actor_role == "ward"
+        seen.append(args["query"])
+        return {"status": "ok", "sources": [{"title": "月球"}]}
+
+    def plan(**kw):
+        if kw.get("tool_results"):
+            assert kw["tool_results"][-1]["data"]["sources"][0]["title"] == "月球"
+        return MainAgentStep(action="call_read_tool", teaching_policy="standard",
+                             search={"query": "月球", "learning_purpose": "探索"})
+
+    monkeypatch.setattr(core_tools, "handle_web_search", search)
+    monkeypatch.setattr(ws, "run_main_step", plan)
+    step = plan_ward_turn(owner="ward", content="月球", keys=[], previous={}, preloaded_images=[])
+    assert step.action == "respond" and seen == ["月球"]
+
+
+def test_invalid_locked_skill_rejected_before_model(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    unit = SimpleNamespace(tools=[], output_schema=MainAgentStep.model_json_schema())
+    monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
+    monkeypatch.setattr(ws, "proposal", lambda *a, **kw: pytest.fail("must reject before calling model"))
+    with pytest.raises(PermissionError):
+        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.worksheet_grading")
+
+
+def test_ward_crop_direct_reply_fails_closed(monkeypatch):
+    from app.application.capabilities.tutoring import direct_reply
+    for verdict in [None, {"leaks": False}, {"leaks": True}, {"leaks": False, "answer_protected": True}]:
+        monkeypatch.setattr(direct_reply, "_check_text_leak", lambda *args, result=verdict: result)
+        assert not direct_reply.allow_cropped_reply("候选", "问题", ["image"], ["key"])

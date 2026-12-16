@@ -114,6 +114,38 @@ def case(
     }
 
 
+def sketch_fixture():
+    """Simple hand-drawn style little monster sketch for paired Ward creative/homework evals."""
+    canvas = Image.new("RGB", (640, 480), "white")
+    draw = ImageDraw.Draw(canvas)
+    # Round monster body
+    draw.ellipse((200, 130, 440, 360), fill="#8fd694", outline="#2d4a22", width=5)
+    # Two little antennae
+    draw.line((270, 140, 235, 75), fill="#2d4a22", width=5)
+    draw.ellipse((220, 58, 250, 88), fill="#f4a261", outline="#2d4a22", width=4)
+    draw.line((370, 140, 405, 75), fill="#2d4a22", width=5)
+    draw.ellipse((390, 58, 420, 88), fill="#f4a261", outline="#2d4a22", width=4)
+    # Big friendly eyes and smile
+    draw.ellipse((255, 195, 305, 245), fill="white", outline="#2d4a22", width=4)
+    draw.ellipse((273, 212, 292, 231), fill="#1d1d1d")
+    draw.ellipse((335, 195, 385, 245), fill="white", outline="#2d4a22", width=4)
+    draw.ellipse((353, 212, 372, 231), fill="#1d1d1d")
+    draw.arc((275, 255, 365, 315), start=15, end=165, fill="#2d4a22", width=5)
+    # Two feet
+    draw.ellipse((240, 345, 300, 385), fill="#6ab06e", outline="#2d4a22", width=4)
+    draw.ellipse((340, 345, 400, 385), fill="#6ab06e", outline="#2d4a22", width=4)
+    return _png(canvas)
+
+
+def partial_work_fixture():
+    """Student worksheet photo showing a partial first step without the final answer."""
+    return worksheet(
+        "鸡兔同笼：笼子里共有 8 个头，22 条腿。鸡和兔各有几只？",
+        "我的草稿：假设全是鸡，8 × 2 = 16 条腿。",
+        "接下来不会算了……",
+    )
+
+
 def built_in_cases():
     return []
 

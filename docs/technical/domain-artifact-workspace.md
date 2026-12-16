@@ -5,13 +5,13 @@
 逐题核验接收 `ProblemSolving` 的求解结果，并统一遵循 `ProblemProfile` 与 `VerificationRoutingPolicy`（见 [ProblemSolving §4.2.1](domain-problem-solving.md#421-统一题目分类模型problemprofile与核验路由策略verificationroutingpolicy)）：开放活动/说理类（`open_rubric`）跳过重型数值求解并标记为 `not_applicable`；客观题中 `ready` 且高置信（`high`）直接采信；若双路独立求解均存活且答案一致（`route_count >= 2`、`comparison == "consistent"`，含确定性引擎无法判定时由全学科语义一致性裁判确认等价）、无题干争议、无小问缺失且无锚点矛盾（`anchor_verification != "contradicted"`），同样形成参考基准（不改变 `Tutoring` 学生答疑的 `high`-only 门禁）。未达上述条件但存在单一候选答案且题干无争议时，仍可由隔离算术引擎对规范化后的纯算式题干（`×/x/÷` 归一为 `*/`）做精确等值证明。备课由 `edu-lesson-pack` workflow 驱动；跨轮次对话自动透传上一轮产物的结构化摘要（含待复核题题干）；`lesson_pack` 局部修订保留未修改变式题并直接复用其既有核验结果。批改判定支持四态（`correct` / `partial` / `incorrect` / `needs_manual_review`）与可选分值（`score_earned` / `score_possible`），原图红笔批注工具（`image.annotate_overlay`）同步支持红勾（`check`）、红半勾（`partial` / `half_check`）与红叉（`cross`）。
 
 
-> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.3 · 2026-12-07  
+> 状态：目标演进设计（既有 `MentorCourseware` P0-1 与主动保存已合入 `main` 基线，本设计将其平滑泛化为双端多形态核心 Domain） · 版本 v1.4 · 2026-12-15
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [Conversation 与通用 Agent 编排](domain-conversation.md) · [ProblemSolving](domain-problem-solving.md) · [Tutoring](domain-tutoring.md) · [MathStage 全学科交互引擎与协议专题](topic-mathstage-interactive.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
 全系统 Domain Inventory、Domain Map 与分层架构图唯一归属 [ddd-overview.md](ddd-overview.md)。本 Domain 是 **Core Domain**，负责双端所有多形态、可版本化、可对话局部修订的教育产物（`EduArtifact`）的生命周期、核验诚实与资产沉淀。
 
-当前实现覆盖成人课件和学生图文绘本。课件继续使用既有版本库，绘本通过 [作品命令](../../duxue-server/app/application/commands/creative_works.py) 保存不可变页快照。两者用来源对话关联，分别从成人「我的资源库」和学生「我的作品」重开。绘本保存和已保存作品的修改会写入创作足迹 Outbox；后文的晚间报告投影、批改诊断单和教案卷仍属目标设计。
+当前实现覆盖成人课件和学生图文绘本。课件继续使用既有版本库，绘本通过 [作品命令](../../duxue-server/app/application/commands/creative_works.py) 保存不可变页快照。两者用来源对话关联，分别从成人「我的资源库」和学生「我的作品」重开。绘本保存和已保存作品的修改会写入创作足迹 Outbox；下文跨对话材料引用、按受众交付的统一查询均为目标设计，不能由既有产物类型推断已支持这些能力。
 
 双端资源库从 `GET /v1/artifacts` 读取当前账号的已保存产物，支持 `artifact_type` 和 `cursor`。当前支持读取成人课件与学生绘本。晚间报告按作品保存或已保存版本修订事件的发生日期取证，同日同一作品取最近一次；已发布报告版本保留原题名和版本。
 
@@ -73,6 +73,8 @@
 | Object | Kind | Identity | Behavior and invariant responsibility |
 | :--- | :--- | :--- | :--- |
 | `ArtifactVersion` | Value Object | `version_no`（聚合内单调递增） | 不可变快照：持有 `parent_version_no`、可选 `baseline_hash`、`change_summary`、`verification_status`（客观答案核验：`verified \| partial_needs_review \| unverified_custom \| creative`）、`delivery_grade`（交付成色）、`review_warnings[]`、`review_notes[]` 与有序 `blocks[]`；发布后永不原地修改 |
+| `MaterialRef`（目标） | Value Object | 无 | 版本持有的来源定位值，按来源种类、受控 ID、不可变版本与可选片段比较。只表示出处，不携带访问授权或源聚合 |
+
 | `ArtifactBlock` | Value Object | `block_id`（聚合内稳定寻址键） | 承载类型化 `block_kind`（`courseware_step \| grading_item \| lesson_section \| variant_question \| story_page \| illustration \| knowledge_card`）、`content_hash`、结构化 `payload` 与可选 `visual_spec` |
 | `VisualSpec` | Value Object | None | 判别联合：`component_scene`、`math_stage_script`、`layered_svg`、`illustration_image`；携带对象引用、内容哈希、兼容 `runtime_version` 与已审核静态降级引用 |
 | `VerificationBaseline` | Value Object | `baseline_hash` | 冻结来自 `ProblemSolving` 的题面/批改基准/出题自验结论与 `confidence`；换法或纠错生成新基线而不覆盖旧版；`creative_work` 允许为空 |
@@ -122,6 +124,12 @@ classDiagram
         +change_summary: str
         +verification_status: verified | partial_needs_review | unverified_custom | creative
     }
+    class MaterialRef {
+        +ref_type: attachment_or_artifact
+        +ref_id: str
+        +version: str
+        +anchor_id: str?
+    }
     class ArtifactBlock {
         +block_id: str
         +block_kind: str
@@ -143,6 +151,7 @@ classDiagram
     EduArtifact "1" *-- "0..*" VerificationBaseline : owns immutable baselines
     EduArtifact "1" *-- "0..*" ArtifactVersion : owns version chain
     ArtifactVersion "1" --> "0..1" VerificationBaseline : binds baseline_hash
+    ArtifactVersion "1" *-- "0..*" MaterialRef : source_refs
     ArtifactVersion "1" *-- "1..*" ArtifactBlock : ordered blocks
     ArtifactBlock "1" *-- "0..1" VisualSpec : optional visual
     ArtifactPatch ..> ArtifactBlock : targets block_id
@@ -219,7 +228,8 @@ sequenceDiagram
 
     U->>IF: 在对话中创建产物（经 Conversation Handoff 解析）或 从「我的资源库」发起局部修订
     IF->>CMD: CreateEduArtifact / RequestArtifactRevision
-    CMD->>AGG: 校验权限与 CAS，创建 drafting 或锁定 active_revision_id（本地短事务）
+    CMD->>CMD: 鉴权并解析指定来源，失败则不启动制作
+    CMD->>AGG: 校验版本与 CAS，创建 drafting 或锁定 active_revision_id（本地短事务）
     CMD-->>IF: 202 Accepted {artifact_id, state_revision}
     CMD--)PM: 触发异步编排 / 局部修订任务
 
@@ -282,7 +292,9 @@ sequenceDiagram
 
     W->>IF: POST /v1/artifacts/{id}/save（保存自由创作作品）
     IF->>CMD: SaveEduArtifact(owner_id, artifact_id, expected_state_revision)
-    CMD->>AGG: save()（同事务写聚合、素材副本与 Outbox CreationFootprintRecorded.v1）
+    CMD->>AGG: save() 校验保存不变量
+    AGG-->>CMD: EduArtifactSaved
+    CMD->>OB: 同一事务保存聚合和来源，写入创作足迹 Outbox
     CMD-->>IF: 200 OK {EduArtifactView}
     OB--)EV_C: 投递 CreationFootprintRecorded.v1（幂等键 artifact_id + version_no）
     OB--)MU_C: 投递 CreationFootprintRecorded.v1（幂等键 artifact_id + version_no）
@@ -303,6 +315,33 @@ sequenceDiagram
 
 ### 3.4 Complete Command Cards（覆盖全部写命令）
 
+#### 来源与局部修订（目标设计）
+
+以下约束扩展 §3.1 已有命令和 §3.2 异步时序，不增加聚合根或跨域事务。版本包含来源定位值，旧版本缺少此字段时按来源未知处理，不从对话时间或标题猜测。
+
+| 用户意图与触发 | 命令与事务 | 失败和恢复 |
+|---|---|---|
+| 以旧版片段另做一份 | 应用层先通过受权 Query 取得内容，`CreateEduArtifact` 只写新根。规范化来源列表计入请求摘要，新旧产物可独立演进 | 原作不变。同命令异载返回 409，缺失或越权来源不启动制作 |
+| 只改指定片段 | `RequestArtifactRevision` 比较当前版本、状态修订号和目标块，锁定修订槽。新来源只用于本次修改，未修改块保留原有出处 | 无法定位返回 422，过期基线返回 409。基于历史版本另作时走创建路径 |
+| 异步完成 | 生成与核验在事务外。应用层发布前复查来源授权与版本。根通过 `publish_version` 校验修订槽和依赖，版本、来源、回执与必要 Outbox 原子提交 | 权限失效停止发布，通过失败命令释放本次槽位。重复完成返回原回执，迟到任务不得释放其他修订槽 |
+
+技能可以返回候选块、依据与核验结果，工作区按交付意图组装。只改讲法时复用未变内容；若条件、引用片段或核验依据发生变化，受影响结论需重新核验。无法界定影响时扩大复核范围，禁止沿用不确定的 verified。禁止反向改写历史版本或自动级联改动其他产物。
+
+##### 第四阶段实现边界
+
+**本轮组合**。成人 Agent 在技能结果通过写入校验后，将可复用的正文、图示、受权图片和音频登记为[本轮片段](../../duxue-server/app/application/capabilities/workspace/fragments.py)。后续创作步骤只收到编号、类型与短预览。作者按所需顺序在候选块中指定 `fragment_ref`。服务端从本轮取回原块，分配新块 ID，忽略模型填入的替代内容，随后核验组合结果。编号过期、类型不符或越权时不接受该引用。原页、批注、教师备注、待复核草稿和互动脚本均不登记。中间步骤无需创建产物。独立交付仍按原有多成果路径执行。
+
+**局部修订**。成人文档详情的 `revision_anchors` 与块数组位置一一对应。优先用块 ID，旧块使用版本内序号。空值表示不支持或定位有歧义。向 `POST /v1/artifacts/{id}/commands` 提交 `action=revise`、`expected_revision`、`command_id` 和 `instruction` 时，可另带以下字段。
+
+| 字段 | 约束 |
+|---|---|
+| `target` | 一个产物型 `MaterialRef`，必须指向当前产物、当前版本和一个明确的可编辑块。现阶段选区为整块，段内引用仅用于读取。 |
+| `material_refs` | 仅供选中块修订使用的新材料，复用材料读取权限和长度限制。生成前与发布前均核对。 |
+
+[修订命令](../../duxue-server/app/application/commands/workspace_documents.py)对目标和新来源计算请求摘要。无选区、无新增来源时沿用旧摘要。同步路径沿用生成前后两次版本检查与命令回执，不另设修订槽。由模型复核整体一致性，[领域规则](../../duxue-server/app/contexts/artifact_workspace/domain/revision.py)检查选区、类型、标识及其他块是否变化。影响超出选区时拒绝发布，用户可选择整稿修订。未修改块取自原始快照，避免把展示用媒体 URL 写入新版本。需要后台新生成插画的创作块暂走整稿修订。既有异步插画发布保留独立的基线版本和任务回执校验。
+
+**来源与使用**。在版本 JSON 中，`material_refs` 记录制作时提供的材料，`block_sources` 记录明确用于局部修订的引用，`fragment_origins` 记录原样复用块的生产技能、步骤和位置。步骤编号只在该轮内有意义。旧快照不倒推出处。受众交付不输出这些内部字段。历史版本另作走已有引用与创建路径。切换打印、预览或授课不写版本。学生绘本和 MathStage 沿用原有修订协议。
+
 #### 1. `CreateEduArtifact`
 ```python
 class CreateEduArtifactInput(BaseModel):
@@ -311,6 +350,7 @@ class CreateEduArtifactInput(BaseModel):
     artifact_type: Literal["interactive_courseware", "grading_report", "lesson_pack", "creative_work"]
     command_id: str
     source_thread_id: UUID | None = None
+    source_refs: list[MaterialRefInput] = Field(default_factory=list)  # 目标扩展
     prompt_text: str = Field(max_length=4000)
     attachment_keys: list[str] = Field(default_factory=list, max_length=8)
     target_grade_hint: str | None = None
@@ -370,6 +410,7 @@ class RequestArtifactRevisionInput(BaseModel):
     instruction: str = Field(min_length=1, max_length=1200)
     base_version_no: int
     expected_state_revision: int
+    source_refs: list[MaterialRefInput] = Field(default_factory=list)  # 目标扩展
     target_block_id: str | None = None
     allow_unverified_override: bool = False  # 仅成人角色允许置 True
 ```
@@ -426,6 +467,50 @@ class ExpireTemporaryArtifactInput(BaseModel):
 ## 四、CQRS Query 侧与 Interface 契约
 
 ### 4.1 Queries（输入/输出契约、来源与一致性）
+
+#### 材料与交付查询（目标设计）
+
+`MaterialRef = {ref_type, ref_id, version, anchor_id?}`。产物版本使用不可变版本号，附件使用受控对象版本或内容摘要。片段在指定版本内定位，可指向块、页或已登记的原图区域。引用不能包含任意 URL、存储密钥或其他用户的原始数据。两种查询的已实现范围见下文。
+
+| Query | 返回 DTO 与用途 | 授权、一致性与失败 |
+|---|---|---|
+| `GetMaterialSlice(actor, ref, purpose)` | `{ref, content, media_refs[], content_hash, limitations[]}`，供本轮上下文按需加载原文 | 只读已提交版本与当前可见片段。缺失不改读最新，引用无权或不存在时对外统一为不可用。校验附件归属，拒绝越权跨线程访问 |
+| `GetArtifactDelivery(actor, artifact_id, version_no, audience, mode)` | `{artifact_id, version, audience, mode, policy, title, blocks[], allowed_actions[], delivery_grade, warnings[], candidates?}`，仅返回允许呈现的字段及受控媒体 | 身份取自鉴权，用户指定受众与用途只能收窄权限。版本内容固定，访问权每次重查。未发布版本不冒充可用，非法组合返回 422，不安全的输出明确阻断 |
+
+#### 第二阶段材料读取与来源
+
+`GET /v1/agent/materials/{artifact_id}?version=2` 返回有权读取的版本列表、全文定位值、片段预览、原图定位值和该版本的来源。省略版本用于打开选择器，发送时必须携带确定版本。客户端直接使用返回的 [MaterialRef](../../duxue-server/app/application/ports/materials.py)，不能将标题、预览、URL 或存储键作为定位值。
+
+| 类型 | 定位方式 | 当前范围 |
+|---|---|---|
+| `artifact` | `ref_id` 为产物 ID，`version` 为正整数。省略 `anchor_id` 读取可见文本 | 成人文档块与空行分段、作品页、已保存课件的结构化步骤。块无稳定 ID 时使用版本内序号。课件 HTML 与内部核验数据不参与引用 |
+| `attachment` | `ref_id` 为持有原图的产物 ID，`version` 为图片数据 URL 的 SHA-256，`anchor_id` 标识原图页 | 有受控图片键及快照的成人文档原页。核验归属和摘要后固定本次读取的图片。暂不支持任意裁剪区域 |
+
+[读取实现](../../duxue-server/app/application/queries/materials.py)校验所有权、临时资源有效期和来源对话可见性。无权、已失效或版本不存在统一返回 404。未找到或无法唯一识别的片段返回 422。既有成果独立保存，来源失效时不能再读取原文。
+
+撤销和分支变更不使已授权的历史引用失效。版本选项包含当前分支和本次读取的确切版本。材料选择器按 `is_paragraph` 区分段落与整块。附件在锁定线程前读取，提交时重新核对权限和引用，只复用本轮已读取的图片，缺失时拒绝提交。
+
+成人文档在不可变版本 JSON 中保存 `material_refs`。学生绘本保留原有页面数组，在根的 `version_sources` 中按版本编号记录来源。课件在根中保留初始制作来源。修订沿用原有出处，历史数据缺失时返回未知。明确选区和同轮复用的块级出处见[第四阶段实现边界](#第四阶段实现边界)。
+
+#### 受众交付接口
+
+[交付查询](../../duxue-server/app/application/queries/artifact_delivery.py)使用 `GET /v1/artifacts/{id}/versions/{version}/delivery?audience=…&mode=…`。沿用既有身份与归属校验。原详情接口用于有权编辑者，不可作为学生或投屏视图的失败回退。查询不入队、不修改游标、不写学习记录。若需要异步制作新文件，由独立写命令受理；本次不引入新的导出任务生命周期。
+
+每次读取都重新鉴权，取得版本快照后释放数据库连接。成人向学生交付时，先按图示来源和位置的摘要前缀筛选，再用包含实际图片内容的完整复核标识确认。前缀不能单独授权。[图示缓存](../../duxue-server/app/infrastructure/media/diagram_cache.py)只保存渲染后的 PNG，按格式和源码摘要复用。同一缓存目录下最多并行四次渲染，同图并发请求共用一次结果。目录默认为 `~/.cache/duxue-diagrams-v1`，支持 `XDG_CACHE_HOME`，写入后按修改时间淘汰旧文件，容量上限 128 MiB。
+
+| 用途 | 允许的内容 | 必须排除或限制 |
+|---|---|---|
+| 成人备课 | 有权材料、依据、答案、教师备注与核验状态 | 无权学生资料、内部草稿与模型私有上下文 |
+| 授课投屏 | 公开材料、演示及教师主动揭示的教学步骤 | 默认不显示答案，始终排除私人批注、教师备注和个人信息 |
+| 自学与作业辅导 | 授权学习材料、按策略允许的提示或反馈 | 作业保护优先，不能通过重开、切换用途或媒体附件获取受限内容 |
+| 学生打印 / 教师打印 | 学生版仅含可分发内容与记录空间，教师版可另含答案和判据 | 学生版排除解析、答案和教师专用信息。两版独立生成，不能共用未区分受众的缓存 |
+
+**当前范围（delivery-1）**
+
+- 成人以 `teacher/prepare` 读取本人可见版本。仅此组合返回可勾选的 `candidates`。片段标识绑定策略、所有者、产物、版本、位置和实际内容。自由文本按自然段复核，整段混有私密信息时需取消勾选或先修订。图示先转为去元数据的 PNG，像素内容由成人复核。原页、批注图、音频、外链、替代文本、脚本和未审核回退不进入候选。
+- 成人预览 `student/present`、`student/study` 和 `student/print` 时，用 `approved` 传逗号分隔的片段标识。服务端按原顺序重建，标识失配返回 409。授课按 `reveal` 逐步增加已选步骤，初值为 0。教师备注、判据和解析只在教师视图中出现。学生身份仅可用 `student/study` 阅读本人仍可见的绘本文字。片段选择不产生跨账号授权，原有辅导策略继续生效。
+- 只输出纯文本、内嵌 PNG 和记录空间。未知可选内容省略并提示，关键材料不可用或没有可展示内容时返回 `blocked`，禁用导出。这里的 `ready/static/blocked` 表达可呈现程度，教学内容核验仍由原版本负责。
+- 在同一路径追加 `/export`，限定 `mode=print` 和 `format=pdf|png`。每次重查权限与片段，输出标识区分身份、受众、版本、内容、格式及策略。教师版标注用途。旧 `/v1/artifacts/{id}/export` 只供成人下载原稿，支持固定版本。Office、SVG 不开放学生出口。
 
 #### `GetEduArtifactView`
 - **消费方**：`duxue-app` 与未来 Web 工作台产物详情页。

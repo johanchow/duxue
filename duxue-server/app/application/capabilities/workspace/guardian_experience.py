@@ -66,10 +66,31 @@ def local_image_resolver(resolver: Callable[[str, str], str | None]):
         _LOCAL_IMAGE_RESOLVER.reset(token)
 
 
+@contextmanager
+def pinned_images(owner, images):
+    """Use exactly the bytes checked by the material reader for this invocation."""
+    if not images:
+        yield
+        return
+    previous = _LOCAL_IMAGE_RESOLVER.get() or _stored_image
+
+    def read(actor, key):
+        if actor == owner and key in images:
+            return images[key]
+        return previous(actor, key)
+
+    with local_image_resolver(read):
+        yield
+
+
 def _image(guardian_id: str, key: str) -> str | None:
     resolver = _LOCAL_IMAGE_RESOLVER.get()
     if resolver is not None:
         return resolver(guardian_id, key)
+    return _stored_image(guardian_id, key)
+
+
+def _stored_image(guardian_id: str, key: str) -> str | None:
     if not owns_image(guardian_id, key):
         return None
     try:

@@ -18,11 +18,18 @@ npm run dev
 npm test
 npm run build
 node --test tests/session-restart.mjs
-npm run test:browser
-npm start
 ```
 
-浏览器回归使用本机 Chrome 与已启动的 Web 服务。可以通过 `WEB_TEST_URL` 和 `CHROME_CHANNEL` 选择目标。测试通过 Python 3 调用同仓库服务端的实际 HTML 装配函数，验证 CSP、Bridge、步骤交互、消息来源隔离、异常/启动超时/心跳中断降级、授课恢复与打印；可用 `MATHSTAGE_PYTHON` 指定解释器。API 响应固定，因此本测试是 UI 回归，不代表真实生成与持久化 E2E。服务端契约测试见 [教学产物测试](../duxue-server/tests/contract/api/test_education_documents.py)。
+在另一个终端运行 `npm start`，然后安装浏览器回归的 Python 依赖并执行测试。CI 使用 Python 3.12。
+
+```sh
+browser_test_venv="$(mktemp -d)"
+python3 -m venv "$browser_test_venv"
+"$browser_test_venv/bin/python3" -m pip install -r tests/requirements.txt
+MATHSTAGE_PYTHON="$browser_test_venv/bin/python3" npm run test:browser
+```
+
+浏览器回归默认使用本机 Chrome 与已启动的 Web 服务。可以通过 `WEB_TEST_URL` 和 `CHROME_CHANNEL` 选择目标。测试通过 Python 调用服务端实际的 HTML 装配函数，验证 CSP、Bridge、步骤交互、消息来源隔离、异常/启动超时/心跳中断降级与授课恢复，并用 PyMuPDF 检查学生版打印内容。API 响应使用固定数据。服务端契约测试见 [教学产物测试](../duxue-server/tests/contract/api/test_education_documents.py)。
 
 认证回归覆盖安全验证脚本加载失败与重试、失效实例回调、通过验证后才请求发码、服务端拒绝后重新验证、发码冷却，以及登录注册切换时保留账号和验证码。测试使用 SDK 与 API 替身，不发送真实短信或邮件。
 

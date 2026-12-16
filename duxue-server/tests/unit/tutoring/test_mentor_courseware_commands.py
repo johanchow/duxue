@@ -163,3 +163,17 @@ def test_full_lifecycle_cas_undo_redo_and_view_projection():
     view_back = queries.get_view(courseware_id=created.courseware_id, guardian_id=g)
     assert view_back["current_version"]["version_no"] == 1
     assert view_back["history_controls"]["can_redo"] is True
+
+
+def test_courseware_sources_survive_round_trip_and_participate_in_replay():
+    repo, _, commands, queries = _setup()
+    owner = uuid4()
+    ref = {"ref_type": "artifact", "ref_id": str(uuid4()), "version": 2, "anchor_id": "s1"}
+    args = {"guardian_id": owner, "command_id": "derived", "prompt_text": "制作课件"}
+    command = CreateMentorCoursewareInput(**args, material_refs=[ref, ref])
+    cid = commands.create(command).courseware_id
+    assert queries.get_view(courseware_id=cid, guardian_id=owner)["material_refs"] == [ref]
+    assert repo.get(cid).prompt_text == "制作课件"
+    assert commands.create(command).idempotent_replay
+    with pytest.raises(CoursewareConflictError):
+        commands.create(CreateMentorCoursewareInput(**args, material_refs=[{**ref, "version": 3}]))

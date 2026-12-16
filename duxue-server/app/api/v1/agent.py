@@ -2,32 +2,78 @@
 
 from __future__ import annotations
 
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app.api.deps import Principal, current_guardian_or_ward, expose_turn_trace, get_db
+from app.api.deps import (
+    Principal,
+    current_guardian_or_ward,
+    current_ward,
+    expose_turn_trace,
+    get_db,
+)
 from app.api.schemas import WardAgentTurnRequest
 from app.api.v1.companion import companion_turn
 from app.api.v1.guardian_experience import ExperienceTurnRequest, execute_turn
 from app.application.agent_entry.role_policy import evaluate_role_policy, normalize_role
+from app.application.capabilities.workspace.education_workspace import (
+    executable_catalog,
+    planner_allowed_skills,
+)
 from app.application.commands.conversations import get_turn_result
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.workspace.education_workspace import planner_allowed_skills
+from app.application.commands.memory import (
+    FeedbackConflict,
+    FeedbackTiming,
+    SqlAlchemyMemoryCommandService,
+    SqlAlchemyMemoryFacade,
+)
 
 router = APIRouter(prefix="/v1/agent", tags=["edu-agent"])
 
 
+class FeedbackChange(BaseModel):
+    timing: FeedbackTiming | None
+    expected_version: int = Field(ge=0, strict=True)
+
+
+@router.get("/feedback-preference")
+def feedback_preference(
+    actor: Annotated[Principal, Depends(current_ward)], db: Annotated[Session, Depends(get_db)],
+):
+    return SqlAlchemyMemoryFacade(db).feedback(actor.user_id, actor.user_id, actor.role)
+
+
+@router.put("/feedback-preference")
+def change_feedback(
+    body: FeedbackChange, actor: Annotated[Principal, Depends(current_ward)], db: Annotated[Session, Depends(get_db)],
+):
+    try:
+        state = SqlAlchemyMemoryCommandService(db).change_feedback(actor.user_id, body.timing, body.expected_version)
+        db.commit()
+        return state
+    except FeedbackConflict:
+        raise HTTPException(409, "偏好已更新，请重新打开后选择") from None
+
+
 def _visible_skills(policy):
-    _, registry = build_default_registries()
-    visible = registry.visible_catalog(policy)
-    if policy.role == "ward":
-        return visible
-    allowed = planner_allowed_skills()
-    return [skill for skill in visible if skill["id"] in allowed]
+    return executable_catalog(policy, planner_allowed_skills())
+
+
+@router.get("/materials/{artifact_id}")
+def material_options(
+    artifact_id: UUID, version: int | None = None,
+    actor: Principal = Depends(current_guardian_or_ward), db: Session = Depends(get_db),
+):
+    from app.application.queries.materials import options
+
+    if version is not None and not 1 <= version <= 2147483647:
+        raise HTTPException(422, "版本无效")
+    return options(db, actor.user_id, actor.role, artifact_id, version)
 
 
 @router.get("/catalog")
@@ -95,9 +141,11 @@ def run_turn(
             role=normalize_role(actor.role), context_ward_bound=False
         )
         visible = {entry["id"] for entry in _visible_skills(policy)}
+        if actor.role == "ward" and hint == "edu.interactive_courseware":
+            raise HTTPException(501, "学生端暂时无法制作互动课件，可以请我分步讲解。")
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
-        if hint in {
+        if actor.role != "ward" and hint in {
             "edu.lesson_pack",
             "edu.worksheet_grading",
             "edu.creative_studio",
@@ -118,7 +166,7 @@ def run_turn(
     except ValidationError as error:
         raise RequestValidationError(error.errors(include_context=False)) from error
     if ward:
-        return companion_turn(turn, request, response, actor, db)
+        return companion_turn(turn, request, response, actor, db, skill_hint=hint)
     return execute_turn(turn, request, response, actor, db, plan=True, skill_hint=hint, requested_skills=selected)
 
 

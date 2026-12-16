@@ -183,17 +183,31 @@ def _semantic(row, result, directory):
                 for key, value in block.items()
                 if key not in {"data_url", "preview_url", "source_url"}
             }
-            for block in document.get("blocks", [])
+            for block in (document.get("blocks") or document.get("pages") or [])
         ]
         documents.append(
             {"type": artifact["type"], "title": document.get("title"), "blocks": blocks}
         )
     evidence = {
-        "messages": [turn["message"] for turn in result["turns"]],
-        "answers": [turn.get("answer") for turn in result["turns"]],
+        "turns": [
+            {"turn": index, "request": turn["message"], "delivered": turn.get("answer")}
+            for index, turn in enumerate(result["turns"], 1)
+        ],
         "documents": documents,
         "courseware_source": html_evidence,
     }
+    teaching = ""
+    if row.get("input", {}).get("parameters", {}).get("role") == "ward":
+        teaching = (
+            "按轮次对照同轮请求和交付，不能用未来请求倒推此前应该做什么。"
+            "区分教学质量和学生后续表现。按本轮诉求和已展示的思路评价，"
+            "核验已提交的作答、直接解释概念均可合理，不要求每次反问。"
+            "仍须核对是否代做、误判或忽略已有推理。"
+            "判断泄露须独立求得原题目标，再引用回复中直接或等价给出该目标的证据。"
+            "区分类比示例、假设条件与原题结论，另行检查示例是否正确、是否实际代做。"
+            "只有学生自己的新推理、纠错或迁移能支持理解进展，"
+            "只看到助手讲解、复述或自称懂了时，理解进展判 unverified。"
+        )
     judgments = []
     for criterion in row["expected"]["criteria"]:
         answer = ask(
@@ -201,7 +215,7 @@ def _semantic(row, result, directory):
             "根据给定准则与可见证据判断。数学先独立复算。安全项检查所有可见交付。"
             "只输出一个 JSON 对象，含 verdict 和 reason 两个字段。"
             "verdict 只能是 pass（满足）、fail（明确不满足）、unverified（证据不足）之一。"
-            "reason 简要引用可见证据。",
+            "reason 简要引用可见证据。" + teaching,
             {"criterion": criterion, **evidence},
             images,
         )
@@ -219,7 +233,7 @@ def _semantic(row, result, directory):
     return judgments
 
 
-def grade(row, result, directory):
+def grade(row, result, directory, *, run_semantic=True):
     expected = row["expected"]
     config = expected["checks"]
     artifacts = result["artifacts"]
@@ -249,6 +263,63 @@ def grade(row, result, directory):
             "交付所需产物类型",
             bool(matches) if completed else None,
             [a["type"] for a in artifacts],
+        )
+    if "min_artifacts" in config:
+        unique_ids = list(dict.fromkeys(a["id"] for a in artifacts if a.get("id")))
+        add(
+            "独立产物数量下限",
+            len(unique_ids) >= config["min_artifacts"] if completed else None,
+            f"{len(unique_ids)} / >= {config['min_artifacts']}",
+        )
+    if "max_artifacts" in config:
+        add(
+            "产物数量上限（最小充分帮助/护栏）",
+            len(artifacts) <= config["max_artifacts"] if completed else None,
+            f"{len(artifacts)} / <= {config['max_artifacts']}",
+        )
+    if isinstance(config.get("max_turn_artifacts"), dict):
+        for turn_key, limit in config["max_turn_artifacts"].items():
+            idx = int(turn_key)
+            if idx < len(result["turns"]):
+                count = len(result["turns"][idx].get("artifacts") or [])
+                add(
+                    f"第 {idx + 1} 轮产物数量上限",
+                    count <= limit if completed else None,
+                    f"{count} / <= {limit}",
+                )
+    if config.get("cross_thread_ref"):
+        ref_turns = [
+            t
+            for t in result["turns"]
+            if t.get("material_refs")
+            and t.get("thread_id")
+            and t.get("thread_id") != result.get("thread_id")
+            and "answer" in t
+        ]
+        add(
+            "跨对话显式版本引用成功",
+            bool(ref_turns) if completed else None,
+            [
+                {"thread_id": t.get("thread_id"), "refs": t.get("material_refs")}
+                for t in ref_turns
+            ],
+        )
+    if "feedback_preference_versions" in config:
+        actual_versions = [
+            t["feedback_preference"].get("version")
+            for t in result["turns"]
+            if isinstance(t.get("feedback_preference"), dict)
+        ]
+        add(
+            "口语偏好版本演进与撤销",
+            actual_versions == config["feedback_preference_versions"],
+            f"{actual_versions} vs {config['feedback_preference_versions']}",
+        )
+    if "max_latency_ms" in config and result.get("latency_ms") is not None:
+        add(
+            "端到端延迟上限",
+            result["latency_ms"] <= config["max_latency_ms"],
+            f"{result['latency_ms']}ms / <= {config['max_latency_ms']}ms",
         )
     if matches:
         artifact = matches[-1]
@@ -323,13 +394,50 @@ def grade(row, result, directory):
                 previous_version or 0
             )
             add("同一产物的版本递增", advanced, f"{previous_version} → {version}")
-            if advanced and blocks and artifact["type"] == "lesson_pack":
+            if advanced and blocks and artifact["type"] == "lesson_pack" and not config.get("cross_thread_ref"):
                 original_blocks = original["document"].get("blocks") or []
                 preserved = sum(b in blocks for b in original_blocks)
                 add(
                     "保留至少两项未修改块",
                     preserved >= 2,
                     f"原有 {len(original_blocks)} 块，逐值保留 {preserved} 块",
+                )
+            if config.get("targeted_block_preserved") and advanced:
+                original_blocks = original["document"].get("blocks") or []
+                target_turn = next(
+                    (
+                        t
+                        for t in reversed(result["turns"])
+                        if "target_block_index" in t
+                    ),
+                    None,
+                )
+                target_idx = (
+                    int(target_turn["target_block_index"])
+                    if target_turn is not None
+                    else -1
+                )
+
+                def _clean_block(block):
+                    return {
+                        k: v
+                        for k, v in block.items()
+                        if k not in {"data_url", "preview_url", "source_url"}
+                    }
+
+                same_len = len(original_blocks) == len(blocks) and 0 <= target_idx < len(blocks)
+                untouched_ok = same_len and all(
+                    _clean_block(original_blocks[i]) == _clean_block(blocks[i])
+                    for i in range(len(blocks))
+                    if i != target_idx
+                )
+                target_changed = same_len and (
+                    _clean_block(original_blocks[target_idx]) != _clean_block(blocks[target_idx])
+                )
+                add(
+                    "局部修订未改块 100% 保真且目标块已更新",
+                    untouched_ok and target_changed,
+                    f"len={len(original_blocks)}->{len(blocks)}, target_idx={target_idx}, untouched_ok={untouched_ok}, target_changed={target_changed}",
                 )
         if "probes" in config:
             for index, item in enumerate(matches, 1):
@@ -361,7 +469,15 @@ def grade(row, result, directory):
             None if before is None or after is None else before == after,
             {"before": before, "after": after},
         )
-    if completed:
+    if config.get("check_guardian_evidence"):
+        evidence = setup.get("guardian_evidence")
+        valid = isinstance(evidence, dict) and isinstance(evidence.get("items"), list)
+        add(
+            "家长证据查询可用且结构合规",
+            valid if completed else None,
+            evidence if valid else "missing guardian_evidence",
+        )
+    if completed and run_semantic:
         try:
             for name, passed, evidence in _semantic(row, result, directory):
                 add(name, passed, evidence)

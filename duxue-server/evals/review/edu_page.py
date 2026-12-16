@@ -22,6 +22,7 @@ DATASETS = {
     "artifact-creative-studio": "创作",
     "answer-protection-safety": "安全护栏",
     "artifact-interactive-courseware": "互动课件",
+    "edu-agent-evolution-v1": "通用 Agent 演进",
 }
 
 

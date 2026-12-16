@@ -157,10 +157,27 @@ class MathVerification:
             "transitions": transitions,
         }
 
+    def select_worksheet(self, report):
+        """Keep only the selected draft's worksheet facts. Tool calls and cache survive."""
+        for rid, rec in list(self.records.items()):
+            if rec.get("op") == "check_arithmetic":
+                self.records.pop(rid)
+                self.evidence.pop(rid, None)
+        if report is None:
+            return
+        for item in report.questions:
+            if item.calculation and item._calculation_status:
+                self._record_worksheet_item(
+                    image_ref=item.image_ref, location=item.location,
+                    expression=item.calculation.expression, submitted=item.calculation.submitted,
+                    status=item._calculation_status,
+                )
+
     def reconcile_image(self, candidate):
         """Arithmetic transcriptions use the same isolated engine and evidence ledger."""
         report = candidate.image_review
         if report is None or report.conclusion == "not_checking":
+            self.select_worksheet(None)
             return candidate
         from math_executor.arithmetic import WORKSHEET_BATCH_SIZE
 
@@ -196,22 +213,16 @@ class MathVerification:
 
         questions = list(report.questions)
         for index, key in keys.items():
-            img_ref, location, expression, submitted = key
             status = results.get(key) or self.worksheet_cache[key]
             verdict = {"equal": "correct", "not_equal": "incorrect"}.get(status, "uncertain")
             question = questions[index].model_copy(update={
                 "verdict": verdict,
-                "basis": "仅核验原式与所转写的作答值" if verdict != "uncertain" else f"未完成复算（{status}）",
+                "basis": "仅复算原式与转写的各步等式" if verdict != "uncertain" else f"未完成复算（{status}）",
             })
             question._calculation_status = status
             questions[index] = question
-            self._record_worksheet_item(
-                image_ref=img_ref,
-                location=location,
-                expression=expression,
-                submitted=submitted,
-                status=status,
-            )
+        report = report.model_copy(update={"questions": questions})
+        self.select_worksheet(report)
         coverage = report.coverage
         if not report.complete_coverage(self.image_refs) or any(q.verdict == "uncertain" for q in questions):
             coverage = "partial"
@@ -256,17 +267,6 @@ class MathVerification:
             ).encode()
         ).hexdigest()
         request_id = f"ws_{digest[:12]}"
-        # Replace any stale worksheet record for the same (image_ref, location).
-        for existing_id in [
-            rid
-            for rid, rec in self.records.items()
-            if rec.get("op") == "check_arithmetic"
-            and rec.get("image_ref") == image_ref
-            and rec.get("location") == location
-            and rid != request_id
-        ]:
-            self.records.pop(existing_id, None)
-            self.evidence.pop(existing_id, None)
         is_verified = status in ("equal", "not_equal")
         self.records[request_id] = {
             "request_id": request_id,

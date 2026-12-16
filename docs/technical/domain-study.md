@@ -311,6 +311,12 @@ sequenceDiagram
 
 `StartCueView` 在读取时经 Planning 受权查询填入任务标题，标题不写回 `StartCue`。`GetStudySession` 也供 [Tutoring](domain-tutoring.md) 作受权 Query 使用，返回 `status`、`ward_id`、`task_id`。Guardian 不通过这些 Query 读取进行中的到点邀请。
 
+### 专注状态查询（目标设计）
+
+`GetWardFocusState(actor, ward_id, as_of) → {state, sprint_id?, topic?, version?, observed_at}`。供受权学生本人的 Agent 在每轮规划前调用，身份由服务端解析，时间取服务端时钟。读取已提交的 Sprint 和计时区间，计算当前有效状态，不修改计时或创建挑战。该路径不依赖历史任务与 StartCue。
+
+仅有效 active 轮次参与偏题软提醒。暂停、到时、结束或无挑战时不触发；状态读取失败返回 unknown，不推断专注或分心。展示前重查轮次与版本，切换对话不重置挑战。偏题语义由模型判断，用户确认切换只影响本次提醒，不解除作业保护。覆盖暂停后迟到的提醒、跨线程重问及新轮次替换旧轮次。
+
 ## 五、跨 Context 契约
 
 | 事件 | 生产者 | 消费者 | 幂等 | 失败 |

@@ -1,3 +1,4 @@
+import { MaterialPicker } from './features/chat/MaterialPicker';
 import type { Data, Resource } from './api/resources';
 import { useArtifactWorkbench } from './features/artifact/hooks/useArtifactWorkbench';
 import { BlockRenderer } from './renderers/blocks/BlockRenderer';
@@ -18,39 +19,8 @@ import {
 } from './workbench';
 export { COURSEWARE_FAILURE_MESSAGES } from "./workbench";
 
-function toPhotoDataUrl(raw: string): string {
-  const value = raw.trim();
-  if (!value) return '';
-  if (value.startsWith('data:')) return value;
-  const mime = value.startsWith('/9j/')
-    ? 'image/jpeg'
-    : value.startsWith('UklGR')
-      ? 'image/webp'
-      : value.startsWith('R0lGOD')
-        ? 'image/gif'
-        : 'image/png';
-  return `data:${mime};base64,${value}`;
-}
-
-function formatAnswerLine(answer: string, index: number, total: number): string {
-  const trimmed = answer.trim();
-  if (total <= 1) return trimmed;
-  if (/^(?:[（(]\s*\d+\s*[)）]|\d+\s*[.、:：)])/.test(trimmed)) return trimmed;
-  return `(${index + 1}) ${trimmed}`;
-}
-
-function buildPrintDocumentTitle(title: string, version: number | undefined, artifactId: string): string {
-  const cleanTitle = (title || '教学资源')
-    .replace(/[\\/:*?"<>|\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 60);
-  const shortId = artifactId.replace(/-/g, '').slice(0, 8);
-  return [cleanTitle || '教学资源', version ? `v${version}` : '', shortId]
-    .filter(Boolean)
-    .join('-');
-}
 export function Artifact({
+  openDelivery,
   resource,
   reload,
   loaded,
@@ -63,15 +33,16 @@ export function Artifact({
   retryCourseware,
   onPickBlock,
 }: {
+  openDelivery: (target: {id: string; version: number}) => void;
   resource: Resource;
   reload: number;
   loaded: (snapshot?: Data) => void;
   selectVersion: (version?: number) => void;
-  editInConversation: () => void;
+  editInConversation: (selection?: {anchor: string; index: number; version: number}) => void;
   editRetryPrompt: (prompt: string) => void;
   close: () => void;
   refresh: () => void;
-  derive: (prompt: string, kind: string, material?: File) => void;
+  derive: (prompt: string, kind: string, refs: Data[]) => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
   onPickBlock?: (selection: StageSelection) => void;
 }) {
@@ -86,24 +57,15 @@ export function Artifact({
     [rename, setRename] = useState<string>(),
     [deleting, setDeleting] = useState(false),
     [page, setPage] = useState(1),
-    [presentation, setPresentation] = useState(false),
     [dismissedRevErr, setDismissedRevErr] = useState(''),
     [pickerActive, setPickerActive] = useState(false),
     [acceptedVersion, setAcceptedVersion] = useState<number | null>(null),
     [showDiffOverlay, setShowDiffOverlay] = useState(true),
     [holdingCssCompare, setHoldingCssCompare] = useState(false);
-  const [printAnswers, setPrintAnswers] = useState(false);
-  const [sourcePhotos, setSourcePhotos] = useState<string[]>([]);
-  const panel = useRef<HTMLDivElement>(null);
   const actionMenu = useRef<HTMLDetailsElement>(null);
   function closeMenu() {
     if (actionMenu.current) actionMenu.current.open = false;
   }
-  useEffect(() => {
-    const update = () => setPresentation(!!document.fullscreenElement);
-    document.addEventListener('fullscreenchange', update);
-    return () => document.removeEventListener('fullscreenchange', update);
-  }, []);
   useEffect(() => {
     setAcceptedVersion(null);
   }, [resource.artifact_id]);
@@ -166,34 +128,23 @@ export function Artifact({
     resource.artifact_type === 'grading_report'
       ? data?.page_count ? '/api/' + path + '/images/' : resource.source
       : undefined;
+  const [sourceRef, setSourceRef] = useState<Data>();
   async function continueFrom(block: Data, course: boolean) {
-    const version = data?.version ?? data?.current_version?.version_no;
-    const action = course ? '制作讲解课件' : '出两道巩固变式题';
-    const kind = course ? 'interactive_courseware' : 'lesson_pack';
-    const reference = [data?.title, version && 'v' + version, block.page && '第 ' + block.page + ' 页', block.label].filter(Boolean).join(' · ');
-    const prompt = `针对「${reference}」中的这道题${action}。
-${block.stem}`.slice(0, 2400);
-    if (!source || !block.page) {
-      derive(prompt, kind);
-      return;
-    }
+    if (!data?.version) return;
     setBusy(true);
     try {
-      const response = await fetch(source + (block.page - 1), {
-        cache: 'no-store',
-      });
-      if (!response.ok)
-        throw new Error('无法读取这道题的原页，请重新打开资源后重试');
-      const blob = await response.blob();
-      derive(
-        prompt,
-        kind,
-        new File(
-          [blob],
-          '材料第' + block.page + '页.' + (blob.type.split('/')[1] || 'png'),
-          { type: blob.type },
-        ),
-      );
+      const options = await api('v1/agent/materials/' + resource.artifact_id + '?version=' + data.version);
+      const index = data.blocks.indexOf(block);
+      const part = options.parts.find((p: Data) => p.index === index);
+      if (!part) throw new Error(pick('材料片段不可用', 'Selection unavailable'));
+      const refs = [part.ref];
+      if (source && block.page) {
+        const image = options.images.find((img: Data) => img.page === block.page);
+        if (!image) throw new Error(pick('原图不可用', 'Source image unavailable'));
+        refs.push(image.ref);
+      }
+      derive(course ? '根据选中材料制作讲解课件' : '根据选中材料出两道巩固变式题',
+        course ? 'interactive_courseware' : 'lesson_pack', refs);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -225,41 +176,13 @@ ${block.stem}`.slice(0, 2400);
     ? (controls?.version_summaries || []).map((item: Data) => item.version_no)
     : controls?.versions || [];
   const saved = data?.saved || data?.retention_status === 'saved';
-  const photoCount = typeof data?.photo_count === 'number' ? data.photo_count : 0;
-  useEffect(() => {
-    setSourcePhotos([]);
-    if (!cw || !hasCourseware || (!saved && photoCount <= 0)) return;
-    let alive = true;
-    api(path + '/photos')
-      .then((res) => {
-        if (!alive) return;
-        const list = Array.isArray(res?.photos)
-          ? res.photos
-              .filter((item: unknown): item is string => typeof item === 'string' && Boolean(item.trim()))
-              .map(toPhotoDataUrl)
-          : [];
-        setSourcePhotos(list);
-      })
-      .catch(() => {
-        if (alive) setSourcePhotos([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [cw, hasCourseware, path, photoCount, saved]);
+  const review = () => openDelivery({ id: resource.artifact_id, version });
   const paperDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (deleting && !paperDialog.current?.open) paperDialog.current?.showModal();
   }, [deleting]);
   return (
-    <section
-      className={
-        'paper ' +
-        (presentation ? 'presenting ' : '') +
-        (printAnswers ? 'with-answers' : '')
-      }
-      ref={panel}
-    >
+    <section className="paper">
       <div className="paperhead">
         <div className="paper-heading">
           <div className="paper-identity">
@@ -267,6 +190,9 @@ ${block.stem}`.slice(0, 2400);
             <h2>{data?.title || resource.title || pick('教学资源', 'Resource')}</h2>
             <div className="paper-meta">
               {version && <span>v{version}</span>}
+              {data?.material_refs?.map((ref: Data, i: number) =>
+                <button key={i} type="button" onClick={() => setSourceRef(ref)}>{pick('来源', 'Source')} {i+1}</button>)}
+              {sourceRef && <MaterialPicker source={sourceRef} close={() => setSourceRef(undefined)}/>}
               {verificationLabels[effectiveVerification] && (
                 <span className="status-badge" data-status={effectiveVerification}>{verificationLabels[effectiveVerification]}</span>
               )}
@@ -280,7 +206,7 @@ ${block.stem}`.slice(0, 2400);
             </div>
           </div>
           <div className="paper-actions">
-            {cw && hasCourseware && !presentation && !historical && onPickBlock && (
+            {cw && hasCourseware && !historical && onPickBlock && (
               <button
                 type="button"
                 aria-pressed={pickerActive}
@@ -291,27 +217,10 @@ ${block.stem}`.slice(0, 2400);
                 {pickerActive ? pick('取消点选 (Esc)', 'Cancel Pick (Esc)') : pick('点选提问', 'Pick & Ask')}
               </button>
             )}
-            {cw && hasCourseware && (
-              <button className="primary" onClick={() => {
-                if (presentation) {
-                  setPresentation(false);
-                  if (document.fullscreenElement) void document.exitFullscreen();
-                } else {
-                  setPresentation(true);
-                  panel.current?.requestFullscreen?.().catch(() => {});
-                }
-              }}>
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
-                  {presentation ? (
-                    <path d="M6 6h12v12H6z" />
-                  ) : (
-                    <path d="M8 5v14l11-7z" />
-                  )}
-                </svg>
-                {presentation ? pick('退出授课', 'Exit Fullscreen') : pick('全屏授课', 'Present')}
-              </button>
+            {version && (!cw || hasCourseware) && (
+              <button className="primary" onClick={review}>{pick('全屏授课', 'Present')}</button>
             )}
-            {!presentation && data && !historical && (!cw || hasCourseware) && (
+            {data && !historical && (!cw || hasCourseware) && (
               <button
                 type="button"
                 className={saved ? 'paper-saved-btn' : 'paper-save-btn'}
@@ -321,7 +230,7 @@ ${block.stem}`.slice(0, 2400);
                 {saved ? pick('已保存', 'Saved') : pick('保存到资源库', 'Save to Library')}
               </button>
             )}
-            {!presentation && data && (
+            {data && (
               <details className="paper-menu" ref={actionMenu}
                 onBlur={(event) => {
                   if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -364,42 +273,15 @@ ${block.stem}`.slice(0, 2400);
                       </>}
                     </>
                   )}
-                  {resource.artifact_type === 'lesson_pack' && (
-                    <label className="paper-print-answers">
-                      <input type="checkbox" checked={printAnswers} onChange={(e) => setPrintAnswers(e.target.checked)} />
-                      {pick('打印参考答案', 'Include Answer Key')}
-                    </label>
-                  )}
-                  <button
-                    onClick={() => {
-                      closeMenu();
-                      const prevTitle = document.title;
-                      document.title = buildPrintDocumentTitle(
-                        data.title || resource.title || pick('教学资源', 'Resource'),
-                        version,
-                        resource.artifact_id,
-                      );
-                      const restore = () => {
-                        document.title = prevTitle;
-                        window.removeEventListener('afterprint', restore);
-                      };
-                      window.addEventListener('afterprint', restore, { once: true });
-                      window.print();
-                      setTimeout(restore, 1000);
-                    }}
-                  >
-                    {pick('打印 / PDF', 'Print / PDF')}
-                  </button>
+                  {version && <button onClick={review}>{pick('打印 / PDF', 'Print / PDF')}</button>}
                   {!cw && !historical && ['pdf', 'docx', 'pptx', 'png'].map((format) => (
-                    <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}`}
-                      download onClick={closeMenu}>{pick('导出 ', 'Export ')}{format.toUpperCase()}</a>
+                    <a key={format} href={`/api/v1/artifacts/${resource.artifact_id}/export?format=${format}&version=${version}&audience=teacher`}
+                      download onClick={closeMenu}>{pick('教师原稿 ', 'Teacher original ')}{format.toUpperCase()}</a>
                   ))}
                 </div>
               </details>
             )}
-            {!presentation && (
-              <button className="paper-close" aria-label={pick('关闭资源', 'Close')} title={pick('关闭资源', 'Close')} onClick={close}>×</button>
-            )}
+            <button className="paper-close" aria-label={pick('关闭资源', 'Close')} title={pick('关闭资源', 'Close')} onClick={close}>×</button>
           </div>
         </div>
         {rename !== undefined && (
@@ -470,7 +352,7 @@ ${block.stem}`.slice(0, 2400);
                       </button>
                     </div>
                   )}
-                {!presentation && deliveryGrade !== 'verified' && (
+                {deliveryGrade !== 'verified' && (
                   <div className="courseware-revision-failed" role="status">
                     <span>
                       {deliveryGrade === 'fallback_only' ? '已降级为静态步骤草稿：' : '草稿待核对：'}
@@ -491,7 +373,7 @@ ${block.stem}`.slice(0, 2400);
                     </button>
                   </div>
                 )}
-                {curVer?.methodology_key && !presentation && (
+                {curVer?.methodology_key && (
                   <p className="mathstage-meta">
                     核心思路：{curVer.methodology_key}
                   </p>
@@ -520,7 +402,6 @@ ${block.stem}`.slice(0, 2400);
                   const untouchedCount =
                     totalBlocks > touchedCount ? totalBlocks - touchedCount : 0;
                   if (
-                    presentation ||
                     data.active_revision_pending ||
                     !version ||
                     version < 2 ||
@@ -609,11 +490,10 @@ ${block.stem}`.slice(0, 2400);
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
-                    presentation={presentation}
+                    presentation={false}
                     pickerActive={pickerActive}
                     holdCompareCss={holdingCssCompare}
                     diffOverlay={
-                      !presentation &&
                       !historical &&
                       version &&
                       version >= 2 &&
@@ -685,7 +565,7 @@ ${block.stem}`.slice(0, 2400);
                         onClick={() =>
                           derive(
                             '请先生成一份可直接授课的分步板书与文字讲义：' + basePrompt,
-                            'lesson_pack',
+                            'lesson_pack', [],
                           )
                         }
                       >
@@ -733,168 +613,19 @@ ${block.stem}`.slice(0, 2400);
                   </div>
                 )}
                 {data.blocks?.map((block: ArtifactBlock, i: number) => (
-                  <BlockRenderer key={block.block_id || i} block={block} mediaMessage={data.media_message}
-                    busy={busy} reviewFilter={reviewFilter} setPage={setPage} continueFrom={continueFrom}/>
+                  <div key={block.block_id || i}>
+                    {!historical && data.revision_anchors?.[i] && (
+                      <button type="button" className="revise-block"
+                        disabled={busy || ['queued', 'running'].includes(data.media_status)}
+                        onClick={() => editInConversation({anchor: data.revision_anchors[i], index: i, version})}>
+                        {pick(`只改第 ${i + 1} 段`, `Edit block ${i + 1}`)}
+                      </button>
+                    )}
+                    <BlockRenderer block={block} mediaMessage={data.media_message}
+                      busy={busy} reviewFilter={reviewFilter} setPage={setPage} continueFrom={continueFrom}/>
+                  </div>
                 ))}
               </div>
-            </div>
-          )}
-          {cw && hasCourseware && (
-            <div className="printonly courseware-print">
-              <article>
-                <header className="courseware-print-header">
-                  <div className="courseware-print-kicker">知芽 · 互动课件讲义</div>
-                  <h3>{data.title || resource.title || '互动课件'}</h3>
-                  <div className="courseware-print-pills">
-                    {version && <span className="print-pill">v{version}</span>}
-                    {data.verification_summary?.subject &&
-                      data.verification_summary.subject !== 'general' && (
-                        <span className="print-pill">{data.verification_summary.subject}</span>
-                      )}
-                    {verificationLabels[effectiveVerification] && (
-                      <span className="print-pill status" data-status={effectiveVerification}>
-                        {verificationLabels[effectiveVerification]}
-                      </span>
-                    )}
-                  </div>
-                </header>
-                {(data.verification_summary?.stem_text || data.prompt_text || sourcePhotos.length > 0) && (
-                  <section className="print-card print-stem-card">
-                    <h4 className="print-card-title">原题</h4>
-                    {(data.verification_summary?.stem_text || data.prompt_text) && (
-                      <Rich text={data.verification_summary?.stem_text || data.prompt_text} />
-                    )}
-                    {sourcePhotos.length > 0 && (
-                      <div className="print-source-photos">
-                        {sourcePhotos.map((src, idx) => (
-                          <img
-                            key={idx}
-                            src={src}
-                            alt={`原题配图 ${idx + 1}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-                {curVer?.methodology_key && (
-                  <section className="print-card print-idea-card">
-                    <h4 className="print-card-title">核心思路</h4>
-                    <Rich text={curVer.methodology_key} />
-                  </section>
-                )}
-                {(() => {
-                  const steps: Data[] = Array.isArray(curVer?.steps) ? curVer.steps : [];
-                  const approaches: Data[] = Array.isArray(data.verification_summary?.approaches)
-                    ? data.verification_summary.approaches
-                    : [];
-                  const finalAnswers: string[] = Array.isArray(data.verification_summary?.final_answers)
-                    ? data.verification_summary.final_answers.filter(Boolean)
-                    : [];
-                  const summaryAnswer: string = String(data.verification_summary?.summary_answer || '').trim();
-                  const fallbackSummary: string = String(curVer?.fallback_summary || '').trim();
-                  const stemText: string = String(
-                    data.verification_summary?.stem_text || data.prompt_text || '',
-                  ).trim();
-                  const showFallbackSummary =
-                    steps.length === 0 &&
-                    approaches.length === 0 &&
-                    Boolean(fallbackSummary) &&
-                    fallbackSummary !== summaryAnswer &&
-                    fallbackSummary !== stemText;
-                  return (
-                    <>
-                      {(steps.length > 0 || approaches.length > 0 || showFallbackSummary) && (
-                        <section className="print-section print-solution-section">
-                          <h4 className="print-section-heading">完整解析</h4>
-                          {steps.length > 0 && (
-                            <ol className="print-step-list">
-                              {steps.map((step: Data, idx: number) => (
-                                <li key={step.step_id || idx} className="print-step-item">
-                                  <span className="print-step-num">{idx + 1}</span>
-                                  <div className="print-step-body">
-                                    {step.title && <strong className="print-step-title">{step.title}</strong>}
-                                    {step.action_what && <Rich text={step.action_what} />}
-                                    {step.thinking_why && (
-                                      <div className="print-step-pitfall">
-                                        <strong>思路提示：</strong>
-                                        <Rich text={step.thinking_why} />
-                                      </div>
-                                    )}
-                                  </div>
-                                </li>
-                              ))}
-                            </ol>
-                          )}
-                          {steps.length === 0 && approaches.length > 0 && (
-                            <div className="print-approaches">
-                              {approaches.map((approach: Data, aIdx: number) => {
-                                const milestones: Data[] = Array.isArray(approach.milestones)
-                                  ? approach.milestones
-                                  : [];
-                                return (
-                                  <div key={approach.id || aIdx} className="print-approach-card">
-                                    {approach.name && (
-                                      <div className="print-approach-head">
-                                        {approaches.length > 1 && (
-                                          <span className="print-approach-badge">解法 {aIdx + 1}</span>
-                                        )}
-                                        <h5>{approach.name}</h5>
-                                      </div>
-                                    )}
-                                    {milestones.length > 0 && (
-                                      <ol className="print-step-list">
-                                        {milestones.map((m: Data, mIdx: number) => (
-                                          <li key={m.id || mIdx} className="print-step-item">
-                                            <span className="print-step-num">{mIdx + 1}</span>
-                                            <div className="print-step-body">
-                                              {m.goal && <Rich text={m.goal} />}
-                                              {m.canonical_target && (
-                                                <div className="print-step-target">
-                                                  <Rich text={m.canonical_target} />
-                                                </div>
-                                              )}
-                                              {Array.isArray(m.common_pitfalls) && m.common_pitfalls.length > 0 && (
-                                                <p className="print-step-pitfall">
-                                                  <strong>易错提示：</strong>
-                                                  {m.common_pitfalls.join('；')}
-                                                </p>
-                                              )}
-                                            </div>
-                                          </li>
-                                        ))}
-                                      </ol>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {showFallbackSummary && (
-                            <div className="print-card">
-                              <Rich text={fallbackSummary} />
-                            </div>
-                          )}
-                        </section>
-                      )}
-                      {(finalAnswers.length > 0 || summaryAnswer) && (
-                        <section className="print-card print-final-answer">
-                          <h4 className="print-card-title">参考答案</h4>
-                          {finalAnswers.length > 0 ? (
-                            <Rich
-                              text={finalAnswers
-                                .map((a, i) => formatAnswerLine(a, i, finalAnswers.length))
-                                .join('\n\n')}
-                            />
-                          ) : (
-                            <Rich text={summaryAnswer} />
-                          )}
-                        </section>
-                      )}
-                    </>
-                  );
-                })()}
-              </article>
             </div>
           )}
         </>

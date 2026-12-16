@@ -60,3 +60,18 @@ test('chat route helper builds and parses /chat/<threadId> paths cleanly', () =>
   assert.equal(parseChatThreadId('/chat/'), '');
   assert.equal(parseChatThreadId('/chat/' + id + '/extra'), '');
 });
+
+test('material preview is a read-only resource', () => {
+  assert.equal(allowed('GET', 'v1/agent/materials/' + id), true);
+  assert.equal(allowed('POST', 'v1/agent/materials/' + id), false);
+  assert.equal(allowed('GET', 'v1/agent/materials/other'), false);
+});
+
+test('delivery is versioned and read only', () => {
+  for (const suffix of ['', '/export']) {
+    const path = `v1/artifacts/${id}/versions/2/delivery${suffix}`;
+    assert(allowed('GET',path));
+    assert(!allowed('POST',path));
+    assert(!allowed('GET',path.replace('/2/','/0/')));
+  }
+});

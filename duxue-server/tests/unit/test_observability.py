@@ -514,3 +514,23 @@ def test_named_tutoring_stages_are_exported_to_langfuse(name):
     assert _should_export_to_langfuse(span)
     span.instrumentation_scope.name = 'untrusted.instrumentation'
     assert not _should_export_to_langfuse(span)
+
+
+def test_reference_turn_suppresses_material_traces_and_resets(monkeypatch):
+    from app.agent_specs.execution_trace import payload, private_materials
+    from app.infrastructure.observability import telemetry
+
+    span = MagicMock()
+    audit = MagicMock()
+    monkeypatch.setattr(telemetry, "_audit_logger", audit)
+    secret = "原作里的未公开段落"
+    with private_materials(True):
+        with private_materials(False):
+            assert secret not in str(payload({"material": secret}))
+            telemetry.set_observation_payload(span, input=secret, output=secret)
+            telemetry.record_agent_output(secret)
+            assert secret not in str(audit.mock_calls)
+            span.set_attribute.assert_not_called()
+    telemetry.set_observation_payload(span, input="ordinary")
+    span.set_attribute.assert_called_once()
+    assert payload("ordinary") == "ordinary"

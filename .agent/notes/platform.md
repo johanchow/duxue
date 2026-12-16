@@ -152,6 +152,8 @@
 
 ## 注意
 
+- 2026-12-16，PR #149 的 Guardian Web 浏览器回归在提取 Chromium 打印 PDF 的文字时因缺少 PyMuPDF 失败。浏览器任务需显式安装测试依赖，本地和 CI 共用 [依赖清单](../../duxue-web/tests/requirements.txt)。PDF 内容断言继续核对公开内容存在、私有内容未进入学生版。
+
 - 2026-12-14 Guardian Web 国际化后，英文浏览器会按 `navigator.language` 将首页登录按钮显示为 `Sign In`。依赖中文无障碍名称的 Playwright 用例需在创建页面时显式设置 `locale: 'zh-CN'`。CI 启动时首次 `curl` 被拒绝后重试成功，本次失败发生在登录按钮定位。
 
 - 2026-12-14 `SMS_PROVIDER` 改为显式配置后，Server CI 未启用 SMS，手机号注册、验证码风控和 PostgreSQL 并发注册共四例提前返回 400。PNVS 合约和集成测试使用 `enable_pnvs` fixture 设置供应商，测试结束后恢复环境变量。
@@ -447,3 +449,8 @@
 - 2026-12-10，ECS 根盘有约 24 GB 空间后重跑 Server 部署，仍卡在 GHCR 拉取。通过本机转运 main `7efe47b` 的三套官方 OCI 镜像，在 ECS 校验 24 个 OCI 对象与镜像摘要后导入。取消仍停在 pull 的 run `48295496726` 第 2 次尝试，再用同一套 Compose 完成迁移、R14 预检和六个容器切换。切换期间公网 API 曾返回 502，服务健康后返回 200。正式 Admin 通过发布 API 发布 R15（`711a371a-9000-4cbe-8516-727978836828`），完整 86 文件与测试 R25 相同。API、worker、solving-worker 的五个进程均回执加载 R15，证据保存于 promotion 目录的 `verified-final.json`。测试另有工作草稿，发布源固定为 R25 快照。
 - 2026-12-10，Ward 端接入统一 `edu.main-agent` + 代码确定性 `RolePolicy`（见 [Agent 设计 §4.5](../../docs/technical/design-agent.md)）：`MainAgentStep` 仅新增单个可选字段 `teaching_policy: homework|pronunciation|standard|None`，通过 `resolve_effective_teaching_policy` 代码硬隔离（成人角色恒为 `None`，Ward 缺省安全回落 `homework`）；Ward 处于 `homework`/`pronunciation` 时代码硬锁禁止直接 `respond` 并强制转入 `edu.homework_tutoring`，纯文本 `standard` 可由 `edu.main-agent` 直接回复或路由至 `edu.creative_studio`。`contracts.py` 与 `education_workspace.py` 保留历史快照向后兼容（未重启旧 `8011` 执行器时亦可校验通过）。测试 Admin `working-draft`（`cdd95fc7-3bc1-4984-b391-89f7a7db55ac`）已同步 `agents/edu.main-agent.json` 的 Ward `teaching_policy` Prompt、Markdown 排版规则与 `output_schema` 至 rev 5（digest `d4a6cc3c…`）并通过 `preflight`；`ruff` 与 `tests/unit/agent/test_edu_general_agent_split.py`、`tests/unit/companion/` 35 passed（未发布生产）。
 - 2026-12-11，修复整页作业核验误杀与兜底透传：`image_review.py` 判重键改为 `(image_ref, location, task.strip())` 避免同一大题号下多小题触发 `duplicate_image_review_question`，并补充统一的 `_PROTOCOL_HINTS` 协议不变量反馈供模型重试自愈；`tutor_loop.py` 与 `tutoring_workflow.py` 透传 `model_time_budget_exhausted` / `image_review_protocol_error` 至 `fallback_text` 输出可操作的用户引导。`ruff` 与 `tests/unit/tutoring/` + `test_edu_general_agent_split.py` 360 passed。
+- 2026-12-16，测试 Admin 工作草稿 `8d9d400c-38b7-4fee-a794-dcbd40930360` revision 3 已回读并通过 preflight，摘要 `2d61ae66…`，未发布。升级入口见 [Agent §4.6](../../docs/technical/design-agent.md#46-双端能力注册与发布检查目标设计)。旧版绘本生成器会移除图片，需同时验证审核和生成两个组件。
+- 2026-12-16，第二阶段复用既有 JSON，无新增迁移。只读检查 .env 的 duxue-test 为 20261129_51，产物根与版本字段存在，未应用无关迁移 20261214_52。隔离 PostgreSQL 集成测试需将同一套 PostgreSQL 14 的 bin 置于 PATH 首位，避免混用 libpq 18 的 initdb、pg_ctl 和 14 的 postgres。
+
+- 2026-12-16，测试 Admin 工作草稿 revision 7（a4f672556c23）已回读和预检，旧进程无法加载新契约，重新加载本机 8011 后核对一致。联调库 duxue-test 已备份并核对 20261216_53。评估开关和升级方式见[配置与迁移](../../docs/technical/design-agent.md#教学闭环的配置与迁移)。真实模型回放发现离线裁判会把概念解释缺少反问误判为失败，也会混淆不同轮次的请求。按请求与实际交付逐轮配对，保留分歧供校准。案例见[教学闭环回归](../../docs/technical/eval-offline.md#教学闭环回归与度量)。
+- 2026-12-16，测试 Admin 工作草稿 rev11（89e1e82b132c）回读及预检通过。图片核验使用独立证据提示和 low 思考强度，普通文字沿用原配置。证据诊断为可选字段，缺失时不放宽拒绝。两次原图回放交付可见两题，故意错判第二题的反例被定位到 row=2、verdict。小样本不足以评估整体误拒率，参见[回放设计](../../docs/technical/eval-offline.md#现有链路缺陷回归)。

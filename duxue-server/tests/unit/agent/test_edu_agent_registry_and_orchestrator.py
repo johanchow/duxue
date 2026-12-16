@@ -363,3 +363,20 @@ def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     widened_role["tools/ward_context.read_summary.json"]["allowed_roles"].append("ward")
     with pytest.raises(ValueError, match="exceed code ceiling"):
         configured_tools(widened_role)
+
+
+@pytest.mark.parametrize("action", ["call_tool", "respond"])
+def test_cancel_while_planning_fences_late_step(monkeypatch, action):
+    store = AgentRunStore()
+    tools, skills = build_default_registries()
+    engine = EduAgentOrchestrator(tool_registry=tools, skill_registry=skills, run_store=store)
+    monkeypatch.setattr(engine.executor, "execute", lambda **kw: pytest.fail("late tool"))
+    def plan(state):
+        run_id = next(iter(store._runs))
+        store.cancel(run_id, owner_id="owner")
+        return OrchestratorStep(action=action, tool_id="web.search", content="late")
+
+    result = engine.run(ctx=ToolContext(actor_id="owner", actor_role="teacher"),
+                        message="探索", planner=plan)
+    assert result.status == store.get(result.run_id).status == "cancelled"
+    assert store.get(result.run_id).result is None

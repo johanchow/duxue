@@ -54,6 +54,10 @@ def apply(db, work, action, pages=None):
         )
         number = latest + 1
         db.add(ArtifactVersion(work_id=work.id, number=number, pages=pages))
+        sources = (work.payload or {}).get("version_sources", {})
+        previous = sources.get(str(work.branch[work.cursor]))
+        if previous:
+            work.payload = {**work.payload, "version_sources": {**sources, str(number): previous}}
         work.branch = [*active_prefix(work.branch, work.cursor), number]
         work.cursor += 1
     else:

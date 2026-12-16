@@ -34,6 +34,10 @@ jobs:
       - run: bash tests/deployment.sh
       - run: bash tests/release-trigger.sh
       - run: npx playwright install --with-deps chromium
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r tests/requirements.txt
       - env:
           CAPTCHA_PREFIX: test-prefix
           CAPTCHA_WEB_SCENE_ID: test-web-scene

@@ -278,7 +278,7 @@ def _chunk_text_lines(text: str, *, max_chars: int = 420) -> list[str]:
 
 
 def _render_svg_to_png_bytes(svg_source: str) -> bytes | None:
-    """Best-effort offline SVG -> PNG rasterization for Office embedding."""
+    """Rasterize offline. A viewBox-only SVG needs an explicit nonzero layout width."""
     if not svg_source or not svg_source.strip():
         return None
     try:
@@ -288,7 +288,7 @@ def _render_svg_to_png_bytes(svg_source: str) -> bytes | None:
         html_doc = (
             "<!doctype html><html><body style='margin:0;padding:12px;background:#fff;"
             "display:inline-block;'>"
-            f"<img src='data:image/svg+xml;base64,{encoded}' style='max-width:960px;height:auto;'/>"
+            f"<img src='data:image/svg+xml;base64,{encoded}' style='width:960px;height:auto;max-height:1600px;object-fit:contain;'/>"
             "</body></html>"
         )
         with sync_playwright() as p:
@@ -305,7 +305,7 @@ def _render_svg_to_png_bytes(svg_source: str) -> bytes | None:
                 )
                 page.set_content(html_doc, wait_until="load", timeout=10000)
                 img_el = page.locator("img")
-                return img_el.screenshot(type="png")
+                return img_el.screenshot(type="png", timeout=5000)
             finally:
                 browser.close()
     except Exception:

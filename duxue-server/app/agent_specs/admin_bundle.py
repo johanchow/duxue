@@ -93,7 +93,12 @@ def _artifact_document(raw):
 def _frozen(doc):
     result = copy.deepcopy(doc)
     from app.agent_specs.visual_delivery import strip_extension
+    from app.agent_specs.worksheet_review import (
+        strip_extension as strip_worksheet_extension,
+    )
+
     strip_extension(result)
+    strip_worksheet_extension(result)
     if doc.get("kind") in {"agent", "gate", "tool"}:
         result.pop("display_name", None)
         result.pop("description", None)
@@ -113,6 +118,7 @@ def _frozen(doc):
                 "guardian_t1_reasoning_effort",
                 "guardian_crop_handoff",
                 "guardian_distance_evidence",
+                "worksheet_thinking_effort",
             ):
                 model.pop(key, None)
         result["prompt"].pop("template")
@@ -155,6 +161,7 @@ _OPTIONAL_SYSTEM_FRAGMENTS: dict[str, tuple[str, ...]] = {
     "gates/tutoring.leak-judge.json": (
         "math_review",
         "image_review",
+        "worksheet_evidence",
         "visual_svg_geometry",
         "web_photo",
     ),
@@ -206,7 +213,7 @@ def contract_compatibility(files: dict) -> str:
     base_with_extensions = {
         **code_contract()["files"],
         **(mathstage.contracts(files) if mathstage.FILES <= set(files) else {}),
-        **({**creative_work.contracts(), creative_work.WORKFLOW_FILE: creative_work.workflow()} if creative_work.FILES <= set(files) else {}),
+        **({**creative_work.contracts(files), creative_work.WORKFLOW_FILE: creative_work.workflow()} if creative_work.FILES <= set(files) else {}),
         **(education_workspace.contracts(files) if education_workspace.has_workspace_files(files) else {}),
         **_intent_hints_contracts(files, code_contract()["files"]),
         **(web_search.upgraded_contracts(code_contract()["files"]) if web_search.FILE in files else {}),
@@ -315,7 +322,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
     has_observation = OBSERVATION_FILES <= file_names
     has_gaokao = GAOKAO_FILES <= file_names
     has_mentor = GUARDIAN_MENTOR_FILES <= file_names
-    creative = creative_work.contracts() if creative_work.FILES <= file_names else {}
+    creative = creative_work.contracts(bundle["files"]) if creative_work.FILES <= file_names else {}
     if creative:
         workflow_files.add(creative_work.WORKFLOW_FILE)
         if bundle["files"][creative_work.WORKFLOW_FILE] != creative_work.workflow():

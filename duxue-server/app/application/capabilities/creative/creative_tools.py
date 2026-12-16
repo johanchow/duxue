@@ -155,6 +155,7 @@ def compute_export_cache_key(
     title: str,
     blocks: list[dict[str, Any]],
     fmt: str,
+    scope: list | None = None,
     template_version: str = TEMPLATE_VERSION,
     renderer_version: str = RENDERER_VERSION,
 ) -> str:
@@ -164,6 +165,7 @@ def compute_export_cache_key(
             "title": title,
             "blocks": blocks,
             "format": fmt,
+            **({"scope": scope} if scope else {}),
             "template_version": template_version,
             "renderer_version": renderer_version,
         },
@@ -179,7 +181,9 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
     parts: list[str] = []
     for block in blocks:
         kind = str(block.get("kind") or "text")
-        if kind == "diagram":
+        if kind == "write_space":
+            parts.append("<div class='write-space'></div>")
+        elif kind == "diagram":
             fmt = str(block.get("format") or "svg").lower()
             src = str(block.get("source") or block.get("svg") or "")
             caption = str(block.get("caption") or block.get("title") or "")
@@ -264,6 +268,10 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
         "h1 { font-size: 22px; margin: 0 0 16px; border-bottom: 1px solid #e5e7eb; padding-bottom: 10px; }"
         "h2 { font-size: 16px; margin: 18px 0 8px; color: #111827; }"
         "h3 { font-size: 15px; margin: 0 0 6px; }"
+        ".write-space { height: 32mm; border-bottom: 1px solid #777; break-before: avoid; break-inside: avoid; }"
+        ".text-block { overflow-wrap: anywhere; break-inside: avoid; }"
+        ".image-block { break-before: avoid; break-inside: avoid; }"
+        ".image-block img { max-height: 130mm; object-fit: contain; }"
         "figure { margin: 16px 0; padding: 14px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fafafa; text-align: center; }"
         "figure svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }"
         "figure img { max-width: 100%; height: auto; border-radius: 6px; }"

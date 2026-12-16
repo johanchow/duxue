@@ -1,3 +1,4 @@
+import 'api/models/artifact_delivery.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -296,6 +297,23 @@ class ApiClient {
               '/wards/$wardId/tutoring-evidence/$problemId',
               queryParameters: {'date': _day(day)}))
           .data as Map);
+  Future<Uint8List> tutoringEvidenceImage(String wardId, DateTime day,
+      String problemId, String messageId, int index) async {
+    final response = await dio.get<List<int>>(
+        '/wards/$wardId/tutoring-evidence/$problemId/messages/$messageId/images/$index',
+        queryParameters: {'date': _day(day)},
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(response.data!);
+  }
+
+  Future<Map<String, dynamic>> feedbackPreference() async =>
+      Map<String, dynamic>.from((await dio.get('/v1/agent/feedback-preference')).data as Map);
+
+  Future<void> setFeedbackPreference(String? timing, int version) async {
+    await dio.put('/v1/agent/feedback-preference',
+        data: {'timing': timing, 'expected_version': version});
+  }
+
   Future<Map<String, dynamic>> eveningReport(String wardId, DateTime day,
       {int? version}) async {
     final date =
@@ -449,8 +467,10 @@ class ApiClient {
     required int? expectedThreadVersion,
     String? routeHint,
     String? tutoringIntent,
+    String? learnerAction,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
+    List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     void Function(String)? onStage,
   }) => _postReplyTurn(
@@ -462,13 +482,19 @@ class ApiClient {
           'expected_thread_version': expectedThreadVersion,
           if (routeHint != null) 'route_hint': routeHint,
           if (voiceDisplayText != null) 'voice_display_text': voiceDisplayText,
+          if (learnerAction != null) 'learner_action': learnerAction,
           if (tutoringIntent != null) 'tutoring_intent': tutoringIntent,
           if (structuredCommand != null) 'structured_command': structuredCommand,
+          if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
         },
         receiveTimeout: const Duration(seconds: 210),
         onStage: onStage,
       );
+
+  Future<Map<String, dynamic>> materialOptions(String id, [int? version]) async =>
+      Map<String, dynamic>.from((await dio.get('/v1/agent/materials/$id',
+        queryParameters: {if (version != null) 'version': version})).data as Map);
 
   Future<List<Map<String, dynamic>>> savedWorks() async {
     final works = <Map<String, dynamic>>[];
@@ -544,6 +570,7 @@ class ApiClient {
     String? commandId,
     String? skillHint,
     String? requestedArtifact,
+    List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     String mode = 'student_guide',
     void Function(String)? onStage,
@@ -556,6 +583,7 @@ class ApiClient {
           if (requestedArtifact != null) 'requested_artifacts': [requestedArtifact],
           if (threadId != null) 'thread_id': threadId,
           if (commandId != null) 'command_id': commandId,
+          if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
           'mode': mode,
         },
@@ -819,9 +847,22 @@ class ApiClient {
     }, options: Options(headers:{'X-Duxue-Thread-Id':thread}, receiveTimeout:const Duration(minutes:5)));
   }
 
-  Future<Uint8List> exportArtifact(String id, String format) async {
+  Future<DeliveryView> delivery(DeliveryRequest request) async {
+    final res = await dio.get<Map<String, dynamic>>(request.path,
+        queryParameters: request.params);
+    return request.parse(res.data!);
+  }
+
+  Future<Uint8List> exportDelivery(DeliveryRequest request, String format) async {
+    final res = await dio.get<List<int>>('${request.path}/export',
+        queryParameters: {...request.params, 'format': format},
+        options: Options(responseType: ResponseType.bytes));
+    return Uint8List.fromList(res.data!);
+  }
+
+  Future<Uint8List> exportArtifact(String id, String format, {int? version}) async {
     final res = await dio.get<List<int>>('/v1/artifacts/$id/export',
-        queryParameters: {'format': format},
+        queryParameters: {'format': format, 'audience': 'teacher', if (version != null) 'version': version},
         options: Options(responseType: ResponseType.bytes));
     return Uint8List.fromList(res.data!);
   }

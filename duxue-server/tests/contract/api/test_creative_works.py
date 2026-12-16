@@ -1,3 +1,4 @@
+import pytest
 from uuid import uuid4
 
 from app.agent_specs.creative_work import Story
@@ -360,3 +361,251 @@ def test_temporary_artifacts_follow_source_thread_lifecycle(db):
     assert exc.value.status_code == 404
     assert expire_temporary(db) == 1
     assert workspace_documents.owned(db, owner, saved_del.id).id == saved_del.id
+
+
+@pytest.mark.parametrize("main", [True, False])
+@pytest.mark.parametrize("status, off_topic", [
+    ("active", True), ("active", False), ("paused", True), ("ended", True),
+])
+def test_ward_image_creation_checks_focus_and_passes_picture(
+    client, db, monkeypatch, main, status, off_topic
+):
+    from types import SimpleNamespace
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.ports.companion import IntentProposal
+    from app.infrastructure.persistence.models import Sprint
+
+    ward = create_ward(db)
+    db.add(Sprint(ward_id=ward.id, status=status, topic="月亮", target_seconds=900))
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    key = f"ward/{ward.id}/companion/moon.png"
+    images = ["data:image/png;base64,YWJj"]
+    monkeypatch.setattr("app.api.v1.companion.storage.exists", lambda _: True)
+    monkeypatch.setattr(entry, "current_turn_images", lambda *_: images)
+    units = dict(entry.load_definitions().units)
+    schema = units["companion.intent"].output_schema
+    units["companion.intent"] = SimpleNamespace(output_schema={
+        **schema, "properties": {**schema["properties"], "off_sprint_topic": {"type": "boolean"}},
+    })
+    if main:
+        units["edu.main-agent"] = object()
+    else:
+        units.pop("edu.main-agent", None)
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    monkeypatch.setattr(ws, "run_main_step", lambda **kw: MainAgentStep(
+        action="run_skill", skill="edu.creative_studio", teaching_policy="standard"))
+    topics = []
+    def classify(self, **kwargs):
+        topics.append(kwargs.get("sprint_topic"))
+        return IntentProposal(intent="tutoring", teaching_policy="standard",
+                              creative_work=True, off_sprint_topic=off_topic)
+    monkeypatch.setattr(entry.ModelIntentClassifier, "propose", classify)
+    received = []
+    def generate(payload, *, images=None):
+        received.append(images)
+        return story("月球")
+    monkeypatch.setattr(creative_works, "generate", generate)
+    result = client.post("/v1/agent/turns", headers=headers, json={
+        "content": "根据我的草图画月球", "attachment_keys": [key],
+    })
+    assert result.status_code == 200, result.text
+    remind = status == "active" and off_topic
+    assert result.json()["interaction"]["kind"] == ("creative_focus_reminder" if remind else "creative_work")
+    assert received == ([] if remind else [images])
+    assert ("月亮" in topics) == (status == "active")
+
+
+def test_ward_image_must_reach_authorship_gate_before_author(monkeypatch):
+    import json
+    from pathlib import Path
+    from app.agent_specs.admin_bundle import compile_bundle
+    from app.agent_specs.creative_work import GATE
+    from app.agent_specs.definitions import use_definitions
+    from scripts.upgrade_agent_execution import upgrade
+
+    record = json.loads((Path(__file__).parents[2] / "fixtures/mathstage-admin.json").read_text())
+    record.update(kind="release", revision=1)
+    legacy = compile_bundle(record["bundle"])
+    upgraded = upgrade(record)
+    assert upgraded["digest"] != legacy.digest
+    assert upgrade(upgraded)["digest"] == upgraded["digest"]
+    image = "data:image/png;base64,YWJj"
+    calls = []
+
+    def judge(*, spec, user):
+        calls.append(spec.component_id)
+        assert user[-1]["image_url"]["url"] == image
+        return {"allow_creation": False}
+
+    monkeypatch.setattr(creative_works.components, "invoke_json_component", judge)
+    with use_definitions(legacy.catalog):
+        assert creative_works.generate({"instruction": "这是待交作业"}, images=[image]) is None
+    assert not calls
+    with use_definitions(compile_bundle(upgraded["bundle"]).catalog):
+        assert creative_works.generate({"instruction": "这是待交作业"}, images=[image]) is None
+    assert calls == [GATE]
+
+
+def test_ward_catalog_and_explicit_requests_never_enter_adult_courseware(client, db, monkeypatch):
+    from app.infrastructure.persistence.models import CompanionCommand
+
+    ward = create_ward(db)
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    monkeypatch.setattr("app.api.v1.guardian_courseware.start_courseware_from_turn",
+                        lambda **kwargs: pytest.fail("unauthorized courseware write"))
+    listing = client.get("/v1/agent/catalog", headers=headers)
+    assert listing.status_code == 200
+    assert {item["id"] for item in listing.json()["skills"]} == {
+        "edu.homework_tutoring", "edu.creative_studio",
+    }
+    response = client.post("/v1/agent/turns", headers=headers, json={
+        "skill_hint": "edu.interactive_courseware", "content": "演示月相变化",
+    })
+    assert response.status_code == 501
+    assert "暂时" in response.json()["detail"]
+    assert not db.query(CompanionCommand).filter_by(ward_id=ward.id).count()
+
+
+def test_ward_reference_resolves_only_selected_page_before_authorship(client, db, monkeypatch):
+    from app.application.ports.companion import IntentProposal
+    from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
+    from app.infrastructure.persistence.models import CompanionMessage, ConversationThread
+
+    ward = create_ward(db)
+    old = ConversationThread(ward_id=ward.id)
+    db.add(old)
+    db.flush()
+    source = {"candidate": story("不应进入模型", "月球反射太阳光").model_dump()}
+    creative_works.persist_candidate(db, old, source)
+    db.commit()
+    token = create_access_token(user_id=ward.id, role="ward", ward_session_version=1)
+    headers = {"Authorization": "Bearer " + token}
+    thread = client.post("/v1/conversations", headers=headers, json={}).json()["thread_id"]
+    path = "/v1/agent/materials/" + source["artifact_id"]
+    parts = client.get(path, headers=headers).json()["parts"]
+    ref = parts[1]["ref"]
+    received = []
+    monkeypatch.setattr(ModelIntentClassifier, "propose", lambda self, **kw: IntentProposal(
+        intent="tutoring", teaching_policy="standard", creative_work=True))
+    def generate(payload):
+        received.append(payload["instruction"])
+        return story("月光下的小船")
+    monkeypatch.setattr(creative_works, "generate", generate)
+    body = dict(thread_id=thread, command_id=str(uuid4()), expected_thread_version=0,
+                content="参考这一页，画一条小船", material_refs=[ref])
+    def send(**extra):
+        return client.post("/v1/agent/turns", headers=headers, json={**body, **extra})
+    answer = send()
+    assert answer.is_success, answer.text
+    target = answer.json()["interaction"]["artifact_id"]
+    assert len(received) == 1 and "月球反射太阳光" in received[0] and "不应进入模型" not in received[0]
+    assert send(material_refs=[ref, ref]).json() == answer.json()
+    assert send(material_refs=[parts[0]["ref"]]).status_code == 409
+    assert db.query(CompanionMessage).filter_by(thread_id=thread, author_type="ward").one().content == body["content"]
+    assert client.post(f"/v1/conversations/{old.id}/clear", headers=headers).is_success
+    assert client.get(path, headers=headers).status_code == send().status_code == 404
+    assert client.get("/v1/agent/materials/" + target, headers=headers).json()["sources"] == [ref]
+
+
+@pytest.mark.parametrize("mode", ["crop", "photo", "photo_only", "blocked_photo", "first_skill", "legacy_picture"])
+def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
+    from types import SimpleNamespace
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.capabilities.shared_tools import core_tools, image_tools
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+    from app.infrastructure.persistence.models import CompanionMessage
+
+    ward = create_ward(db)
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    units = {**entry.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    monkeypatch.setattr("app.api.v1.companion.storage.exists", lambda _: True)
+    monkeypatch.setattr(entry, "current_turn_images", lambda *_: ["data:image/png;base64,YWJj"])
+    monkeypatch.setattr(QwenLeakJudge, "leaks", lambda *a, **kw: {"leaks": False, "answer_protected": False})
+    monkeypatch.setattr(QwenLeakJudge, "visual_leaks", lambda *a, **kw: mode == "blocked_photo")
+    saved = []
+    monkeypatch.setattr("app.infrastructure.storage.object_storage.save_reviewed_photo",
+                        lambda owner, raw: saved.append(raw) or "approved-key")
+    def search(args, ctx):
+        ctx.extras["web_search"] = SimpleNamespace(photo=lambda ref: ("https://example.org", "月面", b"photo"))
+        return {"results": [{"photo_ref": "moon", "title": "月面"}]}
+    monkeypatch.setattr(core_tools, "handle_web_search", search)
+    monkeypatch.setattr(image_tools, "handle_image_inspect_crop",
+                        lambda args, ctx: {"data_url": "data:image/png;base64,YWJk", "ok": True})
+    def choose(**kw):
+        if mode in {"first_skill", "legacy_picture"}:
+            return MainAgentStep(action="run_skill", skill="edu.creative_studio", teaching_policy="standard")
+        if not kw.get("tool_results"):
+            if mode == "crop":
+                return MainAgentStep(action="call_read_tool", teaching_policy="standard",
+                                     inspect_crop={"image_ref": 0, "box": [0, 0, 1, 1]})
+            return MainAgentStep(action="call_read_tool", teaching_policy="standard",
+                                 search={"mode":"image", "query":"月面", "learning_purpose":"观察"})
+        if mode == "crop":
+            assert len(kw["preloaded_images"]) == 2
+        return MainAgentStep(action="respond", answer=None if mode == "photo_only" else "月面有环形山。", teaching_policy="standard")
+    monkeypatch.setattr(ws, "run_main_step", choose)
+    if mode == "first_skill":
+        monkeypatch.setattr(creative_works, "generate", lambda payload: story("月亮"))
+    if mode == "legacy_picture":
+        monkeypatch.setattr(creative_works.components.COMPONENTS, "get", lambda name: SimpleNamespace(accepts_images=False))
+    body = {"content": "观察月亮"}
+    if mode in {"crop", "legacy_picture"}:
+        body["attachment_keys"] = [f"ward/{ward.id}/companion/moon.png"]
+    if mode == "first_skill":
+        body["skill_hint"] = "edu.creative_studio"
+    result = client.post("/v1/agent/turns", headers=headers, json=body)
+    assert result.is_success, result.text
+    reply = result.json()["interaction"]
+    if mode == "first_skill":
+        assert reply["kind"] == "creative_work"
+    elif mode == "legacy_picture":
+        assert "图片" in reply["content"]
+    else:
+        if mode != "photo_only":
+            assert reply["content"] == "月面有环形山。"
+        if mode in {"photo", "photo_only"}:
+            assert reply["kind"] == "text_visual" and saved == [b"photo"]
+            assert db.query(CompanionMessage).filter_by(author_type="companion").one().attachment_refs == ["approved-key"]
+        else:
+            assert not saved and reply["kind"] == "text"
+
+
+def test_ward_main_receives_previous_speaker_and_words(client, db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    ward = create_ward(db)
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    units = {**entry.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    windows = []
+
+    def choose(**kw):
+        windows.append(kw["previous"]["window"])
+        return MainAgentStep(action="respond", answer="小猫头鹰点亮了星星灯。", teaching_policy="standard")
+
+    monkeypatch.setattr(ws, "run_main_step", choose)
+    thread = client.post("/v1/conversations", headers=headers, json={}).json()["thread_id"]
+    for message in ("讲一个故事", "这个故事是什么意思？"):
+        result = client.post("/v1/agent/turns", headers=headers, json={"thread_id": thread, "command_id": str(uuid4()), "content": message})
+        assert result.is_success, result.text
+    assert windows[-1][-2:] == [
+        {"role": "user", "content": "讲一个故事"},
+        {"role": "assistant", "content": "小猫头鹰点亮了星星灯。"},
+    ]

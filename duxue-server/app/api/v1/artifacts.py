@@ -10,12 +10,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import Principal, current_guardian, current_guardian_or_ward, get_db
 from app.application.commands import workspace_documents
+from app.application.ports.materials import MaterialRef, MaterialRefs
+from app.application.queries.artifact_delivery import Audience, Mode, get_delivery
 from app.application.queries.artifact_library import saved_artifacts
 
 router = APIRouter(prefix="/v1/artifacts", tags=["artifacts"])
@@ -41,6 +43,9 @@ def library(
 
 
 class DocumentCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target: MaterialRef | None = None
+    material_refs: MaterialRefs = Field(default_factory=list)
     action: Literal["save", "revise", "undo", "redo", "rename"]
     command_id: str = Field(min_length=1, max_length=128)
     expected_revision: int = Field(ge=1)
@@ -48,6 +53,14 @@ class DocumentCommand(BaseModel):
 
     @model_validator(mode="after")
     def validate_instruction(self):
+        if self.target and (
+            self.action != "revise"
+            or self.target.ref_type != "artifact"
+            or not self.target.anchor_id
+        ):
+            raise ValueError("局部修订需要指定产物版本与片段")
+        if self.material_refs and not self.target:
+            raise ValueError("请先选择要修改的片段")
         if self.action == "revise" and not self.instruction.strip():
             raise ValueError("修订需要说明修改要求")
         return self
@@ -167,13 +180,75 @@ def audio_asset(
     return Response(audio, media_type=AUDIO_MIME, headers=headers)
 
 
+@router.get("/{artifact_id}/versions/{version}/delivery")
+def delivery(
+    artifact_id: UUID,
+    version: int,
+    audience: Audience,
+    mode: Mode,
+    response: Response,
+    actor: Annotated[Principal, Depends(current_guardian_or_ward)],
+    db: Annotated[Session, Depends(get_db)],
+    approved: Annotated[str, Query(max_length=6000)] = "",
+    reveal: Annotated[int, Query(ge=0)] = 0,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return get_delivery(
+        db, actor, artifact_id, version, audience, mode, approved, reveal
+    )
+
+
+@router.get("/{artifact_id}/versions/{version}/delivery/export")
+def export_delivery(
+    artifact_id: UUID,
+    version: int,
+    audience: Audience,
+    mode: Literal["print"],
+    actor: Annotated[Principal, Depends(current_guardian_or_ward)],
+    db: Annotated[Session, Depends(get_db)],
+    format: Literal["pdf", "png"] = "pdf",
+    approved: Annotated[str, Query(max_length=6000)] = "",
+):
+    doc = get_delivery(db, actor, artifact_id, version, audience, mode, approved)
+    if "export_" + format not in doc["allowed_actions"]:
+        raise HTTPException(422, "关键材料未通过复核，无法导出")
+    db.close()
+    scope = [
+        doc["policy"],
+        actor.user_id,
+        actor.role,
+        str(artifact_id),
+        version,
+        audience,
+        mode,
+        sorted(set(approved.split(","))),
+    ]
+    return _export(doc, format, scope)
+
+
 @router.get("/{artifact_id}/export")
 def export_document(
     artifact_id: UUID,
     format: Literal["pdf", "png", "svg", "pptx", "docx"] = "pdf",
+    version: Annotated[int | None, Query(ge=1, le=2147483647)] = None,
+    audience: Literal["teacher"] = "teacher",
+    mode: Literal["prepare"] = "prepare",
     actor: Principal = Depends(current_guardian),
     db: Session = Depends(get_db),
 ):
+    row = workspace_documents.owned(db, actor.user_id, artifact_id)
+    doc = workspace_documents.view(db, row, version_no=version)
+    if doc.get("media_status") in {"queued", "running", "failed", "incomplete"}:
+        raise HTTPException(409, doc.get("media_message") or "插画尚未完成，暂不能导出")
+    db.close()
+    return _export(
+        doc,
+        format,
+        ["editor", actor.user_id, str(artifact_id), doc["version"], audience, mode],
+    )
+
+
+def _export(doc, format, scope):
     from urllib.parse import quote
 
     from playwright.sync_api import Error as RenderError
@@ -183,13 +258,8 @@ def export_document(
         compute_export_cache_key,
     )
 
-    row = workspace_documents.owned(db, actor.user_id, artifact_id)
-    doc = workspace_documents.view(db, row)
-    if doc.get("media_status") in {"queued", "running", "failed", "incomplete"}:
-        raise HTTPException(409, doc.get("media_message") or "插画尚未完成，暂不能导出")
-    db.close()
     cache_key = compute_export_cache_key(
-        title=doc["title"], blocks=doc["blocks"], fmt=format
+        title=doc["title"], blocks=doc["blocks"], fmt=format, scope=scope
     )
     try:
         raw, media_type = compile_artifact_bytes(

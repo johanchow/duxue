@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import '../../../core/api/models/artifact_block.dart';
 import 'package:dio/dio.dart';
@@ -22,6 +23,15 @@ final artifactProvider =
 class ArtifactController extends ChangeNotifier {
   ArtifactController(this.api, this.key) : _pinnedVersion = key.initialVersion;
   int? _pinnedVersion;
+  int? selectedIndex;
+
+  void selectBlock(int? index) {
+    if (busy || historical || doc == null) return;
+    if (index != null && doc!.anchorAt(index) == null) return;
+    selectedIndex = index;
+    notifyListeners();
+  }
+
   bool get historical => _pinnedVersion != null;
   final ApiClient api;
   final ArtifactKey key;
@@ -74,6 +84,7 @@ class ArtifactController extends ChangeNotifier {
   Future<void> selectVersion(int? version) async {
     if (busy || doc == null || version == doc!.version) return;
     _pinnedVersion = version == doc!.activeVersion ? null : version;
+    selectedIndex = null;
     doc = null;
     error = null;
     retryKey = null;
@@ -107,6 +118,7 @@ class ArtifactController extends ChangeNotifier {
 
   void apply(EduArtifactView view, int token) {
     if (doc?.version != view.version) {
+      selectedIndex = null;
       pictures.clear();
       cachedBytes = 0;
     }
@@ -143,7 +155,8 @@ class ArtifactController extends ChangeNotifier {
     if (token == epoch) schedulePoll();
   }
 
-  Future<bool> change(String action, String text) async {
+  Future<bool> change(String action, String text,
+      {List<Map<String, dynamic>> sources = const []}) async {
     final revision = doc?.revision;
     if (busy ||
         revision == null ||
@@ -153,7 +166,16 @@ class ArtifactController extends ChangeNotifier {
     }
     final token = ++epoch;
     cancelMedia();
-    final request = '$action/$revision/$text';
+    final index = action == 'revise' ? selectedIndex : null;
+    final target = index == null
+        ? null
+        : {
+            'ref_type': 'artifact',
+            'ref_id': key.id,
+            'version': doc!.version,
+            'anchor_id': doc!.anchorAt(index),
+          };
+    final request = jsonEncode([action, revision, text, target, sources]);
     if (request != retryKey) {
       commandId = DateTime.now().microsecondsSinceEpoch.toString();
       retryKey = request;
@@ -166,18 +188,23 @@ class ArtifactController extends ChangeNotifier {
         'expected_revision': revision,
         'command_id': commandId,
         if (action == 'revise') 'instruction': text,
+        if (target != null) 'target': target,
+        if (target != null && sources.isNotEmpty) 'material_refs': sources,
       });
       if (token != epoch) return false;
       busy = false;
       retryKey = null;
       apply(EduArtifactView.fromJson(result), token);
       return true;
-    } catch (_) {
+    } catch (failure) {
       if (token != epoch) return false;
+      final detail = failure is DioException ? failure.response?.data : null;
       busy = false;
       await load();
       if (epoch == token + 1) {
-        error = '操作未完成，请重试';
+        error = detail is Map && detail['detail'] is String
+            ? detail['detail'] as String
+            : '操作未完成，请重试';
         notifyListeners();
       }
       return false;

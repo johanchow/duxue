@@ -1,3 +1,5 @@
+import 'artifact/delivery_page.dart';
+import 'material_picker.dart';
 import 'package:gal/gal.dart';
 import 'package:dio/dio.dart';
 import '../core/api/models/artifact_ref.dart';
@@ -27,10 +29,15 @@ class EducationDocumentPage extends ConsumerStatefulWidget {
 class _DocumentState extends ConsumerState<EducationDocumentPage> {
   late ArtifactKey resource = ArtifactKey(widget.id, widget.version);
   String? statusFilter;
+  List<MaterialSelection> sources = const [];
+  void selectBlock(int? index) {
+    sources = const [];
+    ref.read(artifactProvider(resource)).selectBlock(index);
+  }
 
   int currentPage = 0;
   bool deriving = false;
-  String? derivedThread, deriveSignature, deriveCommand, sourceKey;
+  String? derivedThread, deriveSignature, deriveCommand;
 
   Future<void> derive(QuestionBlock question, ArtifactType kind) async {
     if (deriving) return;
@@ -40,7 +47,6 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     if (deriveSignature != signature) {
       deriveSignature = signature;
       deriveCommand = DateTime.now().microsecondsSinceEpoch.toString();
-      sourceKey = null;
     }
     setState(() => deriving = true);
     try {
@@ -48,13 +54,14 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
       derivedThread ??= widget.threadId ??
           (await api.createConversation())['thread_id'] as String;
       final page = question.page;
-      if (page != null &&
-          page > 0 &&
-          page <= doc.pageCount &&
-          sourceKey == null) {
-        final bytes = await api.artifactImage(widget.id, page - 1);
-        sourceKey = await api.uploadGuardianExperienceImage(
-            bytes, bytes.isNotEmpty && bytes.first == 0x89 ? 'png' : 'jpg');
+      if (doc.version == null) throw StateError('missing version');
+      final options = await api.materialOptions(widget.id, doc.version);
+      final index = doc.blocks.indexOf(question);
+      final part = (options['parts'] as List).firstWhere((p) => p['index'] == index);
+      final materials = [Map<String, dynamic>.from(part['ref'] as Map)];
+      if (page != null && page > 0 && page <= doc.pageCount) {
+        final image = (options['images'] as List).firstWhere((i) => i['page'] == page);
+        materials.add(Map<String, dynamic>.from(image['ref'] as Map));
       }
       final action = kind == ArtifactType.lesson ? '生成两道巩固题' : '制作讲解课件';
       final answer = await api.guardianExperienceTurn(
@@ -62,9 +69,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
           threadId: derivedThread,
           commandId: deriveCommand,
           requestedArtifact: kind.wire,
-          content:
-              '请针对《${doc.title}》v${doc.version ?? 1} 第${page ?? 1}页第${question.label}题$action。\n${question.stem}',
-          attachmentKeys: [if (sourceKey != null) sourceKey!]);
+          content: '请根据选中材料$action。',
+          materialRefs: materials);
       final refs = [...(answer['artifacts'] as List? ?? []), answer];
       final target = refs
           .whereType<Map>()
@@ -82,10 +88,10 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                     ArtifactRole.guardian, target,
                     threadId: derivedThread)));
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('派生资源未完成，请重试')));
+            .showSnackBar(SnackBar(content: Text(materialError(error) ?? '派生资源未完成，请重试')));
       }
     } finally {
       if (mounted) setState(() => deriving = false);
@@ -100,7 +106,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     try {
       final bytes = await ref
           .read(apiProvider)
-          .exportArtifact(widget.id, format == 'gallery' ? 'png' : format);
+          .exportArtifact(widget.id, format == 'gallery' ? 'png' : format,
+              version: ref.read(artifactProvider(resource)).doc?.version);
       if (format == 'gallery') {
         await Gal.putImageBytes(bytes,
             name: '知芽-${DateTime.now().millisecondsSinceEpoch}');
@@ -144,6 +151,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.id != widget.id || oldWidget.version != widget.version) {
       resource = ArtifactKey(widget.id, widget.version);
+      sources = const [];
       currentPage = 0;
       statusFilter = null;
       edit.clear();
@@ -164,7 +172,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     if (action == 'revise') editFocus.unfocus();
     final ok = await ref
         .read(artifactProvider(resource))
-        .change(action, text);
+        .change(action, text, sources: sources.map((s) => s.ref).toList());
     if (mounted && ok && action == 'revise') {
       edit.clear();
     }
@@ -231,10 +239,15 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                       '${gradingLabels[status] ?? "全部"} ${data.blocks.whereType<QuestionBlock>().where((q) => status == null || q.status == status).length}'),
                   onSelected: (_) => setState(() => statusFilter = status))
           ]),
-        for (final block in data.blocks)
+        for (final (index, block) in data.blocks.indexed)
           if (statusFilter == null ||
               block is! QuestionBlock ||
-              block.status == statusFilter)
+              block.status == statusFilter) ...[
+            if (!controller.historical && data.anchorAt(index) != null)
+              Align(alignment: Alignment.centerLeft, child: TextButton(
+                onPressed: busy || {'queued', 'running'}.contains(data.mediaStatus)
+                    ? null : () => selectBlock(index),
+                child: Text('只改第 ${index + 1} 段'))),
             BlockRenderer(block,
                 onPage:
                     data.pageCount > 0 ? (page) => showPage(page - 1) : null,
@@ -251,10 +264,11 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                             imageCount: 1,
                             initialIndex: 0,
                             loadImage: (_) async => bytes)))),
+        ],
         if (!controller.historical) ...[
           Wrap(children: [
             PopupMenuButton<String>(
-                tooltip: '导出与分享',
+                tooltip: '导出教师原稿',
                 enabled: !exporting &&
                     !{'queued', 'running', 'failed', 'incomplete'}
                         .contains(data.mediaStatus),
@@ -273,8 +287,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                         PopupMenuItem(
                             value: fmt,
                             child: Text(fmt == "gallery"
-                                ? "保存图片到相册"
-                                : fmt.toUpperCase()))
+                                ? "教师原稿保存到相册"
+                                : "教师原稿 ${fmt.toUpperCase()}"))
                     ]),
             TextButton(
                 onPressed: busy || data.saved ? null : () => change('save'),
@@ -333,6 +347,13 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
           ),
         ),
       Expanded(child: list),
+      if (controller.selectedIndex case final int index)
+        Row(children: [
+          InputChip(label: Text('只改第 ${index + 1} 段'),
+            onDeleted: busy ? null : () => selectBlock(null)),
+          Expanded(child: MaterialBar(api: ref.read(apiProvider), value: sources,
+            onChanged: busy ? null : (value) => setState(() => sources = value))),
+        ]),
       if (data != null && !controller.historical)
         SafeArea(
           top: false,
@@ -395,7 +416,10 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
         ),
     ]);
     return Scaffold(
-        appBar: AppBar(title: Text(data?.title ?? '教学资源')),
+        appBar: AppBar(title: Text(data?.title ?? '教学资源'), actions: [
+          if (data?.version != null) DeliveryButton(id: widget.id, version: data!.version!),
+          if (data?.version != null) MaterialSources(api: ref.read(apiProvider), id: widget.id, version: data!.version!),
+        ]),
         body: wideReview
             ? Row(children: [
                 Expanded(

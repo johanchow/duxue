@@ -36,6 +36,7 @@ AGENT_PURPOSES = {
         "任务信息提取",
         "从自然语言提取任务候选信息，保留领域校验与确认边界。",
     ),
+    "tutoring.learning-assessor": ("教学进展评估", "回合提交后独立评估学生表现，不参与实时回复与安全放行。"),
     "tutoring.image-target": (
         "答疑图片定位",
         "判断本轮提问指向哪张已授权图片，帮助答疑模型获取正确题面。",
@@ -129,6 +130,7 @@ WORKFLOW_DESCRIPTIONS = {
     "review-aspects": "从自述原文提取复盘维度与逐字依据。",
     "sprint-intake": "从自然语言提取主动限时专注挑战的候选参数。",
     "task-intake": "将自然语言整理为结构化任务候选。",
+    "tutoring-learning-assessor": "异步评估引导前后学生表达中的变化。",
     "tutoring.model_loop": "生成答复并按审核结果有界重试。",
     "tutoring-retry": "组织主模型尝试、泄露修复、备用模型及配图的有界重试。",
     "tutoring.review_candidate": "审核候选回复的教学权限、数学依据、正文及配图。",

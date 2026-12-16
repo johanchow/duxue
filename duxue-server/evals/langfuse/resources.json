@@ -25,6 +25,10 @@
     {
       "id": "cmwxf54bg04qfad0emzuk7q99",
       "name": "artifact-interactive-courseware"
+    },
+    {
+      "id": "cmxpf273h08ggad0e213qf3tz",
+      "name": "edu-agent-evolution"
     }
   ],
   "evaluators": [
