@@ -449,3 +449,5 @@
 - 2026-12-11，修复整页作业核验误杀与兜底透传：`image_review.py` 判重键改为 `(image_ref, location, task.strip())` 避免同一大题号下多小题触发 `duplicate_image_review_question`，并补充统一的 `_PROTOCOL_HINTS` 协议不变量反馈供模型重试自愈；`tutor_loop.py` 与 `tutoring_workflow.py` 透传 `model_time_budget_exhausted` / `image_review_protocol_error` 至 `fallback_text` 输出可操作的用户引导。`ruff` 与 `tests/unit/tutoring/` + `test_edu_general_agent_split.py` 360 passed。
 - 2026-12-16，测试 Admin 工作草稿 `8d9d400c-38b7-4fee-a794-dcbd40930360` revision 3 已回读并通过 preflight，摘要 `2d61ae66…`，未发布。升级入口见 [Agent §4.6](../../docs/technical/design-agent.md#46-双端能力注册与发布检查目标设计)。旧版绘本生成器会移除图片，需同时验证审核和生成两个组件。
 - 2026-12-16，第二阶段复用既有 JSON，无新增迁移。只读检查 .env 的 duxue-test 为 20261129_51，产物根与版本字段存在，未应用无关迁移 20261214_52。隔离 PostgreSQL 集成测试需将同一套 PostgreSQL 14 的 bin 置于 PATH 首位，避免混用 libpq 18 的 initdb、pg_ctl 和 14 的 postgres。
+
+- 2026-12-16，测试 Admin 工作草稿 revision 7（a4f672556c23）已回读和预检，旧进程无法加载新契约，重新加载本机 8011 后核对一致。联调库 duxue-test 已备份并核对 20261216_53。评估开关和升级方式见[配置与迁移](../../docs/technical/design-agent.md#教学闭环的配置与迁移)。真实模型回放发现离线裁判会把概念解释缺少反问误判为失败，也会混淆不同轮次的请求。按请求与实际交付逐轮配对，保留分歧供校准。案例见[教学闭环回归](../../docs/technical/eval-offline.md#教学闭环回归与度量)。

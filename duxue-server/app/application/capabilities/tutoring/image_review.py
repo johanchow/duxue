@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from app.agent_specs.image_refs import image_ref
 
-
 _PROTOCOL_HINTS: dict[str, str] = {
     'unreadable_requires_uncertainty': 'kind=unreadable 的条目必须将 verdict 设为 uncertain。',
     'arithmetic_requires_transcribed_calculation': 'kind=arithmetic 的条目必须附带完整转写的 calculation（expression 与 submitted）。',
@@ -46,9 +45,25 @@ class Calculation(BaseModel):
     expression: str = Field(min_length=1, max_length=120)
     submitted: str = Field(min_length=1, max_length=300)
 
+    @model_validator(mode="after")
+    def separate_written_steps(self):
+        # A duplicated final term makes the misplaced chain unambiguous.
+        original, separator, chain = self.expression.partition("=")
+        if (
+            separator and original.strip() and all(step.strip() for step in chain.split("="))
+            and chain.rsplit("=", 1)[-1].strip() == self.submitted.strip()
+        ):
+            self.expression = original.strip()
+            self.submitted = chain.strip()
+        return self
+
     def correct(self) -> bool:
-        from math_executor.arithmetic import arithmetic_equal
-        return arithmetic_equal(self.expression, self.submitted)
+        from math_executor.arithmetic import check_arithmetic_batch
+
+        status = check_arithmetic_batch([[self.expression, self.submitted]])["results"][0]
+        if status == "invalid_input":
+            raise ValueError("invalid_calculation")
+        return status == "equal"
 
 
 class QuestionReview(BaseModel):
@@ -99,6 +114,67 @@ class ImageReview(BaseModel):
         self.arithmetic_rows.clear()
         return self
 
+    def coverage_summary(self):
+        verified = sum(
+            q.verdict in {"correct", "incorrect"} for q in self.questions
+        ) if self._visual_review_passed else 0
+        count = len(self.questions)
+        return {
+            "verified": verified,
+            "uncertain": count - verified,
+            "uncovered": self.expected_count - count
+            if self.expected_count is not None and self.expected_count >= count else None,
+        }
+
+    def disclose_gap(self, content: str) -> str:
+        counts = self.coverage_summary()
+        if not self._visual_review_passed or not counts["uncovered"]:
+            return content
+        scope = (
+            f"已核验 {counts['verified']} 项，{counts['uncertain']} 项暂无法判断，"
+            f"另有 {counts['uncovered']} 项尚未核验。"
+        )
+        prefix = f"{scope}\n\n"
+        budget = 1200 - len(prefix)
+        if len(content) <= budget:
+            return prefix + content
+
+        # Prefer a nearby complete item without discarding a long single line.
+        excerpt = content[: budget - 1]
+        end = max(excerpt.rfind(mark) for mark in "\n。！？!?") + 1
+        if end and len(excerpt) - end <= len(prefix):
+            excerpt = excerpt[:end]
+        return prefix + excerpt.rstrip() + "…"
+
+    def reread_request(self):
+        invalid = [
+            {"image_ref": q.image_ref, "location": q.location}
+            for q in self.questions if q._calculation_status == "invalid_input"
+        ]
+        missing = self.expected_count is not None and len(self.questions) != self.expected_count
+        if not missing and not invalid:
+            return None
+        return json.dumps({
+            "kind": "image_coverage_gap" if missing else "invalid_calculation",
+            "transcribed": len(self.questions),
+            "expected": self.expected_count,
+            "invalid_calculations": invalid,
+            "instruction": (
+                "重新核对缺项和格式异常位置。expression 只填原式，submitted 保留作答的每个等号步骤。"
+                "返回完整累计记录，保留已读项，读不清标 uncertain，未覆盖标 partial，不推算字迹。"
+            ),
+        }, ensure_ascii=False)
+
+    def preserves_review(self, previous):
+        if self.conclusion == "not_checking" or self.scope != previous.scope:
+            return False
+        if previous.expected_count is not None and self.expected_count != previous.expected_count:
+            return False
+        def resolved(report):
+            return {(q.image_ref, q.location, q.task, q.student_answer, q.verdict)
+                    for q in report.questions if q.verdict != "uncertain"}
+        return resolved(previous) <= resolved(self) and len(self.questions) >= len(previous.questions)
+
     def complete_coverage(self, image_refs):
         return (
             self.coverage == "complete"
@@ -140,11 +216,14 @@ def reconcile_calculations(report: ImageReview) -> ImageReview:
             verdict = 'correct' if question.calculation.correct() else 'incorrect'
             if verdict != question.verdict:
                 verdict_changed = True
-            # The calculator establishes final-value correctness only. A model's
-            # unverified diagnosis of an intermediate step is not calculator evidence.
+            # Never endorse a model's diagnosis beyond the transcribed equalities.
             question = question.model_copy(update={
                 'verdict': verdict,
-                'basis': '仅复算转写原式与最终作答，未核验中间步骤',
+                'basis': (
+                    "仅复算已转写的各步等式，未核验解题方法"
+                    if "=" in question.calculation.submitted.strip().removeprefix("=")
+                    else "仅复算转写原式与最终作答，未核验中间步骤"
+                ),
             })
         questions.append(question)
     conclusion = report.conclusion

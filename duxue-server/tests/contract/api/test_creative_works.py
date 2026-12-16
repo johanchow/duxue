@@ -579,3 +579,33 @@ def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
             assert db.query(CompanionMessage).filter_by(author_type="companion").one().attachment_refs == ["approved-key"]
         else:
             assert not saved and reply["kind"] == "text"
+
+
+def test_ward_main_receives_previous_speaker_and_words(client, db, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    ward = create_ward(db)
+    db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(
+        user_id=ward.id, role="ward", ward_session_version=1)}
+    units = {**entry.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    windows = []
+
+    def choose(**kw):
+        windows.append(kw["previous"]["window"])
+        return MainAgentStep(action="respond", answer="小猫头鹰点亮了星星灯。", teaching_policy="standard")
+
+    monkeypatch.setattr(ws, "run_main_step", choose)
+    thread = client.post("/v1/conversations", headers=headers, json={}).json()["thread_id"]
+    for message in ("讲一个故事", "这个故事是什么意思？"):
+        result = client.post("/v1/agent/turns", headers=headers, json={"thread_id": thread, "command_id": str(uuid4()), "content": message})
+        assert result.is_success, result.text
+    assert windows[-1][-2:] == [
+        {"role": "user", "content": "讲一个故事"},
+        {"role": "assistant", "content": "小猫头鹰点亮了星星灯。"},
+    ]

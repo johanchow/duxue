@@ -53,6 +53,12 @@ celery_app.conf.beat_schedule = {
 }
 
 
+if settings.tutoring_assessment_mode != "off":
+    celery_app.conf.beat_schedule["assess-tutoring"] = {
+        "task": "duxue.assess_tutoring", "schedule": 10.0,
+    }
+
+
 def _prompt_map(db, ward_ids: set[str]) -> dict[str, str]:
     rows = db.query(Ward, AnalysisProfile).outerjoin(AnalysisProfile, AnalysisProfile.id == Ward.analysis_profile_id).filter(Ward.id.in_(ward_ids)).all()
     return {ward.id: profile.extra_observation_prompt if profile else "" for ward, profile in rows}
@@ -155,6 +161,18 @@ def consume_creation_footprints(limit: int = 100) -> int:
     from app.application.commands.creation_footprints import consume_pending_creation_footprints
     with SessionLocal.begin() as db:
         return consume_pending_creation_footprints(db, limit=limit)
+
+
+@celery_app.task(name="duxue.assess_tutoring")
+@_observed_task
+def assess_tutoring(limit: int = 5) -> int:
+    from app.application.commands.tutoring_assessment import process_one
+
+    with SessionLocal() as db:
+        for index in range(limit):
+            if not process_one(db):
+                return index
+    return limit
 
 
 @celery_app.task(name="duxue.consume_memory_facts")

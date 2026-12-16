@@ -336,7 +336,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 | 对象 | 配置与执行边界 |
 | --- | --- |
 | `tutoring` 与 `tutoring.turn` | 优化教学 Prompt，使用最新原话和可选证据。保持候选输出协议，不强制新增教学策略字段 |
-| `tutoring.learning-assessor`（拟新增） | 单独注册异步 Agent。Admin 管理模型、Prompt、结构化输出和预算。Celery Worker 在回合提交后消费符合条件的 Outbox 事件，按[跨轮判定](domain-tutoring.md#跨轮判定与教学选择)生成两个值对象，无学生回复权和教学审核放行权 |
+| `tutoring.learning-assessor`（可选） | 单独注册异步 Agent。Admin 管理模型、Prompt、结构化输出和预算。Celery Worker 在回合提交后消费符合条件的 Outbox 事件，按[跨轮判定](domain-tutoring.md#跨轮判定与教学选择)生成两个值对象，无学生回复权和教学审核放行权 |
 | `tutoring.model_loop` | 首批保留有界生成与修复。后续由通用 Runtime 承担重试、备用模型、超时和取消，Admin 保留可编辑预算与策略 |
 | `tutoring.review_candidate` | 首批保留独立审核，后续收敛为必经 Review 组件。按适用条件检查教学权限、数学依据、文字与图片泄露，保留最终输出安全门禁 |
 | `edu.main-agent` 与双端执行入口 | 升级 [行动提议协议](domain-conversation.md#行动提议与执行授权)与能力成本配置。代码强制校验结构化授权，教学与制作主图均无需等待用户确认 |
@@ -344,6 +344,12 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 异步评估不可用时照常教学。必经审核不可用时禁止放行未审内容。每个修正候选重新过审，重试共用本轮总预算。
 
 **发布顺序**
+
+**首版启用。** 先迁移至 `20261216_53`，部署兼容新旧包的服务端与 Worker。在服务端目录执行 `.venv/bin/python scripts/upgrade_adaptive_tutoring.py` 比对测试草稿摘要，加 `--apply` 仅升级测试工作草稿。执行 `.venv/bin/python -m app.agent_specs preflight` 并核对运行摘要。旧包缺少评估器时不入队。
+
+API、Worker 和 Beat 统一设置 `TUTORING_ASSESSMENT_MODE` 并重启。`off`（默认）不调度、不入队、不读取；`shadow` 仅旁路记录；`active` 只读取同版本的正式结果。每 10 秒调度，单批最多 5 条，调用前释放事务，最多尝试 3 次。模式或评估版本变化时跳过旧任务。回滚至 `off` 可关闭异步链，实时审核继续生效。
+
+**后续发布顺序**
 
 1. 新增异步评估契约、事件消费与版本校验，部署兼容旧包的 Worker。按任务记录实际使用的配置摘要和来源版本，重试沿用同一评估版本。独立升级提议协议及双端能力协商，旧客户端不得自动执行待确认制作。
 2. 在 Admin 工作草稿配置评估器和教学 Prompt，回读 revision、摘要并预检。先旁路运行，结果仅供比对。通过[回放和人工校准](eval-offline.md#教学闭环回归与度量)后再灰度开启上下文读取。可独立停止评估任务或关闭读取，禁止旁路结果进入正式记忆与报告。

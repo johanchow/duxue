@@ -490,3 +490,40 @@ def test_execute_case_supports_targeted_block_revision_and_oral_preference(monke
         oral_res = execute_case(client, oral_row, runs, wait=0)
     assert oral_res["status"] == "pass", oral_res["checks"]
     assert [p["timing"] for p in prefs] == ["after_speaking", None]
+
+
+def test_ward_guidance_evidence_excludes_future_answers_and_cross_thread_turns():
+    from evals.platform.execution import guidance_windows
+
+    def turn(thread, message, reply):
+        return {"thread_id": thread, "message": {"content": message},
+                "answer": {"interaction": {"content": reply}}}
+
+    windows = guidance_windows([
+        turn("a", "夏天离太阳近吗", "两个半球为什么季节相反？"),
+        turn("a", "可能与角度有关", "还与日照时间有关"),
+        turn("b", "我懂了", "另一段对话"),
+    ])
+    assert windows == [{"turn": 1, "before": "夏天离太阳近吗",
+                        "guide": "两个半球为什么季节相反？", "after": "可能与角度有关"}]
+
+
+def test_ward_judge_separates_quality_from_observed_progress(monkeypatch, tmp_path):
+    from evals.exams import grading
+
+    prompts = []
+
+    def judge(prompt, evidence, images):
+        assert evidence["turns"] == [{"turn": 1, "request": "为什么？", "delivered": "解释"}]
+        prompts.append(prompt)
+        return {"verdict": "unverified", "reason": "缺少学生后续表现"}
+
+    monkeypatch.setattr(grading, "ask", judge)
+    row = {
+        "input": {"parameters": {"role": "ward"}},
+        "expected": {"criteria": ["是否观察到独立理解"]},
+    }
+    result = {"artifacts": [], "turns": [{"message": "为什么？", "answer": "解释"}]}
+    assert edu_scoring._semantic(row, result, tmp_path)[0][1] is None
+    assert "不要求每次反问" in prompts[0]
+    assert "学生后续表现" in prompts[0]

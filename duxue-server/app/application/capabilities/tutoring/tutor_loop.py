@@ -163,6 +163,7 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
     verdict_allowed = _verdict_assertion_allowed(envelope, image_review=review_evidence, ledger=ledger)
     if verdict_allowed:
         return {
+            "coverage_summary": review_evidence.coverage_summary(),
             "kind": "verified_image_review",
             "verdict_assertion_allowed": True,
             "verified_question_refs": [
@@ -172,7 +173,7 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
             ],
             "response_constraint": (
                 "仅按报告逐题反馈已核验的结论；uncertain/unreadable及未覆盖题不得确认对错。"
-                "部分核验应保留已核验反馈并具体请求补图，不得概括全对；不得新增报告之外的结论。"
+                "部分核验应保留已核验反馈，分别说明无法核验和未覆盖的范围。仅对看不清的位置请求补图，不得概括全对或新增结论。"
             ),
             "image_review": payload,
         }
@@ -182,8 +183,12 @@ def _response_image_review_observation(envelope: dict | None, review_evidence, l
             row["basis"] = "未经过独立工具核验，不得直接确认对错"
     return {
         "kind": "verified_image_review",
+        "coverage_summary": review_evidence.coverage_summary(),
         "verdict_assertion_allowed": False,
-        "response_constraint": _UNVERIFIED_IMAGE_RESPONSE_CONSTRAINT,
+        "response_constraint": (
+            _UNVERIFIED_IMAGE_RESPONSE_CONSTRAINT
+            + "分别说明看不清和未覆盖的范围，未覆盖不能当作已检查，数量未知时不要推测。"
+        ),
         "image_review": payload,
     }
 
@@ -229,6 +234,10 @@ def call_tutor_model(
         return ModelCall(candidate, failure, used_calls)
 
     for _ in range(call_limit):
+        # The last call expresses the independently checked evidence, even if
+        # the reread used a crop or returned malformed output.
+        if partial_candidate is not None and used_calls + 1 >= call_limit:
+            return result(partial_candidate)
         used_calls += 1
         call_envelope = dict(envelope)
         if getattr(tools, "inspected_crops", None) and review_evidence is None:
@@ -284,7 +293,10 @@ def call_tutor_model(
                         photo = SearchPhoto.from_result(raw.get("photo_caption"), tools.web_search.photo(raw["photo_ref"]))
                         candidate = candidate.model_copy(update={"visual": photo})
                     if review_evidence is not None:
-                        candidate = candidate.model_copy(update={"image_review": review_evidence})
+                        candidate = candidate.model_copy(update={
+                            "image_review": review_evidence,
+                            "content": review_evidence.disclose_gap(candidate.content),
+                        })
                     elif candidate.image_review is not None and worksheet is None:
                         from app.application.capabilities.tutoring.image_review import (
                             reconcile_calculations,
@@ -330,16 +342,16 @@ def call_tutor_model(
             repair = format_schema_error(error)
             continue
         report = candidate.image_review
+        if partial_candidate is not None and (
+            report is None or not report.preserves_review(partial_candidate.image_review)
+        ):
+            return result(partial_candidate)
         if (review_evidence is None and report and report.conclusion != "not_checking"
-                and report.expected_count is not None and len(report.questions) != report.expected_count
-                and not getattr(tools, "coverage_rechecked", False) and used_calls + 1 < call_limit):
+                and not getattr(tools, "coverage_rechecked", False) and used_calls + 1 < call_limit
+                and (reread := report.reread_request())):
             tools.coverage_rechecked = True
             partial_candidate = candidate
-            repair = json.dumps({
-                "kind": "image_coverage_gap", "transcribed": len(report.questions),
-                "expected": report.expected_count,
-                "instruction": "逐题区核对原图数量，定位缺口后可用 inspect_image 局部补读。返回完整累计题项，仍有缺口则标 partial。",
-            }, ensure_ascii=False)
+            repair = reread
             continue
         with agent_step_span("check", "tutoring.visual_schema") as visual_span:
             set_observation_payload(visual_span, input={"visual": raw.get("visual")})

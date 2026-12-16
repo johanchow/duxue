@@ -211,3 +211,30 @@ def test_worksheet_batch_populates_unified_math_records_for_parallel_vet():
     # Runtime prompt patch string is gone from all judge payloads.
     assert all("image_review_check" not in s for s in judge.leak_summaries)
     assert "image_review_check" not in json.dumps(judge.math_contexts[0], ensure_ascii=False)
+
+
+def test_misplaced_chain_normalizes_only_when_final_answer_matches():
+    rows = [
+        ["1", "72-14×5=72-70=2", "2"],
+        ["2", "72-14×5=72-71=2", "2"],
+        ["3", "72-14×5=72-70=2", "3"],
+        ["4", "72-14×5==2", "2"],
+    ]
+    candidate = TutorTurnCandidate.model_validate(tutor_raw(image_review={
+        "scope": "all_visible", "coverage": "complete", "questions": [],
+        "conclusion": "uncertain", "arithmetic_rows": {REF: rows},
+    }))
+    result = MathVerification(SubprocessMathEngineAdapter(), {}, {REF}).reconcile_image(candidate)
+    items = result.image_review.questions
+    assert [q._calculation_status for q in items] == ["equal", "not_equal", "invalid_input", "invalid_input"]
+    assert items[0].calculation.expression == "72-14×5"
+    assert items[0].calculation.submitted == "72-70=2"
+
+
+def test_invalid_tail_does_not_become_an_incorrect_answer_after_wrong_step():
+    import pytest
+
+    from app.application.capabilities.tutoring.image_review import Calculation
+
+    with pytest.raises(ValueError):
+        Calculation(expression="72-14×5", submitted="72-71=?").correct()

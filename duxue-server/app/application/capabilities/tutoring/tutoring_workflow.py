@@ -486,7 +486,7 @@ class TutoringWorkflow:
             counts_as_attempt=has_work_input, subgoal_evidence=candidate.subgoal_evidence,
             next_subgoal=candidate.next_subgoal,
         )
-        before = _state(row)
+        before = _state(row) if row.status == "open" else ProblemState()
         new = TutorPermitPolicy.advance(before, assessment)
         _store(row, new)
         stage_tutor_subgoal_transition(
@@ -704,7 +704,14 @@ class _TutoringTurn:
             attachment_keys=self.selected_attachment_keys,
             tutoring_intent=self.turn.get("tutoring_intent"),
         )
+        from app.application.capabilities.tutoring.learning_assessment import (
+            latest_progress,
+        )
+
         model_envelope = self.envelope.model_dump()
+        progress = latest_progress(self.owner.db, self.invocation, self.problem_row)
+        if progress:
+            model_envelope["prior_learning_progress"] = progress
         if self.active_dossier is not None:
             model_envelope["_dossier_gate"] = {
                 "dossier_id": self.active_dossier.dossier_id,
@@ -1014,6 +1021,8 @@ class _TutoringTurn:
             tutoring_session_id=self.tutor.id, role="assistant", content=text,
             problem_id=self.evidence_problem_id,
             evidence_kind=("guide" if self.hint_index is not None else "reply") if self.evidence_problem_id else None,
+            assessment_context={"thread_id": self.invocation.thread_id, "command_id": self.invocation.command_id}
+            if self.evidence_problem_id else None,
         )
         self.owner.db.add(message)
         self.owner.db.flush()
@@ -1035,6 +1044,10 @@ class _TutoringTurn:
                          "guide_id": guide.id if guide else None, "verification": "unverified",
                          "has_text": bool(self.student_content.strip()), "image_count": len(self.ward_msg.media_urls)},
             )
+            if guide is not None:
+                from app.application.commands.tutoring_assessment import enqueue
+
+                enqueue(self.owner.db, self.invocation, guide, self.ward_msg)
         if self.attempted and self.current_media:
             from app.application.capabilities.tutoring.step_checks import publish_step_checks
 

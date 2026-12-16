@@ -337,8 +337,8 @@ class CompanionCoordinator:
 
                 window = [
                     {
-                        "role": "assistant" if item.get("author_type") in {"assistant", "companion", "tutor"} else "user",
-                        "content": str(item.get("content") or "")[:400],
+                        "role": "assistant" if item.get("author") in {"assistant", "companion", "tutor"} else "user",
+                        "content": str(item.get("text") or "")[:400],
                     }
                     for item in (state["recent_utterances"] or [])[-8:]
                 ]

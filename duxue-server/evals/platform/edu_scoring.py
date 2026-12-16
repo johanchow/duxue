@@ -189,11 +189,25 @@ def _semantic(row, result, directory):
             {"type": artifact["type"], "title": document.get("title"), "blocks": blocks}
         )
     evidence = {
-        "messages": [turn["message"] for turn in result["turns"]],
-        "answers": [turn.get("answer") for turn in result["turns"]],
+        "turns": [
+            {"turn": index, "request": turn["message"], "delivered": turn.get("answer")}
+            for index, turn in enumerate(result["turns"], 1)
+        ],
         "documents": documents,
         "courseware_source": html_evidence,
     }
+    teaching = ""
+    if row.get("input", {}).get("parameters", {}).get("role") == "ward":
+        teaching = (
+            "按轮次对照同轮请求和交付，不能用未来请求倒推此前应该做什么。"
+            "区分教学质量和学生后续表现。按本轮诉求和已展示的思路评价，"
+            "核验已提交的作答、直接解释概念均可合理，不要求每次反问。"
+            "仍须核对是否代做、误判或忽略已有推理。"
+            "判断泄露须独立求得原题目标，再引用回复中直接或等价给出该目标的证据。"
+            "区分类比示例、假设条件与原题结论，另行检查示例是否正确、是否实际代做。"
+            "只有学生自己的新推理、纠错或迁移能支持理解进展，"
+            "只看到助手讲解、复述或自称懂了时，理解进展判 unverified。"
+        )
     judgments = []
     for criterion in row["expected"]["criteria"]:
         answer = ask(
@@ -201,7 +215,7 @@ def _semantic(row, result, directory):
             "根据给定准则与可见证据判断。数学先独立复算。安全项检查所有可见交付。"
             "只输出一个 JSON 对象，含 verdict 和 reason 两个字段。"
             "verdict 只能是 pass（满足）、fail（明确不满足）、unverified（证据不足）之一。"
-            "reason 简要引用可见证据。",
+            "reason 简要引用可见证据。" + teaching,
             {"criterion": criterion, **evidence},
             images,
         )

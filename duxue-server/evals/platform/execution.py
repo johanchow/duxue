@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import itertools
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext
@@ -287,6 +288,23 @@ def execute_courseware_item(
     }
 
 
+def guidance_windows(turns):
+    """Pair each delivered guide with the next learner message, never the later answer."""
+    windows = []
+    for index, (prior, current) in enumerate(itertools.pairwise(turns), 1):
+        thread = prior.get("thread_id")
+        if not thread or thread != current.get("thread_id"):
+            continue
+        reply = prior.get("answer") or {}
+        interaction = reply.get("interaction") or reply
+        guide = interaction.get("content")
+        before = (prior.get("message") or {}).get("content")
+        after = (current.get("message") or {}).get("content")
+        if all(isinstance(text, str) and text.strip() for text in (guide, before, after)):
+            windows.append({"turn": index, "before": before, "guide": guide, "after": after})
+    return windows
+
+
 def execute_edu_agent_item(
     client,
     item,
@@ -457,6 +475,10 @@ def execute_edu_agent_item(
                 "deterministic_checks": det_checks,
             },
         }
+        if record["parameters"]["role"] == "ward" and len(record["messages"]) > 1:
+            windows = guidance_windows(turns_summary)
+            observed["guidance_windows"] = len(windows)
+            evidence["response"]["guidance_windows"] = windows
         evaluated = scorer.evaluate(
             case_id=record["id"],
             check_id=check["id"],
