@@ -106,3 +106,5 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-16，第四阶段[片段组合和定向修订](../../docs/technical/domain-artifact-workspace.md#第四阶段实现边界)及[双端选区](../../docs/technical/ARCHITECTURE-frontend.md#成人文档局部修订)。旧命令会忽略未声明的目标字段，测试应同时验证目标进请求摘要和旧回执可重放。媒体展示 URL 随版本变化，比较修改范围时核对资产标识，未改内容从存储快照取回。回归入口见 `test_adult_creative_delivery.py`。
 
 - 2026-12-16　学生裁剪和搜图要走[学生端只读结果审核](../../docs/technical/domain-conversation.md#第一阶段实现边界)。附件复核要在真实 storage.read_bytes 边界计数，替换图片解析函数会绕过已有的请求缓存。局部修订提交时重新加锁校验版本。交付轮询的[图示缓存与复核边界](../../docs/technical/domain-artifact-workspace.md#受众交付接口)须同时验证冷启动并发与渲染期间数据库连接已释放。
+
+- 2026-12-16　[教学闭环](../../docs/technical/domain-tutoring.md#以学生理解证据为驱动的教学闭环)与[行动提议](../../docs/technical/domain-conversation.md#行动提议与执行授权)为目标设计。实时回复不等待异步评估，评估截止于学生反馈。高成本行动只接受结构化授权，旧推荐卡片仅作兼容。历史窗口映射单独修复。

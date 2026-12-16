@@ -223,6 +223,34 @@ sequenceDiagram
 - **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权，显式请求返回 501，模型误选时提示当前限制。
 - **学生端只读结果**　普通回复可使用本轮裁剪观察。带附件直答仅在无专注限制时开放，须完成裁剪，并由独立审核结合原图明确排除答案泄露和作业保护场景，否则进入受保护辅导。搜图只展示本轮检索且通过图片审核的照片，审核不通过时保留可用文字。
 
+#### 行动提议与执行授权
+
+**目标设计，双端共用。** 在 `MainAgentStep.action` 的 `respond / call_read_tool / run_skill` 之外增加 `propose`。Conversation 定义不可变的 `ActionProposal` 值对象，随回复保存。提议本身没有工具调用权，无需专用 Tool、Agent、Workflow 或空 Artifact。关联的待确认状态与回执由 Conversation 管理。
+
+**确定性授权。** Prompt 可以建议行动。服务端按已注册能力的成本档位、执行方式、角色及预算判定是否需要授权。高成本制作和异步制作均需有效的结构化授权，未知成本的制作按需确认处理。模型声明、自然语言、`skill_hint` 和内部派发参数均不能充当授权凭据。禁止用关键词推断用户已确认。
+
+| 可验证输入 | 服务端执行策略 |
+| --- | --- |
+| 已鉴权的用户制作操作，如本轮显式选择的 `requested_artifacts` | 校验角色、类型及材料范围，为选中项生成 `explicit_request` 授权，直接执行并展示进度 |
+| 用户确认仍有效的提议 | 校验绑定范围后生成 `confirmed_proposal` 授权，只执行提议中的行动 |
+| 仅有自然语言制作请求，或 Agent 主动建议制作 | 对需授权的制作统一先提议，给出即时帮助、用途、预计等待和「制作 / 继续讲解」选择 |
+| 已登记的低成本同步说明、内联图示 | 可随回复交付，仍须通过角色与内容审核 |
+| 能力不可用或角色无权 | 不展示可确认按钮，提供现有能力能完成的帮助 |
+| 对外分享或发布 | 另行授权，制作许可不涵盖传播 |
+
+服务端构造 `ExecutionAuthorization(source, skill_id, scope)`，范围绑定用户、对话代次、请求或提议 ID、目标操作、材料版本和预算。只信任用户命令入口校验后的原始结构化选择，不能从模型生成或内部补全的字段反推授权。每次写入或入队前检查范围，复合任务新增的其他高成本步骤须分别授权。缺授权的 `run_skill` 转为提议，不能先制作后确认。
+
+受保护辅导先走 Tutoring，审核后的回复可以附带同一提议。当前 Ward 尚无成人课件写入权，四季演示须等学生可用的原理演示能力及审核路径上线后才可提议。
+
+**协议与恢复**
+
+1. 模型输出 `answer` 与 `proposal{skill, title, description, instruction}`，仅 `propose` 携带提议。服务端固定用户、对话代次、来源消息、授权材料及版本、指令摘要与失效时间，生成 `proposal_id`。客户端只接收展示信息、标识及有效期。预计耗时由系统依据历史估计，数据不足时只提示需要等待。
+2. 提议随本轮回复提交为 `pending`，结束当前 Run。确认命令只带提议 ID、选择及幂等命令 ID。客户端不能改写 Skill、指令、来源或权限。用户修改要求时废弃旧提议，按新请求决策。拒绝后继续讲解，换话题不触发执行，过期或清空后失效。
+3. 确认时重验身份、代次、引用、角色、专注策略、预算与当前版本兼容性。权限撤回时拒绝，材料或范围变更时重新提议。条件更新 `pending → accepted` 与写入执行命令同事务，以提议 ID 去重。并发确认、重发与断线恢复返回同一回执。确认和拒绝竞态只允许一个结果。
+4. Runtime 用已校验指令启动既有 Skill，无需模型重新规划。展示进度，允许继续对话。完成后按原会话代次关联产物，失败或取消时返回真实状态，迟到结果不得写回已清空的会话。只有后续可归属的学生表现才进入[教学闭环](domain-tutoring.md#以学生理解证据为驱动的教学闭环)。
+
+**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/selected_skill.py)与[讲解入口](../../duxue-server/app/application/capabilities/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
+
 ### 3.2 State-change Trigger Matrix
 
 | Trigger and source | Trigger class | Interface / entrypoint | Receiving Command / PM | Aggregate / domain method | Local domain event | Outbox / next action | Consistency, idempotency, failure |
