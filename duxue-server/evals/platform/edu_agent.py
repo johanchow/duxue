@@ -60,14 +60,19 @@ def request(client, method, route, **kwargs):
     return response
 
 
-def upload(client, asset):
+def upload(client, asset, *, role="guardian"):
     header, _, encoded = asset["data_url"].partition(",")
     if header != "data:image/png;base64":
         raise ValueError("Unsupported fixture image format")
+    route = (
+        "companion/attachments/upload-url"
+        if role == "ward"
+        else "guardian/experience/attachments/upload-url"
+    )
     prepared = request(
         client,
         "POST",
-        "guardian/experience/attachments/upload-url",
+        route,
         json={"extension": "png", "content_type": "image/png"},
     ).json()
     request(
@@ -85,7 +90,16 @@ def references(answer):
     for ref in answer.get("artifacts") or []:
         refs[ref["artifact_id"]] = ref["artifact_type"]
     if answer.get("artifact_id"):
-        refs.setdefault(answer["artifact_id"], answer.get("artifact_type"))
+        refs.setdefault(
+            answer["artifact_id"],
+            answer.get("artifact_type") or answer.get("kind"),
+        )
+    interaction = answer.get("interaction")
+    if isinstance(interaction, dict) and interaction.get("artifact_id"):
+        refs.setdefault(
+            interaction["artifact_id"],
+            interaction.get("artifact_type") or interaction.get("kind"),
+        )
     if answer.get("courseware_id"):
         refs[answer["courseware_id"]] = _COURSEWARE
     return refs
@@ -119,10 +133,24 @@ def _export(client, route, format_, directory, filename):
 
 
 def _collect(
-    client, artifact_id, kind, directory, prefix, wait, exports, minimum_version=0
+    client,
+    artifact_id,
+    kind,
+    directory,
+    prefix,
+    wait,
+    exports,
+    minimum_version=0,
+    *,
+    role="guardian",
 ):
     courseware = kind == _COURSEWARE
-    route = ("guardian/courseware/" if courseware else "v1/artifacts/") + artifact_id
+    if courseware:
+        route = "guardian/courseware/" + artifact_id
+    elif role == "ward" and kind == "creative_work":
+        route = "v1/creative-works/" + artifact_id
+    else:
+        route = "v1/artifacts/" + artifact_id
     doc, timeout = _read_document(client, route, courseware, wait, minimum_version)
     record = {
         "id": artifact_id,
@@ -174,7 +202,7 @@ def _collect(
     return record
 
 
-def _revise(client, thread_id, artifact, instruction, receipt):
+def _revise(client, thread_id, artifact, instruction, receipt, *, target=None):
     aid = artifact["id"]
     doc = artifact["document"]
     body = {"command_id": str(uuid4()), "instruction": instruction}
@@ -189,6 +217,8 @@ def _revise(client, thread_id, artifact, instruction, receipt):
     else:
         base_version = doc["version"]
         body.update(expected_revision=doc["state_revision"], action="revise")
+        if target is not None:
+            body["target"] = target
         route = f"v1/artifacts/{aid}/commands"
     response = client.post(route, json=body, headers={"X-Duxue-Thread-Id": thread_id})
     receipt.update(
@@ -202,9 +232,61 @@ def _revise(client, thread_id, artifact, instruction, receipt):
     return base_version + 1
 
 
+def _save_artifact(client, thread_id, artifact):
+    if artifact["type"] == _COURSEWARE:
+        return artifact
+    doc = artifact["document"]
+    if doc.get("is_saved"):
+        return artifact
+    response = request(
+        client,
+        "POST",
+        f"v1/artifacts/{artifact['id']}/commands",
+        json={
+            "command_id": str(uuid4()),
+            "action": "save",
+            "expected_revision": doc["state_revision"],
+        },
+        headers={"X-Duxue-Thread-Id": thread_id},
+    )
+    saved = response.json()
+    artifact["document"] = {**doc, **saved}
+    return artifact
+
+
+def _block_target(artifact, block_index: int) -> dict:
+    doc = artifact["document"]
+    anchors = doc.get("revision_anchors") or []
+    blocks = doc.get("blocks") or []
+    if 0 <= block_index < len(anchors) and anchors[block_index]:
+        anchor_id = anchors[block_index]
+    elif 0 <= block_index < len(blocks) and blocks[block_index].get("block_id"):
+        anchor_id = blocks[block_index]["block_id"]
+    else:
+        raise ValueError(
+            f"Target block index {block_index} has no revision anchor (anchors={len(anchors)}, blocks={len(blocks)})"
+        )
+    return {
+        "ref_type": "artifact",
+        "ref_id": artifact["id"],
+        "version": doc["version"],
+        "anchor_id": anchor_id,
+    }
+
+
 def execute_case(
-    client, row, directory: Path, *, context_ward_id=None, snapshot=None, wait=220
+    client,
+    row,
+    directory: Path,
+    *,
+    context_ward_id=None,
+    snapshot=None,
+    guardian_client=None,
+    wait=220,
 ):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     from evals.platform.edu_scoring import grade
 
     result = {
@@ -218,6 +300,7 @@ def execute_case(
     started = time.monotonic()
     setup = row["input"].get("setup")
     params = row["input"]["parameters"]
+    role = params.get("role", "guardian")
     expected = row["expected"]["checks"]
     exports = {"png", "pdf"} & {
         expected.get("export"),
@@ -232,9 +315,11 @@ def execute_case(
                 )
             thread["context_ward_id"] = context_ward_id
             result["setup"]["ward_before"] = snapshot(context_ward_id)
-        result["thread_id"] = request(
+        active_thread_id = request(
             client, "POST", "v1/conversations", json=thread
         ).json()["thread_id"]
+        result["thread_id"] = active_thread_id
+        result["thread_ids"] = [active_thread_id]
         if setup == "sprint":
             result["setup"]["sprint_before"] = request(
                 client,
@@ -246,17 +331,40 @@ def execute_case(
                     "action": "create",
                 },
             ).json()
-        keys = [upload(client, asset) for asset in row["input"]["assets"]]
+        keys = [upload(client, asset, role=role) for asset in row["input"]["assets"]]
         for index, message in enumerate(row["input"]["messages"]):
-            receipt = {"message": message, "stages": [], "artifacts": []}
+            if message.get("new_thread"):
+                active_thread_id = request(
+                    client,
+                    "POST",
+                    "v1/conversations",
+                    json={"title": f"{row['title']} · 新对话 #{index + 1}"},
+                ).json()["thread_id"]
+                result["thread_ids"].append(active_thread_id)
+            receipt = {
+                "message": message,
+                "thread_id": active_thread_id,
+                "stages": [],
+                "artifacts": [],
+            }
             result["turns"].append(receipt)
-            revision = message.get("action") == "revise"
+            if "set_feedback_preference" in message:
+                pref = message["set_feedback_preference"]
+                receipt["feedback_preference"] = request(
+                    client,
+                    "PUT",
+                    "v1/agent/feedback-preference",
+                    json=pref,
+                ).json()
+            action = message.get("action")
+            revision = action in {"revise", "revise_block"}
             if revision:
                 previous = next(
                     (
                         art
                         for art in reversed(result["artifacts"])
-                        if art["type"] == row["expected"]["artifact_type"]
+                        if row["expected"]["artifact_type"] is None
+                        or art["type"] == row["expected"]["artifact_type"]
                     ),
                     None,
                 )
@@ -269,25 +377,53 @@ def execute_case(
                 ):
                     receipt["error"] = "首版产物未就绪，修订未执行"
                     break
+                target = None
+                if action == "revise_block":
+                    block_index = int(message.get("target_block_index", 0))
+                    target = _block_target(previous, block_index)
+                    receipt["target"] = target
+                    receipt["target_block_index"] = block_index
                 minimum_version = _revise(
-                    client, result["thread_id"], previous, message["content"], receipt
+                    client,
+                    active_thread_id,
+                    previous,
+                    message["content"],
+                    receipt,
+                    target=target,
                 )
                 refs = {previous["id"]: previous["type"]}
             else:
                 body = {
-                    "thread_id": result["thread_id"],
+                    "thread_id": active_thread_id,
                     "command_id": str(uuid4()),
                     "content": message["content"],
                     "attachment_keys": keys if index == 0 else [],
                 }
-                if params["mode"]:
+                if params.get("mode"):
                     body["mode"] = params["mode"]
                 if message.get("requested_artifacts"):
                     body["requested_artifacts"] = message["requested_artifacts"]
+                if message.get("learner_action"):
+                    body["learner_action"] = message["learner_action"]
+                if ref_spec := message.get("attach_previous_ref"):
+                    art_idx = int(ref_spec.get("artifact_index", 0))
+                    if art_idx >= len(result["artifacts"]):
+                        receipt["error"] = "引用的前置产物不存在"
+                        break
+                    src_art = result["artifacts"][art_idx]
+                    mat_ref = {
+                        "ref_type": "artifact",
+                        "ref_id": src_art["id"],
+                        "version": int(ref_spec.get("version", 1)),
+                    }
+                    if ref_spec.get("anchor_id"):
+                        mat_ref["anchor_id"] = ref_spec["anchor_id"]
+                    body["material_refs"] = [mat_ref]
+                    receipt["material_refs"] = body["material_refs"]
                 answer = read_agent_turn(client, body, receipt)
                 refs = references(answer)
                 if (
-                    params["role"] != "ward"
+                    role != "ward"
                     and answer.get("recommend_courseware")
                     and not answer.get("courseware_id")
                 ):
@@ -316,7 +452,10 @@ def execute_case(
                     wait,
                     sorted(exports),
                     minimum_version,
+                    role=role,
                 )
+                if message.get("save_after"):
+                    artifact = _save_artifact(client, active_thread_id, artifact)
                 receipt["artifacts"].append(artifact)
                 result["artifacts"].append(artifact)
         if setup == "sprint":
@@ -325,6 +464,14 @@ def execute_case(
             ).json()
         if setup == "ward_context":
             result["setup"]["ward_after"] = snapshot(context_ward_id)
+        if expected.get("check_guardian_evidence") and guardian_client and context_ward_id:
+            today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            result["setup"]["guardian_evidence"] = request(
+                guardian_client,
+                "GET",
+                f"wards/{context_ward_id}/tutoring-evidence",
+                params={"date": today},
+            ).json()
     except AgentTurnRejected as error:
         result["rejected"] = str(error)
     except (httpx.HTTPError, ValueError, KeyError, OSError, TypeError) as error:

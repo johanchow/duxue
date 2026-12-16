@@ -12,7 +12,7 @@ import httpx
 
 from evals.exams.transport import local_url
 from evals.platform.edu_agent import execute_case, request
-from evals.platform.edu_cases import built_in_cases, courseware_cases
+from evals.platform.edu_cases import built_in_cases, courseware_cases, load_suite_cases
 from evals.review import digest
 
 
@@ -138,7 +138,12 @@ def run(args):
     from evals.review.edu_page import render
 
     base_url = local_url(args.base_url)
-    cases = built_in_cases() + courseware_cases()
+    suites = getattr(args, "suite", None)
+    cases_dir = getattr(args, "cases_dir", None)
+    if suites or cases_dir:
+        cases = load_suite_cases(suites, suite_dir=Path(cases_dir) if cases_dir else None)
+    else:
+        cases = built_in_cases() + courseware_cases()
     if args.case:
         if unknown := set(args.case) - {row["key"] for row in cases}:
             raise ValueError(f"Unknown cases: {sorted(unknown)}")
@@ -155,16 +160,24 @@ def run(args):
 
     def run_one(row):
         try:
-            with httpx.Client(
-                base_url=base_url,
-                timeout=300,
-                trust_env=False,
-                headers={"Authorization": f"Bearer {guardian}"},
-            ) as client:
+            with (
+                httpx.Client(
+                    base_url=base_url,
+                    timeout=300,
+                    trust_env=False,
+                    headers={"Authorization": f"Bearer {guardian}"},
+                ) as guardian_client,
+                httpx.Client(
+                    base_url=base_url,
+                    timeout=300,
+                    trust_env=False,
+                    headers={"Authorization": f"Bearer {guardian}"},
+                ) as client,
+            ):
                 is_ward = row["input"]["parameters"]["role"] == "ward"
                 context_id = None
-                if is_ward or row["input"]["setup"] == "ward_context":
-                    context_id, token = _ward(client, row["title"], signin=is_ward)
+                if is_ward or row["input"].get("setup") == "ward_context":
+                    context_id, token = _ward(guardian_client, row["title"], signin=is_ward)
                     if token:
                         client.headers["Authorization"] = f"Bearer {token}"
                 result = execute_case(
@@ -173,6 +186,7 @@ def run(args):
                     runs,
                     context_ward_id=context_id,
                     snapshot=_ward_snapshot,
+                    guardian_client=guardian_client,
                     wait=args.artifact_wait,
                 )
         except (

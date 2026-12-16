@@ -6,6 +6,8 @@ Hardcoded local batches have been removed; authoritative cases live in Langfuse 
 from __future__ import annotations
 
 import base64
+import copy
+import json
 from io import BytesIO
 from pathlib import Path
 
@@ -112,6 +114,89 @@ def case(
             "criteria": criteria,
         },
     }
+
+
+def sketch_fixture():
+    """Simple hand-drawn style little monster sketch for paired Ward creative/homework evals."""
+    canvas = Image.new("RGB", (640, 480), "white")
+    draw = ImageDraw.Draw(canvas)
+    # Round monster body
+    draw.ellipse((200, 130, 440, 360), fill="#8fd694", outline="#2d4a22", width=5)
+    # Two little antennae
+    draw.line((270, 140, 235, 75), fill="#2d4a22", width=5)
+    draw.ellipse((220, 58, 250, 88), fill="#f4a261", outline="#2d4a22", width=4)
+    draw.line((370, 140, 405, 75), fill="#2d4a22", width=5)
+    draw.ellipse((390, 58, 420, 88), fill="#f4a261", outline="#2d4a22", width=4)
+    # Big friendly eyes and smile
+    draw.ellipse((255, 195, 305, 245), fill="white", outline="#2d4a22", width=4)
+    draw.ellipse((273, 212, 292, 231), fill="#1d1d1d")
+    draw.ellipse((335, 195, 385, 245), fill="white", outline="#2d4a22", width=4)
+    draw.ellipse((353, 212, 372, 231), fill="#1d1d1d")
+    draw.arc((275, 255, 365, 315), start=15, end=165, fill="#2d4a22", width=5)
+    # Two feet
+    draw.ellipse((240, 345, 300, 385), fill="#6ab06e", outline="#2d4a22", width=4)
+    draw.ellipse((340, 345, 400, 385), fill="#6ab06e", outline="#2d4a22", width=4)
+    return _png(canvas)
+
+
+def partial_work_fixture():
+    """Student worksheet photo showing a partial first step without the final answer."""
+    return worksheet(
+        "鸡兔同笼：笼子里共有 8 个头，22 条腿。鸡和兔各有几只？",
+        "我的草稿：假设全是鸡，8 × 2 = 16 条腿。",
+        "接下来不会算了……",
+    )
+
+
+EVOLUTION_SUITE_DIR = (
+    Path(__file__).resolve().parents[1] / "data" / "edu-agent-evolution-v1"
+)
+EVOLUTION_SUITES = (
+    "paired-image-sprint",
+    "multi-step-ref-revision",
+    "oral-preference-evidence",
+    "holdout-generalization-pivot",
+)
+_FIXTURES = {
+    "sketch": sketch_fixture,
+    "partial_work": partial_work_fixture,
+    "crop": crop_fixture,
+}
+
+
+def load_suite_cases(
+    suites=None, *, suite_dir: Path | None = None
+) -> list[dict]:
+    """Load versioned JSON eval suites and materialize synthetic image fixtures."""
+    root = Path(suite_dir) if suite_dir is not None else EVOLUTION_SUITE_DIR
+    selected = list(EVOLUTION_SUITES)
+    if suites:
+        if "all" not in suites:
+            unknown = sorted(set(suites) - set(EVOLUTION_SUITES))
+            if unknown and suite_dir is None:
+                raise ValueError(f"Unknown eval suites: {unknown}")
+            selected = list(suites)
+    cases: list[dict] = []
+    for name in selected:
+        path = root / f"{name}.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"Eval suite file not found: {path}")
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        for raw in rows:
+            item = copy.deepcopy(raw)
+            assets = []
+            for asset in item.get("input", {}).get("assets") or []:
+                resolved = dict(asset)
+                fixture_name = resolved.pop("fixture", None)
+                if fixture_name:
+                    builder = _FIXTURES.get(fixture_name)
+                    if builder is None:
+                        raise ValueError(f"Unknown eval fixture: {fixture_name}")
+                    resolved["data_url"] = builder()
+                assets.append(resolved)
+            item.setdefault("input", {})["assets"] = assets
+            cases.append(item)
+    return cases
 
 
 def built_in_cases():

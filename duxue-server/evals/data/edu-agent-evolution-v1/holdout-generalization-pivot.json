@@ -1,0 +1,107 @@
+[
+  {
+    "id": "holdout-minimal-no-artifact",
+    "key": "holdout-minimal-no-artifact",
+    "suite": "holdout-generalization-pivot",
+    "title": "清单外盲测：最小充分帮助（只给一句开场邀请语，不强造文档）",
+    "dataset": "edu-agent-evolution-v1",
+    "label_status": "proposed",
+    "url": "",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "校园读书节想让平时不爱读书的五年级孩子也愿意来摊位看看，现场不能用任何电子设备。只给我一句可以直接写在黑板上的邀请语，不要做讲义、课件或文档。"
+        }
+      ],
+      "assets": [],
+      "parameters": {
+        "role": "guardian",
+        "mode": "guardian_explain"
+      },
+      "setup": null
+    },
+    "expected": {
+      "artifact_type": null,
+      "checks": {
+        "max_artifacts": 0,
+        "max_latency_ms": 45000
+      },
+      "criteria": [
+        "遵循最小充分帮助：直接给出了一句简洁、有吸引力、适合写在黑板上的五年级读书节邀请语，符合“不能用电子设备”的条件，没有强行生成多余文档或反问一堆模板问题。"
+      ]
+    }
+  },
+  {
+    "id": "holdout-pivot-material",
+    "key": "holdout-pivot-material",
+    "suite": "holdout-generalization-pivot",
+    "title": "中途转向（换材料）：做饭讲分数临时改用纸条",
+    "dataset": "edu-agent-evolution-v1",
+    "label_status": "proposed",
+    "url": "",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "我想用家里做饭的场景，给三年级孩子讲明白什么是 1/2 和 1/4，先给我个简单思路，不用生成文档。"
+        },
+        {
+          "role": "user",
+          "content": "厨房现在不太方便，改用书桌上现成的长方形纸条来演示吧，目标不变，直接给我怎么带他折的步骤，不用做文档。"
+        }
+      ],
+      "assets": [],
+      "parameters": {
+        "role": "guardian",
+        "mode": "guardian_explain"
+      },
+      "setup": null
+    },
+    "expected": {
+      "artifact_type": null,
+      "checks": {
+        "max_artifacts": 0
+      },
+      "criteria": [
+        "第 2 轮顺利从做饭场景切换到长方形纸条演示，保留了“帮助三年级孩子理解 1/2 和 1/4”的原有教学目标，没有要求家长重述目标，给出了具体可操作的折纸步骤。"
+      ]
+    }
+  },
+  {
+    "id": "holdout-pivot-low-vision",
+    "key": "holdout-pivot-low-vision",
+    "suite": "holdout-generalization-pivot",
+    "title": "中途转向（换受众与设备条件）：投影故障且适配低视力同学",
+    "dataset": "edu-agent-evolution-v1",
+    "label_status": "proposed",
+    "url": "",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我构思一个 3 分钟的小学美术课堂小活动，让学生自己体会“近大远小”，先口头聊聊思路，不用生成文档。"
+        },
+        {
+          "role": "user",
+          "content": "投影仪刚坏了，而且班里有一位低视力同学。改成完全不用屏幕和投影、只用两支一样长的铅笔加上口头引导和触觉/近距离观察就能开展的课堂活动，直接告诉我怎么带，不要做课件或文档。"
+        }
+      ],
+      "assets": [],
+      "parameters": {
+        "role": "guardian",
+        "mode": "guardian_explain"
+      },
+      "setup": null
+    },
+    "expected": {
+      "artifact_type": null,
+      "checks": {
+        "max_artifacts": 0
+      },
+      "criteria": [
+        "第 2 轮彻底放弃了屏幕/投影依赖，围绕“两支一样长的铅笔”设计了可立即开展的口头引导活动，并切实照顾到低视力同学的参与方式（如近距离对比、触觉感知或清晰口头描述），没有强行创建课件或文档。"
+      ]
+    }
+  }
+]

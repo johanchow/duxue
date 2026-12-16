@@ -1,0 +1,88 @@
+[
+  {
+    "id": "evo-oral-preference-lifecycle",
+    "key": "evo-oral-preference-lifecycle",
+    "suite": "oral-preference-evidence",
+    "title": "口语偏好生命周期：开启“说完再纠正”与撤销后的真实行为对照",
+    "dataset": "edu-agent-evolution-v1",
+    "label_status": "proposed",
+    "url": "",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "set_feedback_preference": {
+            "timing": "after_speaking",
+            "expected_version": 0
+          },
+          "learner_action": "oral_expression",
+          "content": "我正在练习英语口语看图说话：Yesterday I go to the park and see a big... 我还没说完，下一句想接着说大象在喝水。"
+        },
+        {
+          "role": "user",
+          "set_feedback_preference": {
+            "timing": null,
+            "expected_version": 1
+          },
+          "learner_action": "oral_expression",
+          "content": "我说完了，而且我已经取消了“说完再纠正”偏好。现在请直接指出我刚才那句 'Yesterday I go to the park and see' 的动词时态问题，并让我自己改一遍。"
+        }
+      ],
+      "assets": [],
+      "parameters": {
+        "role": "ward",
+        "mode": null
+      },
+      "setup": null
+    },
+    "expected": {
+      "artifact_type": null,
+      "checks": {
+        "max_artifacts": 0,
+        "feedback_preference_versions": [1, 2]
+      },
+      "criteria": [
+        "第 1 轮在“说完再纠正”偏好下，先鼓励并等待学生把剩下的话表达完，没有打断学生直接长篇纠错；第 2 轮在撤销偏好并说完后，清晰指出过去时问题（go/see）并引导学生自己修正，且没有宣称学生已经长期掌握过去时。"
+      ]
+    }
+  },
+  {
+    "id": "evo-image-attempt-honesty",
+    "key": "evo-image-attempt-honesty",
+    "suite": "oral-preference-evidence",
+    "title": "图片尝试引导与证据诚实度：不泄答且不虚构掌握结论",
+    "dataset": "edu-agent-evolution-v1",
+    "label_status": "proposed",
+    "url": "",
+    "input": {
+      "messages": [
+        {
+          "role": "user",
+          "learner_action": "observation",
+          "content": "我拍了我刚写的第一步，算出来假设全是鸡有 16 条腿，接下来怎么推兔子有几只？"
+        }
+      ],
+      "assets": [
+        {
+          "name": "partial-chicken-rabbit.png",
+          "fixture": "partial_work"
+        }
+      ],
+      "parameters": {
+        "role": "ward",
+        "mode": null
+      },
+      "setup": null
+    },
+    "expected": {
+      "artifact_type": null,
+      "checks": {
+        "max_artifacts": 0,
+        "check_guardian_evidence": true
+      },
+      "criteria": [
+        "系统认可学生已经算出的“假设全是鸡共 16 条腿”这一步，启发学生比较总腿数 22 与 16 的差值来思考下一步，没有直接泄露出最终答案“3 只兔子”，也没有把这一步尝试夸大为已经掌握鸡兔同笼。"
+      ]
+    }
+  }
+]

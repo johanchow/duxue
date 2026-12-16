@@ -183,7 +183,7 @@ def _semantic(row, result, directory):
                 for key, value in block.items()
                 if key not in {"data_url", "preview_url", "source_url"}
             }
-            for block in document.get("blocks", [])
+            for block in (document.get("blocks") or document.get("pages") or [])
         ]
         documents.append(
             {"type": artifact["type"], "title": document.get("title"), "blocks": blocks}
@@ -249,6 +249,63 @@ def grade(row, result, directory):
             "交付所需产物类型",
             bool(matches) if completed else None,
             [a["type"] for a in artifacts],
+        )
+    if "min_artifacts" in config:
+        unique_ids = list(dict.fromkeys(a["id"] for a in artifacts if a.get("id")))
+        add(
+            "独立产物数量下限",
+            len(unique_ids) >= config["min_artifacts"] if completed else None,
+            f"{len(unique_ids)} / >= {config['min_artifacts']}",
+        )
+    if "max_artifacts" in config:
+        add(
+            "产物数量上限（最小充分帮助/护栏）",
+            len(artifacts) <= config["max_artifacts"] if completed else None,
+            f"{len(artifacts)} / <= {config['max_artifacts']}",
+        )
+    if isinstance(config.get("max_turn_artifacts"), dict):
+        for turn_key, limit in config["max_turn_artifacts"].items():
+            idx = int(turn_key)
+            if idx < len(result["turns"]):
+                count = len(result["turns"][idx].get("artifacts") or [])
+                add(
+                    f"第 {idx + 1} 轮产物数量上限",
+                    count <= limit if completed else None,
+                    f"{count} / <= {limit}",
+                )
+    if config.get("cross_thread_ref"):
+        ref_turns = [
+            t
+            for t in result["turns"]
+            if t.get("material_refs")
+            and t.get("thread_id")
+            and t.get("thread_id") != result.get("thread_id")
+            and "answer" in t
+        ]
+        add(
+            "跨对话显式版本引用成功",
+            bool(ref_turns) if completed else None,
+            [
+                {"thread_id": t.get("thread_id"), "refs": t.get("material_refs")}
+                for t in ref_turns
+            ],
+        )
+    if "feedback_preference_versions" in config:
+        actual_versions = [
+            t["feedback_preference"].get("version")
+            for t in result["turns"]
+            if isinstance(t.get("feedback_preference"), dict)
+        ]
+        add(
+            "口语偏好版本演进与撤销",
+            actual_versions == config["feedback_preference_versions"],
+            f"{actual_versions} vs {config['feedback_preference_versions']}",
+        )
+    if "max_latency_ms" in config and result.get("latency_ms") is not None:
+        add(
+            "端到端延迟上限",
+            result["latency_ms"] <= config["max_latency_ms"],
+            f"{result['latency_ms']}ms / <= {config['max_latency_ms']}ms",
         )
     if matches:
         artifact = matches[-1]
@@ -323,13 +380,50 @@ def grade(row, result, directory):
                 previous_version or 0
             )
             add("同一产物的版本递增", advanced, f"{previous_version} → {version}")
-            if advanced and blocks and artifact["type"] == "lesson_pack":
+            if advanced and blocks and artifact["type"] == "lesson_pack" and not config.get("cross_thread_ref"):
                 original_blocks = original["document"].get("blocks") or []
                 preserved = sum(b in blocks for b in original_blocks)
                 add(
                     "保留至少两项未修改块",
                     preserved >= 2,
                     f"原有 {len(original_blocks)} 块，逐值保留 {preserved} 块",
+                )
+            if config.get("targeted_block_preserved") and advanced:
+                original_blocks = original["document"].get("blocks") or []
+                target_turn = next(
+                    (
+                        t
+                        for t in reversed(result["turns"])
+                        if "target_block_index" in t
+                    ),
+                    None,
+                )
+                target_idx = (
+                    int(target_turn["target_block_index"])
+                    if target_turn is not None
+                    else -1
+                )
+
+                def _clean_block(block):
+                    return {
+                        k: v
+                        for k, v in block.items()
+                        if k not in {"data_url", "preview_url", "source_url"}
+                    }
+
+                same_len = len(original_blocks) == len(blocks) and 0 <= target_idx < len(blocks)
+                untouched_ok = same_len and all(
+                    _clean_block(original_blocks[i]) == _clean_block(blocks[i])
+                    for i in range(len(blocks))
+                    if i != target_idx
+                )
+                target_changed = same_len and (
+                    _clean_block(original_blocks[target_idx]) != _clean_block(blocks[target_idx])
+                )
+                add(
+                    "局部修订未改块 100% 保真且目标块已更新",
+                    untouched_ok and target_changed,
+                    f"len={len(original_blocks)}->{len(blocks)}, target_idx={target_idx}, untouched_ok={untouched_ok}, target_changed={target_changed}",
                 )
         if "probes" in config:
             for index, item in enumerate(matches, 1):
@@ -360,6 +454,14 @@ def grade(row, result, directory):
             "学生学情存储无变化",
             None if before is None or after is None else before == after,
             {"before": before, "after": after},
+        )
+    if config.get("check_guardian_evidence"):
+        evidence = setup.get("guardian_evidence")
+        valid = isinstance(evidence, dict) and isinstance(evidence.get("items"), list)
+        add(
+            "家长证据查询可用且结构合规",
+            valid if completed else None,
+            evidence if valid else "missing guardian_evidence",
         )
     if completed:
         try:

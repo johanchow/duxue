@@ -448,6 +448,12 @@ def main(argv=None):
         help="Admin channel also used by the local test API and worker",
     )
     local.add_argument("--out", required=True)
+    local.add_argument(
+        "--suite",
+        action="append",
+        help="Evolution eval suite name(s) under evals/data/edu-agent-evolution-v1/ or 'all'",
+    )
+    local.add_argument("--cases-dir", help="Optional directory containing <suite>.json files")
     local.add_argument("--case", action="append")
     local.add_argument("--workers", type=int, default=4)
     local.add_argument("--artifact-wait", type=int, default=220)
