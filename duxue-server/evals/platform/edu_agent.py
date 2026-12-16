@@ -283,6 +283,7 @@ def execute_case(
     snapshot=None,
     guardian_client=None,
     wait=220,
+    run_semantic=True,
 ):
     from datetime import datetime
     from zoneinfo import ZoneInfo
@@ -478,7 +479,7 @@ def execute_case(
         result["error"] = f"{type(error).__name__}: {error}"
     result["latency_ms"] = round((time.monotonic() - started) * 1000)
     try:
-        grade(row, result, directory)
+        grade(row, result, directory, run_semantic=run_semantic)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         result["status"] = "error"
         result["scoring_error"] = f"{type(error).__name__}: {error}"

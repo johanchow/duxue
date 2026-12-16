@@ -72,12 +72,14 @@ def hydrate(item):
     if payload.get("schema_version") != VERSION:
         raise ValueError("unsupported remote dataset schema")
     target = payload.get("execution_target", "tutoring")
-    if target not in {"solve", "tutoring", "courseware"}:
+    if target not in {"solve", "tutoring", "courseware", "edu_agent"}:
         raise ValueError("unsupported execution target")
     if target == "solve" and payload["record"]["type"] != "single_turn":
         raise ValueError("internal solve requires a single turn")
     if target == "courseware" and payload["record"].get("type") != "artifact_session":
         raise ValueError("courseware target requires artifact_session record")
+    if target == "edu_agent" and payload["record"].get("type") != "edu_agent_session":
+        raise ValueError("edu_agent target requires edu_agent_session record")
     record = copy.deepcopy(payload["record"])
     expected = item.expected_output
     if set(expected["checks"]) != {c["id"] for c in record["checks"]}:
@@ -110,6 +112,9 @@ def hydrate(item):
                 raise ValueError("courseware create check requires prompt")
             if action == "revise" and not str(check.get("instruction") or "").strip():
                 raise ValueError("courseware revise check requires instruction")
+        elif target == "edu_agent":
+            if check.get("component") != "edu_agent.session":
+                raise ValueError("edu_agent check requires component edu_agent.session")
         else:
             required = {"eval.teaching_correctness"}
             if target != "solve":
@@ -130,6 +135,13 @@ def hydrate(item):
     if target == "courseware":
         if record.get("courseware_kind") not in {"problem_solution", "concept_exploration"}:
             raise ValueError("courseware record requires valid courseware_kind")
+        return record
+    if target == "edu_agent":
+        if not record.get("messages"):
+            raise ValueError("edu_agent record requires non-empty messages")
+        role = (record.get("parameters") or {}).get("role")
+        if role not in {"guardian", "ward"}:
+            raise ValueError("edu_agent record requires role guardian or ward")
         return record
     if record["type"] == "judge":
         record["reference_problem"] = expected.get("reference_problem")

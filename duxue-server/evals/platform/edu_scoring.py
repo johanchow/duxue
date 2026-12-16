@@ -219,7 +219,7 @@ def _semantic(row, result, directory):
     return judgments
 
 
-def grade(row, result, directory):
+def grade(row, result, directory, *, run_semantic=True):
     expected = row["expected"]
     config = expected["checks"]
     artifacts = result["artifacts"]
@@ -463,7 +463,7 @@ def grade(row, result, directory):
             valid if completed else None,
             evidence if valid else "missing guardian_evidence",
         )
-    if completed:
+    if completed and run_semantic:
         try:
             for name, passed, evidence in _semantic(row, result, directory):
                 add(name, passed, evidence)

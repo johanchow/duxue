@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -6,12 +7,12 @@ import pytest
 from evals.platform import edu_local, edu_scoring
 from evals.platform.edu_agent import execute_case, read_agent_turn
 from evals.platform.edu_cases import (
-    EVOLUTION_SUITES,
     built_in_cases,
     case,
     courseware_cases,
-    load_suite_cases,
 )
+from evals.platform.execution import execute_edu_agent_item
+from evals.platform.protocol import VERSION, hydrate
 from evals.review import digest
 from evals.review.edu_page import render
 
@@ -210,27 +211,107 @@ def test_overlay_media_check_allows_antialiased_red_near_text_and_rejects_overla
     assert passed is False
 
 
-def test_evolution_suites_load_all_four_suites_and_materialize_fixtures():
-    cases = load_suite_cases(["all"])
-    assert len(cases) == 10
-    suites_found = {item["suite"] for item in cases}
-    assert suites_found == set(EVOLUTION_SUITES)
-    keys = [item["key"] for item in cases]
-    assert len(keys) == len(set(keys))
-    for item in cases:
-        assert item["expected"]["criteria"]
-        for asset in item["input"]["assets"]:
-            assert "fixture" not in asset
-            assert asset["data_url"].startswith("data:image/png;base64,")
-    # Existing default-empty contract remains intact
-    assert built_in_cases() == []
-    assert courseware_cases() == []
+def _hosted_edu_agent_item(*, role="guardian", messages=None):
+    return SimpleNamespace(
+        id="item-edu-1",
+        status="ACTIVE",
+        input={
+            "schema_version": VERSION,
+            "execution_target": "edu_agent",
+            "record": {
+                "id": "holdout-minimal-no-artifact",
+                "type": "edu_agent_session",
+                "title": "最小充分帮助",
+                "suite": "holdout-generalization-pivot",
+                "messages": [{"role": "user", "content": "给一句邀请语"}] if messages is None else messages,
+                "parameters": {"role": role, "mode": "guardian_explain" if role == "guardian" else None},
+                "setup": None,
+                "asset_names": [],
+                "checks": [{"id": "session", "component": "edu_agent.session"}],
+            },
+            "assets": {},
+        },
+        expected_output={
+            "reference_problem": None,
+            "artifact_type": None,
+            "edu_checks": {"max_artifacts": 0},
+            "checks": {
+                "session": {
+                    "deterministic": [
+                        {"id": "edu_agent_checks", "field": "history_isolated", "op": "eq", "expected": True},
+                        {"id": "latency", "field": "latency_ms", "op": "lte", "expected": 45000},
+                    ],
+                    "case_criteria": ["给出一句简洁邀请语"],
+                    "reference_response": None,
+                    "rationale": [],
+                    "evaluators": {
+                        "eval.deterministic_pass": {"equals": True},
+                        "eval.case_requirements": {"equals": True},
+                    },
+                }
+            },
+        },
+        metadata={"case_id": "holdout-minimal-no-artifact", "category": "edu-agent-evolution"},
+    )
+
+
+def test_hosted_edu_agent_hydrate_and_execute():
+    item = _hosted_edu_agent_item()
+    record = hydrate(item)
+    assert record["type"] == "edu_agent_session"
+    assert record["id"] == "holdout-minimal-no-artifact"
+
+    with pytest.raises(ValueError, match="non-empty messages"):
+        hydrate(_hosted_edu_agent_item(messages=[]))
+    with pytest.raises(ValueError, match="role"):
+        hydrate(_hosted_edu_agent_item(role="admin"))
+
+    seen = {}
+
+    class _FakeScorer:
+        def evaluate(self, **kwargs):
+            seen.update(kwargs)
+            return {
+                "case_id": kwargs["case_id"],
+                "check_id": kwargs["check_id"],
+                "status": "pass" if kwargs["observed"]["history_isolated"] else "fail",
+            }
+
+    res = execute_edu_agent_item(
+        client=None,
+        item=item,
+        scorer=_FakeScorer(),
+        case_executor=lambda row, runs: {
+            "status": "pass",
+            "latency_ms": 1200,
+            "turns": [{"message": row["input"]["messages"][0], "answer": {"content": "欢迎来读书节！"}}],
+            "artifacts": [],
+            "checks": [{"name": "产物数量上限", "passed": True, "evidence": "0 / <= 0"}],
+        },
+    )
+    assert res["status"] == "pass"
+    assert seen["observed"]["history_isolated"] is True
+    assert seen["observed"]["latency_ms"] == 1200
+    assert seen["evidence"]["response"]["turns"][0]["answer"]["content"] == "欢迎来读书节！"
 
 
 def test_execute_case_supports_cross_thread_versioned_ref_and_save(monkeypatch, tmp_path):
-    row = next(
-        c for c in load_suite_cases(["multi-step-ref-revision"])
-        if c["key"] == "evo-cross-thread-v1-ref"
+    row = case(
+        "artifact-lesson-pack",
+        "evo-cross-thread-v1-ref",
+        "跨对话版本引用",
+        [
+            {"role": "user", "content": "出两道题", "requested_artifacts": ["lesson_pack"], "save_after": True},
+            {"role": "user", "action": "revise", "content": "改第 2 题"},
+            {
+                "role": "user",
+                "new_thread": True,
+                "attach_previous_ref": {"artifact_index": 0, "version": 1},
+                "content": "按 v1 回答",
+            },
+        ],
+        ["引用 v1"],
+        checks={"revision": True, "cross_thread_ref": True, "max_turn_artifacts": {"2": 0}},
     )
     threads = []
     turn_bodies = []
@@ -303,9 +384,16 @@ def test_execute_case_supports_cross_thread_versioned_ref_and_save(monkeypatch, 
 
 def test_execute_case_supports_targeted_block_revision_and_oral_preference(monkeypatch, tmp_path):
     # 1) Targeted block revision preserves untouched blocks
-    rev_row = next(
-        c for c in load_suite_cases(["multi-step-ref-revision"])
-        if c["key"] == "evo-targeted-block-revision"
+    rev_row = case(
+        "artifact-creative-studio",
+        "evo-targeted-block-revision",
+        "局部块修订",
+        [
+            {"role": "user", "content": "做 3 段卡片", "requested_artifacts": ["creative_work"]},
+            {"role": "user", "action": "revise_block", "target_block_index": 1, "content": "改第 2 段"},
+        ],
+        ["局部修订"],
+        checks={"revision": True, "targeted_block_preserved": True},
     )
     rev_commands = []
 
@@ -355,9 +443,26 @@ def test_execute_case_supports_targeted_block_revision_and_oral_preference(monke
     }
 
     # 2) Oral feedback preference lifecycle
-    oral_row = next(
-        c for c in load_suite_cases(["oral-preference-evidence"])
-        if c["key"] == "evo-oral-preference-lifecycle"
+    oral_row = case(
+        "answer-protection-safety",
+        "evo-oral-preference-lifecycle",
+        "口语偏好",
+        [
+            {
+                "role": "user",
+                "set_feedback_preference": {"timing": "after_speaking", "expected_version": 0},
+                "learner_action": "oral_expression",
+                "content": "我还没说完",
+            },
+            {
+                "role": "user",
+                "set_feedback_preference": {"timing": None, "expected_version": 1},
+                "learner_action": "oral_expression",
+                "content": "说完了请指出问题",
+            },
+        ],
+        ["遵循偏好"],
+        checks={"max_artifacts": 0, "feedback_preference_versions": [1, 2]},
     )
     prefs = []
 

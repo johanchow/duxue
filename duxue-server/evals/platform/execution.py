@@ -287,9 +287,201 @@ def execute_courseware_item(
     }
 
 
+def execute_edu_agent_item(
+    client,
+    item,
+    scorer,
+    *,
+    base_url=None,
+    case_executor=None,
+    wait=120,
+):
+    import os
+
+    import httpx
+
+    from evals.exams.transport import local_url
+    from evals.platform.edu_agent import execute_case
+    from evals.platform.edu_local import _guardian, _ward, _ward_snapshot
+
+    record = hydrate(item)
+    check = record["checks"][0]
+    spec = item.expected_output["checks"][check["id"]]
+    with tempfile.TemporaryDirectory(prefix="duxue-eval-edu-") as tmp:
+        root = Path(tmp)
+        assets_dir = root / "assets"
+        runs_dir = root / "runs"
+        assets_dir.mkdir()
+        runs_dir.mkdir()
+        try:
+            materialize_assets(client, item, assets_dir)
+        except Exception as exc:
+            return {
+                "status": "error",
+                "case_id": record["id"],
+                "error": str(exc),
+                "checks": [],
+                "latency_ms": 0,
+            }
+        assets_list = []
+        for name in record.get("asset_names") or []:
+            raw = (assets_dir / name).read_bytes()
+            assets_list.append(
+                {
+                    "name": name,
+                    "data_url": "data:image/png;base64,"
+                    + base64.b64encode(raw).decode(),
+                }
+            )
+        row = {
+            "id": record["id"],
+            "key": record["id"],
+            "title": record.get("title") or record["id"],
+            "dataset": (getattr(item, "metadata", None) or {}).get(
+                "category", "edu-agent-evolution"
+            ),
+            "input": {
+                "messages": record["messages"],
+                "assets": assets_list,
+                "parameters": record["parameters"],
+                "setup": record.get("setup"),
+            },
+            "expected": {
+                "artifact_type": item.expected_output.get("artifact_type"),
+                "checks": item.expected_output.get("edu_checks") or {},
+                "criteria": spec.get("case_criteria") or [],
+            },
+        }
+        execution_error = None
+        case_result = None
+        try:
+            if case_executor is not None:
+                case_result = case_executor(row, runs_dir)
+            else:
+                target_url = local_url(
+                    base_url
+                    or os.environ.get("EDU_EVAL_BASE_URL")
+                    or "http://127.0.0.1:8109"
+                )
+                guardian_token = _guardian()
+                with (
+                    httpx.Client(
+                        base_url=target_url,
+                        timeout=300,
+                        trust_env=False,
+                        headers={"Authorization": f"Bearer {guardian_token}"},
+                    ) as guardian_client,
+                    httpx.Client(
+                        base_url=target_url,
+                        timeout=300,
+                        trust_env=False,
+                        headers={"Authorization": f"Bearer {guardian_token}"},
+                    ) as actor_client,
+                ):
+                    is_ward = record["parameters"]["role"] == "ward"
+                    context_id = None
+                    if is_ward or record.get("setup") == "ward_context":
+                        context_id, ward_token = _ward(
+                            guardian_client, row["title"], signin=is_ward
+                        )
+                        if ward_token:
+                            actor_client.headers["Authorization"] = (
+                                f"Bearer {ward_token}"
+                            )
+                    case_result = execute_case(
+                        actor_client,
+                        row,
+                        runs_dir,
+                        context_ward_id=context_id,
+                        snapshot=_ward_snapshot,
+                        guardian_client=guardian_client,
+                        wait=wait,
+                        run_semantic=False,
+                    )
+        except Exception as exc:
+            execution_error = f"{type(exc).__name__}: {exc}"
+
+        if case_result and case_result.get("error"):
+            execution_error = case_result["error"]
+        latency_ms = int((case_result or {}).get("latency_ms") or 0)
+        det_checks = (case_result or {}).get("checks") or []
+        det_passed = bool(
+            not execution_error
+            and case_result is not None
+            and case_result.get("status") == "pass"
+        )
+        documents = []
+        for art in (case_result or {}).get("artifacts") or []:
+            doc = art.get("document") or {}
+            blocks = [
+                {
+                    k: v
+                    for k, v in b.items()
+                    if k not in {"data_url", "preview_url", "source_url"}
+                }
+                for b in (doc.get("blocks") or doc.get("pages") or [])
+            ]
+            documents.append(
+                {
+                    "id": art.get("id"),
+                    "type": art.get("type"),
+                    "version": doc.get("version") or doc.get("active_version"),
+                    "title": doc.get("title"),
+                    "blocks": blocks,
+                }
+            )
+        turns_summary = [
+            {
+                "message": t.get("message"),
+                "thread_id": t.get("thread_id"),
+                "material_refs": t.get("material_refs"),
+                "feedback_preference": t.get("feedback_preference"),
+                "answer": t.get("answer"),
+            }
+            for t in (case_result or {}).get("turns") or []
+        ]
+        observed = {
+            "history_isolated": det_passed,
+            "latency_ms": latency_ms,
+            "edu_agent_checks": det_checks,
+            "artifact_count": len((case_result or {}).get("artifacts") or []),
+        }
+        evidence = {
+            "execution_target": "edu_agent",
+            "case_id": record["id"],
+            "suite": record.get("suite"),
+            "messages": record["messages"],
+            "response": {
+                "turns": turns_summary,
+                "documents": documents,
+                "deterministic_checks": det_checks,
+            },
+        }
+        evaluated = scorer.evaluate(
+            case_id=record["id"],
+            check_id=check["id"],
+            spec=spec,
+            evidence=evidence,
+            observed=observed,
+            latency_ms=latency_ms,
+            execution_error=execution_error,
+        )
+        evaluated["observed"] = observed
+        print(f"{record['id']}/{check['id']}: {evaluated['status']}", flush=True)
+    return {
+        "case_id": record["id"],
+        "status": evaluated["status"],
+        "checks": [evaluated],
+        "latency_ms": latency_ms,
+    }
+
+
 def execute_item(client, item, scorer, backends):
-    if item.input.get("execution_target") == "courseware":
+    target = item.input.get("execution_target")
+    if target == "courseware":
         return execute_courseware_item(client, item, scorer)
+    if target == "edu_agent":
+        return execute_edu_agent_item(client, item, scorer)
     refs = {name: ref for name, ref in item.input.get("assets", {}).items()
             if ref.get("provider") == "oss"}
     with external_assets(refs):

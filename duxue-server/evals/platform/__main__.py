@@ -439,6 +439,7 @@ def main(argv=None):
     )
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--score-timeout", type=int, default=300)
+    p.add_argument("--edu-base-url", default=None, help="Local test API base URL for execution_target=edu_agent")
     p.add_argument("--out")
     local = sub.add_parser("run-edu-local", help="Run the unified Agent and artifact review on a local test API")
     local.add_argument("--base-url", default="http://127.0.0.1:8109")
@@ -448,12 +449,6 @@ def main(argv=None):
         help="Admin channel also used by the local test API and worker",
     )
     local.add_argument("--out", required=True)
-    local.add_argument(
-        "--suite",
-        action="append",
-        help="Evolution eval suite name(s) under evals/data/edu-agent-evolution-v1/ or 'all'",
-    )
-    local.add_argument("--cases-dir", help="Optional directory containing <suite>.json files")
     local.add_argument("--case", action="append")
     local.add_argument("--workers", type=int, default=4)
     local.add_argument("--artifact-wait", type=int, default=220)
@@ -469,6 +464,8 @@ def main(argv=None):
     if hasattr(args, "score_timeout") and args.score_timeout <= 0:
         parser.error("--score-timeout must be positive")
     if args.command == "run":
+        if getattr(args, "edu_base_url", None):
+            os.environ["EDU_EVAL_BASE_URL"] = args.edu_base_url
         if args.config_snapshot:
             os.environ["AGENT_CONFIG_SOURCE"] = "snapshot"
             os.environ["AGENT_CONFIG_SNAPSHOT"] = str(

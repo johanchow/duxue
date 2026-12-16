@@ -6,8 +6,6 @@ Hardcoded local batches have been removed; authoritative cases live in Langfuse 
 from __future__ import annotations
 
 import base64
-import copy
-import json
 from io import BytesIO
 from pathlib import Path
 
@@ -146,57 +144,6 @@ def partial_work_fixture():
         "我的草稿：假设全是鸡，8 × 2 = 16 条腿。",
         "接下来不会算了……",
     )
-
-
-EVOLUTION_SUITE_DIR = (
-    Path(__file__).resolve().parents[1] / "data" / "edu-agent-evolution-v1"
-)
-EVOLUTION_SUITES = (
-    "paired-image-sprint",
-    "multi-step-ref-revision",
-    "oral-preference-evidence",
-    "holdout-generalization-pivot",
-)
-_FIXTURES = {
-    "sketch": sketch_fixture,
-    "partial_work": partial_work_fixture,
-    "crop": crop_fixture,
-}
-
-
-def load_suite_cases(
-    suites=None, *, suite_dir: Path | None = None
-) -> list[dict]:
-    """Load versioned JSON eval suites and materialize synthetic image fixtures."""
-    root = Path(suite_dir) if suite_dir is not None else EVOLUTION_SUITE_DIR
-    selected = list(EVOLUTION_SUITES)
-    if suites:
-        if "all" not in suites:
-            unknown = sorted(set(suites) - set(EVOLUTION_SUITES))
-            if unknown and suite_dir is None:
-                raise ValueError(f"Unknown eval suites: {unknown}")
-            selected = list(suites)
-    cases: list[dict] = []
-    for name in selected:
-        path = root / f"{name}.json"
-        if not path.is_file():
-            raise FileNotFoundError(f"Eval suite file not found: {path}")
-        rows = json.loads(path.read_text(encoding="utf-8"))
-        for raw in rows:
-            item = copy.deepcopy(raw)
-            assets = []
-            for asset in item.get("input", {}).get("assets") or []:
-                resolved = dict(asset)
-                fixture_name = resolved.pop("fixture", None)
-                if fixture_name:
-                    builder = _FIXTURES.get(fixture_name)
-                    if builder is None:
-                        raise ValueError(f"Unknown eval fixture: {fixture_name}")
-                    resolved["data_url"] = builder()
-                assets.append(resolved)
-            item.setdefault("input", {})["assets"] = assets
-            cases.append(item)
-    return cases
 
 
 def built_in_cases():

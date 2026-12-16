@@ -12,7 +12,7 @@ import httpx
 
 from evals.exams.transport import local_url
 from evals.platform.edu_agent import execute_case, request
-from evals.platform.edu_cases import built_in_cases, courseware_cases, load_suite_cases
+from evals.platform.edu_cases import built_in_cases, courseware_cases
 from evals.review import digest
 
 
@@ -138,12 +138,7 @@ def run(args):
     from evals.review.edu_page import render
 
     base_url = local_url(args.base_url)
-    suites = getattr(args, "suite", None)
-    cases_dir = getattr(args, "cases_dir", None)
-    if suites or cases_dir:
-        cases = load_suite_cases(suites, suite_dir=Path(cases_dir) if cases_dir else None)
-    else:
-        cases = built_in_cases() + courseware_cases()
+    cases = built_in_cases() + courseware_cases()
     if args.case:
         if unknown := set(args.case) - {row["key"] for row in cases}:
             raise ValueError(f"Unknown cases: {sorted(unknown)}")
