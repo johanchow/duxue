@@ -178,6 +178,9 @@ def test_invalid_calculation_gets_bounded_reread_preserving_valid_rows(repair):
     assert obs["verified_question_refs"][0]["location"] == "一"
     assert obs["coverage_summary"]["verified"] == (2 if repair == "complete" else 1)
     assert result.call.used_calls <= 4
+    records = {r["location"]: r for r in tools.worksheet_verification.records.values()}
+    assert records["一"]["verdict"] == "equal"
+    assert records["二"]["expression"] == ("2+3" if repair == "complete" else "2+?")
 
 
 def test_incomplete_reread_discloses_missing_scope_before_final_judge():
@@ -229,3 +232,75 @@ def test_gap_keeps_exact_fit_and_truncates_unbroken_feedback():
     budget = 1200 - len(prefix)
     assert evidence.disclose_gap("甲" * budget) == prefix + "甲" * budget
     assert evidence.disclose_gap("甲" * (budget + 1)) == prefix + "甲" * (budget - 1) + "…"
+
+
+@pytest.mark.parametrize("second_approval", [True, False])
+def test_disputed_row_is_withheld_and_remaining_report_requires_new_approval(second_approval):
+    import json
+
+    from app.agent_specs.image_refs import image_ref
+    from app.application.capabilities.tutoring.tutor_loop import run_tutor_turn
+    from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+    from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
+    from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
+    from tests.support.fakes import StaticLeakJudge, StaticTutorModel, tutor_raw
+
+    class ItemJudge(StaticLeakJudge):
+        def leaks(self, *, text, problem_summary, **kwargs):
+            self.texts.append(text)
+            if text:
+                return False
+            self.problems.append(json.loads(problem_summary))
+            if len(self.problems) == 1:
+                return {"leaks": True, "reason": "premature_conclusion",
+                        "evidence_issues": [{"row": 2, "reason": "unreadable"}]}
+            return not second_approval
+
+    pixels = "data:image/jpeg;base64,YQ=="
+    ref = image_ref(pixels)
+    draft = tutor_raw(content="待核验", image_review={
+        "scope": "all_visible", "conclusion": "uncertain", "coverage": "complete",
+        "expected_count": 2, "questions": [], "arithmetic_rows": {ref: [
+            ["一", "1+1", "2"], ["二", "2+2", "3"],
+        ]},
+    })
+    model = StaticTutorModel(draft, tutor_raw(content="第一项正确，第二项请补拍。"))
+    judge = ItemJudge()
+    tools = TutorToolbox(None, tutoring_session_id=None, problem=None, task_title=None,
+                         task_active=False, window=[], math_engine=SubprocessMathEngineAdapter())
+    result = run_tutor_turn(
+        model, {"_enforce_confidence_gate": True}, "检查", [], [pixels], tools,
+        permit=TutorPermitPolicy.permit(None), leak_judge=judge,
+        task_title=None, problem_summary=None, judge_images=[pixels],
+    )
+    assert len(judge.problems) == 2
+    second = judge.problems[1]
+    assert [q["verdict"] for q in second["image_review"]["questions"]] == ["correct", "uncertain"]
+    assert [r["location"] for r in second["math_records"]] == ["一"]
+    if second_approval:
+        assert result.vetting.failure is None
+        assert judge.texts[-1] == "第一项正确，第二项请补拍。"
+        assert len(model.calls) == 2
+    else:
+        assert result.vetting.failure
+        assert not any(judge.texts)
+
+
+@pytest.mark.parametrize("rows", [[0], [3], [1, 1], [1, 2]])
+def test_no_partial_approval_for_global_invalid_or_all_disputed_rows(rows):
+    from app.agent_specs.worksheet_review import EvidenceIssue
+
+    issues = [EvidenceIssue(row=i, reason="transcription") for i in rows]
+    assert report().for_recheck(issues) is None
+
+
+def test_missing_row_recheck_preserves_requested_scope_without_phantom_position():
+    from app.agent_specs.worksheet_review import EvidenceIssue
+
+    draft = report()
+    draft.expected_count = 2
+    reduced = draft.for_recheck([EvidenceIssue(row=2, reason="not_visible")])
+    assert reduced._visual_review_passed is False
+    assert [q.location for q in reduced.questions] == ["a"]
+    assert reduced.coverage_summary()["uncovered"] == 1
+    assert len(draft.questions) == 2

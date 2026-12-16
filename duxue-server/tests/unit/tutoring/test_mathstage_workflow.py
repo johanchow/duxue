@@ -623,10 +623,18 @@ def test_validate_output_normalizes_int_source_image_refs_for_main_agent():
     assert payload["source_image_refs"] == ["hist_img_1"]
 
 
+def test_sandbox_repair_preserves_initial_short_title():
+    from app.application.ports.mentor_courseware import HtmlSandboxCheckResult
+    from tests.unit.tutoring.test_html_courseware_gates import _draft, _setup
 
-
-
-
-
-
-
+    cid, repo, _, _, director, _, renderer, _, orch = _setup()
+    title = "第16题 · 递推化等差与错位相减"
+    director.draft_initial.return_value = _draft("<h1>bad</h1>", short_title=title)
+    director.draft_revision.return_value = _draft("<h1>fixed</h1>", short_title="")
+    renderer.verify_html_stage.side_effect = [
+        HtmlSandboxCheckResult(False, errors=("JS 语法错",)),
+        HtmlSandboxCheckResult(True),
+    ]
+    orch.run_initial(cid)
+    assert director.draft_revision.call_count == 1
+    assert repo.get(cid).title == title

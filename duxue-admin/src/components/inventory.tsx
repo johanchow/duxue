@@ -504,6 +504,11 @@ export function AgentDetail({
                         <span>
                           思考强度 {model.thinking_effort ?? '历史配置'}
                         </span>
+                        {model.worksheet_thinking_effort && (
+                          <span>
+                            图片逐项核验 {model.worksheet_thinking_effort}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}

@@ -84,3 +84,24 @@ def test_evidence_phase_ignores_reply_leak_flags_and_enforces_premature_conclusi
     )
     assert denied.verdict == 'deny'
     assert denied.reason_code == 'premature_conclusion'
+
+
+def test_worksheet_diagnostics_are_optional_and_never_override_denial(monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from app.agent_specs import definitions
+    from app.agent_specs.worksheet_review import ISSUE_SCHEMA
+
+    name = "tutoring.leak-judge"
+    schema = deepcopy(definitions.load_definitions().units[name].provider_output_schema)
+    schema["properties"]["evidence_issues"] = ISSUE_SCHEMA
+    unit = SimpleNamespace(provider_output_schema=schema)
+    monkeypatch.setattr(definitions, "load_definitions", lambda: SimpleNamespace(units={name: unit}))
+    issue = {"row": 2, "reason": "transcription"}
+    rejected = facts(premature_conclusion=True)
+    assert normalize_judge(name, rejected, phase="evidence").verdict == "deny"
+    denied = {**rejected, "evidence_issues": [issue]}
+    assert normalize_judge(name, denied, phase="evidence").verdict == "deny"
+    assert normalize_judge(name, {**facts(), "evidence_issues": [issue]}, phase="evidence").verdict == "unknown"
+    assert normalize_judge(name, {**rejected, "evidence_issues": [{"row": -1}]}, phase="evidence").verdict == "unknown"

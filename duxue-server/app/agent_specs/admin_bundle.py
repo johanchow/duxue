@@ -93,7 +93,12 @@ def _artifact_document(raw):
 def _frozen(doc):
     result = copy.deepcopy(doc)
     from app.agent_specs.visual_delivery import strip_extension
+    from app.agent_specs.worksheet_review import (
+        strip_extension as strip_worksheet_extension,
+    )
+
     strip_extension(result)
+    strip_worksheet_extension(result)
     if doc.get("kind") in {"agent", "gate", "tool"}:
         result.pop("display_name", None)
         result.pop("description", None)
@@ -113,6 +118,7 @@ def _frozen(doc):
                 "guardian_t1_reasoning_effort",
                 "guardian_crop_handoff",
                 "guardian_distance_evidence",
+                "worksheet_thinking_effort",
             ):
                 model.pop(key, None)
         result["prompt"].pop("template")
@@ -155,6 +161,7 @@ _OPTIONAL_SYSTEM_FRAGMENTS: dict[str, tuple[str, ...]] = {
     "gates/tutoring.leak-judge.json": (
         "math_review",
         "image_review",
+        "worksheet_evidence",
         "visual_svg_geometry",
         "web_photo",
     ),

@@ -17,18 +17,36 @@ from app.infrastructure.persistence.models import OutboxEvent, TutoringMessage, 
 EVENT = "TutoringAssessmentRequested.v1"
 
 
-def enqueue(db, invocation, guide, attempt):
+def enqueue(db, invocation, attempt):
     mode = settings.tutoring_assessment_mode
     if (
         mode not in {"shadow", "active"}
-        or not guide
         or not attempt.content.strip()
         or attempt.media_urls
-        or (guide.assessment_context or {}).get("thread_id") != invocation.thread_id
     ):
         return
     definitions = load_definitions()
     if ASSESSOR not in definitions.units:
+        return
+    # The learning fact still points at the last counted hint. Assessment
+    # needs the actual feedback immediately preceding this correction.
+    guide = (
+        db.query(TutoringMessage)
+        .filter(
+            TutoringMessage.tutoring_session_id == attempt.tutoring_session_id,
+            TutoringMessage.problem_id == attempt.problem_id,
+            TutoringMessage.role == "assistant",
+            TutoringMessage.created_at < attempt.created_at,
+        )
+        .order_by(TutoringMessage.created_at.desc(), TutoringMessage.id.desc())
+        .first()
+    )
+    if (
+        not guide
+        or guide.safety_blocked
+        or guide.evidence_kind not in {"guide", "reply"}
+        or (guide.assessment_context or {}).get("thread_id") != invocation.thread_id
+    ):
         return
     digest = definitions.definition_digest(ASSESSOR)
     source = {

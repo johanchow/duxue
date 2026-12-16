@@ -132,6 +132,7 @@ class ModelDefinition(BaseModel):
     guardian_t1_reasoning_effort: Literal["low"] | None = None
     guardian_crop_handoff: bool = False
     guardian_distance_evidence: bool = False
+    worksheet_thinking_effort: Literal["off", "low", "medium", "high"] | None = None
 
     @model_serializer(mode="wrap")
     def serialize_thinking(self, handler):
@@ -139,13 +140,15 @@ class ModelDefinition(BaseModel):
         if self.thinking_effort is not None:
             for key in ("enable_thinking", "thinking_budget", "guardian_t1_reasoning_effort"):
                 data.pop(key, None)
-        for optional_key in ("provider", "profile", "region_overrides"):
+        for optional_key in ("provider", "profile", "region_overrides", "worksheet_thinking_effort"):
             if data.get(optional_key) is None:
                 data.pop(optional_key, None)
         return data
 
     @model_validator(mode="after")
     def valid_thinking(self):
+        if self.worksheet_thinking_effort is not None and self.component_id != "tutoring.leak-judge":
+            raise ValueError("Worksheet review effort requires tutoring.leak-judge")
         if self.guardian_crop_handoff and self.component_id != "tutoring.stem-extract":
             raise ValueError("Guardian crop handoff requires the stem extractor")
         if self.guardian_distance_evidence and self.component_id != "tutoring.stem-extract":

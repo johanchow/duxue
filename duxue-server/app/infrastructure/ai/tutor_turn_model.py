@@ -14,7 +14,11 @@ from app.agent_specs.subworkflows import review_workflow_id
 from app.agent_specs.verdicts import normalize_judge
 from app.infrastructure.ai import components
 from app.infrastructure.ai.errors import ModelGatewayError
-from app.infrastructure.ai.prompts import PromptTemplate, compose_system_prompt
+from app.infrastructure.ai.prompts import (
+    PromptTemplate,
+    compose_system_prompt,
+    render_fragment,
+)
 
 
 def _strip_prompt_section(prompt_text: str, marker: str) -> str:
@@ -203,16 +207,20 @@ class QwenLeakJudge:
             images=images, problem_summary=problem_summary,
         )
         phase = "response"
-        if not (text or "").strip() and isinstance(problem_summary, str):
+        worksheet = False
+        if images and isinstance(problem_summary, str):
             try:
                 parsed_summary = json.loads(problem_summary)
-                if isinstance(parsed_summary, dict) and parsed_summary.get("image_review_phase") == "evidence_only":
-                    phase = "evidence"
+                if isinstance(parsed_summary, dict):
+                    report = parsed_summary.get("image_review")
+                    worksheet = isinstance(report, dict) and report.get("conclusion") != "not_checking"
+                    if not (text or "").strip() and parsed_summary.get("image_review_phase") == "evidence_only":
+                        phase = "evidence"
             except ValueError:
                 pass
         return self._judge(
             "tutoring.leak-judge", user, with_reason=True,
-            system_fragments=fragment_names, phase=phase,
+            system_fragments=fragment_names, phase=phase, worksheet=worksheet,
         )
 
     def check_math(self, *, text: str, context: dict, images: list[str]) -> bool | None:
@@ -258,7 +266,7 @@ class QwenLeakJudge:
     def _judge(
         self, component_id: str, user: str | list[dict], *,
         with_reason: bool = False, photo_review: bool = False,
-        system_fragments: tuple[str, ...] = (), phase: str = "response",
+        system_fragments: tuple[str, ...] = (), phase: str = "response", worksheet: bool = False,
     ) -> bool | dict | None:
         catalog = load_catalog()
         spec = _with_system_fragments(
@@ -266,8 +274,19 @@ class QwenLeakJudge:
             component_id,
             system_fragments,
         )
+        if worksheet or phase == "evidence":
+            from app.agent_specs.definitions import load_definitions
+
+            unit, index = load_definitions().component(component_id)
+            effort = unit.models[index].worksheet_thinking_effort
+            if effort is not None:
+                spec = replace(spec, thinking_effort=effort, enable_thinking=False,
+                               thinking_budget=None, reasoning_effort=None)
         if phase == "evidence":
             spec = replace(spec, operation="tutor_evidence_review")
+            fragment = unit.prompt.fragments.get("worksheet_evidence")
+            if fragment is not None:
+                spec = replace(spec, prompt=PromptTemplate(fragment.id, render_fragment(component_id, "worksheet_evidence")))
         try:
             payload = components.invoke_json_component(
                 spec=spec,
@@ -299,6 +318,8 @@ class QwenLeakJudge:
                     }
                 ),
             }
+            if phase == "evidence" and payload.get("evidence_issues"):
+                out["evidence_issues"] = payload["evidence_issues"]
             if payload.get("affirms_student_answer") is True:
                 out["affirms_student_answer"] = True
             return out

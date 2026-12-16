@@ -172,6 +172,8 @@ Agent 文件的 `kind` 固定为 `agent`。每个 Agent 均声明 `id`、`implem
 
 对话路由使用 `thinking_effort=off|low|medium|high`，兼容旧 `thinking=off|default`。统一适配在 [thinking_policy.py](../../duxue-server/app/infrastructure/ai/thinking_policy.py)：DeepSeek 的 low/medium 映射为 API low、high 映射 high，不发送该型号不支持的 thinking_budget；Qwen 的 low/medium/high 分别映射 1024/2560/8192 token 预算。文字和配图 leak-judge 当前配置为 off。Tutoring 的 high 请求进入异步 blueprint 求解，首轮同步回复最多 medium，repair/response 最多 low，保留 off；思考强度不授予答案确认权限。内部 `_thinking_effort` 等字段只控制运行，不进入模型 context。实际参数、token 与耗时仍须在 trace 核对，档位不是整轮时间硬上限。
 
+`tutoring.leak-judge` 可单独配置 `worksheet_thinking_effort`。在 Admin 的“模型与预算”选择图片逐项核验思考强度，未设置时继承当前模型配置。该值只作用于图片证据审核和对应的反馈审核。普通文字答疑、未批改的看图讲解继续沿用原配置。可选的 `worksheet_evidence` 片段独立承担证据阶段的提示，正文审核仍使用原答案保护提示。两者共用审核模型，拒绝与重试边界见[逐题核验](domain-tutoring.md#连续图片与逐题核验)。
+
 `context_builder_id` 对 `llm` Agent **必填**。它是代码注册表中的稳定 ID，指定本次模型调用如何从已授权的输入构造上下文：选取近期对话、筛选 profile/memory、确定图片范围并执行预算与脱敏。运行时先按 ID 调用构造器，再将其类型化结果交给 Prompt 渲染。可复用同一个构造器 ID，但只有在输入范围和授权策略确实相同时才共享；公共的 Thread 窗口选择逻辑可由多个构造器复用，不代表每个模型收到同一包数据。省略或引用未知 ID 在启动时失败；配置不能凭 ID 扩大授权范围。
 
 | 目标注册 ID 示例 | 构造的上下文 |

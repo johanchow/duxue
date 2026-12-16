@@ -947,6 +947,35 @@ export default function Studio() {
                                   <option value="high">高 (high)</option>
                                 </select>
                               </label>
+                              {model.component_id === 'tutoring.leak-judge' && (
+                                <label>
+                                  图片逐项核验思考强度
+                                  <select
+                                    value={
+                                      model.worksheet_thinking_effort ?? ''
+                                    }
+                                    onChange={(e) => {
+                                      const n = structuredClone(doc);
+                                      if (e.target.value) {
+                                        n.models[
+                                          index
+                                        ].worksheet_thinking_effort =
+                                          e.target.value;
+                                      } else {
+                                        delete n.models[index]
+                                          .worksheet_thinking_effort;
+                                      }
+                                      edit(n);
+                                    }}
+                                  >
+                                    <option value="">跟随默认强度</option>
+                                    <option value="off">关闭 (off)</option>
+                                    <option value="low">低 (low)</option>
+                                    <option value="medium">中 (medium)</option>
+                                    <option value="high">高 (high)</option>
+                                  </select>
+                                </label>
+                              )}
                             </div>
                           ))}
                           <h3>主 Prompt</h3>

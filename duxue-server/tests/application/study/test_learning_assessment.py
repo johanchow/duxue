@@ -31,7 +31,7 @@ def result():
 
 
 @pytest.fixture
-def episode(db, monkeypatch):
+def episode(db, monkeypatch, request):
     settings = SimpleNamespace(tutoring_assessment_mode="active")
     for module in (worker, assessment):
         monkeypatch.setattr(module, "settings", settings)
@@ -84,7 +84,7 @@ def episode(db, monkeypatch):
         tutoring_session_id=tutor.id,
         problem_id=problem.id,
         role="assistant",
-        evidence_kind="guide",
+        evidence_kind=getattr(request, "param", "guide"),
         content=hint,
         created_at=now() - timedelta(seconds=1),
         assessment_context={"command_id": first, "thread_id": thread.id},
@@ -101,7 +101,7 @@ def episode(db, monkeypatch):
     invocation = SimpleNamespace(
         command_id=second, thread_id=thread.id, ward_id=ward.id
     )
-    worker.enqueue(db, invocation, guide, attempt)
+    worker.enqueue(db, invocation, attempt)
     db.commit()
     return invocation, thread, problem, attempt
 
@@ -267,7 +267,28 @@ def test_correction_uses_intervening_feedback_without_counting_another_hint(
     ]
 
 
-def test_admin_upgrade_preserves_edits_and_keeps_assessment_out_of_live_graph():
+@pytest.mark.parametrize("episode", ["reply"], indirect=True)
+def test_followup_after_initial_reply_feedback_is_assessed(db, episode):
+    assert db.query(TutoringMessage).filter_by(evidence_kind="guide").count() == 0
+    event = db.query(OutboxEvent).filter_by(event_type=worker.EVENT).one()
+    assert (
+        event.payload["guide_id"]
+        == db.query(TutoringMessage).filter_by(evidence_kind="reply").one().id
+    )
+    seen = []
+    assert worker.process_one(db, lambda payload: seen.append(payload) or result())
+    assert seen == [
+        {
+            "before": "夏天离太阳近吧",
+            "guide": "那么南北半球呢？",
+            "after": "可能是角度不同",
+        }
+    ]
+
+
+def test_admin_upgrade_preserves_edits_and_keeps_assessment_out_of_live_graph(
+    monkeypatch,
+):
     import json
     from pathlib import Path
 
@@ -298,3 +319,56 @@ def test_admin_upgrade_preserves_edits_and_keeps_assessment_out_of_live_graph():
     assert next_files["workflows/tutoring.json"] == files["workflows/tutoring.json"]
     assert next_files[f"agents/{worker.ASSESSOR}.json"]["tools"] == []
     assert upgrade(upgraded)["digest"] == upgraded["digest"]
+
+    from app.agent_specs.definitions import use_definitions
+    from app.infrastructure.ai import components
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+    from tests.support.fakes import leak_judge_facts
+
+    captured = []
+
+    def judge(*, spec, **kwargs):
+        captured.append((spec.prompt.id.split("+", 1)[0], spec.thinking_effort))
+        return leak_judge_facts()
+
+    monkeypatch.setattr(components, "invoke_json_component", judge)
+    with use_definitions(compile_bundle(upgraded["bundle"]).catalog):
+        gate = QwenLeakJudge()
+        plain = {"current_request": "为什么"}
+        sheet = {**plain, "image_review": {"conclusion": "uncertain"}}
+        for body, text, images in (
+            (plain, "解释", []),
+            (
+                {**plain, "image_review": {"conclusion": "not_checking"}},
+                "引导",
+                ["img"],
+            ),
+            ({**sheet, "image_review_phase": "evidence_only"}, "", ["img"]),
+            (sheet, "已核对", ["img"]),
+        ):
+            gate.leaks(
+                text=text,
+                task_title=None,
+                problem_summary=json.dumps(body),
+                images=images,
+            )
+    assert captured[0][1] == captured[1][1]
+    assert captured[2] == ("tutoring.leak-judge.fragment.worksheet_evidence", "low")
+    assert captured[3][1] == "low"
+    assert captured[3][0] != captured[2][0]
+
+
+def test_disabled_assessment_skips_feedback_lookup(monkeypatch):
+    monkeypatch.setattr(
+        worker, "settings", SimpleNamespace(tutoring_assessment_mode="off")
+    )
+    worker.enqueue(None, None, None)
+
+
+def test_invalid_assessment_mode_is_rejected():
+    from dataclasses import replace
+
+    from app.bootstrap.settings import ConfigurationError, settings
+
+    with pytest.raises(ConfigurationError, match="TUTORING_ASSESSMENT_MODE"):
+        replace(settings, tutoring_assessment_mode="shdaow")

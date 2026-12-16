@@ -1044,10 +1044,10 @@ class _TutoringTurn:
                          "guide_id": guide.id if guide else None, "verification": "unverified",
                          "has_text": bool(self.student_content.strip()), "image_count": len(self.ward_msg.media_urls)},
             )
-            if guide is not None:
+            if self.attempted and self.evidence_problem_id:
                 from app.application.commands.tutoring_assessment import enqueue
 
-                enqueue(self.owner.db, self.invocation, guide, self.ward_msg)
+                enqueue(self.owner.db, self.invocation, self.ward_msg)
         if self.attempted and self.current_media:
             from app.application.capabilities.tutoring.step_checks import publish_step_checks
 

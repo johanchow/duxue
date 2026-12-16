@@ -238,3 +238,65 @@ def test_invalid_tail_does_not_become_an_incorrect_answer_after_wrong_step():
 
     with pytest.raises(ValueError):
         Calculation(expression="72-14×5", submitted="72-71=?").correct()
+
+
+def probe_b(*, written="72 - 14 × 5 = 72 - 71 = 2", rows=None):
+    return TutorTurnCandidate.model_validate(tutor_raw(image_review={
+        "scope": "all_visible", "coverage": "complete", "conclusion": "uncertain",
+        "questions": [{
+            "image_ref": REF, "kind": "arithmetic", "location": "2)",
+            "task": "72 - 14 × 5", "student_answer": written, "basis": "转写",
+            "verdict": "correct", "calculation": {"expression": "72-14*5", "submitted": "2"},
+        }],
+        "arithmetic_rows": {REF: rows or []},
+    }))
+
+
+def test_probe_b_keeps_written_steps_and_coalesces_duplicate_formats():
+    ledger = MathVerification(SubprocessMathEngineAdapter(), {}, {REF})
+    for rows in ([], [["2", "72-14×5", "72-71=2"]]):
+        report = ledger.reconcile_image(probe_b(rows=rows)).image_review
+        assert len(report.questions) == 1
+        assert report.questions[0].verdict == "incorrect"
+        assert len(ledger.records) == 1
+        assert next(iter(ledger.records.values()))["verdict"] == "not_equal"
+
+
+def test_probe_b_conflict_is_not_a_grade_and_other_items_survive():
+    ledger = MathVerification(SubprocessMathEngineAdapter(), {}, {REF})
+    report = ledger.reconcile_image(probe_b(rows=[
+        ["2", "72-14×5", "72-70=2"], ["1", "72-14×5", "72-70=2"],
+    ])).image_review
+    assert [(q.location, q.verdict) for q in report.questions] == [("2", "uncertain"), ("1", "correct")]
+    assert report.coverage == "partial"
+    assert report.reread_request()
+    assert [r["location"] for r in ledger.records.values()] == ["1"]
+
+
+def test_probe_b_reread_replaces_whole_worksheet_but_preserves_other_math():
+    ledger = MathVerification(SubprocessMathEngineAdapter(), {}, {REF})
+    ledger.records["tool"] = {"op": "equivalent"}
+    ledger.reconcile_image(page(5))
+    ledger.reconcile_image(probe_b(written="72-71=2"))
+    assert len(ledger.records) == 2 and "tool" in ledger.records
+    assert len(ledger.evidence) == 1
+    ledger.reconcile_image(page(0))
+    assert list(ledger.records) == ["tool"]
+    assert not ledger.evidence
+
+
+def test_written_chain_appears_once_in_review_and_retains_wrong_middle_step():
+    import json
+
+    from app.application.capabilities.tutoring.image_review import review_problem
+
+    candidate = page(1)
+    raw = candidate.image_review.model_dump()
+    raw["questions"] = []
+    raw["arithmetic_rows"] = {REF: [["2", "72-14*5", "72-14×5=72-71=2"]]}
+    item = TutorTurnCandidate.model_validate(tutor_raw(image_review=raw))
+    ledger = MathVerification(SubprocessMathEngineAdapter(), {}, {REF})
+    checked = ledger.reconcile_image(item)
+    question = json.loads(review_problem(None, checked, ["image"]))["image_review"]["questions"][0]
+    assert question["written_chain"] == "72-14*5=72-71=2"
+    assert question["calculation_status"] == "not_equal"

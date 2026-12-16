@@ -159,6 +159,10 @@ class Settings:
             raise ConfigurationError(
                 "Missing required runtime configuration: " + ", ".join(missing),
             )
+        if self.tutoring_assessment_mode not in {"off", "shadow", "active"}:
+            raise ConfigurationError(
+                "TUTORING_ASSESSMENT_MODE must be one of off, shadow, active"
+            )
         if (
             not self.auto_create_schema
             and self.app_env != "production"

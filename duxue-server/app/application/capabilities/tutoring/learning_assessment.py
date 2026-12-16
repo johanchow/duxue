@@ -65,7 +65,7 @@ def observation_window(db, source, *, lock=False):
         or not attempt
         or guide.tutoring_session_id != attempt.tutoring_session_id
         or guide.role != "assistant"
-        or guide.evidence_kind != "guide"
+        or guide.evidence_kind not in {"guide", "reply"}
         or attempt.role != "ward"
         or attempt.evidence_kind not in ATTEMPTS
         or guide.created_at >= attempt.created_at
