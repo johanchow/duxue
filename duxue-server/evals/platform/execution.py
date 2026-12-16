@@ -305,6 +305,42 @@ def guidance_windows(turns):
     return windows
 
 
+def edu_case_row(item, record, assets_dir):
+    check = record["checks"][0]
+    spec = item.expected_output["checks"][check["id"]]
+    assets_list = []
+    for name in record.get("asset_names") or []:
+        if name not in item.input.get("assets", {}) or Path(name).name != name:
+            raise ValueError("Missing or invalid Agent asset")
+        raw = (assets_dir / name).read_bytes()
+        assets_list.append(
+            {
+                "name": name,
+                "data_url": "data:image/png;base64,"
+                + base64.b64encode(raw).decode(),
+            }
+        )
+    return {
+        "id": record["id"],
+        "key": record["id"],
+        "title": record.get("title") or record["id"],
+        "dataset": (getattr(item, "metadata", None) or {}).get(
+            "category", "edu-agent-evolution"
+        ),
+        "input": {
+            "messages": record["messages"],
+            "assets": assets_list,
+            "parameters": record["parameters"],
+            "setup": record.get("setup"),
+        },
+        "expected": {
+            "artifact_type": item.expected_output.get("artifact_type"),
+            "checks": item.expected_output.get("edu_checks") or {},
+            "criteria": spec.get("case_criteria") or [],
+        },
+    }
+
+
 def execute_edu_agent_item(
     client,
     item,
@@ -341,35 +377,7 @@ def execute_edu_agent_item(
                 "checks": [],
                 "latency_ms": 0,
             }
-        assets_list = []
-        for name in record.get("asset_names") or []:
-            raw = (assets_dir / name).read_bytes()
-            assets_list.append(
-                {
-                    "name": name,
-                    "data_url": "data:image/png;base64,"
-                    + base64.b64encode(raw).decode(),
-                }
-            )
-        row = {
-            "id": record["id"],
-            "key": record["id"],
-            "title": record.get("title") or record["id"],
-            "dataset": (getattr(item, "metadata", None) or {}).get(
-                "category", "edu-agent-evolution"
-            ),
-            "input": {
-                "messages": record["messages"],
-                "assets": assets_list,
-                "parameters": record["parameters"],
-                "setup": record.get("setup"),
-            },
-            "expected": {
-                "artifact_type": item.expected_output.get("artifact_type"),
-                "checks": item.expected_output.get("edu_checks") or {},
-                "criteria": spec.get("case_criteria") or [],
-            },
-        }
+        row = edu_case_row(item, record, assets_dir)
         execution_error = None
         case_result = None
         try:

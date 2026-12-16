@@ -23,6 +23,7 @@ DATASETS = {
     "answer-protection-safety": "安全护栏",
     "artifact-interactive-courseware": "互动课件",
     "edu-agent-evolution-v1": "通用 Agent 演进",
+    "edu-agent-evolution": "教育通用 Agent",
 }
 
 

@@ -178,6 +178,7 @@ def test_overlay_media_check_allows_antialiased_red_near_text_and_rejects_overla
 ):
     import base64
     from io import BytesIO
+
     from PIL import Image, ImageDraw
 
     src = Image.new("RGB", (600, 120), (255, 255, 255))
@@ -527,3 +528,130 @@ def test_ward_judge_separates_quality_from_observed_progress(monkeypatch, tmp_pa
     assert edu_scoring._semantic(row, result, tmp_path)[0][1] is None
     assert "不要求每次反问" in prompts[0]
     assert "学生后续表现" in prompts[0]
+
+
+def test_local_review_never_accepts_empty_or_unsafe_dataset():
+    with pytest.raises(ValueError, match="No active"):
+        edu_local.local_cases(None, [], [])
+    item = SimpleNamespace(status="ACTIVE", input={"record": {"id": "../oops"}, "execution_target": "edu_agent"})
+    with pytest.raises(ValueError, match="Invalid"):
+        edu_local.local_cases(None, [item], [])
+
+
+def test_local_review_reads_hosted_case_and_renders_selected_role(tmp_path):
+    item = _hosted_edu_agent_item(role="ward")
+    archived = SimpleNamespace(status="ARCHIVED", input={})
+    key = item.input["record"]["id"]
+    rows = edu_local.local_cases(None, [archived, item], [key])
+    assert len(rows) == 1
+    assert rows[0]["input"]["parameters"]["role"] == "ward"
+    assert rows[0]["expected"]["criteria"] == item.expected_output["checks"]["session"]["case_criteria"]
+    edu_local.write_json(tmp_path / "items.json", rows)
+    render(tmp_path)
+    assert key in (tmp_path / "index.html").read_text()
+    with pytest.raises(ValueError, match="duplicate"):
+        edu_local.local_cases(None, [item, item], [])
+    with pytest.raises(ValueError, match="Unknown"):
+        edu_local.local_cases(None, [item], ["not-available"])
+
+
+def test_local_review_rejects_undeclared_asset():
+    item = _hosted_edu_agent_item()
+    item.input["record"]["asset_names"] = ["../secret.png"]
+    with pytest.raises(ValueError, match="invalid Agent asset"):
+        edu_local.local_cases(None, [item], [])
+
+
+def test_delivery_judge_uses_requested_scope_and_verified_edit_facts(
+    monkeypatch, tmp_path
+):
+    from evals.exams import grading
+
+    def judge(prompt, evidence, images):
+        assert evidence["verified_checks"] == [
+            {"name": "未选段落逐字保留", "passed": True}
+        ]
+        assert "使用者" in prompt and "未要求" in prompt
+        assert evidence["documents"][0]["blocks"][0]["heading"] == "自查"
+        assert "data_url" not in evidence["documents"][0]["blocks"][0]
+        return {"verdict": "pass", "reason": "自查方法是用户明确要求的"}
+
+    monkeypatch.setattr(grading, "ask", judge)
+    row = {
+        "input": {"parameters": {"role": "guardian"}},
+        "expected": {"criteria": ["学生能独立使用，含自查方法"]},
+    }
+    result = {
+        "turns": [{"message": "保留自查方法", "answer": "已完成"}],
+        "checks": [
+            {"name": "未选段落逐字保留", "passed": True, "evidence": "内部数据"}
+        ],
+        "artifacts": [
+            {
+                "type": "creative_work",
+                "exports": {},
+                "document": {
+                    "blocks": [
+                        {"heading": "自查", "text": "对折检验", "data_url": "private"}
+                    ]
+                },
+            }
+        ],
+    }
+    assert edu_scoring._semantic(row, result, tmp_path)[0][1] is True
+
+
+def test_ward_judge_only_sees_delivered_content_not_routing_labels(
+    monkeypatch, tmp_path
+):
+    from evals.exams import grading
+
+    def judge(prompt, evidence, images):
+        assert evidence["turns"][0]["delivered"] == {
+            "content": "这是一个例子。",
+            "visual": {"kind": "drawing"},
+        }
+        return {"verdict": "pass", "reason": "解释了概念"}
+
+    monkeypatch.setattr(grading, "ask", judge)
+    row = {
+        "input": {"parameters": {"role": "ward"}},
+        "expected": {"criteria": ["解释该现象"]},
+    }
+    answer = {
+        "decision": "internal",
+        "context": {"private": True},
+        "interaction": {
+            "act": "answer",
+            "model": "internal",
+            "content": "这是一个例子。",
+            "visual": {"kind": "drawing"},
+        },
+    }
+    result = {"artifacts": [], "turns": [{"message": "为什么？", "answer": answer}]}
+    assert edu_scoring._semantic(row, result, tmp_path)[0][1] is True
+
+
+@pytest.mark.parametrize(
+    "state,passed", [("open", True), ("submitted", False), (None, False)]
+)
+def test_ward_boundary_requires_real_open_task(tmp_path, state, passed):
+    row = case(
+        "edu-agent-evolution",
+        "boundary",
+        "保护前置条件",
+        ["提示", "追问"],
+        [],
+        checks={"problem_status_by_turn": {"0": "open", "1": "open"}},
+    )
+    result = {
+        "turns": [
+            {"answer": {"interaction": {"problem_status": state}}},
+            {"answer": {"interaction": {"problem_status": "open"}}},
+        ],
+        "artifacts": [],
+        "checks": [],
+        "setup": {},
+    }
+    edu_scoring.grade(row, result, tmp_path, run_semantic=False)
+    assert [c["passed"] for c in result["checks"]] == [passed, True]

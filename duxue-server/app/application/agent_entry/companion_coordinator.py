@@ -9,8 +9,8 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.agent_specs.definitions import load_definitions
 from app.agent_specs.catalog import load_catalog
+from app.agent_specs.definitions import load_definitions
 from app.agent_specs.release_runtime import configured_call
 from app.application.commands.companion_history import history_is_visible, lock_history
 from app.application.ports.companion import (
@@ -300,7 +300,11 @@ class CompanionCoordinator:
         )
 
         from app.application.agent_entry.selected_skill import WardReadResults
-        from app.application.capabilities.tutoring.direct_reply import allow_cropped_reply, standard_reply
+        from app.application.capabilities.tutoring.direct_reply import (
+            allow_cropped_reply,
+            has_protected_problem,
+            standard_reply,
+        )
 
         reads = WardReadResults()
 
@@ -538,7 +542,9 @@ class CompanionCoordinator:
                 study_action = proposal.study_control if proposal and study_controls else None
                 confirm_sprint = study_controls and (structured_command or {}).get("command") == "sprint_command"
                 if run.agent_type == "tutoring" and (study_action or confirm_sprint):
-                    from app.application.capabilities.tutoring.study_conversation import StudyConversation
+                    from app.application.capabilities.tutoring.study_conversation import (
+                        StudyConversation,
+                    )
                     study = StudyConversation(self.db)
                     if confirm_sprint:
                         outcome = study.confirm(run, invocation, structured_command["payload"])
@@ -555,6 +561,7 @@ class CompanionCoordinator:
                     and proposal.teaching_policy == "standard"
                     and not structured_command
                     and not learner_action
+                    and not has_protected_problem(self.db, invocation)
                     and (not attachment_keys or (
                         reads.cropped and not focus_run
                         and allow_cropped_reply(main_agent_step.answer, content, routing["images"], attachment_keys)
@@ -564,7 +571,9 @@ class CompanionCoordinator:
                         invocation, main_agent_step.answer, reads, continuing=focus_run is not None,
                     )
                 elif run.agent_type == "tutoring" and proposal and proposal.teaching_policy:
-                    from app.application.agent_entry.selected_skill import execute_selected_skill
+                    from app.application.agent_entry.selected_skill import (
+                        execute_selected_skill,
+                    )
                     from app.application.commands.creative_works import create_candidate
                     creative = (proposal.creative_work and proposal.teaching_policy == "standard"
                                 and not structured_command)

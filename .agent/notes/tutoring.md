@@ -396,3 +396,8 @@
   收尾：最终服务端全量1550 passed / 4 skipped、3 subtests passed；阶段命名、输出思考及导出白名单专项86 passed，修改Python Ruff F/E9/I与diff检查通过。未改Admin配置、未提交或发布。
 
 - 2026-12-02，作业辅导和成人批改沿用通用入口，已撤回按阅读题、作文题单独分流的试点。测试 Admin rev18 已回读并确认加载，辅导与答案比对的提示词同已发布基线；原作文样本回放进入通用的「需人工复核」路径。
+
+- 2026-12-16，Ward 主 Agent 的 standard 文本直答原先可跳过已有任务的审核。强制误分类的接口回归能在 open、submitted 复现，abandoned 为对照。入口按当前运行引用和显式学习会话查保护状态，保留原教学策略交给辅导审核，领域许可不变。详见 [答疑核心原则](../../docs/technical/domain-tutoring.md#核心原则引导孩子思考与练习而不是保护作业)。
+- 2026-12-16，测试 Admin 工作草稿 r14 调整主路由、教学回复和泄露审核，r15 补科学解释中的参照系约束。四季回放中出现把相对轨道面法线的 23.5° 说成与轨道面的夹角，原 Judge 漏判。Langfuse 新增 ward-exploration-boundary 批次，见[离线评测](../../docs/technical/eval-offline.md)。
+- r15 回放仍有角度参照表述歧义；r16 给出平面与法线的互余示例，独立探索文字足够时省略可选图。对抗回归同时检查每轮实际 problem_status 和学生可见交付，避免根本没建立作业就判保护通过。
+- r16 配置校验通过，实模和 Judge 同时 HTTP 400。最小请求确认 DashScope Arrearage，整批不能用于产品结论。恢复后按 ward-exploration-boundary 批次加 adaptive-seasons-transfer 复测。

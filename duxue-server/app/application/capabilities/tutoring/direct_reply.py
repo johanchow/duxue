@@ -1,4 +1,4 @@
-"""Review read-tool output before a standard Ward reply reaches the transcript."""
+"""Check whether a standard Ward reply can skip the tutoring workflow."""
 
 from app.application.capabilities.tutoring.pronunciation_guidance import (
     build_interaction,
@@ -9,8 +9,35 @@ from app.application.capabilities.tutoring.tutor_loop import (
 )
 from app.application.capabilities.tutoring.tutor_visual import SearchPhoto, describe
 from app.application.ports.companion import WorkflowOutcome
+from app.contexts.tutoring.domain.tutor_permit import PROTECTED_STATUSES
 from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+from app.infrastructure.persistence.models import TutoringProblem, TutoringSession
 from app.infrastructure.storage import object_storage
+
+
+def has_protected_problem(db, invocation):
+    """Scope the fast-path check to this run, never another Ward conversation."""
+    session_ids = [
+        ref.removeprefix("tutoring_session:")
+        for ref in invocation.context_refs
+        if ref.startswith("tutoring_session:")
+    ]
+    study_id = invocation.turn.get("study_session_id")
+    if not session_ids and not study_id:
+        return False
+    scope = TutoringSession.id.in_(session_ids)
+    if study_id:
+        scope = scope | (TutoringSession.study_session_id == study_id)
+    return db.query(
+        db.query(TutoringProblem)
+        .join(TutoringSession)
+        .filter(
+            scope,
+            TutoringSession.ward_id == invocation.ward_id,
+            TutoringProblem.status.in_(PROTECTED_STATUSES),
+        )
+        .exists()
+    ).scalar()
 
 
 def allow_cropped_reply(answer, content, images, keys):

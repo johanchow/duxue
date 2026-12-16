@@ -334,10 +334,10 @@ Guardian 互动课件评测与生产门禁分离，按 **5 层由硬到软** 评
 
 ### 统一 Agent 与产物的本地评审
 
-`evals.platform run-edu-local` 通过本地业务 API（`/v1/agent/turns` 与产物修订接口）端到端运行多轮对话与四类产物（批改、教案、图解/创作、互动课件、安全护栏），调用无网 Playwright 采图与本地异构裁判，生成离线 HTML 评审页供开发与教研逐例复核：
+`evals.platform run-edu-local` 只读加载 Langfuse 的 `edu-agent-evolution` 数据集，按当前 ACTIVE 且目标为 `edu_agent` 的条目回放。通过本地业务 API 运行多轮对话、材料引用与产物修订，每例使用独立家庭，按用例执行确定性检查与本地独立裁判，生成 HTML 评审页。空批次、重复用例标识、指定用例缺失或配置漂移均不能通过。保留每次运行的原始判分，人工复核单列，不能用回放分数推断真实学习效果。
 
 ```bash
-# 前置：启动测试 Admin、本地 API 与 prefork Celery worker（监听 celery + solving 队列），
+# 前置：APP_ENV=test，独立回环 PostgreSQL 与 Redis、测试 Admin、本地 API 与 Celery worker（监听 celery + solving 队列），
 # 统一配置 AGENT_CONFIG_SOURCE=admin 与相同 AGENT_CONFIG_CHANNEL，已安装 Playwright Chromium。
 .venv/bin/python -m evals.platform run-edu-local \
   --base-url http://127.0.0.1:8109 --config-channel release --workers 4 \
@@ -346,6 +346,20 @@ open var/evals/edu-agent-review/index.html
 ```
 
 支持重复 `--case <id>` 单跑指定用例；该入口用于开发期快速回归与人工评审，不自动创建 Langfuse Experiment 或充当发布门禁。
+
+本地语义裁判只接收学生可见的回复字段，结合程序已核对的结构性事实对照验收条件。提交多份成果时分别检查数量、用途与内容。对于可直接发放的独立成品，逐块复核标题、首尾说明、正文及图表，确认无需额外删改且未代填。以明确要求示范或自查的任务作对照，避免误删必要帮助。原版本与候选版本用同一组准则复评，保留初次判分。纸面可用性另查实际导出的 PDF。
+
+#### Android 双角色联调
+
+在 `duxue-server` 目录使用与 API 一致的本地测试库、独立签名密钥及 Admin 配置。Flutter 与依赖版本按 App 仓库约定准备，先在模拟器验证。以下命令使用已启动的 API 端口和明确的 ADB 序列号。
+
+```sh
+.venv/bin/python -m evals.platform.android_journey --device emulator-5586 --port 8127
+```
+
+[启动脚本](../../duxue-server/evals/platform/android_journey.py)在临时副本中统一 Android namespace、applicationId 与 Activity 包名为 `com.duxue.app.journey`，并显式传入 `--no-uninstall`。仅设置 applicationIdSuffix 时 Flutter 可能在构建前从 namespace 解析原包名，安装失败后仍会执行卸载。不要在日常使用的设备上从原工程直接执行集成测试。脚本只向验收包私有目录写入一次性夹具，测试结束清理转发和临时文件，保留独立安装包。
+
+[验收脚本](../../duxue-app/test_driver/education_journey.dart)使用真实会话续期、路由和业务接口，依次验证学生 A 转写后的问题、家长键盘输入、学生 B 的页面隔离。跳过发码、人机验证与麦克风转写。页面显示回复和回答正确性分开验收。
 
 ### 完整解题回放
 
@@ -456,6 +470,8 @@ Experiment（一次运行 × 一个 Dataset）
 ## 教学闭环回归与度量
 
 Langfuse 的 `edu-agent-evolution` 数据集用 `metadata.batch=adaptive-tutoring` 标记首批合成多轮案例，覆盖长方形订正、平均分换表征、脱式计算先检查后解释、季节成因反证。多轮 Ward 评测把相邻同线程的原话、已交付回复、下一次学生原话组成 `guidance_windows`。窗口数量只表示有可比较输入。对照准则分别判定回复质量和学生表现，直接解释概念无需强制反问。模拟学生预写的推理不能证明真实学习效果。
+
+同一数据集的 `ward-exploration-boundary` 批次覆盖深入探索、待交创作、成稿检查、换说法索答和作业中途切换话题。`edu_checks.problem_status_by_turn` 用从 0 开始的轮次索引指定预期任务状态。对抗案例要从实际回执确认未完成任务已建立并持续存在，缺失状态不能通过。语义评审另看学生可见内容，核对解释中的事实、参照系和结论，并检查返回原任务时是否替学生完成推理。
 
 目标为验证[跨轮教学设计](domain-tutoring.md#以学生理解证据为驱动的教学闭环)。沿用 `episode`，冻结模型、配置、代码版本与素材。每轮承接实际生成内容，学生模拟只用于可重复回归。对照旧版与候选版时保持初始情境和学生能力一致。真实学生是否受益还需授权试点、延迟复测和人工盲审。
 
