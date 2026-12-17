@@ -7,6 +7,13 @@ from html.parser import HTMLParser
 _KEY = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{0,39}")
 _UNITS = {
     "",
+    "unit",
+    "count",
+    "m²",
+    "cm²",
+    "m/s²",
+    "Wb",
+    "mA",
     "deg",
     "rad",
     "s",
@@ -33,13 +40,22 @@ class _Controls(HTMLParser):
     def __init__(self):
         super().__init__()
         self.controls = {}
+        self.outputs = {}
         self.duplicates = set()
+        self.duplicate_outputs = set()
         self.orbit = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "svg" and a.get("data-dx-model") == "orbit":
             self.orbit = True
+        if "data-dx-output" in a:
+            key = a["data-dx-output"] or ""
+            unit = a.get("data-dx-unit", "")
+            if key in self.outputs:
+                self.duplicate_outputs.add(key)
+            elif _KEY.fullmatch(key) and unit in _UNITS:
+                self.outputs[key] = unit
         if tag != "input" or a.get("type") not in ("range", "number"):
             return
         name = a.get("data-dx-param") or ""
@@ -67,4 +83,12 @@ def stage_manifest(source: str) -> dict:
         return {"controls": {}, "orbit": False}
     for key in parser.duplicates:
         parser.controls.pop(key, None)
-    return {"controls": dict(list(parser.controls.items())[:16]), "orbit": parser.orbit}
+    for key in parser.duplicate_outputs:
+        parser.outputs.pop(key, None)
+    manifest = {
+        "controls": dict(list(parser.controls.items())[:16]),
+        "orbit": parser.orbit,
+    }
+    if parser.outputs:
+        manifest["outputs"] = dict(list(parser.outputs.items())[:16])
+    return manifest

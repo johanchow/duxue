@@ -671,11 +671,11 @@ export default function Workspace({
       setCreating(false);
       status(pick('准备材料', 'Preparing materials'));
       const reader = askStage ? snapshotRef.current : null;
-      const parameters = reader && activeArtifact && !materials.length &&
+      const snapshot = reader && activeArtifact && !materials.length &&
         reader.id === activeArtifact.artifact_id && reader.version === activeArtifact.base_version_no
         ? await reader.read() : undefined;
-      const stageObservation = parameters && reader && reader === snapshotRef.current && visible()
-        ? { thread_id: id, artifact_id: reader.id, version: reader.version, parameters }
+      const stageObservation = snapshot && reader && reader === snapshotRef.current && visible()
+        ? { thread_id: id, artifact_id: reader.id, version: reader.version, ...snapshot }
         : undefined;
       const signature = JSON.stringify([
         id, text, stageObservation, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,

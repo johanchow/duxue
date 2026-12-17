@@ -133,11 +133,13 @@ test('one private stage read returns only registered numeric values and times ou
       reads++;
       assert.deepEqual(message, { type: spec.request });
       assert.equal(target, '*');
-      port.postMessage({ version: spec.version, parameters: { tilt: 0 }, scene: 'private' });
+      port.postMessage({ version: spec.version, parameters: { tilt: 0 }, observations: { count: 362, slope: null }, scene: 'private' });
       port.close();
     },
   } as unknown as Window;
-  assert.deepEqual(await readStageParameters(frame), { tilt: 0 });
+  assert.deepEqual(await readStageParameters(frame), { parameters: { tilt: 0 }, observations: { count: 362, slope: null } });
+  assert.deepEqual(stageParameters({version: 1, parameters:{x:0}}), {parameters:{x:0}});
+  assert.equal(stageParameters({version: 2, parameters:{}, observations:{x:'9'}}), undefined);
   assert.equal(reads, 1);
   const silent = { postMessage(_: unknown, _target: string, [port]: MessagePort[]) { port.close(); } };
   assert.equal(await readStageParameters(silent as unknown as Window, 5), undefined);

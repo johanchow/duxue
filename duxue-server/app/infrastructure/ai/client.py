@@ -18,6 +18,23 @@ from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 _model_deadline: ContextVar[float | None] = ContextVar("model_deadline", default=None)
 
 
+_repair_deadline: ContextVar[float | None] = ContextVar("repair_deadline", default=None)
+
+
+@contextmanager
+def repair_budget(seconds: float):
+    token = _repair_deadline.set(monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _repair_deadline.reset(token)
+
+
+def can_start_repair(reserve: float = 20) -> bool:
+    now = monotonic()
+    return all(d is None or d - now > reserve for d in (_repair_deadline.get(), _model_deadline.get()))
+
+
 _transport: ContextVar[tuple[dict, float] | None] = ContextVar("model_transport", default=None)
 
 

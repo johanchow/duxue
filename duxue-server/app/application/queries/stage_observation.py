@@ -120,17 +120,30 @@ def resolve_observation(db, owner, role, thread_id, observation):
         .first()
     ):
         raise unavailable()
-    registry = stage_manifest(source.get("html_document") or "")["controls"]
+    manifest = stage_manifest(source.get("html_document") or "")
+    registry = manifest["controls"]
+    outputs = manifest.get("outputs", {})
+    if (
+        not (observation.parameters or observation.observations)
+        or observation.observations.keys() - outputs.keys()
+    ):
+        raise HTTPException(422, "画面读数无效")
     readings = {}
     for name, value in observation.parameters.items():
         spec = registry.get(name)
         if not spec or not spec["min"] <= value <= spec["max"]:
             raise HTTPException(422, "画面参数无效")
         readings[name] = {"value": value, "unit": spec["unit"]}
-    return {
+    result = {
         "artifact_id": str(row.id),
         "version": observation.version,
         "title": row.title[:120],
         "parameters": readings,
         "source": "untrusted_view_state",
     }
+    if observation.observations:
+        result["observations"] = {
+            key: {"value": value, "unit": outputs[key]}
+            for key, value in observation.observations.items()
+        }
+    return result

@@ -66,7 +66,7 @@ class _InteractiveStageState extends ConsumerState<InteractiveStage> {
                 'thread_id': thread,
                 'artifact_id': widget.id,
                 'version': widget.version,
-                'parameters': values,
+                ...values,
               });
   }
 

@@ -15,6 +15,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareVersion,
     VerificationBaseline,
 )
+from app.infrastructure.ai.client import can_start_repair, repair_budget
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.media.html_anchors import inject_courseware_anchors
 from app.infrastructure.observability.telemetry import (
@@ -53,6 +54,7 @@ class Exploration:
     target_grade_hint: str = "学生自主探索，原理示意"
 
 
+@repair_budget(120)
 def produce(
     owner,
     courseware,
@@ -399,6 +401,7 @@ def produce(
             "baseline": state["baseline"],
             "draft": state["draft"],
             "screenshot_data_url": state["sandbox"].screenshot_data_url,
+            **({"stage_checks": state["sandbox"].stage_checks} if state["sandbox"].stage_checks else {}),
             "revision_instruction": instruction if state["revision"] else None,
             "previous_html": base_version.html_document if base_version else None,
             **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
@@ -583,7 +586,7 @@ def produce(
         )
 
     def room_to_repair():
-        return state["calls"] + 2 <= model_call_limit
+        return state["calls"] + 2 <= model_call_limit and can_start_repair()
 
     def author_compact_retry():
         err = state.get("author_error")

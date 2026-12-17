@@ -2,6 +2,8 @@
 
 import re
 from collections.abc import Sequence
+from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 
 from app.infrastructure.media.html_sandbox import assemble_sandbox_html
@@ -18,9 +20,36 @@ def stage_styles(source: str) -> str:
     return _CSS if any(k in source for k in ("--dx-", "dx-stage", "dx-card")) else ""
 
 
+class _DeliveryMarkup(HTMLParser):
+    """Remove author checks only from actual start tags. Leave scripts and text intact."""
+
+    def __init__(self, source):
+        super().__init__()
+        self.offsets = [0, *(m.end() for m in re.finditer("\n", source))]
+        self.edits = []
+        self.feed(source)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if "data-dx-checks" not in dict(attrs):
+            return
+        line, col = self.getpos()
+        start = self.offsets[line - 1] + col
+        raw = self.get_starttag_text()
+        clean = "".join(
+            f" {name}" if value is None else f' {name}="{escape(value)}"'
+            for name, value in attrs if name != "data-dx-checks"
+        )
+        end = "/>" if raw.endswith("/>") else ">"
+        self.edits.append((start, start + len(raw), f"<{tag}{clean}{end}"))
+
+
 def render_stage(
     source: str, runtime_libs: Sequence[str] | None, *, guardian_view: bool
 ) -> str:
+    if "data-dx-checks" in source.lower():
+        for start, end, clean in reversed(_DeliveryMarkup(source).edits):
+            source = source[:start] + clean + source[end:]
     return assemble_sandbox_html(
         source,
         runtime_libs,

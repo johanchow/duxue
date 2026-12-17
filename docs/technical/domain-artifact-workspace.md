@@ -11,7 +11,7 @@
 
 全系统 Domain Inventory、Domain Map 与分层架构图唯一归属 [ddd-overview.md](ddd-overview.md)。本 Domain 是 **Core Domain**，负责双端所有多形态、可版本化、可对话局部修订的教育产物（`EduArtifact`）的生命周期、核验诚实与资产沉淀。
 
-当前实现覆盖成人课件、学生图文绘本和[学生互动作品](topic-mathstage-interactive-v2.md#33-统一绘本与互动作品的生命周期)。课件继续使用既有版本库，绘本通过 [作品命令](../../duxue-server/app/application/commands/creative_works.py) 保存不可变页快照。两者用来源对话关联，分别从成人「我的资源库」和学生「我的作品」重开。绘本保存和已保存作品的修改会写入创作足迹 Outbox；下文跨对话材料引用、按受众交付的统一查询均为目标设计，不能由既有产物类型推断已支持这些能力。
+当前实现覆盖成人课件、学生图文绘本和[学生互动作品](topic-mathstage-interactive.md#23-统一绘本与互动作品的生命周期)。课件继续使用既有版本库，绘本通过 [作品命令](../../duxue-server/app/application/commands/creative_works.py) 保存不可变页快照。两者用来源对话关联，分别从成人「我的资源库」和学生「我的作品」重开。绘本保存和已保存作品的修改会写入创作足迹 Outbox；下文跨对话材料引用、按受众交付的统一查询均为目标设计，不能由既有产物类型推断已支持这些能力。
 
 双端资源库从 `GET /v1/artifacts` 读取当前账号的已保存产物，支持 `artifact_type` 和 `cursor`。当前支持读取成人课件、学生绘本与学生互动作品。晚间报告按作品保存或已保存版本修订事件的发生日期取证，同日同一作品取最近一次；已发布报告版本保留原题名和版本。
 

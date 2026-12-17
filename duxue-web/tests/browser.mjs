@@ -23,6 +23,7 @@ try {
   <body>
     <h1>乘法竖式互动舞台</h1>
     <input type="range" data-dx-param="speed" min="0" max="10" value="5">
+    <span data-dx-output="product">92</span>
     <p id="status">第 1 步：个位 4×23 = 92</p>
     <button id="next">下一步演示</button>
     <button id="ask">💬 追问老师</button>
@@ -153,7 +154,7 @@ try {
       const body = route.request().postDataJSON();
       assert.equal(body.thread_id, id);
       if (body.content === '现在的速度呢') {
-        assert.deepEqual(body.stage_observation, {thread_id:id,artifact_id:id,version:1,parameters:{speed:0}});
+        assert.deepEqual(body.stage_observation, {thread_id:id,artifact_id:id,version:1,parameters:{speed:0},observations:{product:92}});
         historyTurn(body.content, [], '画面读数为零');
         return route.fulfill({contentType:'text/event-stream',body:`data: ${JSON.stringify({type:'result',value:{content:'画面读数为零'}})}\n\n`});
       }
