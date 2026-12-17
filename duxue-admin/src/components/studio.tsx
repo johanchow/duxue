@@ -892,6 +892,37 @@ export default function Studio() {
                               key={model.component_id}
                             >
                               <label>
+                                {index ? '备用模型提供商' : '模型提供商'}
+                                <select
+                                  value={model.provider || 'dashscope'}
+                                  onChange={(e) => {
+                                    const n = structuredClone(doc);
+                                    n.models[index].provider = e.target.value;
+                                    edit(n);
+                                  }}
+                                >
+                                  {(() => {
+                                    const list: { name: string; configured?: boolean }[] =
+                                      Array.isArray(state?.providers) && state.providers.length > 0
+                                        ? state.providers
+                                        : [
+                                            { name: 'dashscope', configured: true },
+                                            { name: 'bedrock', configured: false },
+                                          ];
+                                    const current = model.provider || 'dashscope';
+                                    const items = list.some((p) => p.name === current)
+                                      ? list
+                                      : [...list, { name: current, configured: false }];
+                                    return items.map((p) => (
+                                      <option key={p.name} value={p.name}>
+                                        {p.name}
+                                        {p.configured === false ? '（未配置密钥）' : ''}
+                                      </option>
+                                    ));
+                                  })()}
+                                </select>
+                              </label>
+                              <label>
                                 {index ? '备用模型' : '模型名称'}
                                 <input
                                   value={model.name}

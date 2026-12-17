@@ -75,6 +75,7 @@ class Settings:
     s3_presign_expire_seconds: int = _integer("S3_PRESIGN_EXPIRE_SECONDS", os.getenv("OSS_PRESIGN_EXPIRE_SECONDS", "300"))
     dashscope_api_key: str = os.getenv("VLM_API_KEY") or os.getenv("DASHSCOPE_API_KEY", "")
     dashscope_base_url: str = os.getenv("VLM_BATCH_BASE_URL") or os.getenv("VLM_API_BASE_URL") or os.getenv("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+    ai_openai_providers: str = os.getenv("AI_OPENAI_PROVIDERS", "").strip()
     bedrock_enabled: bool = os.getenv("BEDROCK_ENABLED", "").strip().lower() in {"1", "true", "yes"}
     bedrock_region: str = os.getenv("BEDROCK_REGION") or os.getenv("AWS_REGION", "")
     bedrock_aws_access_key_id: str = os.getenv("BEDROCK_AWS_ACCESS_KEY_ID", "").strip()

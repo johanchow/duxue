@@ -81,6 +81,17 @@ def workflow_descriptions() -> dict[str, str]:
     return WORKFLOW_DESCRIPTIONS
 
 
+@router.get("/providers")
+def list_providers() -> list[dict[str, object]]:
+    from app.bootstrap.settings import settings
+    from app.infrastructure.ai.providers import PROVIDERS
+
+    return [
+        {"name": adapter.name, "configured": bool(adapter.is_configured(settings))}
+        for adapter in PROVIDERS.list_adapters()
+    ]
+
+
 @router.get("/catalog")
 def catalog():
     try:

@@ -306,8 +306,10 @@ export async function handle(request: Request, parts: string[]) {
       } catch (error) {
         catalogError = (error as Error).message;
       }
+      const providers = await serverCall('providers').catch(() => []);
       return Response.json({
         user,
+        providers,
         drafts: drafts.rows.map(({ bundle, base_bundle, ...row }) => ({
           ...row,
           changed_ids: Object.entries(bundle.files)
