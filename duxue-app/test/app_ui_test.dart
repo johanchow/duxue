@@ -737,12 +737,19 @@ class _FakeVoice implements VoiceTranscription {
   var commitProducesFinal = true;
   String finalText = '今天整理错题';
 
+  String? lastThreadId;
+  bool? lastK12Correction;
+
   @override
   Future<void> start(
       {TranscriptHandler? onDisplayText,
+      String? threadId,
+      bool k12Correction = true,
       required TranscriptHandler onPartial,
       required TranscriptHandler onFinal,
       required VoiceErrorHandler onError}) async {
+    lastThreadId = threadId;
+    lastK12Correction = k12Correction;
     this.onPartial = onPartial;
     this.onFinal = onFinal;
     this.onError = onError;

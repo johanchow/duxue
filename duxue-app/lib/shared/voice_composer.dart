@@ -22,6 +22,8 @@ class VoiceComposer extends StatefulWidget {
     this.onTap,
     this.onVoiceDisplayText,
     this.onBeforeRecording,
+    this.threadId,
+    this.k12Correction = true,
     this.enabled = true,
     this.showImageAction = true,
     this.voiceFactory = VoiceTranscriptionService.new,
@@ -41,6 +43,8 @@ class VoiceComposer extends StatefulWidget {
 
   /// Optional host-owned preflight, e.g. refresh an expiring session.
   final Future<void> Function()? onBeforeRecording;
+  final String? threadId;
+  final bool k12Correction;
   final bool enabled;
   final bool showImageAction;
   final VoiceTranscriptionFactory voiceFactory;
@@ -160,6 +164,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
               : (text) {
                   if (mounted && !_aborted) onDisplay(text);
                 },
+          threadId: widget.threadId,
+          k12Correction: widget.k12Correction,
           onPartial: (text) => _updateFeedback(transcript: text),
           onFinal: (text) async {
             if (_aborted) return;

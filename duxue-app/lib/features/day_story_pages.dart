@@ -790,6 +790,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
             enabled: !_chatBusy && !sprintPreviewBusy && !sprintBusy,
             onTap: sprintSetupOpen ? null : _openChat,
             onBeforeRecording: _beforeHomeRecording,
+            threadId: sprintSetupOpen ? null : companionThreadId,
             onPickImage: _pickChatImage,
             onVoiceDisplayText: sprintSetupOpen ? null : (text) => _voiceDisplayText = text,
             onVoiceFinal: _onHomeVoiceFinal),

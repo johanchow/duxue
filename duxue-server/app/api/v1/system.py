@@ -1,6 +1,12 @@
-from .common import *
 from contextlib import suppress
+
 from app.infrastructure.ai.asr import DisplayTranscript, MessageAsr
+from app.infrastructure.ai.asr_context import (
+    correct_k12_transcript,
+    load_thread_asr_context,
+)
+
+from .common import *
 
 router = APIRouter(tags=["system"])
 _asr_logger = logging.getLogger("duxue.asr")
@@ -63,24 +69,56 @@ async def transcribe_voice(websocket: WebSocket) -> None:
             })
             await websocket.close(code=1008)
             return
-        db.close()  # Authentication is complete; release the pooled connection during recording.
         _asr_logger.info("asr.ws.accepted", extra={"telemetry": {"principal.role": principal.role}})
         start = await websocket.receive_json()
         if start.get("type") != "start":
+            db.close()
             await websocket.send_json({"type": "error", "message": "start is required"})
             await websocket.close(code=1008)
             return
 
+        context_summary, grade_stage = load_thread_asr_context(
+            db,
+            principal=principal,
+            thread_id=start.get("thread_id") if isinstance(start.get("thread_id"), str) else None,
+        )
+        db.close()  # Authentication & context loading complete; release pooled connection during recording.
+
         message_model = settings.asr_model.startswith("qwen-audio-3.1-asr-flash-message")
-        provider = await (MessageAsr.connect() if message_model else DashscopeRealtimeAsr.connect())
+        vocab_id = settings.asr_vocabulary_id or None
+        provider = await (
+            MessageAsr.connect(**({"vocabulary_id": vocab_id} if vocab_id else {}))
+            if message_model
+            else DashscopeRealtimeAsr.connect()
+        )
         if message_model and start.get("display_transcript") is True:
-            display_session = DisplayTranscript()
+            display_session = DisplayTranscript(**({"vocabulary_id": vocab_id} if vocab_id else {}))
+
+        should_correct = settings.asr_context_correction_enabled and (
+            bool(context_summary) or bool(grade_stage) or start.get("k12_correction") is True
+        )
 
         async def send_result(event):
-            if display_session and event["type"] == "final" and event.get("text"):
-                display = await display_session.result()
+            if event["type"] == "final" and event.get("text"):
+                display = None
+                if display_session:
+                    display = await display_session.result()
+                final_text = event["text"]
+                if should_correct:
+                    corrected = await asyncio.to_thread(
+                        correct_k12_transcript,
+                        raw_text=display or final_text,
+                        context_summary=context_summary,
+                        grade_stage=grade_stage,
+                    )
+                    if corrected:
+                        final_text = corrected
+                        if display is not None:
+                            display = corrected
+                updated = {**event, "text": final_text}
                 if display and len(display) <= 4000:
-                    event = {**event, "display_text": display}
+                    updated["display_text"] = display
+                event = updated
             await websocket.send_json(event)
 
         total_bytes = 0

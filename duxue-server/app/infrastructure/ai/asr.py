@@ -188,13 +188,20 @@ class MessageAsr:
         self.task = task
 
     @classmethod
-    async def connect(cls, *, polish=False):
+    async def connect(cls, *, polish=False, vocabulary_id: str | None = None):
         from app.infrastructure.ai.speech_task import SpeechTask
+        parameters = {
+            "format": "pcm",
+            "sample_rate": 16000,
+            "keep_dialect": True,
+            "intermediate_result_enabled": True,
+            "disfluency_removal_enabled": polish,
+        }
+        if vocabulary_id:
+            parameters["vocabulary_id"] = vocabulary_id
         task = await SpeechTask.open(
             task="asr", function="recognition", model=settings.asr_model,
-            parameters={"format": "pcm", "sample_rate": 16000,
-                        "keep_dialect": True, "intermediate_result_enabled": True,
-                        "disfluency_removal_enabled": polish},
+            parameters=parameters,
         )
         return cls(task)
 
@@ -241,7 +248,8 @@ class MessageAsr:
 class DisplayTranscript:
     """Optional native polishing on the same live PCM, off the raw recognition path."""
 
-    def __init__(self):
+    def __init__(self, *, vocabulary_id: str | None = None):
+        self.vocabulary_id = vocabulary_id
         self.chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
         self.task = asyncio.create_task(self._recognize())
 
@@ -262,7 +270,10 @@ class DisplayTranscript:
 
     async def _recognize(self) -> str | None:
         try:
-            session = await MessageAsr.connect(polish=True)
+            session = await MessageAsr.connect(
+                polish=True,
+                **({"vocabulary_id": self.vocabulary_id} if self.vocabulary_id else {}),
+            )
             try:
                 async with asyncio.TaskGroup() as group:
                     group.create_task(self._send(session))
