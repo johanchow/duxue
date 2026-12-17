@@ -8,7 +8,7 @@
 
 ## 一、系统分层架构与目录结构
 
-采用现代清晰的分层架构（Interface -> Application -> Domain -> Infrastructure），严格解耦业务规则与底层实现。全系统的 Domain Inventory、Bounded Context 所有权和跨 Context 契约由 [DDD 系统级 Overview](ddd-overview.md) 唯一维护；本文件不再把表或实体误作 Context。
+API 处理协议，Application 编排用例，Domain 维护业务不变量。Presentation 与 API、Application 分开组织，Infrastructure 提供技术适配。全系统的 Domain Inventory、Bounded Context 所有权和跨 Context 契约由 [DDD 系统级 Overview](ddd-overview.md) 唯一维护；本文件不再把表或实体误作 Context。
 
 ```text
 duxue-server/
@@ -16,6 +16,7 @@ duxue-server/
 │   ├── bootstrap/               # FastAPI 入口与环境配置
 │   ├── api/                     # Interface：HTTP/SSE/WebSocket、DTO、依赖、路由装配
 │   │   └── v1/                  # system、identity、device_ingestion、study、evaluation、memory、conversations、artifacts、behavior routers
+│   ├── presentation/            # 跨入口的展示适配与视觉资产，独立于 HTTP 和领域模型
 │   ├── agent_runtime/           # 纯 Agent 运行时内核（零业务逻辑）：primitives / loop / graph / gates / registry / trace / config_plane
 │   ├── application/             # 应用编排与用例层
 │   │   ├── agent_entry/         # 对话总控台（Coordinator）与代码锁定的 RolePolicy
@@ -41,6 +42,15 @@ duxue-server/
 ```
 
 > **单向依赖铁律**：`application/agent_entry` 与 `application/capabilities` 调用 `agent_runtime` 与 `application/commands`；`agent_runtime` 严禁依赖任何业务 `contexts/*` 或 `capabilities/*`；`contexts/*/domain` 严禁依赖 `agent_runtime` 或任何 AI SDK。Agent 引擎、Admin 声明式图纸与业务积木的协作图唯一归属 [design-agent.md](design-agent.md#21-运行架构引擎--图纸--业务积木)。
+
+### 产物表现层
+
+`app/presentation/artifact/` 对已授权内容进行展示适配，持有基础样式和主题。它不依赖 API、数据库、用户身份或业务用例。HTTP 和后台任务可复用相同实现，无需独立 BFF 服务。Application 负责受众过滤、版本选择和复核，Infrastructure 负责 CSP、离线库、浏览器执行与格式转换。
+
+- **交互课件**。使用 `dx-stage`、`--dx-*` 变量或 `dx-card` 的文档启用默认浅色主题。沙箱在 CSP 后、作者样式和脚本前加载主题及低优先级基础样式。原生控件可直接使用，布局由作者决定。Canvas 从根节点读取计算值。预跑、成人预览和授课使用同一套样式。
+- **独立 SVG**。在展示副本中把绘图属性、样式中的已知变量解析为具体值，兼容图片、Flutter 和离线导出。位图不动态换色。普通正文沿用宿主样式。
+- **复核与缓存**。先确定呈现结果再计算复核标识。图示缓存使用解析后的内容，授课确认绑定最终沙箱 HTML。主题变动影响已复核内容时需要重新复核。展示结果不回写版本，也不参与原始修订差异比较。
+- **配置边界**。样式文件是视觉值的来源。Admin 的作者与修订提示只约定变量、控件用法和用户指定风格的例外。当前仅提供默认主题，后续主题由服务端选择受信资源，禁止将请求参数直接拼成路径或 CSS。
 
 ---
 

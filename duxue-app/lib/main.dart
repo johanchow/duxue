@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +13,10 @@ import 'providers.dart';
 import 'core/telemetry.dart';
 import 'shared/app_ui.dart';
 
-void main() => runApp(const ProviderScope(child: DuxueApp()));
+Future<void> main() async {
+  await prepareSystemBars();
+  runApp(const ProviderScope(child: DuxueApp()));
+}
 
 String? appRedirect(AppSession? session, String location) {
   const publicLocations = {'/login', '/ward-bind'};
@@ -112,35 +113,7 @@ class DuxueApp extends ConsumerWidget {
       locale: activeLocale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: brandPrimary).copyWith(
-          primary: brandPrimary,
-          onPrimary: const Color(0xffe4fff4),
-          primaryContainer: const Color(0xffcee9dd),
-          onPrimaryContainer: const Color(0xff145c4b),
-          secondaryContainer: const Color(0xffcee9dd),
-          surface: appSurface,
-          onSurface: const Color(0xff2b3531),
-          onSurfaceVariant: const Color(0xff57615d),
-          outlineVariant: const Color(0xffd4dfd9),
-        ),
-        scaffoldBackgroundColor: appSurface,
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-            backgroundColor: appSurface, elevation: 0, centerTitle: false),
-        cardTheme: CardThemeData(
-            color: Colors.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: const BorderSide(color: Color(0xffd4dfd9)))),
-        inputDecorationTheme: InputDecorationTheme(
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: Color(0xffd4dfd9)))),
-      ),
+      theme: buildAppTheme(),
       routerConfig: ref.watch(routerProvider),
     );
   }

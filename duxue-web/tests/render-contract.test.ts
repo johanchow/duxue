@@ -123,3 +123,26 @@ test('audio blocks accept MP3 and reject unsafe addresses', () => {
     assert.equal(block.data_url, undefined);
   }
 });
+
+test('one private stage read returns only registered numeric values and times out safely', async () => {
+  const { readStageParameters, stageParameters } = await import('../src/api/mathstage.ts');
+  const spec = contract.mathstage_state;
+  let reads = 0;
+  const frame = {
+    postMessage(message: unknown, target: string, [port]: MessagePort[]) {
+      reads++;
+      assert.deepEqual(message, { type: spec.request });
+      assert.equal(target, '*');
+      port.postMessage({ version: spec.version, parameters: { tilt: 0 }, scene: 'private' });
+      port.close();
+    },
+  } as unknown as Window;
+  assert.deepEqual(await readStageParameters(frame), { tilt: 0 });
+  assert.equal(reads, 1);
+  const silent = { postMessage(_: unknown, _target: string, [port]: MessagePort[]) { port.close(); } };
+  assert.equal(await readStageParameters(silent as unknown as Window, 5), undefined);
+  for (const parameters of [{ bad: NaN }, { bad: '1' }, { 'bad-name': 0 }, {},
+    Object.fromEntries(Array.from({length: spec.max_parameters + 1}, (_,i) => ['x'+i, i]))]) {
+    assert.equal(stageParameters({version: 1, parameters}), undefined);
+  }
+});

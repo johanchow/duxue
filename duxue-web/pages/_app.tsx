@@ -8,10 +8,10 @@ export default function App({ Component, pageProps }: AppProps) {
   return (
     <I18nProvider>
       <Head>
-        <title>知芽工作台 · 教师与家长的 AI 教育工作台</title>
+        <title>知芽 · K–12 AI 伴学答疑、智能备课与批改</title>
         <meta
           name="description"
-          content="面向教师、伴学师与家长的 AI 教育工作台：整页作业批改诊断、动态互动课件、备课教案与自验变式出题，与知芽 App 学生端启发伴学无缝协同。"
+          content="知芽为孩子提供启发式答疑，帮助老师制作互动课件、批改作业，让家长通过学习晚报了解孩子的思考过程。"
         />
         <link rel="icon" href="/_next/image?url=%2Fimages%2Fzhiya-logo.png&w=64&q=75" sizes="64x64" />
         <link rel="apple-touch-icon" href="/images/zhiya-logo.png" />

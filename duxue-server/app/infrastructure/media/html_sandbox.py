@@ -844,7 +844,8 @@ def repair_script_latex_escapes(html_document: str) -> str:
 
 
 def assemble_sandbox_html(
-    html_document: str, runtime_libs: Sequence[str] | None = None, *, guardian_view: bool = False
+    html_document: str, runtime_libs: Sequence[str] | None = None, *, guardian_view: bool = False,
+    stylesheet: str = "",
 ) -> str:
     """Inject strict offline CSP, MathStageBridge, and requested local libraries."""
     libs = normalize_runtime_libs(runtime_libs)
@@ -852,6 +853,18 @@ def assemble_sandbox_html(
         f'<meta http-equiv="Content-Security-Policy" content="{_SANDBOX_CSP}">',
         f'<script data-mathstage-lib="bridge">{_MATHSTAGE_BRIDGE_SCRIPT}</script>',
     ]
+    from app.infrastructure.media.stage_state import stage_manifest
+
+    manifest = stage_manifest(html_document)
+    if manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
+        state_js = _load_vendor_text("mathstage-state.js").replace(
+            "__DX_MANIFEST__", json.dumps(manifest, ensure_ascii=True)
+        )
+        marker = " data-dx-orbit-check" if manifest["orbit"] else ""
+        head_parts.append(f'<script data-mathstage-lib="state"{marker}>{state_js}</script>')
+    if stylesheet:
+        # Only trusted, bundled CSS supplied by the caller. Keep CSP first.
+        head_parts.insert(1, f'<style data-dx-theme>{stylesheet}</style>')
     # Early dynamic drafts used the old geom ID and implicit reactive global.
     uses_board = "board-v1" in libs or ("geom" in libs and "MathStageBoard" in html_document)
     if uses_board or "reactive" in libs or "MathStageReactive" in html_document or (
@@ -1089,6 +1102,7 @@ def prerun_html_sandbox(
     capture_screenshot: bool = True,
     socket_path: str | None = None,
     require_direct_interaction: bool = False,
+    stylesheet: str = "",
 ) -> SandboxPrerunResult:
     """Run static safety checks and offline headless Chromium verification (UDS container or local)."""
     violations = check_html_static_safety(html_document)
@@ -1116,7 +1130,9 @@ def prerun_html_sandbox(
                 stage="scene_spec_validation",
             )
 
-    assembled = assemble_sandbox_html(html_document, runtime_libs, guardian_view=guardian_view)
+    assembled = assemble_sandbox_html(
+        html_document, runtime_libs, guardian_view=guardian_view, stylesheet=stylesheet
+    )
     uds = socket_path if socket_path is not None else os.environ.get("HTML_SANDBOX_SOCKET", "").strip()
     if uds:
         return _prerun_via_socket(

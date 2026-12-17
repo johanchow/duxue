@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'app_ui.dart';
 import '../core/token_storage.dart';
 import '../core/voice_transcription_service.dart';
 import '../core/telemetry.dart';
@@ -21,6 +22,9 @@ class VoiceComposer extends StatefulWidget {
     this.onTap,
     this.onVoiceDisplayText,
     this.onBeforeRecording,
+    this.onRecordingCancelled,
+    this.threadId,
+    this.k12Correction = true,
     this.enabled = true,
     this.showImageAction = true,
     this.voiceFactory = VoiceTranscriptionService.new,
@@ -40,6 +44,9 @@ class VoiceComposer extends StatefulWidget {
 
   /// Optional host-owned preflight, e.g. refresh an expiring session.
   final Future<void> Function()? onBeforeRecording;
+  final VoidCallback? onRecordingCancelled;
+  final String? threadId;
+  final bool k12Correction;
   final bool enabled;
   final bool showImageAction;
   final VoiceTranscriptionFactory voiceFactory;
@@ -159,6 +166,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
               : (text) {
                   if (mounted && !_aborted) onDisplay(text);
                 },
+          threadId: widget.threadId,
+          k12Correction: widget.k12Correction,
           onPartial: (text) => _updateFeedback(transcript: text),
           onFinal: (text) async {
             if (_aborted) return;
@@ -203,6 +212,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
 
   Future<void> _cancel() async {
     _cancelPending = true;
+    widget.onRecordingCancelled?.call();
     if (!_recording) return;
     _limit?.cancel();
     _aborted = true;
@@ -215,6 +225,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
 
   void _showError(String message) {
     if (!mounted) return;
+    widget.onRecordingCancelled?.call();
     _limit?.cancel();
     _removeOverlay();
     _feedback.value = null;
@@ -245,27 +256,31 @@ class _VoiceComposerState extends State<VoiceComposer> {
                     onLongPressEnd: (_) => _cancelArmed ? _cancel() : _stop(),
                     onLongPressCancel: _cancel,
                     child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
-                        height: 52,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
+                        constraints: const BoxConstraints(minHeight: 52),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 6, horizontal: 10),
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                             color: _recording
                                 ? (_cancelArmed
                                     ? const Color(0xffffe4e6)
-                                    : const Color(0xffdbeafe))
-                                : const Color(0xfff1f5f9),
-                            borderRadius: BorderRadius.circular(14),
+                                    : brandSoft)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(28),
                             border: Border.all(
                                 color: _recording && _cancelArmed
                                     ? Colors.redAccent
-                                    : const Color(0xffcbd5e1))),
+                                    : _recording ? brandPrimary : appLine)),
                         child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(_recording ? Icons.mic : Icons.mic_none,
                                   color: _cancelArmed
                                       ? Colors.redAccent
-                                      : Colors.blue),
+                                      : brandPrimary),
                               const SizedBox(width: 8),
                               Flexible(
                                   child: Column(
@@ -287,8 +302,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
                                       Text(widget.helperText!,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.blueGrey)),
+                                              fontSize: 12,
+                                              color: appMuted)),
                                   ])),
                             ]))))),
         if (widget.showImageAction) ...[

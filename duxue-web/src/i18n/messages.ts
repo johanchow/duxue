@@ -42,6 +42,7 @@ export const STAGE_LABELS: Record<SupportedLocale, Record<string, string>> = {
     author_lesson: '编排讲义与练习',
     verify_variants: '独立自验变式题',
     author_creative: '制作教学素材',
+    plan_stage: '设计互动', author_stage: '制作互动演示', test_stage: '测试操作', fix_stage: '调整演示', review_stage: '核对演示内容',
   },
   'en-US': {
     read: 'Reading material',
@@ -56,6 +57,7 @@ export const STAGE_LABELS: Record<SupportedLocale, Record<string, string>> = {
     author_lesson: 'Authoring lesson & exercises',
     verify_variants: 'Verifying variant problems',
     author_creative: 'Creating teaching materials',
+    plan_stage: 'Planning interaction', author_stage: 'Building demonstration', test_stage: 'Testing controls', fix_stage: 'Adjusting demonstration', review_stage: 'Reviewing demonstration',
   },
 };
 

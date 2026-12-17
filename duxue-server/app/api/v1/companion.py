@@ -4,8 +4,23 @@
 `app/api/v1/conversations.py`（`/v1/conversations/*`）。严禁在此模块新增端点或字段。
 """
 
-from app.application.queries.ward_messages import chat_messages, readable_reply, thread_messages_payload
+import re
+from contextlib import aclosing
+from uuid import UUID
+
 from app.api.reply_events import GUIDE_STAGES, stream_reply
+from app.application.commands.companion_history import (
+    history_is_visible,
+    visible_threads,
+)
+from app.application.queries.ward_messages import (
+    chat_messages,
+    readable_reply,
+    thread_messages_payload,
+)
+from app.infrastructure.ai.speech_task import tutor_audio, tutor_audio_frames
+from app.infrastructure.observability.telemetry import record_companion_rejection
+
 from .common import (
     APIRouter,
     CompanionCoordinator,
@@ -30,12 +45,6 @@ from .common import (
     storage,
     timezone,
 )
-from app.application.commands.companion_history import history_is_visible, visible_threads
-from contextlib import aclosing
-import re
-from uuid import UUID
-from app.infrastructure.ai.speech_task import tutor_audio, tutor_audio_frames
-from app.infrastructure.observability.telemetry import record_companion_rejection
 
 router = APIRouter(tags=["companion"])
 
@@ -246,6 +255,7 @@ def companion_turn(
                 content=body.content,
                 skill_hint=skill_hint,
                 material_refs=getattr(body, "material_refs", ()),
+                stage_observation=getattr(body, "stage_observation", None),
                 voice_display_text=body.voice_display_text,
                 thread_id=body.thread_id,
                 expected_thread_version=body.expected_thread_version,

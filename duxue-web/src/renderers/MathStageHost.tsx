@@ -1,5 +1,5 @@
 import {
-  stageEvent,
+  stageEvent, readStageParameters, type StageReaderRef,
   type LocalizedDiffMeta,
   type StageSelection,
 } from '../api/mathstage';
@@ -15,7 +15,7 @@ export function MathStageHost({
   pickerActive = false,
   diffOverlay,
   holdCompareCss = false,
-  onSelectBlock,
+  onSelectBlock, snapshotRef, artifactId, version,
 }: {
   htmlStage: string;
   title: string;
@@ -25,12 +25,28 @@ export function MathStageHost({
   pickerActive?: boolean;
   diffOverlay?: { active: boolean; diff: LocalizedDiffMeta | null };
   holdCompareCss?: boolean;
+  snapshotRef?: StageReaderRef; artifactId?: string; version?: number;
   onSelectBlock?: (selection: StageSelection) => void;
 }) {
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [stageError, setStageError] = useState('');
   const { pick } = useI18n();
   const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!snapshotRef || !artifactId || !version || !frame || stageError ||
+        !htmlStage.includes('data-mathstage-lib="state"')) return;
+    const reader = {
+      id: artifactId, version,
+      async read() {
+        if (!frame.contentWindow || !frame.isConnected) return;
+        const values = await readStageParameters(frame.contentWindow);
+        if (snapshotRef.current === reader && frame.isConnected) return values;
+      },
+    };
+    snapshotRef.current = reader;
+    return () => { if (snapshotRef.current === reader) snapshotRef.current = null; };
+  }, [snapshotRef, artifactId, version, htmlStage, stageError]);
   const stageSeenAt = useRef(0);
   const stageReady = useRef(false);
   const onSelectRef = useRef(onSelectBlock);

@@ -19,6 +19,7 @@ from app.application.capabilities.shared_tools.office_export import (
 )
 from app.application.commands.artifact_media_async import media_view
 from app.application.queries.materials import _owned, _snapshot, unavailable
+from app.application.queries.stage_observation import approved_for_study, owned_stage
 from app.infrastructure.media.diagram_cache import raster
 from app.infrastructure.persistence.models import InteractiveCourseware, now
 
@@ -45,6 +46,8 @@ def _load(db, actor, artifact_id, version):
             .one_or_none()
         )
         if row is not None:
+            if (row.payload or {}).get("owner_role") == "ward":
+                raise unavailable()
             if not row.branch:
                 raise unavailable()
             snapshot = _snapshot(db, row, version)
@@ -56,11 +59,14 @@ def _load(db, actor, artifact_id, version):
     return row, _snapshot(db, row, version)
 
 
-def _picture(block, owner):
+def _picture(block, owner, resolve_svg):
     """Strip metadata, active content, source URLs and alternate text before review."""
     if block["kind"] == "diagram":
         svg = block.get("source") or block.get("svg") or ""
         mermaid = block.get("format") == "mermaid"
+
+        if not mermaid:
+            svg = resolve_svg(svg)
 
         def render():
             source = render_mermaid(svg) if mermaid else svg
@@ -174,17 +180,14 @@ def _verified_stage(snapshot):
     )
 
 
-def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage):
-    from app.infrastructure.media.html_sandbox import (
-        assemble_sandbox_html,
-        check_html_static_safety,
-    )
+def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage, render_stage):
+    from app.infrastructure.media.html_sandbox import check_html_static_safety
 
     source = snapshot["html_document"]
     if check_html_static_safety(source):
         raise HTTPException(409, "互动内容未通过检查，请改用静态步骤")
     try:
-        html = assemble_sandbox_html(
+        html = render_stage(
             source, snapshot.get("runtime_libs"), guardian_view=False
         )
     except (ValueError, OSError, TypeError) as exc:
@@ -204,7 +207,7 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage)
         "mode": mode,
         "audience": audience,
         "policy": POLICY,
-        "title": "互动演示",
+        "title": "原理示意模型" if snapshot.get("verification_scope") == "principle_demo" else "互动演示",
         "stage": {"id": key, "html": html},
         "blocks": [],
         "warnings": [],
@@ -215,7 +218,8 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage)
 
 
 def get_delivery(
-    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage=""
+    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage="",
+    *, render_stage, resolve_svg,
 ):
     ward = actor.role == "ward"
     if ward and (audience != "student" or mode != "study" or approved or reveal):
@@ -235,24 +239,28 @@ def get_delivery(
         approved
         or reveal
         or not (
-            (mode == "prepare" and stage == "preview")
+            (ward and mode == "study" and stage == "study")
+            or (mode == "prepare" and stage == "preview")
             or (mode == "present" and len(stage) == 64)
         )
     ):
         raise HTTPException(422, "请单独复核整份互动内容")
     if not 1 <= version <= 2147483647:
         raise HTTPException(422, "无效版本")
-    row, snapshot = _load(db, actor, artifact_id, version)
+    if ward and stage == "study":
+        row, snapshot = owned_stage(db, actor.user_id, actor.role, artifact_id, version)
+    else:
+        row, snapshot = _load(db, actor, artifact_id, version)
     title_fallback = row.title
     interactive = isinstance(row, InteractiveCourseware)
     # Read-only HTTP projection. Copy the last ORM fields before returning the connection.
     db.close()
-    can_preview = interactive and _verified_stage(snapshot)
+    can_preview = interactive and (approved_for_study(snapshot) if ward else _verified_stage(snapshot))
     if stage:
         if not can_preview:
             raise HTTPException(409, "互动版本不可用，请改用静态步骤")
         return _project_stage(
-            actor, artifact_id, version, audience, mode, snapshot, stage
+            actor, artifact_id, version, audience, mode, snapshot, stage, render_stage
         )
     teacher = audience == "teacher"
     selected = set(approved.split(",")) if approved else set()
@@ -292,7 +300,7 @@ def get_delivery(
                 ):
                     continue
             try:
-                value = _picture(value, actor.user_id)
+                value = _picture(value, actor.user_id, resolve_svg)
             except (OSError, ValueError, Image.DecompressionBombError, HTTPException):
                 warnings.add("图示暂不可用")
                 blocked = True

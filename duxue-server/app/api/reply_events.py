@@ -15,6 +15,14 @@ logger = logging.getLogger(__name__)
 
 GUIDE_STAGES = {
     "companion.route": "route",
+    "interactive-courseware.plan": "plan_stage",
+    "interactive-courseware.author": "author_stage",
+    "interactive-courseware.author_fast": "author_stage",
+    "interactive-courseware.author_compact": "author_stage",
+    "interactive-courseware.sandbox": "test_stage",
+    "interactive-courseware.sandbox_repair": "fix_stage",
+    "interactive-courseware.review_repair": "fix_stage",
+    "interactive-courseware.review": "review_stage",
     "tutoring.attempt": "draft",
     "tutoring.exit_gate": "check",
     "tutoring.revise": "revise",

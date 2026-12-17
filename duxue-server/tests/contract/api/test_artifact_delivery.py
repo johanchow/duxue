@@ -369,8 +369,9 @@ def test_diagrams_render_after_release_only_for_selected_and_once(
     from app.application.queries import artifact_delivery as delivery
 
     headers, url, row = paper
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="var(--dx-primary)"/></svg>'
     db.get(ArtifactVersion, (row.id, 2)).payload = {
+        "title": "Demo",
         "blocks": [
             {"kind": "markdown", "text": "观察"},
             {"kind": "diagram", "source": svg},
@@ -382,12 +383,16 @@ def test_diagrams_render_after_release_only_for_selected_and_once(
     calls = []
 
     def render(source):
+        assert 'fill="#' in source and "--dx-" not in source
         calls.append(db.in_transaction())
         buf = BytesIO()
         Image.new("RGB", (10, 10)).save(buf, "PNG")
         return buf.getvalue()
 
     monkeypatch.setattr(delivery, "_render_svg_to_png_bytes", render)
+    editor = client.get(f"/v1/artifacts/{row.id}?version=2", headers=headers)
+    assert 'fill="#' in editor.json()["blocks"][1]["source"]
+    assert db.get(ArtifactVersion, (row.id, 2)).payload["blocks"][1]["source"] == svg
     assert client.get(url + "?audience=student&mode=study", headers=headers).is_success
     assert calls == []
     preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
@@ -505,8 +510,9 @@ def test_long_teaching_notes_start_on_title_page():
         assert "Observation 89" in doc[-1].get_text()
 
 
-def test_stage_requires_exact_review_and_verified_version(client, db):
+def test_stage_requires_exact_review_and_verified_version(client, db, monkeypatch):
     from app.infrastructure.persistence.models import InteractiveCourseware
+    from app.presentation import artifact
 
     owner, headers = login(db)
     row = InteractiveCourseware(owner_id=owner, title="Private", payload={}, branch=[1])
@@ -516,7 +522,7 @@ def test_stage_requires_exact_review_and_verified_version(client, db):
         artifact_id=row.id,
         version_no=1,
         payload={
-            "html_document": "<html><head></head><body><button>Play</button></body></html>",
+            "html_document": "<html><head></head><body class=dx-stage><button>Play</button></body></html>",
             "verification_status": "verified",
             "delivery_grade": "verified",
             "steps": [{"title": "Demo", "thinking_why": "Secret"}],
@@ -540,11 +546,15 @@ def test_stage_requires_exact_review_and_verified_version(client, db):
     assert "html" not in get("prepare").text
     review = get("prepare", "preview").json()["stage"]
     assert "Content-Security-Policy" in review["html"]
+    assert "data-dx-theme" in review["html"]
     assert "Play" in review["html"] and "Secret" not in review["html"]
     assert get(stage="preview").status_code == 422
     key = review["id"]
     presented = get(stage=key)
     assert presented.json()["stage"] == review
+    with monkeypatch.context() as changed:
+        changed.setattr(artifact, "_CSS", artifact._CSS + "button { padding: 1em }")
+        assert get(stage=key).status_code == 409
     assert "Private" not in presented.text and "Secret" not in presented.text
     assert get("study", key).status_code == 422
     assert get(stage=key, auth=login(db)[1]).status_code == 404
@@ -598,3 +608,227 @@ def test_queue_order_only_accepts_permutation_of_owned_versions(
         lambda **kw: SimpleNamespace(action="respond", answer="[1,1]"),
     )
     assert post(items).status_code == 502
+
+
+def test_ward_stage_snapshot_requires_exact_visible_approved_version(
+    db, client, monkeypatch
+):
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from app.application.ports.stage_observation import StageObservation
+    from app.application.queries.stage_observation import resolve_observation
+    from app.infrastructure.persistence.models import (
+        CompanionCommand,
+        CompanionMessage,
+        ConversationThread,
+        InteractiveCourseware,
+    )
+
+    owner, headers = login(db, ward=True)
+    other, foreign = login(db, ward=True)
+    thread = ConversationThread(ward_id=owner, version=1)
+    db.add(thread)
+    db.flush()
+    tid = thread.id
+    row = InteractiveCourseware(
+        owner_id=owner,
+        source_thread_id=tid,
+        title="倾角",
+        branch=[1],
+        payload={"owner_role": "ward"},
+        saved=False,
+    )
+    command = CompanionCommand(
+        id=str(uuid4()), ward_id=owner, thread_id=tid, payload_digest="a" * 64
+    )
+    db.add_all([row, command])
+    db.flush()
+    aid = row.id
+    source = {
+        "html_document": '<input type="range" data-dx-param="angle" data-dx-unit="deg" min="0" max="90">',
+        "verification_status": "verified",
+        "delivery_grade": "verified",
+    }
+    item = ArtifactVersion(artifact_id=aid, version_no=1, payload=source)
+    db.add_all(
+        [
+            item,
+            CompanionMessage(
+                ward_id=owner,
+                thread_id=tid,
+                thread_version=1,
+                author_type="companion",
+                command_id=command.id,
+                content="看看",
+                interaction_ref={
+                    "artifact_type": "interactive_courseware",
+                    "artifact_id": aid,
+                    "version": 1,
+                },
+            ),
+        ]
+    )
+    db.commit()
+    url = f"/v1/artifacts/{aid}/versions/1/delivery?mode=study&audience=student&stage=study"
+    assert client.get(url, headers=headers).status_code == 404
+    db.get(ArtifactVersion, (aid, 1)).payload = dict(source, ward_approved=True)
+    db.commit()
+    result = client.get(url, headers=headers)
+    assert result.status_code == 200, result.text
+    assert "__DX_STAGE_STATE__" in result.json()["stage"]["html"]
+    assert client.get(url, headers=foreign).status_code == 404
+    obs = StageObservation(
+        thread_id=tid, artifact_id=aid, version=1, parameters={"angle": 0}
+    )
+    assert resolve_observation(db, owner, "ward", tid, obs)["parameters"] == {
+        "angle": {"value": 0, "unit": "deg"}
+    }
+    for actor, role, thread_id, patch, status in [
+        (owner, "guardian", tid, {}, 404),
+        (other, "ward", tid, {}, 404),
+        (owner, "ward", str(uuid4()), {}, 404),
+        (owner, "ward", tid, {"version": 2}, 404),
+        (owner, "ward", tid, {"parameters": {"angle": 91}}, 422),
+        (owner, "ward", tid, {"parameters": {"forged": 1}}, 422),
+    ]:
+        with pytest.raises(HTTPException) as exc:
+            resolve_observation(
+                db, actor, role, thread_id, obs.model_copy(update=patch)
+            )
+        assert exc.value.status_code == status
+    from types import SimpleNamespace
+
+    from app.agent_specs.education_workspace import MainAgentStep
+    from app.application.agent_entry import companion_coordinator as entry
+    from app.application.capabilities.workspace import education_workspace as ws
+
+    units = {**entry.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    calls = []
+
+    def respond(**kw):
+        calls.append(kw)
+        return MainAgentStep(
+            action="respond", answer="倾角为零。", teaching_policy="standard"
+        )
+
+    monkeypatch.setattr(ws, "run_main_step", respond)
+    question = "现在为什么两边一样？"
+    result = client.post(
+        "/v1/agent/turns",
+        headers=headers,
+        json={
+            "content": question,
+            "thread_id": tid,
+            "stage_observation": obs.model_dump(mode="json"),
+        },
+    )
+    assert result.is_success, result.text
+    assert (
+        calls[0]["previous"]["stage_observation"]["parameters"]["angle"]["value"] == 0
+    )
+    assert calls[0]["content"] == question
+    assert (
+        db.query(CompanionMessage)
+        .filter_by(thread_id=tid, author_type="ward")
+        .one()
+        .content
+        == question
+    )
+    db.get(ConversationThread, tid).clear_version = 1
+    db.commit()
+    assert client.get(url, headers=headers).status_code == 404
+
+
+def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.v1 import guardian_experience
+    from app.infrastructure.persistence.models import (
+        ConversationThread,
+        GuardianConversationTurn,
+        InteractiveCourseware,
+    )
+
+    owner, headers = login(db)
+    thread = ConversationThread(guardian_id=owner, version=1)
+    other = ConversationThread(guardian_id=owner)
+    row = InteractiveCourseware(
+        owner_id=owner, title="倾角", branch=[1], payload={}, saved=True
+    )
+    db.add_all([thread, other, row])
+    db.flush()
+    aid, tid, wrong = row.id, thread.id, other.id
+    db.add_all(
+        [
+            GuardianConversationTurn(
+                thread_id=tid,
+                generation=0,
+                position=1,
+                command_id="prev",
+                mode="guardian_explain",
+                content="演示",
+                attachments=[],
+                reply={"courseware_id": aid, "content": "请看"},
+                continuation={},
+            ),
+            ArtifactVersion(
+                artifact_id=aid,
+                version_no=1,
+                payload={
+                    "html_document": '<input data-dx-param="tilt" type="range" data-dx-unit="deg">'
+                },
+            ),
+        ]
+    )
+    db.commit()
+    seen = []
+
+    def explain(**args):
+        assert args["content"] == "为什么？"
+        assert args["stage_observation"] == seen[-1]
+        return {"content":"读数","mode":"guardian_explain"}
+
+    monkeypatch.setattr("app.application.capabilities.workspace.guardian_experience.explain_for_guardian",explain)
+    def invoke(**args):
+        seen.append(args["previous"]["stage_observation"])
+        assert args["invoke_domain"]()["content"]=="读数"
+        return SimpleNamespace(
+            documents=(),
+            reply=None,
+            summary_content="读数",
+            courseware_id=None,
+            recommend_courseware=False,
+            partial_failure_note=None,
+        )
+
+    monkeypatch.setattr(guardian_experience, "run_adult_composite_turn", invoke)
+
+    def send(thread_id, tilt):
+        return client.post(
+            "/v1/agent/turns",
+            headers=headers,
+            json={
+                "thread_id": thread_id,
+                "content": "为什么？",
+                "mode": "guardian_explain",
+                "command_id": "ask-stage",
+                "stage_observation": {
+                    "thread_id": thread_id,
+                    "artifact_id": aid,
+                    "version": 1,
+                    "parameters": {"tilt": tilt},
+                },
+            },
+        )
+
+    assert send(wrong, 0).status_code == 404
+    assert send(tid, 101).status_code == 422
+    result = send(tid, 0)
+    assert result.status_code == 200, result.text
+    assert seen[0]["parameters"] == {"tilt": {"value": 0, "unit": "deg"}}
+    assert send(tid, 0).status_code == 200
+    assert len(seen) == 1
+    assert send(tid, 1).status_code == 409

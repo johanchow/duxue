@@ -18,6 +18,7 @@ class _Api extends ApiClient {
         'title': '青蛙的船',
         'saved': saved,
         'state_revision': revision,
+        'version': 1,
         'can_undo': revision == 2,
         'can_redo': revision == 3,
         'pages': [
@@ -35,22 +36,30 @@ class _Api extends ApiClient {
         ]
       };
   @override
-  Future<Map<String, dynamic>> creativeWork(String id) async => doc();
+  Future<Map<String, dynamic>> wardArtifact(String id) async => doc();
   @override
   Future<List<Map<String, dynamic>>> savedWorks() async => [
-        if (title != null) {'artifact_id': 'w', 'title': title}
+        if (title != null)
+          {
+            'artifact_id': 'w',
+            'title': title,
+            'state_revision': revision,
+            'artifact_type': 'creative_work'
+          }
       ];
   @override
-  Future<void> renameCreativeWork(String id, String name) async => title = name;
+  Future<void> renameWardArtifact(String id, String name, int revision) async =>
+      title = name;
   @override
-  Future<void> deleteCreativeWork(String id) async => title = null;
+  Future<void> deleteWardArtifact(String id, int revision) async =>
+      title = null;
   @override
-  Future<Map<String, dynamic>> changeCreativeWork(
+  Future<Map<String, dynamic>> changeWardArtifact(
       String id, Map<String, dynamic> cmd) async {
     expect(cmd['expected_revision'], revision++);
     switch (cmd['action']) {
       case 'revise':
-        expect(cmd['block_id'], 'b');
+        expect(cmd['target']['anchor_id'], 'b');
         second = cmd['instruction'] as String;
       case 'undo':
         second = '故事第二页';

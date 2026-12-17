@@ -24,6 +24,7 @@ from app.application.ports.companion import (
 )
 from app.application.queries.materials import resolve
 from app.application.queries.run_transcript import current_turn_images
+from app.application.queries.stage_observation import resolve_observation
 from app.contexts.companion.domain.intent_router import IntentRouter
 from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
 from app.infrastructure.ai.scene_switch_verifier import ModelSceneSwitchVerifier
@@ -216,6 +217,8 @@ class CompanionCoordinator:
         kind = payload.get("kind")
         if kind == "creative_focus_reminder":
             return {"kind": kind, "focus_id": payload["focus_id"]}
+        if kind == "interactive_courseware":
+            return {key: payload[key] for key in ("kind","artifact_type","artifact_id","version")}
         if kind == "creative_work":
             return {"kind": kind, "artifact_id": payload["artifact_id"]}
         if kind == "text_visual":
@@ -238,7 +241,7 @@ class CompanionCoordinator:
         study_session_id: str | None = None,
         tutoring_directive: str | None = None, tutoring_intent: str | None = None,
         attachment_keys: list[str] | None = None, material_refs=(), learner_action: str | None = None,
-        structured_command: dict | None = None, voice_display_text: str | None = None,
+        stage_observation=None, structured_command: dict | None = None, voice_display_text: str | None = None,
     ) -> CoordinatorResult:
         started = perf_counter()
         command_id = command_id or str(uuid4())
@@ -263,6 +266,10 @@ class CompanionCoordinator:
                 raise HTTPException(422, "交互命令不能携带引用")
             materials = resolve(self.db, ward_id, "ward", material_refs, budget=3000)
             fingerprint["material_refs"] = [ref.wire() for ref in material_refs]
+        if stage_observation:
+            if not thread_id or structured_command or material_refs:
+                raise HTTPException(422, "画面与当前对话不匹配")
+            fingerprint["stage_observation"] = stage_observation.model_dump(mode="json")
         digest = self._digest(fingerprint)
         lock_history(self.db, ward_id)
         cached = self._restore_idempotent(command_id, ward_id, digest)
@@ -282,6 +289,11 @@ class CompanionCoordinator:
         command = CompanionCommand(id=command_id, ward_id=ward_id, thread_id=thread.id, payload_digest=digest)
         self.db.add(command)
         visible_content = content
+        observation = None
+        if stage_observation:
+            observation = resolve_observation(self.db, ward_id, "ward", thread.id, stage_observation)
+            turn["student_content"] = content
+            turn["content"] = content + "\n当前画面参数（仅为用户操作，不代表作答或核验事实）：" + json.dumps(observation, ensure_ascii=False)
         if material_refs:
             turn["student_content"] = content
             content = materials.include(content)
@@ -350,7 +362,7 @@ class CompanionCoordinator:
                     main_step = plan_ward_turn(
                         content=content,
                         keys=attachment_keys,
-                        previous={"window": window},
+                        previous={"window": window, **({"stage_observation": observation} if observation else {})},
                         owner=ward_id,
                         preloaded_images=state["images"], reads=reads,
                         locked_skill=skill_hint,
@@ -358,7 +370,7 @@ class CompanionCoordinator:
                     state["main_agent_step"] = main_step
                     creative = (main_step.action == "run_skill"
                                 and main_step.teaching_policy == "standard"
-                                and main_step.skill == "edu.creative_studio")
+                                and main_step.skill in {"edu.creative_studio", "edu.interactive_courseware"})
                     # The legacy intent model owns the published off-topic label.
                     # Only consult it when a creative request meets a live Sprint.
                     focus = classify_intent() if creative and sprint else None
@@ -577,7 +589,19 @@ class CompanionCoordinator:
                     from app.application.commands.creative_works import create_candidate
                     creative = (proposal.creative_work and proposal.teaching_policy == "standard"
                                 and not structured_command)
-                    if creative:
+                    from app.application.commands import ward_stage
+                    interactive = bool(creative and main_agent_step and main_agent_step.skill == "edu.interactive_courseware")
+                    if interactive and (has_protected_problem(self.db, invocation) or
+                                        ward_stage.protected_thread(self.db, ward_id, thread.id)):
+                        interactive = creative = False
+                        invocation.turn["teaching_policy"] = "homework"
+                    if interactive:
+                        tool, skill = "artifact.create_or_revise", "edu.interactive_courseware"
+                        arguments = {"artifact_type": "interactive_courseware"}
+                        def invoke():
+                            return ward_stage.create_candidate(self.db,invocation,goal=main_agent_step.sub_goal,
+                                                               images=routing.get("images") or [])
+                    elif creative:
                         tool, skill = "artifact.create_or_revise", "edu.creative_studio"
                         arguments = {"artifact_type": "creative_work"}
                         def invoke():
@@ -597,6 +621,8 @@ class CompanionCoordinator:
                         if phase == "write":
                             return creative
                         response = result.response or {}
+                        if response.get("kind") == "interactive_courseware":
+                            return interactive and bool(result.reviewed_stage and result.reviewed_stage["source"]["ward_approved"])
                         if response.get("kind") == "creative_work":
                             from app.agent_specs.creative_work import Story
                             return Story.model_validate(response["candidate"]).title == response["content"]
@@ -605,7 +631,8 @@ class CompanionCoordinator:
                     outcome = execute_selected_skill(role="ward", owner=ward_id, thread_id=thread.id,
                         message=turn["content"], attachments=attachment_keys, skill=skill,
                         tool=tool, arguments=arguments, invoke=invoke,
-                        gates={"tutoring.answer_protection":authorized, "ward.anti_ghostwriting":creative_review},
+                        gates={"tutoring.answer_protection":authorized, "ward.anti_ghostwriting":creative_review,
+                               "artifact.verification_honesty":creative_review, "media.script_sandbox_prerun":creative_review},
                         summarize=lambda result: str((result.response or {}).get("content") or (result.next_interaction or {}).get("content") or result.run_status))
                 else:
                     outcome = self.dispatcher.invoke(invocation)
@@ -694,11 +721,21 @@ class CompanionCoordinator:
                     run_status="closed", outcome_type="response",
                     response={"kind": "text", "content": "材料已不可用，请重新选择。"},
                 )
+        if outcome.reviewed_stage:
+            from app.application.commands.ward_stage import protected_thread
+            if protected_thread(self.db,ward_id,thread_id):
+                outcome = WorkflowOutcome(run_status="closed", outcome_type="response",
+                    response={"kind":"text","content":"当前学习任务有变化，先回到你正在探索的步骤吧。"})
         run.status = outcome.run_status
         run.graph_checkpoint_ref = outcome.checkpoint_ref
         run.context_refs = outcome.context_refs
         run.failure = outcome.failure or {}
         interaction = outcome.response or outcome.next_interaction or {}
+        if interaction.get("kind") == "interactive_courseware":
+            from app.application.commands.ward_stage import (
+                persist_candidate as persist_stage,
+            )
+            persist_stage(self.db,thread,interaction,outcome.reviewed_stage,sources=[ref.wire() for ref in material_refs])
         if interaction.get("kind") == "creative_work":
             from app.application.commands.creative_works import persist_candidate
             persist_candidate(self.db, thread, interaction, sources=[ref.wire() for ref in material_refs])

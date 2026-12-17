@@ -53,6 +53,8 @@ def apply(db, work, action, pages=None):
             .scalar()
         )
         number = latest + 1
+        if work.artifact_type == "interactive_courseware" and work.payload.get("owner_role") == "ward":
+            pages = dict(pages, version_no=number, parent_version_no=work.branch[work.cursor])
         db.add(ArtifactVersion(work_id=work.id, number=number, pages=pages))
         sources = (work.payload or {}).get("version_sources", {})
         previous = sources.get(str(work.branch[work.cursor]))
@@ -65,8 +67,8 @@ def apply(db, work, action, pages=None):
     work.revision += 1
     work.expires_at = None
     if (
-        work.artifact_type == "creative_work"
-        and (work.payload or {}).get("owner_role", "ward") == "ward"
+        (work.artifact_type == "creative_work" and work.payload.get("owner_role","ward") == "ward"
+         or work.artifact_type == "interactive_courseware" and work.payload.get("owner_role") == "ward")
         and work.saved
         and action in ("save", "revise")
     ):
@@ -76,7 +78,7 @@ def apply(db, work, action, pages=None):
                 aggregate_id=work.id,
                 event_type="CreationFootprintRecorded.v1",
                 payload={
-                    "ward_id": work.ward_id,
+                    "ward_id": work.owner_id,
                     "artifact_id": work.id,
                     "title": work.title,
                     "state_revision": work.revision,

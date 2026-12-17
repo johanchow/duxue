@@ -4,6 +4,8 @@
 > 归属域：`ArtifactWorkspace` 渲染与沙箱基础设施子域（`Duxue MathStage Runtime`）  
 > 关联：[ArtifactWorkspace Domain 设计](domain-artifact-workspace.md) · [前端统一架构设计](ARCHITECTURE-frontend.md) · [Agent 与 Workflow 配置](design-agent.md) · [沙箱与原语注入实现](../../duxue-server/app/infrastructure/media/html_sandbox.py)
 
+> 创作与交付演进见[通用教育互动创作能力及差异对照](topic-mathstage-interactive-v2.md#二与原版的差异)。本文继续维护运行时、交互协议与局部修订规范。
+
 > [!IMPORTANT]
 > **【必读 · 核心需求目标】**
 > 1. **K12 讲解与解题过程清晰**：分步演播从第 0 步初始条件出发（绝不初始态剧透），每步粒度清晰、有因果动效（如割补平移、旋转 180° 拼合、辅助线渐显），口语化讲解与公式/数值严格服从核验基线。

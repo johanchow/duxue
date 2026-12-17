@@ -114,6 +114,7 @@ def experience_turn(
     state: dict,
     mode: ExperienceMode = "student_guide",
     bank_lookup=None,
+    stage_observation: dict | None = None,
 ) -> dict:
     with pin_release():
         return _turn(
@@ -123,6 +124,7 @@ def experience_turn(
             state=state,
             mode=mode,
             bank_lookup=bank_lookup,
+            **({"stage_observation": stage_observation} if stage_observation else {}),
         )
 
 
@@ -150,6 +152,7 @@ def _turn(
     state: dict,
     mode: ExperienceMode = "student_guide",
     bank_lookup=None,
+    stage_observation: dict | None = None,
 ) -> dict:
     rows = state.get("window", [])
     origin = state.get("origin")
@@ -185,6 +188,7 @@ def _turn(
                 origin=origin,
                 handoff=bool(state.get("handoff")),
                 bank_lookup=bank_lookup,
+                **({"stage_observation": stage_observation} if stage_observation else {}),
             )
             remaining_model_time()
             return answer

@@ -53,9 +53,9 @@ class _LibraryState extends ConsumerState<WardWorksLibrary> {
       final api = ref.read(apiProvider);
       final id = row['artifact_id'] as String;
       if (deleting) {
-        await api.deleteCreativeWork(id);
+        await api.deleteWardArtifact(id, row['state_revision'] as int);
       } else {
-        await api.renameCreativeWork(id, title);
+        await api.renameWardArtifact(id, title, row['state_revision'] as int);
       }
       if (mounted) setState(() => rows = api.savedWorks());
     } catch (_) {
@@ -93,7 +93,10 @@ class _LibraryState extends ConsumerState<WardWorksLibrary> {
             return ListView(children: [
               for (final row in snapshot.data!)
                 ListTile(
-                    leading: const Icon(Icons.menu_book),
+                    leading: Icon(
+                        row['artifact_type'] == 'interactive_courseware'
+                            ? Icons.explore
+                            : Icons.menu_book),
                     title: Text(row['title'] as String),
                     trailing: PopupMenuButton<String>(
                         enabled: !changing,
@@ -106,8 +109,8 @@ class _LibraryState extends ConsumerState<WardWorksLibrary> {
                     onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => artifactDestination(ArtifactRole.ward,
-                                ArtifactRef(row['artifact_id'] as String, ArtifactType.creative, null)))))
+                            builder: (_) => artifactDestination(
+                                ArtifactRole.ward, ArtifactRef.parse(row)!))))
             ]);
           }));
 }
@@ -141,7 +144,7 @@ class _StoryState extends ConsumerState<WardStoryPage> {
 
   Future<void> load() async {
     try {
-      final data = await ref.read(apiProvider).creativeWork(widget.id);
+      final data = await ref.read(apiProvider).wardArtifact(widget.id);
       if (mounted) {
         setState(() {
           work = data;
@@ -172,13 +175,18 @@ class _StoryState extends ConsumerState<WardStoryPage> {
       error = null;
     });
     try {
-      final data = await ref.read(apiProvider).changeCreativeWork(widget.id, {
+      final data = await ref.read(apiProvider).changeWardArtifact(widget.id, {
         'action': action,
         'expected_revision': version,
         'command_id': commandId,
         if (action == 'revise') ...{
           'instruction': text!.trim(),
-          'block_id': block
+          'target': {
+            'ref_type': 'artifact',
+            'ref_id': widget.id,
+            'version': current['version'],
+            'anchor_id': block
+          }
         },
       });
       if (mounted) {
@@ -209,9 +217,16 @@ class _StoryState extends ConsumerState<WardStoryPage> {
   Widget build(BuildContext context) {
     final current = work;
     return Scaffold(
-        appBar: AppBar(title: Text(current?['title'] as String? ?? '绘本'), actions: [
-          if (current?['version'] is int) DeliveryButton(id: widget.id, version: current!['version'], study: true),
-          if (current?['version'] is int) MaterialSources(api: ref.read(apiProvider), id: widget.id, version: current!['version']),
+        appBar:
+            AppBar(title: Text(current?['title'] as String? ?? '绘本'), actions: [
+          if (current?['version'] is int)
+            DeliveryButton(
+                id: widget.id, version: current!['version'], study: true),
+          if (current?['version'] is int)
+            MaterialSources(
+                api: ref.read(apiProvider),
+                id: widget.id,
+                version: current!['version']),
         ]),
         body: current == null
             ? Center(

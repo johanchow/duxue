@@ -14,11 +14,16 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from opentelemetry import context as otel_context, trace as otel_trace
+from opentelemetry import context as otel_context
+from opentelemetry import trace as otel_trace
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.deps import Principal, current_guardian
+from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+    MentorCoursewareOrchestrator,
+)
+from app.application.capabilities.workspace.guardian_experience import owns_image
 from app.application.commands.mentor_courseware import (
     CoursewareForbiddenError,
     CoursewareNotFoundError,
@@ -27,11 +32,7 @@ from app.application.commands.mentor_courseware import (
     MoveCoursewareCursorInput,
     RequestCoursewareRevisionInput,
 )
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
-    MentorCoursewareOrchestrator,
-)
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
-from app.application.capabilities.workspace.guardian_experience import owns_image
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareConflictError,
     CoursewareDomainError,
@@ -48,6 +49,7 @@ from app.infrastructure.persistence.mentor_courseware_store import (
     build_default_courseware_stores,
 )
 from app.infrastructure.storage.object_storage import storage
+from app.presentation.artifact import render_stage
 
 router = APIRouter(prefix="/guardian/courseware", tags=["guardian-courseware"])
 logger = logging.getLogger(__name__)
@@ -58,7 +60,7 @@ from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
 _legacy_repo, _status_store = build_default_courseware_stores()
 _repo = PgCoursewareRepository(legacy=_legacy_repo)
 _commands = MentorCoursewareCommandService(_repo)
-_queries = MentorCoursewareQueryService(_repo, _status_store)
+_queries = MentorCoursewareQueryService(_repo, _status_store, render_stage=render_stage)
 _orchestrator = MentorCoursewareOrchestrator(
     repo=_repo,
     commands=_commands,

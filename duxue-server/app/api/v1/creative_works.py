@@ -9,13 +9,13 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, current_ward, get_db
 from app.application.commands import creative_works as works
+from app.application.commands.ward_artifacts import revise_page
 from app.application.queries.materials import ward_work
-from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 from app.infrastructure.persistence.models import (
     CreativeWork,
     CreativeWorkCommand,
@@ -105,36 +105,8 @@ def change(
     pages = None
     if body.action == "revise":
         snapshot = works.view(db, work)
-        pages = list(snapshot["pages"])
-        index = next(
-            (
-                i
-                for i, page in enumerate(pages)
-                if page["block_id"] == str(body.block_id)
-            ),
-            None,
-        )
-        if index is None or not body.instruction.strip():
-            raise HTTPException(422, "select a page and describe your change")
         db.commit()
-        try:
-            candidate = works.generate(
-                {
-                    "instruction": body.instruction,
-                    "selected_page": index + 1,
-                    "title": snapshot["title"],
-                    "pages": pages,
-                }
-            )
-        except (ModelGatewayError, ModelTimeBudgetExceeded, ValidationError) as error:
-            raise HTTPException(503, "绘本修改暂时未完成，请重试") from error
-        if candidate is None:
-            raise HTTPException(422, "这次修改需要你先说出自己的创作想法")
-        if len(candidate.pages) != 1:
-            raise HTTPException(503, "未生成单页修改，请重试")
-        pages[index] = dict(
-            candidate.pages[0].model_dump(), block_id=str(body.block_id)
-        )
+        pages = revise_page(snapshot,body.block_id,body.instruction)
         work = owned(db, actor, work_id, lock=True)
         cached = check(work)
         if cached is not None:

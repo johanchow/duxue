@@ -25,6 +25,8 @@ typedef VoiceTranscriptionFactory = VoiceTranscription Function({
 abstract interface class VoiceTranscription {
   Future<void> start({
     TranscriptHandler? onDisplayText,
+    String? threadId,
+    bool k12Correction = true,
     required TranscriptHandler onPartial,
     required TranscriptHandler onFinal,
     required VoiceErrorHandler onError,
@@ -63,6 +65,8 @@ class VoiceTranscriptionService implements VoiceTranscription {
   @override
   Future<void> start({
     TranscriptHandler? onDisplayText,
+    String? threadId,
+    bool k12Correction = true,
     required TranscriptHandler onPartial,
     required TranscriptHandler onFinal,
     required VoiceErrorHandler onError,
@@ -149,7 +153,9 @@ class VoiceTranscriptionService implements VoiceTranscription {
     });
     socket.sink.add(jsonEncode({
       'type': 'start',
-      if (onDisplayText != null) 'display_transcript': true
+      if (onDisplayText != null) 'display_transcript': true,
+      if (threadId != null && threadId.isNotEmpty) 'thread_id': threadId,
+      if (k12Correction) 'k12_correction': true,
     }));
     final stream = await _recorder.startStream(const RecordConfig(
       encoder: AudioEncoder.pcm16bits,

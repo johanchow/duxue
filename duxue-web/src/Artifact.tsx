@@ -4,7 +4,7 @@ import { useArtifactWorkbench } from './features/artifact/hooks/useArtifactWorkb
 import { BlockRenderer } from './renderers/blocks/BlockRenderer';
 import { type ArtifactBlock } from './api/artifact-block';
 import { MathStageHost } from './renderers/MathStageHost';
-import type { StageSelection } from './api/mathstage';
+import type { StageReaderRef, StageSelection } from './api/mathstage';
 import { useState, useEffect, useRef } from 'react';
 import { Rich } from './renderers/Rich';
 export { Rich } from './renderers/Rich';
@@ -31,7 +31,7 @@ export function Artifact({
   refresh,
   derive,
   retryCourseware,
-  onPickBlock,
+  onPickBlock, snapshotRef,
 }: {
   openDelivery: (target: {id: string; version: number}) => void;
   resource: Resource;
@@ -44,6 +44,7 @@ export function Artifact({
   refresh: () => void;
   derive: (prompt: string, kind: string, refs: Data[]) => void;
   retryCourseware?: (prompt: string) => Promise<void> | void;
+  snapshotRef?: StageReaderRef;
   onPickBlock?: (selection: StageSelection) => void;
 }) {
   const { locale, pick } = useI18n();
@@ -488,6 +489,7 @@ export function Artifact({
                 })()}
                 {htmlStage ? (
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
+                    snapshotRef={snapshotRef} artifactId={resource.artifact_id} version={curVer?.version_no}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
                     presentation={false}

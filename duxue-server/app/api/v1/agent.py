@@ -32,6 +32,7 @@ from app.application.commands.memory import (
     SqlAlchemyMemoryCommandService,
     SqlAlchemyMemoryFacade,
 )
+from app.application.ports.stage_observation import StageObservation
 
 router = APIRouter(prefix="/v1/agent", tags=["edu-agent"])
 
@@ -85,6 +86,10 @@ def catalog(actor: Principal = Depends(current_guardian_or_ward)):
         "skills": _visible_skills(policy),
         "base_tools": sorted(policy.base_tools),
     }
+
+
+class GuardianAgentTurnRequest(ExperienceTurnRequest):
+    stage_observation: StageObservation | None = None
 
 
 @router.post("/turns", dependencies=[Depends(expose_turn_trace)])
@@ -141,8 +146,8 @@ def run_turn(
             role=normalize_role(actor.role), context_ward_bound=False
         )
         visible = {entry["id"] for entry in _visible_skills(policy)}
-        if actor.role == "ward" and hint == "edu.interactive_courseware":
-            raise HTTPException(501, "学生端暂时无法制作互动课件，可以请我分步讲解。")
+        if actor.role == "ward" and hint == "edu.interactive_courseware" and hint not in visible:
+            raise HTTPException(501, "当前配置暂时无法制作互动演示。")
         if not isinstance(hint, str) or hint not in visible:
             raise HTTPException(403, "skill not permitted")
         if actor.role != "ward" and hint in {
@@ -156,11 +161,12 @@ def run_turn(
             "edu.lesson_pack",
             "edu.worksheet_grading",
             "edu.creative_studio",
-        } and not (actor.role != "ward" and hint == "edu.interactive_courseware"):
+            "edu.interactive_courseware",
+        }:
             raise HTTPException(501, "explicit skill invocation unavailable")
     ward = actor.role == "ward"
     try:
-        turn = (WardAgentTurnRequest if ward else ExperienceTurnRequest).model_validate(
+        turn = (WardAgentTurnRequest if ward else GuardianAgentTurnRequest).model_validate(
             payload
         )
     except ValidationError as error:

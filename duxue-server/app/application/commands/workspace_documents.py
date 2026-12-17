@@ -200,6 +200,8 @@ def owned(db, owner, artifact_id, lock=False):
         or_(EduArtifact.saved, EduArtifact.expires_at.is_(None), EduArtifact.expires_at > now()),
     )
     row = (q.with_for_update() if lock else q).populate_existing().one_or_none()
+    if row and row.artifact_type == "creative_work" and row.payload.get("owner_role","ward") == "ward":
+        raise HTTPException(404,"资源不可用")
     if row and not row.saved:
         thread = db.get(ConversationThread, row.source_thread_id)
         if (

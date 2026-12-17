@@ -102,6 +102,14 @@ class Settings:
     asr_workspace_id: str = os.getenv("ASR_WORKSPACE_ID", "")
     asr_websocket_url: str = os.getenv("ASR_WEBSOCKET_URL", "")
     asr_max_record_seconds: int = _integer("ASR_MAX_RECORD_SECONDS", "60")
+    asr_vocabulary_id: str = os.getenv("ASR_VOCABULARY_ID", "").strip()
+    asr_context_correction_enabled: bool = (
+        os.getenv("ASR_CONTEXT_CORRECTION_ENABLED", "true").lower() in {"1", "true", "yes"}
+    )
+    asr_correction_model: str = os.getenv("ASR_CORRECTION_MODEL", "").strip()
+    asr_correction_timeout_seconds: float = float(
+        os.getenv("ASR_CORRECTION_TIMEOUT_SECONDS", "2.5")
+    )
     # 标准语音合成。Appkey 与 OSS AccessKey 必须属于同一个阿里云账号。
     # 未配置时发音教学卡仍可返回，点读映射为 tts_error。
     tts_appkey: str = os.getenv("TTS_APPKEY", "").strip()

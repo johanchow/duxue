@@ -42,6 +42,7 @@ class PgCoursewareRepository:
             root.c.expires_at,
         ).where(
             root.c.artifact_type == "interactive_courseware",
+            func.coalesce(root.c.payload["owner_role"].as_string(), "guardian") != "ward",
             predicate,
             live(datetime.now(timezone.utc)),
         )

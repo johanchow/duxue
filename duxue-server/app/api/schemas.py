@@ -7,6 +7,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.application.ports.materials import MaterialRefs
+from app.application.ports.stage_observation import StageObservation
 from app.contexts.tutoring.domain.contribution import LearnerAction
 
 
@@ -162,6 +163,7 @@ class StructuredWardCommand(BaseModel):
 
 
 class WardAgentTurnRequest(CompanionTurnRequest):
+    stage_observation: StageObservation | None = None
     learner_action: LearnerAction | None = None
     material_refs: MaterialRefs = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")

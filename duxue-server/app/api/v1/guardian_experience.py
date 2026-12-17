@@ -42,6 +42,7 @@ from app.application.queries.materials import resolve
 from app.application.queries.problem_dossier import GetProblemDossierQuery
 from app.application.queries.pronunciation_speech import canonical_rate
 from app.application.queries.run_transcript import MAX_UTTERANCES
+from app.application.queries.stage_observation import resolve_observation
 from app.bootstrap.settings import settings
 from app.infrastructure.ai.aliyun_tts import (
     AliyunSpeechSynthesizer,
@@ -118,6 +119,15 @@ def execute_turn(
 
     # Keep request identity in the private continuation, never in model input or public replies.
     excluded = {"command_id"}
+    stage_observation = getattr(body, "stage_observation", None)
+    if stage_observation is None:
+        excluded.add("stage_observation")
+    elif (not plan or not body.thread_id or body.mode != "guardian_explain"
+          or body.material_refs or (body.active_artifact and (
+              body.active_artifact.artifact_id != stage_observation.artifact_id
+              or body.active_artifact.base_version_no != stage_observation.version
+              or body.active_artifact.artifact_type != "interactive_courseware"))):
+        raise HTTPException(422, "画面与当前对话不匹配")
     if not body.material_refs:
         excluded.add("material_refs")  # Preserve pre-reference receipts byte for byte.
     elif not body.thread_id or not plan:
@@ -141,7 +151,7 @@ def execute_turn(
             return None
         if (
             past.continuation.get("_request_digest", request_digest) != request_digest
-            or ("_request_digest" not in past.continuation and (body.active_artifact is not None or body.material_refs))
+            or ("_request_digest" not in past.continuation and (body.active_artifact is not None or body.material_refs or stage_observation))
             or past.content != body.content
             or past.attachments != body.attachment_keys
             or past.mode != body.mode
@@ -204,6 +214,10 @@ def execute_turn(
             elif not state.get("handoff"):
                 state = {}
 
+    observation = None
+    if stage_observation and existing is None:
+        observation = resolve_observation(db, principal.user_id, principal.role, body.thread_id, stage_observation)
+        previous_context = {**(previous_context or {}), "stage_observation": observation}
     if (not body.thread_id or existing is None) and any(
         not owns_image(principal.user_id, key) or not storage.exists(key)
         for key in body.attachment_keys
@@ -245,6 +259,7 @@ def execute_turn(
                     state=state,
                     mode=body.mode,
                     bank_lookup=lookup,
+                    **({"stage_observation": observation} if observation else {}),
                 )
 
             def create_courseware(*, prompt_text: str, attachment_keys: list[str]) -> str:
