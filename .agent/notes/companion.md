@@ -118,3 +118,6 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-16，成人端多图片上传与批改上限在服务端、Guardian Web（含 `/api` 代理白名单 `images/[0-7]`）和 App 统一提至 8 张，App 相册支持 `pickMultiImage` 一次多选；Guardian Web 资源库新增 URL 驱动的纯 Delivery 播放队列（`?delivery=<id>:<ver>,...&index=<n>`），刷新页面或打开链接仅保留队列与位置，切换条目时保持投屏受众，`saved_artifacts` 只读投影补出当前 `version`。
 
 - 2026-12-16，[资源库连续讲解](../../docs/technical/domain-artifact-workspace.md#资源库连续讲解)按版本隔离复核与揭示进度。投屏切换不能重置到教师模式。复选框与标题点击区要分开，绝对定位会挡住资源卡片。回归入口为 Web 的 `npm run test:browser` 和服务端带认证代理的交付测试。
+
+- 2026-12-17　[产物表现层](../../docs/technical/design-server.md#产物表现层)接入课件和独立 SVG。测试 Admin 工作草稿 rev2（`4b1373aa26ea`）仅修改四个创作与修订 Prompt，已回读、预检，未发布。部署时先更新 Server，再发布对应配置，避免旧渲染器拿到无法解析的变量。回归时要覆盖预跑与最终沙箱的一致性、主题变更后授课复核失效、图示缓存和不可变源内容。Homebrew 的 libpq 与 PostgreSQL 工具混用可能导致 initdb 失败，集成测试可将同一套 PostgreSQL bin 目录放在 PATH 最前。
+- 2026-12-17　[DDD 分层图](../../docs/technical/ddd-overview.md#五layered-architecture-map)已区分编辑预览和授课复核的表现层调用时机。新增技术层时同步检查分层图和阶段职责表，领域清单按业务边界维护。

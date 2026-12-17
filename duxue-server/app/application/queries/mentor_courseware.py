@@ -23,7 +23,10 @@ class MentorCoursewareQueryService:
         self,
         repo: MentorCoursewareRepository,
         status_store: ProductionStatusStore,
+        *,
+        render_stage=assemble_sandbox_html,
     ) -> None:
+        self._render_stage = render_stage
         self._repo = repo
         self._status_store = status_store
 
@@ -77,7 +80,7 @@ class MentorCoursewareQueryService:
                 "methodology_key": cur.methodology_key,
                 "html_document": cur.html_document,
                 "rendered_html": (
-                    assemble_sandbox_html(cur.html_document, cur.runtime_libs, guardian_view=True)
+                    self._render_stage(cur.html_document, cur.runtime_libs, guardian_view=True)
                     if cur.html_document.strip()
                     else ""
                 ),

@@ -19,6 +19,7 @@ from app.application.commands import workspace_documents
 from app.application.ports.materials import MaterialRef, MaterialRefs
 from app.application.queries.artifact_delivery import Audience, Mode, get_delivery
 from app.application.queries.artifact_library import saved_artifacts
+from app.presentation.artifact import present_document, render_stage, resolve_svg
 
 router = APIRouter(prefix="/v1/artifacts", tags=["artifacts"])
 
@@ -97,9 +98,10 @@ def document(
     db: Session = Depends(get_db),
     version: int | None = None,
 ):
-    return workspace_documents.view(
+    doc = workspace_documents.view(
         db, workspace_documents.owned(db, actor.user_id, artifact_id), version_no=version
     )
+    return present_document(doc)
 
 
 @router.get("/{artifact_id}/media-events")
@@ -219,7 +221,8 @@ def delivery(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     return get_delivery(
-        db, actor, artifact_id, version, audience, mode, approved, reveal, stage
+        db, actor, artifact_id, version, audience, mode, approved, reveal, stage,
+        render_stage=render_stage, resolve_svg=resolve_svg,
     )
 
 
@@ -234,7 +237,10 @@ def export_delivery(
     format: Literal["pdf", "png"] = "pdf",
     approved: Annotated[str, Query(max_length=6000)] = "",
 ):
-    doc = get_delivery(db, actor, artifact_id, version, audience, mode, approved)
+    doc = get_delivery(
+        db, actor, artifact_id, version, audience, mode, approved,
+        render_stage=render_stage, resolve_svg=resolve_svg,
+    )
     if "export_" + format not in doc["allowed_actions"]:
         raise HTTPException(422, "关键材料未通过复核，无法导出")
     db.close()
@@ -314,7 +320,8 @@ def change(
     db: Session = Depends(get_db),
     x_duxue_thread_id: Annotated[UUID | None, Header()] = None,
 ):
-    return workspace_documents.change(db, actor.user_id, artifact_id, body, origin_thread=x_duxue_thread_id)
+    doc = workspace_documents.change(db, actor.user_id, artifact_id, body, origin_thread=x_duxue_thread_id)
+    return present_document(doc)
 
 
 class LibraryCommand(BaseModel):
@@ -336,7 +343,7 @@ def rename_document(
         command_id=body.command_id,
         expected_revision=body.expected_state_revision,
     )
-    return workspace_documents.change(db, actor.user_id, artifact_id, command)
+    return present_document(workspace_documents.change(db, actor.user_id, artifact_id, command))
 
 
 @router.delete("/{artifact_id}", status_code=204)

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agent_runtime.registry import ToolContext
+from app.presentation.artifact import display_blocks
 
 RENDERER_VERSION = "duxue-export-v1"
 TEMPLATE_VERSION = "duxue-doc-template-v2"
@@ -163,7 +164,7 @@ def compute_export_cache_key(
     canonical = json.dumps(
         {
             "title": title,
-            "blocks": blocks,
+            "blocks": display_blocks(blocks),
             "format": fmt,
             **({"scope": scope} if scope else {}),
             "template_version": template_version,
@@ -294,6 +295,7 @@ def compile_artifact_bytes(
     timeout_ms: int = 20000,
 ) -> tuple[bytes, str]:
     """Compile structured blocks to deterministic bytes and MIME type."""
+    blocks = display_blocks(blocks)
     normalized = fmt.lower()
     if normalized == "svg":
         for block in blocks:

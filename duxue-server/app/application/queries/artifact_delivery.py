@@ -56,11 +56,14 @@ def _load(db, actor, artifact_id, version):
     return row, _snapshot(db, row, version)
 
 
-def _picture(block, owner):
+def _picture(block, owner, resolve_svg):
     """Strip metadata, active content, source URLs and alternate text before review."""
     if block["kind"] == "diagram":
         svg = block.get("source") or block.get("svg") or ""
         mermaid = block.get("format") == "mermaid"
+
+        if not mermaid:
+            svg = resolve_svg(svg)
 
         def render():
             source = render_mermaid(svg) if mermaid else svg
@@ -174,17 +177,14 @@ def _verified_stage(snapshot):
     )
 
 
-def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage):
-    from app.infrastructure.media.html_sandbox import (
-        assemble_sandbox_html,
-        check_html_static_safety,
-    )
+def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage, render_stage):
+    from app.infrastructure.media.html_sandbox import check_html_static_safety
 
     source = snapshot["html_document"]
     if check_html_static_safety(source):
         raise HTTPException(409, "互动内容未通过检查，请改用静态步骤")
     try:
-        html = assemble_sandbox_html(
+        html = render_stage(
             source, snapshot.get("runtime_libs"), guardian_view=False
         )
     except (ValueError, OSError, TypeError) as exc:
@@ -215,7 +215,8 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage)
 
 
 def get_delivery(
-    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage=""
+    db, actor, artifact_id, version, audience, mode, approved="", reveal=0, stage="",
+    *, render_stage, resolve_svg,
 ):
     ward = actor.role == "ward"
     if ward and (audience != "student" or mode != "study" or approved or reveal):
@@ -252,7 +253,7 @@ def get_delivery(
         if not can_preview:
             raise HTTPException(409, "互动版本不可用，请改用静态步骤")
         return _project_stage(
-            actor, artifact_id, version, audience, mode, snapshot, stage
+            actor, artifact_id, version, audience, mode, snapshot, stage, render_stage
         )
     teacher = audience == "teacher"
     selected = set(approved.split(",")) if approved else set()
@@ -292,7 +293,7 @@ def get_delivery(
                 ):
                     continue
             try:
-                value = _picture(value, actor.user_id)
+                value = _picture(value, actor.user_id, resolve_svg)
             except (OSError, ValueError, Image.DecompressionBombError, HTTPException):
                 warnings.add("图示暂不可用")
                 blocked = True

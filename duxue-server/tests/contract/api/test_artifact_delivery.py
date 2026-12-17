@@ -369,8 +369,9 @@ def test_diagrams_render_after_release_only_for_selected_and_once(
     from app.application.queries import artifact_delivery as delivery
 
     headers, url, row = paper
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>'
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="var(--dx-primary)"/></svg>'
     db.get(ArtifactVersion, (row.id, 2)).payload = {
+        "title": "Demo",
         "blocks": [
             {"kind": "markdown", "text": "观察"},
             {"kind": "diagram", "source": svg},
@@ -382,12 +383,16 @@ def test_diagrams_render_after_release_only_for_selected_and_once(
     calls = []
 
     def render(source):
+        assert 'fill="#' in source and "--dx-" not in source
         calls.append(db.in_transaction())
         buf = BytesIO()
         Image.new("RGB", (10, 10)).save(buf, "PNG")
         return buf.getvalue()
 
     monkeypatch.setattr(delivery, "_render_svg_to_png_bytes", render)
+    editor = client.get(f"/v1/artifacts/{row.id}?version=2", headers=headers)
+    assert 'fill="#' in editor.json()["blocks"][1]["source"]
+    assert db.get(ArtifactVersion, (row.id, 2)).payload["blocks"][1]["source"] == svg
     assert client.get(url + "?audience=student&mode=study", headers=headers).is_success
     assert calls == []
     preview = client.get(url + "?audience=teacher&mode=prepare", headers=headers).json()
@@ -505,8 +510,9 @@ def test_long_teaching_notes_start_on_title_page():
         assert "Observation 89" in doc[-1].get_text()
 
 
-def test_stage_requires_exact_review_and_verified_version(client, db):
+def test_stage_requires_exact_review_and_verified_version(client, db, monkeypatch):
     from app.infrastructure.persistence.models import InteractiveCourseware
+    from app.presentation import artifact
 
     owner, headers = login(db)
     row = InteractiveCourseware(owner_id=owner, title="Private", payload={}, branch=[1])
@@ -516,7 +522,7 @@ def test_stage_requires_exact_review_and_verified_version(client, db):
         artifact_id=row.id,
         version_no=1,
         payload={
-            "html_document": "<html><head></head><body><button>Play</button></body></html>",
+            "html_document": "<html><head></head><body class=dx-stage><button>Play</button></body></html>",
             "verification_status": "verified",
             "delivery_grade": "verified",
             "steps": [{"title": "Demo", "thinking_why": "Secret"}],
@@ -540,11 +546,15 @@ def test_stage_requires_exact_review_and_verified_version(client, db):
     assert "html" not in get("prepare").text
     review = get("prepare", "preview").json()["stage"]
     assert "Content-Security-Policy" in review["html"]
+    assert "data-dx-theme" in review["html"]
     assert "Play" in review["html"] and "Secret" not in review["html"]
     assert get(stage="preview").status_code == 422
     key = review["id"]
     presented = get(stage=key)
     assert presented.json()["stage"] == review
+    with monkeypatch.context() as changed:
+        changed.setattr(artifact, "_CSS", artifact._CSS + "button { padding: 1em }")
+        assert get(stage=key).status_code == 409
     assert "Private" not in presented.text and "Secret" not in presented.text
     assert get("study", key).status_code == 422
     assert get(stage=key, auth=login(db)[1]).status_code == 404

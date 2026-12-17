@@ -1,6 +1,6 @@
 # 读学系统 — DDD 系统级 Overview
 
-> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除；各领域实现状态见对应文档） · 版本 v3.2 · 2026-12-15。
+> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除；各领域实现状态见对应文档） · 版本 v3.3 · 2026-12-17。
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)。
 > 本文唯一维护全系统 Domain Inventory、Domain Map 与跨领域稳定契约目录。Domain 就是业务边界，Core/Supporting/Generic 是分类；不再嵌套 Subdomain / Bounded Context。既有代码目录名 contexts 不因此要求重命名。
 
@@ -23,7 +23,7 @@
 |---|---|---|
 | 一 · Agent 决策与执行 | Conversation 应用层负责[调度、重试和取消](domain-conversation.md#双端执行与重试目标设计) | [Agent 配置](design-agent.md#46-双端能力注册与发布检查目标设计)声明可用能力，写入由目标领域的命令裁决 |
 | 二 · Context 与 Reference | Conversation [组装本轮上下文](domain-conversation.md#本轮上下文查询目标设计)，ArtifactWorkspace [解析版本与片段](domain-artifact-workspace.md#材料与交付查询目标设计) | 附件由接收入口验证。引用按值传递，不能凭引用取得访问权。跨对话复用无需读取另一线程的全部历史 |
-| 三 · Delivery | 即时回应归 Conversation，[产物视图](domain-artifact-workspace.md#材料与交付查询目标设计)归 ArtifactWorkspace，晚报归 [Evaluation](domain-evaluation.md) | 服务端按当前授权筛选内容，[客户端](ARCHITECTURE-frontend.md)按用途渲染 |
+| 三 · Delivery | 即时回应归 Conversation，[产物视图](domain-artifact-workspace.md#材料与交付查询目标设计)归 ArtifactWorkspace，晚报归 [Evaluation](domain-evaluation.md) | Application 按当前授权筛选内容，[Presentation](#五layered-architecture-map) 适配展示形式，[客户端](ARCHITECTURE-frontend.md)负责显示和交互 |
 | 四 · Artifact 通用能力 | ArtifactWorkspace 管理[派生、局部修订与不可变版本](domain-artifact-workspace.md#来源与局部修订目标设计) | 调用方指定来源与基础版本，工作区校验写入资格和版本冲突，派生不回写来源 |
 | 五 · Evidence 与 Memory | [Tutoring](domain-tutoring.md) 等行为发生领域确认事实，Evaluation 汇总，[Memory](domain-memory.md#多来源事实与个性化使用目标扩展)解释可长期使用的证据 | 事实可直接进入报告，个性化摘要不能反向证明事实 |
 
@@ -110,25 +110,33 @@ flowchart LR
 
 ## 五、Layered Architecture Map
 
-图源：本文 §五 Mermaid，与 Domain Map 分开维护。
+下图展示服务端各层的协作关系。Presentation 是独立的表现层，与 Interface、Application 平级组织。它不增加业务领域，第三节 Domain Map 保持不变。
 
 ```mermaid
 flowchart TB
     ACT[Ward / Guardian / Teacher / Coach / Gateway]
     IF[Interface / FastAPI、SSE、consumer]
     APP[Application / Commands、Queries、Process Managers<br/>上下文组装 · 执行协调 · 交付筛选]
+    PRES[Presentation / 表现层<br/>主题与基础样式 · HTML 与 SVG 展示适配]
     DOM[Domain / Aggregate Roots、Value Objects、Domain Services]
     PORT[Ports / Repository、Query ACL、Model、Publisher]
-    INF[Infrastructure / PostgreSQL、Outbox、Celery、OSS、模型网关]
+    INF[Infrastructure / PostgreSQL、Outbox、Celery、OSS、模型网关、沙箱]
     ACT --> IF
     IF --> APP
+    IF -->|适配已授权的预览内容| PRES
+    APP -->|交付复核前调用展示适配| PRES
+    PRES -->|沙箱组装| INF
     APP --> DOM
     APP --> PORT
     INF -.implements.-> PORT
     INF -->|worker / timer triggers Command| APP
 ```
 
-API 不操作 ORM；Domain 不调用模型、数据库、队列。Query 是只读契约，可组合授权来源，不作为权威写模型。Aggregate 是本地一致性边界，不是业务目录。
+API 负责协议接入，不操作 ORM。Domain 不调用模型、数据库或队列。Query 可组合授权来源，只返回只读投影。Aggregate 是本地一致性边界。
+
+以产物为例，Artifact 保存创作源内容，Delivery Query 决定本次允许交付的版本和片段，[Presentation](design-server.md#产物表现层)负责生成展示副本。表现层不依赖 HTTP，不决定权限，也不回写原版本。
+
+编辑预览可由接口在查询后调用表现层。授课需要复核最终展示内容，因此接口将展示函数传给 Delivery Query，由查询在权限筛选后调用，并用最终 HTML 或图像计算复核标识。客户端不得在复核后替换已确认的内容。
 
 ## 六、领域详情入口
 

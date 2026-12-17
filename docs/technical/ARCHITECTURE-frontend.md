@@ -121,6 +121,7 @@ flowchart TB
   - **唯一 `RichText` 引擎**：Web 统一走 `Rich`（Markdown + KaTeX），App 统一走 `ChatMarkdownBody`（GFM + `flutter_math_fork`）。跨端统一红线：**禁用外链跳转与外部图片自动拉取**（`[text](url)` 与 `![alt](url)` 降级纯文本）、块级公式支持横向滚动、解析异常回退原始源码不白屏。
   - **`BlockRendererRegistry`**：按 `block.kind` 查表/穷举分发渲染每个独立块组件（`GradingItemRenderer`、`VariantQuestionRenderer`、`TeachingNotesRenderer`、`DiagramRenderer`、`PhotoRenderer`、`IllustrationRenderer`、`ImageAssetRenderer`、`UnknownBlockFallback`）。
   - **`VisualBlock`**：统一渲染 6 种结构化教学配图与安全 SVG。跨端统一红线：**不信任输入先复核节点与文本预算**、SVG 严禁 `<script>`/`<foreignObject>`/`<style>`/外链/事件属性、未知 `kind` 或超预算时**静默降级不报错**（正文照常展示）；通过校验的 `visual` 随消息 journal 持久展示，但不回注后续大模型上下文。
+  - HTML 课件和独立 SVG 的主题由[服务端产物表现层](design-server.md#产物表现层)在展示副本上处理。两端使用已组装的内容，不在授课复核后重写沙箱样式。
   - **`MathStageHost`**：把隔离容器（Web `<iframe sandbox="allow-scripts">`，App WebView 沙盒）、Bridge 通信、心跳看门狗、静态截图降级与全屏授课模式封装成黑盒组件。
 
 #### L4：业务组件与页面壳（`features/*/components|widgets` & `pages/`）

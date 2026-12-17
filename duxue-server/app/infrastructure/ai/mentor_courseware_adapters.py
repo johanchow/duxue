@@ -48,6 +48,7 @@ from app.infrastructure.media.scene_spec import (
     compile_scene_spec_to_html,
     validate_scene_spec,
 )
+from app.presentation.artifact import stage_styles
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
         is_arith_only = "arith" in runtime_libs and set(runtime_libs) <= {"arith", "katex"}
         res = prerun_html_sandbox(
             html_document,
+            stylesheet=stage_styles(html_document),
             runtime_libs=runtime_libs,
             guardian_view=True,
             learning_actions=learning_actions,

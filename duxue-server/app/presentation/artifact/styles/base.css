@@ -1,0 +1,36 @@
+/* Keep author layout and explicit overrides in control. */
+@layer dx-base {
+  body {
+    background: var(--dx-bg);
+    color: var(--dx-text);
+    font: 1rem/1.55 system-ui, sans-serif;
+  }
+  :where(h1, h2, h3) { line-height: 1.3; text-wrap: balance; }
+  :where(input, select, button, textarea) {
+    font: inherit;
+    accent-color: var(--dx-primary);
+  }
+  :where(select, textarea, input:not([type]), input[type="text"], input[type="number"]) {
+    color: var(--dx-text);
+    background: var(--dx-surface);
+    border: 1px solid var(--dx-border);
+    border-radius: .5rem;
+    padding: .35em .6em;
+  }
+  button {
+    color: var(--dx-on-primary);
+    background: var(--dx-primary);
+    border: 0;
+    border-radius: .6rem;
+    padding: .45em .9em;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--dx-primary); outline-offset: 3px; }
+  .dx-card {
+    background: var(--dx-surface);
+    border: 1px solid var(--dx-border);
+    border-radius: 1rem;
+    padding: 1rem;
+  }
+}
