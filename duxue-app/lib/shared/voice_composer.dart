@@ -22,6 +22,7 @@ class VoiceComposer extends StatefulWidget {
     this.onTap,
     this.onVoiceDisplayText,
     this.onBeforeRecording,
+    this.onRecordingCancelled,
     this.threadId,
     this.k12Correction = true,
     this.enabled = true,
@@ -43,6 +44,7 @@ class VoiceComposer extends StatefulWidget {
 
   /// Optional host-owned preflight, e.g. refresh an expiring session.
   final Future<void> Function()? onBeforeRecording;
+  final VoidCallback? onRecordingCancelled;
   final String? threadId;
   final bool k12Correction;
   final bool enabled;
@@ -210,6 +212,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
 
   Future<void> _cancel() async {
     _cancelPending = true;
+    widget.onRecordingCancelled?.call();
     if (!_recording) return;
     _limit?.cancel();
     _aborted = true;
@@ -222,6 +225,7 @@ class _VoiceComposerState extends State<VoiceComposer> {
 
   void _showError(String message) {
     if (!mounted) return;
+    widget.onRecordingCancelled?.call();
     _limit?.cancel();
     _removeOverlay();
     _feedback.value = null;

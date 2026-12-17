@@ -3,7 +3,7 @@ import '../material_picker.dart';
 import '../../core/api/models/courseware_failure.dart';
 import '../../core/api/models/artifact_ref.dart';
 import '../artifact_destination.dart';
-import '../../shared/renderers/math_stage_host.dart';
+import '../artifact/interactive_stage.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -32,10 +32,12 @@ class GuardianCoursewarePage extends ConsumerStatefulWidget {
     this.initialVersion,
     this.onCreated,
     this.sourceMessageId,
+    this.threadId, this.onAsk,
     super.key,
   });
 
-  final String? sourceMessageId;
+  final String? sourceMessageId, threadId;
+  final StageAsk? onAsk;
   final String promptText;
   final List<String> attachmentKeys;
   final String? initialCoursewareId;
@@ -816,7 +818,8 @@ class _GuardianCoursewarePageState
             Align(alignment: Alignment.centerRight, child: DeliveryButton(
               id: _coursewareId!, version: cv['version_no'], present: true)),
           if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
-            MathStageHost(key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
+            InteractiveStage(id: _coursewareId!, version: cv['version_no'] as int,
+              threadId: widget.threadId, onAsk: widget.onAsk, key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
               html: html, summary: cv['fallback_summary'] as String?,
               screenshot: cv['fallback_screenshot'] as String?)
           else if (_deckMode)

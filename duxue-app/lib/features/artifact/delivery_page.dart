@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'interactive_stage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -40,7 +41,18 @@ class DeliveryButton extends StatelessWidget {
 
 class DeliveryPage extends ConsumerStatefulWidget {
   const DeliveryPage(
-      {super.key, required this.id, required this.version, this.study = false});
+      {super.key,
+      required this.id,
+      required this.version,
+      this.study = false,
+      this.stage = false,
+      this.stageControls,
+      this.threadId,
+      this.onAsk});
+  final String? threadId;
+  final StageAsk? onAsk;
+  final Widget? stageControls;
+  final bool stage;
   final String id;
   final int version;
   final bool study;
@@ -52,7 +64,7 @@ class _DeliveryState extends ConsumerState<DeliveryPage>
     with WidgetsBindingObserver {
   DeliveryRequest get initial => widget.study
       ? DeliveryRequest(widget.id, widget.version,
-          mode: 'study', audience: 'student')
+          mode: 'study', audience: 'student', stage: widget.stage)
       : DeliveryRequest(widget.id, widget.version);
   late DeliveryRequest request = initial;
   final selected = <String>{};
@@ -194,8 +206,16 @@ class _DeliveryState extends ConsumerState<DeliveryPage>
                     key: ObjectKey(request),
                     padding: const EdgeInsets.all(16),
                     children: [
+                        if (widget.stageControls case final controls?) controls,
                         Text(doc.title,
                             style: Theme.of(context).textTheme.titleLarge),
+                        if (doc.html case final String html)
+                          InteractiveStage(
+                              html: html,
+                              id: request.id,
+                              version: request.version,
+                              threadId: widget.threadId,
+                              onAsk: widget.onAsk),
                         for (final warning in doc.warnings) Text(warning),
                         if (review) const Text('仅勾选可公开的片段。请逐项检查姓名、作答、答案和批注。'),
                         for (final item in doc.items)

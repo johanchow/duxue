@@ -61,8 +61,71 @@ def _point_to_line_dist(pt: list[float], p1: list[float], p2: list[float]) -> fl
 
 def _read_scene_state(page: Any) -> dict[str, Any] | None:
     return page.evaluate(
-        "() => typeof window.__MATHSTAGE_SCENE_STATE__ === 'function' ? window.__MATHSTAGE_SCENE_STATE__() : null"
+        """() => window.__DX_STAGE_STATE__ ? window.__DX_STAGE_STATE__().scene :
+            (typeof window.__MATHSTAGE_SCENE_STATE__ === 'function' ? window.__MATHSTAGE_SCENE_STATE__() : null)"""
     )
+
+
+def _verify_orbit(page: Any) -> list[str]:
+    """Measure the displayed SVG at four orbital phases, independent of authored readouts."""
+    samples = page.evaluate("""async () => {
+      const controls = document.querySelectorAll('input[type=range][data-dx-param=phase]');
+      if (document.querySelectorAll('svg[data-dx-model="orbit"]').length !== 1 || controls.length !== 1 || !window.__DX_STAGE_STATE__) return [];
+      const slider = controls[0], saved = slider.value;
+      const move = async n => {
+        slider.value = n;
+        slider.dispatchEvent(new Event('input', {bubbles:true}));
+        slider.dispatchEvent(new Event('change', {bubbles:true}));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      };
+      const samples = [];
+      try {
+        for (const phase of [0,90,180,270]) {
+          await move(phase);
+          const state = window.__DX_STAGE_STATE__("orbit");
+          samples.push(state.parameters.phase === phase ? state.orbit : null);
+        }
+      } finally { await move(saved); }
+      return samples;
+    }""")
+    if not isinstance(samples, list) or len(samples) != 4:
+        return ["公转模型缺少可采样的 phase 控件"]
+
+    def unit(a, b):
+        if not all(
+            isinstance(p, list)
+            and len(p) == 2
+            and all(type(x) in (int, float) and math.isfinite(x) for x in p)
+            for p in (a, b)
+        ):
+            raise ValueError
+        x, y = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(x, y)
+        if not math.isfinite(length) or length < 1:
+            raise ValueError
+        return x / length, y / length
+
+    axes, radii = [], []
+    for sample in samples:
+        try:
+            axes.append(unit(sample["south"], sample["north"]))
+            radii.append(unit(sample["sun"], sample["earth"]))
+            dx, dy = (a - b for a, b in zip(sample["earth"], sample["south"]))
+            ux, uy = axes[-1]
+            along = dx * ux + dy * uy
+            if abs(dx * uy - dy * ux) > 2 or not 0 < along < math.dist(
+                sample["south"], sample["north"]
+            ):
+                return ["地轴未穿过地球中心"]
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return ["公转模型无法读取实际地轴、地球或太阳坐标"]
+    if any(math.dist(axes[0], axis) > 0.018 for axis in axes[1:]):
+        return ["公转过程中地轴方向发生变化"]
+    if any(math.dist(radii[i], radii[(i + 1) % 4]) < 0.1 for i in range(4)) or any(
+        math.dist(radii[i], radii[i + 2]) < 1.95 for i in range(2)
+    ):
+        return ["公转相位变化与日地连线方向不符"]
+    return []
 
 
 def _verify_scene_geometry_state(state: dict[str, Any]) -> list[str]:
@@ -730,6 +793,9 @@ class WarmChromiumWorker:
             text_preview = str(health.get("text") or "")
             if not health.get("ok"):
                 errors.append(str(health.get("reason") or "页面渲染为空"))
+
+            if not errors and 'data-dx-orbit-check' in assembled_html:
+                errors.extend(_verify_orbit(page))
 
             if not errors and capture_screenshot:
                 raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)

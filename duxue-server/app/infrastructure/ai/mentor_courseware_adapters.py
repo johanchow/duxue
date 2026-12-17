@@ -90,6 +90,9 @@ def _preserve_referenced_runtime_libs(
 class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
     """Validates and preruns MathStage HTML stages in offline headless Chromium (and legacy visuals)."""
 
+    def __init__(self, *, guardian_view: bool = True):
+        self.guardian_view = guardian_view
+
     def verify_html_stage(
         self,
         html_document: str,
@@ -102,7 +105,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
             html_document,
             stylesheet=stage_styles(html_document),
             runtime_libs=runtime_libs,
-            guardian_view=True,
+            guardian_view=self.guardian_view,
             learning_actions=learning_actions,
             timeout_ms=8000,
             capture_screenshot=True,
@@ -411,7 +414,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "   - 若为「概念/理论原理讲解课件」（如面积公式、函数图像、成像规律）：居中单主舞台 + 下方精简步骤条与控件栏，第 0 步不剧透并开放修改参数或拖拽改变几何形状的交互，实时联动公式与结论变化。"
             ),
         }
-        if baseline.confidence == "low" and not baseline.approaches and not baseline.final_answers:
+        if baseline.subject == "principle_demo":
+            payload["scope"] = "principle_demo"
+        elif baseline.confidence == "low" and not baseline.approaches and not baseline.final_answers:
             payload["baseline_honesty_notice"] = (
                 "【核验基线缺失红线】当前题目尚未完成独立求解核验（approaches 与 final_answers 均为空）。"
                 "严禁在课件中凭空编造具体小题的最终数值或表达式结论，也严禁在解答中写空洞敷衍的“需自行严格推导”；"

@@ -23,7 +23,8 @@ def story(*texts):
     )
 
 
-def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypatch):
+@pytest.mark.parametrize("root",["/v1/creative-works","/v1/artifacts"])
+def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypatch,root):
     from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
     from app.application.ports.companion import IntentProposal
 
@@ -47,7 +48,6 @@ def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypat
         return {"Authorization": "Bearer " + token}
 
     h, other = login(), login()
-    root = "/v1/creative-works"
     thread = client.post("/v1/conversations", headers=h, json={}).json()["thread_id"]
     body = {
         "content": "来做绘本",
@@ -82,6 +82,8 @@ def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypat
         "expected_revision": 1,
         "command_id": "revise",
     }
+    if root == "/v1/artifacts":
+        update["target"]={"ref_type":"artifact","ref_id":reply["artifact_id"],"version":initial["version"],"anchor_id":update.pop("block_id")}
     monkeypatch.setattr(creative_works, "generate", lambda payload: None)
     assert client.post(path + "/commands", headers=h, json=update).status_code == 422
     from app.infrastructure.ai.errors import ModelGatewayError
@@ -114,6 +116,8 @@ def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypat
         state = command({"command_id": op, "action": op, "expected_revision": version})
         assert state["pages"] == expected["pages"]
         version = state["state_revision"]
+    if "target" in update:
+        update["target"]["version"] = revised["version"]
     after_save = command({**update, "command_id": "next", "expected_revision": version})
     assert after_save["version"] == 3
     assert client.delete("/v1/conversations/" + thread, headers=h).is_success

@@ -12,7 +12,7 @@ import { api } from './api';
 import { Artifact, COURSEWARE_FAILURE_MESSAGES } from './Artifact';
 import { Rich } from './renderers/Rich';
 import type { Data, Resource } from './api/resources';
-import type { StageSelection } from './api/mathstage';
+import type { StageReader, StageSelection } from './api/mathstage';
 import { ProgressBanner } from './ProgressBanner';
 import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
@@ -256,6 +256,7 @@ export default function Workspace({
     promptInput = useRef<HTMLTextAreaElement>(null),
     generation = useRef(0),
     alive = useRef(true);
+  const snapshotRef = useRef<StageReader | null>(null);
   const active = useRef({ id: tid, section });
   active.current = { id: tid, section };
   const { drafts, submit, complete } = useChatTurn();
@@ -564,7 +565,7 @@ export default function Workspace({
     return () => { live = false; clearTimeout(timer); };
   }, [tid, section, refreshingDelivery]);
 
-  async function send(derived?: { prompt: string; refs: Data[]; kind: string }) {
+  async function send(derived?: { prompt: string; refs: Data[]; kind: string }, askStage = false) {
     const text = derived?.prompt ?? draft;
     const materials = derived ? [] : files;
     const materialRefs = derived?.refs ?? selections.map(s => s.ref);
@@ -608,11 +609,11 @@ export default function Workspace({
         ? {
             artifact_id: resource.artifact_id,
             artifact_type: resource.artifact_type,
-            ...(typeof (artifactData.current_version?.version_no ?? artifactData.version) === 'number'
-              ? { base_version_no: artifactData.current_version?.version_no ?? artifactData.version }
+            ...(typeof artifactData.number === 'number'
+              ? { base_version_no: artifactData.number }
               : {}),
-            ...(typeof artifactData.state_revision === 'number'
-              ? { expected_state_revision: artifactData.state_revision }
+            ...(!askStage && typeof artifactData.stateRevision === 'number'
+              ? { expected_state_revision: artifactData.stateRevision }
               : {}),
             ...(picked?.anchorId ? { target_anchor_id: picked.anchorId } : {}),
           }
@@ -669,12 +670,19 @@ export default function Workspace({
       }
       setCreating(false);
       status(pick('准备材料', 'Preparing materials'));
+      const reader = askStage ? snapshotRef.current : null;
+      const parameters = reader && activeArtifact && !materials.length &&
+        reader.id === activeArtifact.artifact_id && reader.version === activeArtifact.base_version_no
+        ? await reader.read() : undefined;
+      const stageObservation = parameters && reader && reader === snapshotRef.current && visible()
+        ? { thread_id: id, artifact_id: reader.id, version: reader.version, parameters }
+        : undefined;
       const signature = JSON.stringify([
-        id, text, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
+        id, text, stageObservation, materialRefs, derived?.kind, effectiveRevision?.id, effectiveRevision?.stateRevision,
         effectiveRevision?.targetStepId, effectiveRevision?.blockTarget,
         materials.map((f) => [f.name, f.size, f.lastModified]),
       ]);
-      const result = await submit({ id, signature, materials, materialRefs, content, revision: effectiveRevision, activeArtifact, kind: derived?.kind,
+      const result = await submit({ id, signature, materials, materialRefs, content, revision: effectiveRevision, activeArtifact, stageObservation, kind: derived?.kind,
         status, isAlive: () => alive.current });
       if (!result) return;
       const { keys, answer } = result;
@@ -1619,6 +1627,11 @@ export default function Workspace({
                     </button>
                     <button type="button" className="composer-upload-btn" disabled={busy || selections.length >= 12}
                       onClick={() => setChoosing(true)}>{pick('引用材料', 'Reference')}</button>
+                    {artifactData?.canAskStage && !files.length && !pickedBlock &&
+                      resource?.artifact_type === 'interactive_courseware' && !revisionTarget && !selections.length && (
+                      <button type="button" className="composer-upload-btn" disabled={busy || !draft.trim()}
+                        onClick={() => void send(undefined, true)}>{pick('问问当前画面', 'Ask about this view')}</button>
+                    )}
                     <span className="composer-hint">
                       {draft.length > maxPromptLength * 0.75
                         ? `${draft.length} / ${maxPromptLength}`
@@ -1646,6 +1659,7 @@ export default function Workspace({
         </div>
         {resource && (
           <Artifact
+            snapshotRef={snapshotRef}
             openDelivery={openDelivery}
             key={resource.artifact_id + ':' + (resource.version || 'active')}
             resource={resource}

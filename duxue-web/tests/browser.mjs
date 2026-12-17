@@ -22,6 +22,7 @@ try {
   <html lang="zh-CN"><head><meta charset="UTF-8"><style>body{font-family:sans-serif;padding:20px;min-height:620px;}</style></head>
   <body>
     <h1>乘法竖式互动舞台</h1>
+    <input type="range" data-dx-param="speed" min="0" max="10" value="5">
     <p id="status">第 1 步：个位 4×23 = 92</p>
     <button id="next">下一步演示</button>
     <button id="ask">💬 追问老师</button>
@@ -151,6 +152,12 @@ try {
     if (workbench && path === 'v1/agent/turns') {
       const body = route.request().postDataJSON();
       assert.equal(body.thread_id, id);
+      if (body.content === '现在的速度呢') {
+        assert.deepEqual(body.stage_observation, {thread_id:id,artifact_id:id,version:1,parameters:{speed:0}});
+        historyTurn(body.content, [], '画面读数为零');
+        return route.fulfill({contentType:'text/event-stream',body:`data: ${JSON.stringify({type:'result',value:{content:'画面读数为零'}})}\n\n`});
+      }
+      assert.equal(body.stage_observation, undefined);
       if (body.content === '创作一首四季儿歌') {
         historyTurn(body.content, [creative], '四季儿歌已就绪');
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'result', value: creative })}\n\n` });
@@ -648,6 +655,10 @@ try {
   await page.getByRole('button', {name:'观察截面 v2'}).click();
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await page.getByText('普通对话已回复', { exact: true }).waitFor();
+  await frame.locator('input[data-dx-param]').fill('0');
+  await composer.fill('现在的速度呢');
+  await page.getByRole('button', { name: '问问当前画面', exact: true }).click();
+  await page.getByText('画面读数为零', { exact:true }).waitFor();
   assert.equal(commands, 0);
   await page.getByRole('button', { name: '修订当前产物', exact: true }).click();
   assert(await page.evaluate(() => {

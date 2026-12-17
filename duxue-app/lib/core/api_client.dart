@@ -470,6 +470,7 @@ class ApiClient {
     String? learnerAction,
     String? voiceDisplayText,
     Map<String, dynamic>? structuredCommand,
+    Map<String, dynamic>? stageObservation,
     List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     void Function(String)? onStage,
@@ -485,6 +486,7 @@ class ApiClient {
           if (learnerAction != null) 'learner_action': learnerAction,
           if (tutoringIntent != null) 'tutoring_intent': tutoringIntent,
           if (structuredCommand != null) 'structured_command': structuredCommand,
+          if (stageObservation != null) 'stage_observation': stageObservation,
           if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
         },
@@ -500,26 +502,28 @@ class ApiClient {
     final works = <Map<String, dynamic>>[];
     String? cursor;
     do {
-      final page = await _artifactPage('creative_work', cursor);
+      final page = await _artifactPage(null, cursor);
       works.addAll(List<Map<String, dynamic>>.from(page['items'] as List));
       cursor = page['next_cursor'] as String?;
     } while (cursor != null);
     return works;
   }
 
-  Future<void> renameCreativeWork(String id, String title) async {
-    await dio.patch('/v1/creative-works/$id', data: {'title': title});
+  Future<void> renameWardArtifact(String id, String title, int revision) async {
+    await dio.patch('/v1/artifacts/$id', data: {'title': title,
+      'command_id': 'rename-${DateTime.now().microsecondsSinceEpoch}', 'expected_state_revision': revision});
   }
 
-  Future<void> deleteCreativeWork(String id) async {
-    await dio.delete('/v1/creative-works/$id');
+  Future<void> deleteWardArtifact(String id, int revision) async {
+    await dio.delete('/v1/artifacts/$id', data: {
+      'command_id': 'delete-${DateTime.now().microsecondsSinceEpoch}', 'expected_state_revision': revision});
   }
 
-  Future<Map<String, dynamic>> creativeWork(String id) async =>
-      Map<String, dynamic>.from((await dio.get('/v1/creative-works/$id')).data);
+  Future<Map<String, dynamic>> wardArtifact(String id) async =>
+      Map<String, dynamic>.from((await dio.get('/v1/artifacts/$id')).data);
 
-  Future<Map<String, dynamic>> changeCreativeWork(String id, Map<String, dynamic> command) async =>
-      Map<String, dynamic>.from((await dio.post('/v1/creative-works/$id/commands', data: command,
+  Future<Map<String, dynamic>> changeWardArtifact(String id, Map<String, dynamic> command) async =>
+      Map<String, dynamic>.from((await dio.post('/v1/artifacts/$id/commands', data: command,
         options: Options(receiveTimeout: const Duration(seconds: 210)))).data);
 
   Future<ConversationPage> conversationPage({String? cursor}) async {
@@ -570,6 +574,7 @@ class ApiClient {
     String? commandId,
     String? skillHint,
     String? requestedArtifact,
+    Map<String, dynamic>? stageObservation,
     List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
     String mode = 'student_guide',
@@ -583,6 +588,7 @@ class ApiClient {
           if (requestedArtifact != null) 'requested_artifacts': [requestedArtifact],
           if (threadId != null) 'thread_id': threadId,
           if (commandId != null) 'command_id': commandId,
+          if (stageObservation != null) 'stage_observation': stageObservation,
           if (materialRefs.isNotEmpty) 'material_refs': materialRefs,
           'attachment_keys': attachmentKeys,
           'mode': mode,

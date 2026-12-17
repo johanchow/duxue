@@ -15,7 +15,7 @@ export function useChatTurn() {
     content,
     revision,
     materialRefs,
-    activeArtifact,
+    activeArtifact, stageObservation,
     kind,
     status,
     isAlive,
@@ -27,6 +27,7 @@ export function useChatTurn() {
     revision?: Data;
     materialRefs?: Data[];
     activeArtifact?: Data;
+    stageObservation?: Data;
     kind?: string;
     status: (value: string) => void;
     isAlive: () => boolean;
@@ -75,6 +76,7 @@ export function useChatTurn() {
             content,
             attachment_keys: keys,
             ...(materialRefs?.length ? { material_refs: materialRefs } : {}),
+            ...(stageObservation ? { stage_observation: stageObservation } : {}),
             ...(activeArtifact ? { active_artifact: activeArtifact } : {}),
             ...(kind ? { requested_artifacts: [kind] } : {}),
           },

@@ -41,6 +41,8 @@ class _PerspectiveSession {
   List<Uint8List> pendingPictures = const [];
   List<String>? retryKeys;
   String? retryStartToken;
+  Map<String, dynamic>? retryObservation;
+  bool retryStage = false;
   bool busy = false, expired = false;
   int generation = 0;
   ConversationTurn? timing;
@@ -61,6 +63,8 @@ class _PerspectiveSession {
     pendingPictures = const [];
     retryKeys = null;
     retryStartToken = null;
+    retryObservation = null;
+    retryStage = false;
     busy = false;
     expired = false;
   }
@@ -384,6 +388,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         targetMode: mode,
         content: session.pendingQuestion!,
         startToken: session.retryStartToken,
+        stageObservation: session.retryObservation,
+        fromStage: session.retryStage,
         preUploadedPictures: session.pendingPictures,
         preUploadedKeys: session.retryKeys,
         useComposerDraft: false,
@@ -402,7 +408,16 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
     );
   }
 
+  Future<void> _askStage(String thread, String text, Map<String,dynamic>? observation) async {
+    if (!mounted || _threadId != thread || mode != _mentorMode || _cur.busy) return;
+    if (ModalRoute.of(context)?.isCurrent == false) Navigator.of(context).pop();
+    await _dispatchTurn(targetMode: _mentorMode, content: text, useComposerDraft: false,
+      preUploadedKeys: const [], preUploadedPictures: const [], fromStage: true, stageObservation: observation);
+  }
+
   Future<void> _dispatchTurn({
+    Map<String,dynamic>? stageObservation,
+    bool fromStage = false,
     required String targetMode,
     required String content,
     String? startToken,
@@ -432,6 +447,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
       session.pendingPictures = displayPictures;
       session.retryKeys = preUploadedKeys;
       session.retryStartToken = startToken;
+      session.retryObservation = stageObservation;
+      session.retryStage = fromStage;
     });
     _bottom();
     try {
@@ -455,8 +472,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         if (_threadId == threadId && mode == targetMode) _bottom(onlyIfNearBottom: true);
         setState(() => session.stages.add(ReplyStage.preparing));
       }
-      final refs = [for (final s in session.selections) s.ref];
-      final payload = jsonEncode([content, attachmentKeys, startToken, refs]);
+      final refs = [if (!fromStage) for (final s in session.selections) s.ref];
+      final payload = jsonEncode([content, attachmentKeys, startToken, refs, stageObservation]);
       if (session.commandPayload != payload) {
         session.commandPayload = payload;
         session.commandId = null;
@@ -467,7 +484,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
             threadId: targetMode == _mentorMode ? threadId : null,
             commandId: session.commandId ??= DateTime.now().microsecondsSinceEpoch.toString(),
             attachmentKeys: attachmentKeys,
-            materialRefs: refs,
+            materialRefs: refs, stageObservation: stageObservation,
             mode: targetMode,
             onStage: (stage) {
               final nextStage = ReplyStage.fromWire(stage);
@@ -498,7 +515,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
           'source_keys': attachmentKeys,
           ...response,
         });
-        session.selections = const [];
+        if (!fromStage) session.selections = const [];
         session.stateToken = response['state_token'] as String?;
         if (useComposerDraft) {
           session.pictures.clear();
@@ -507,6 +524,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         session.commandId = null;
         session.retryKeys = null;
         session.retryStartToken = null;
+        session.retryObservation = null;
+        session.retryStage = false;
         session.expired = false;
         session.pendingPictures = const [];
       });
@@ -604,7 +623,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
       setState(() { _paper = resource; _editingPaper = true; });
     } else {
       Navigator.push(context, MaterialPageRoute(builder: (_) =>
-        artifactDestination(ArtifactRole.guardian, resource, threadId: _threadId)));
+        artifactDestination(ArtifactRole.guardian, resource, threadId: _threadId, onAsk: _askStage)));
     }
   }
 
@@ -936,7 +955,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
             onPressed: () => setState(() => _paper = null)),
         ]),
         Expanded(child: KeyedSubtree(key: ValueKey('${paper.id}/${paper.version}/$_paperEpoch'),
-          child: artifactDestination(ArtifactRole.guardian, paper, threadId: _threadId))),
+          child: artifactDestination(ArtifactRole.guardian, paper, threadId: _threadId, onAsk: _askStage))),
 
       ])),
     ]);
@@ -1083,6 +1102,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => GuardianCoursewarePage(
+                            threadId: _threadId, onAsk: _askStage,
                             sourceMessageId: message['message_id'] as String?,
                             initialCoursewareId: message['courseware_id'] as String?,
                             onCreated: (id) { if(mounted) setState(()=>message['courseware_id']=id); },

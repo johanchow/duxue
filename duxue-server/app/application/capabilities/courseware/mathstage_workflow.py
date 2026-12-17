@@ -2,7 +2,7 @@
 
 import json
 import logging
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 
 from app.agent_specs.catalog import load_catalog
@@ -13,6 +13,7 @@ from app.application.ports.mentor_courseware import HtmlSandboxCheckResult
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareVersion,
+    VerificationBaseline,
 )
 from app.infrastructure.ai.errors import ModelGatewayError
 from app.infrastructure.media.html_anchors import inject_courseware_anchors
@@ -42,6 +43,16 @@ def fingerprint(draft, learning_actions=()):
     ).hexdigest()
 
 
+@dataclass(frozen=True)
+class Exploration:
+    """Transient authoring input. The caller owns publication and version numbers."""
+    courseware_id: str
+    prompt_text: str
+    previous: CoursewareVersion | None = None
+    images: tuple[str, ...] = ()
+    target_grade_hint: str = "学生自主探索，原理示意"
+
+
 def produce(
     owner,
     courseware,
@@ -55,6 +66,9 @@ def produce(
     as_child=False,
     selected_materials=None,
 ):
+    exploration = isinstance(courseware, Exploration)
+    if exploration and courseware.previous:
+        base_version_no = courseware.previous.version_no
     prompt_text = selected_materials.include(courseware.prompt_text) if selected_materials else courseware.prompt_text
     spec = load_catalog().spec(FLOW)
     model_call_limit = min(MAX_MODEL_CALLS, spec.limits.get("model_calls", MAX_MODEL_CALLS))
@@ -71,7 +85,7 @@ def produce(
         )
     root_span.set_attributes(attrs)
     state = {
-        "revision": revision_id is not None,
+        "revision": revision_id is not None or (exploration and courseware.previous is not None),
         "calls": 0,
         "compact_repairs": 0,
         "sandbox_repairs": 0,
@@ -85,11 +99,13 @@ def produce(
         "learning_actions": (),
     }
     has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
-    base_version = next(
+    base_version = courseware.previous if exploration else next(
         (v for v in courseware.versions if v.version_no == base_version_no), None
     )
 
     def stage(name, message):
+        if exploration:
+            return
         owner._set_stage(
             courseware.courseware_id, name, message, revision_id=revision_id
         )
@@ -104,7 +120,14 @@ def produce(
     def prepare(flow_state):
         nonlocal state
         state = flow_state
-        if state["revision"]:
+        if exploration:
+            baseline = VerificationBaseline.create(
+                confidence="low", summary_answer="", subject="principle_demo",
+                stem_text=prompt_text,
+            )
+            if base_version:
+                state["learning_actions"] = base_version.learning_actions
+        elif state["revision"]:
             if base_version is None:
                 raise CoursewareInvariantViolationError(
                     "revision_base_missing", "修订基线不存在"
@@ -134,6 +157,9 @@ def produce(
             state["expected_revision"] = attached.state_revision
         state["baseline"] = baseline
         state["original_baseline"] = baseline
+        if exploration:
+            state["source_image_urls"] = courseware.images
+            return {}
         source_images: list[str] = []
         if courseware.attachment_keys:
             from app.application.capabilities.workspace.guardian_experience import (
@@ -328,7 +354,7 @@ def produce(
                 draft.html_document, runtime_libs=draft.runtime_libs,
                 **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
             )
-        elif state["learning_actions"]:
+        elif exploration or state["learning_actions"]:
             check = HtmlSandboxCheckResult(passed=False, errors=("缺少执行规划动作所需的 HTML 课件",))
         else:
             # Existing structured test Ports still use the deterministic component validator.
@@ -351,7 +377,7 @@ def produce(
 
     def reverify(_):
         draft = state["draft"]
-        if state["revision"] and draft.requires_reverify:
+        if not exploration and state["revision"] and draft.requires_reverify:
             stage("solving", "正在核验实际修订内容…")
             passed, baseline, _ = owner._verifier.reverify_revision(
                 baseline=state["original_baseline"],
@@ -410,7 +436,7 @@ def produce(
             )
         baseline = state["baseline"]
         raw_html = draft.html_document if html_document is None else html_document
-        effective_html = inject_courseware_anchors(raw_html) if raw_html and raw_html.strip() else raw_html
+        effective_html = inject_courseware_anchors(raw_html) if not exploration and raw_html.strip() else raw_html
         candidate = CoursewareVersion(
             version_no=0,
             parent_version_no=base_version_no,
@@ -431,6 +457,13 @@ def produce(
             review_notes=review_notes,
             localized_diff=getattr(draft, "localized_diff", None),
         )
+        if exploration:
+            if delivery_grade != "verified" or not effective_html or not check.screenshot_data_url:
+                raise CoursewareInvariantViolationError("unapproved_stage", "互动作品尚未通过审核")
+            state["reviewed_candidate"] = candidate
+            state["short_title"] = getattr(draft, "short_title", "") or state.get("initial_short_title")
+            state["published_verified"] = True
+            return {"content_hash": digest, "scope": "principle_demo"}
         version = owner._commands.publish_version(
             courseware_id=courseware.courseware_id,
             revision_id=revision_id,
@@ -650,7 +683,7 @@ def produce(
         if wrapped is not None:
             traced_handlers[node.id] = wrapped
 
-    return execute_workflow(
+    result = execute_workflow(
         spec,
         initial_state=state,
         handlers=traced_handlers,
@@ -681,3 +714,8 @@ def produce(
             "publishing": lambda _: bool(state.get("published_verified")),
         },
     )
+    if exploration:
+        if not state.get("reviewed_candidate"):
+            raise CoursewareInvariantViolationError("unapproved_stage", "互动作品尚未通过审核")
+        return state["reviewed_candidate"], state["short_title"]
+    return result

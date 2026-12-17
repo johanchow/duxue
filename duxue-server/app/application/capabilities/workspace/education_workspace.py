@@ -401,8 +401,9 @@ def executable_catalog(policy, allowed, *, registries=None):
         if skill_id not in allowed:
             continue
         if policy.role == "ward" and skill_id == "edu.interactive_courseware":
-            # The current courseware writer and reader require a Guardian owner.
-            continue
+            from app.agent_specs.mathstage import FLOW
+            if FLOW not in load_catalog().specs or "edu.main-agent" not in load_definitions().units:
+                continue
         command = ("tutoring.run_homework_turn" if skill_id == "edu.homework_tutoring"
                    else "artifact.create_or_revise")
         spec = tools.get_spec(command)
@@ -533,7 +534,7 @@ def run_main_step(
             "当前用户为学生（ward），必须填写 teaching_policy："
             "1) homework：面对具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
             "2) pronunciation：只想听单词或句子读法，选 action=run_skill 且 skill=edu.homework_tutoring；"
-            "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或从 skills 中选择可执行的能力。当前学生端暂时无法制作互动课件，若用户需要，请说明并提供分步探索建议）。"
+            "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或从 skills 中选择可执行的能力。用户明确要求制作可操作的原理演示时选择 edu.interactive_courseware，仅询问概念时直接解释）。"
         )
     if completed_steps is not None:
         payload["completed_steps"] = completed_steps

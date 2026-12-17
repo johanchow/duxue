@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import Principal, current_guardian, current_guardian_or_ward, get_db
-from app.application.commands import workspace_documents
+from app.application.commands import ward_artifacts, workspace_documents
 from app.application.ports.materials import MaterialRef, MaterialRefs
 from app.application.queries.artifact_delivery import Audience, Mode, get_delivery
 from app.application.queries.artifact_library import saved_artifacts
@@ -94,10 +94,12 @@ class DocumentCommand(BaseModel):
 @router.get("/{artifact_id}")
 def document(
     artifact_id: UUID,
-    actor: Principal = Depends(current_guardian),
+    actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
     version: int | None = None,
 ):
+    if actor.role == "ward":
+        return ward_artifacts.detail(db,actor.user_id,artifact_id,version)
     doc = workspace_documents.view(
         db, workspace_documents.owned(db, actor.user_id, artifact_id), version_no=version
     )
@@ -316,10 +318,12 @@ def _export(doc, format, scope):
 def change(
     artifact_id: UUID,
     body: DocumentCommand,
-    actor: Principal = Depends(current_guardian),
+    actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
     x_duxue_thread_id: Annotated[UUID | None, Header()] = None,
 ):
+    if actor.role == "ward":
+        return ward_artifacts.change(db,actor.user_id,artifact_id,body)
     doc = workspace_documents.change(db, actor.user_id, artifact_id, body, origin_thread=x_duxue_thread_id)
     return present_document(doc)
 
@@ -334,7 +338,7 @@ class LibraryCommand(BaseModel):
 def rename_document(
     artifact_id: UUID,
     body: LibraryCommand,
-    actor: Principal = Depends(current_guardian),
+    actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
 ):
     command = DocumentCommand(
@@ -343,6 +347,8 @@ def rename_document(
         command_id=body.command_id,
         expected_revision=body.expected_state_revision,
     )
+    if actor.role == "ward":
+        return ward_artifacts.change(db,actor.user_id,artifact_id,command)
     return present_document(workspace_documents.change(db, actor.user_id, artifact_id, command))
 
 
@@ -350,9 +356,12 @@ def rename_document(
 def delete_document(
     artifact_id: UUID,
     body: LibraryCommand,
-    actor: Principal = Depends(current_guardian),
+    actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
 ):
+    if actor.role == "ward":
+        ward_artifacts.delete(db,actor.user_id,artifact_id,body.expected_state_revision)
+        return Response(status_code=204)
     workspace_documents.delete_saved(
         db, actor.user_id, artifact_id, body.expected_state_revision
     )

@@ -75,7 +75,7 @@ def _owned(db, owner, role, identifier):
         .one_or_none()
     )
     if course is not None:
-        if not course.branch:
+        if not course.branch or course.payload.get("owner_role") == "ward":
             raise unavailable()
         return course
     try:

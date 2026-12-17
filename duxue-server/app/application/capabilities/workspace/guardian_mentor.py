@@ -169,6 +169,7 @@ class MentorExplainModelPort(Protocol):
         recent_utterances: list[dict],
         current_images: list[str | None],
         repair_error: str | None = None,
+        stage_observation: dict | None = None,
     ) -> dict: ...
 
 
@@ -187,6 +188,7 @@ class QwenMentorExplainGateway(MentorExplainModelPort):
         recent_utterances: list[dict],
         current_images: list[str | None],
         repair_error: str | None = None,
+        stage_observation: dict | None = None,
     ) -> dict:
         from app.agent_specs.contexts import build_context, guardian_mentor_explain
         from app.agent_specs.definitions import load_definitions
@@ -201,6 +203,8 @@ class QwenMentorExplainGateway(MentorExplainModelPort):
             if verified_solution is not None
             else None,
         }
+        if stage_observation:
+            payload["stage_observation"] = stage_observation
         if repair_error:
             payload["repair_error"] = repair_error
 
@@ -575,6 +579,7 @@ def explain_for_guardian(
     handoff: bool = False,
     bank_lookup: Callable[..., ProblemDossier | None] | None = None,
     model_settings=None,
+    stage_observation: dict | None = None,
 ) -> dict:
     """Process Manager executing one stateless Guardian mentor-explanation turn."""
     from app.agent_specs.blueprint_steps import EXTRACT
@@ -616,9 +621,10 @@ def explain_for_guardian(
         valid_images = [img for row in clean_window for img in row.get("image_urls", []) if img]
         valid_images.extend(img for img in target_images if img)
         question = content
-        if clean_window:
+        if clean_window or stage_observation:
             question = json.dumps({
                 "current_request": content,
+                **({"stage_observation": stage_observation} if stage_observation else {}),
                 "history": [{"role": row["author"], "text": row["text"]} for row in clean_window],
                 "instruction": "结合相关上下文还原当前所问题面和补充条件。以本轮指定的题为准，历史作答不是已知条件。",
             }, ensure_ascii=False)
@@ -639,7 +645,7 @@ def explain_for_guardian(
             content=question, images=valid_images, solver=solver,
             bank_lookup=bank_lookup, workflow_spec=child, allow_language_direct=scoped,
         )
-        if verified_solution is not None and not clean_window:
+        if verified_solution is not None and not clean_window and not stage_observation:
             try:
                 from app.infrastructure.persistence.mentor_baseline_cache import (
                     build_baseline_from_solution,
@@ -694,6 +700,7 @@ def explain_for_guardian(
             raw = gateway.explain(
                 content=content, verified_solution=verified_solution,
                 recent_utterances=prepared.window, current_images=prepared.images, repair_error=prior_error,
+                **({"stage_observation": stage_observation} if stage_observation else {}),
             )
             candidate = MentorExplainCandidate.model_validate(raw)
             if (evidence and evidence["status"] == "unclear" and candidate.act == "clarify"

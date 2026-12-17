@@ -16,7 +16,12 @@ enum ReplyStage {
   verifyingGrading('正在逐题核验作答…'),
   authoringLesson('正在编排讲义与练习…'),
   verifyingVariants('正在独立自验变式题…'),
-  authoringCreative('正在制作教学素材…');
+  authoringCreative('正在制作教学素材…'),
+  planningStage('正在设计怎么玩…'),
+  authoringStage('正在制作互动演示，可能需要一两分钟…'),
+  testingStage('正在试用画面里的控件…'),
+  fixingStage('正在调整演示…'),
+  reviewingStage('正在核对演示内容…');
 
   const ReplyStage(this.label);
   final String label;
@@ -34,6 +39,11 @@ enum ReplyStage {
         'author_lesson' => authoringLesson,
         'verify_variants' => verifyingVariants,
         'author_creative' => authoringCreative,
+        'plan_stage' => planningStage,
+        'author_stage' => authoringStage,
+        'test_stage' => testingStage,
+        'fix_stage' => fixingStage,
+        'review_stage' => reviewingStage,
         _ => null,
       };
 }

@@ -6,7 +6,9 @@ class DeliveryRequest {
       {this.mode = 'prepare',
       this.audience = 'teacher',
       this.approved = const [],
+      this.stage = false,
       this.reveal = 0});
+  final bool stage;
   final String id, mode, audience;
   final int version, reveal;
   final List<String> approved;
@@ -14,6 +16,7 @@ class DeliveryRequest {
   Map<String, dynamic> get params => {
         'audience': audience,
         'mode': mode,
+        if (stage) 'stage': 'study',
         if (approved.isNotEmpty) 'approved': approved.join(','),
         if (reveal > 0) 'reveal': reveal,
       };
@@ -28,6 +31,20 @@ class DeliveryRequest {
             .contains(data['delivery_grade']) ||
         (mode != 'prepare' && data.containsKey('candidates'))) {
       throw const FormatException('Invalid delivery');
+    }
+    if (stage || data.containsKey('stage')) {
+      final entry = data['stage'];
+      if (!stage ||
+          mode != 'study' ||
+          audience != 'student' ||
+          data['delivery_grade'] != 'ready' ||
+          entry is! Map ||
+          entry['html'] is! String ||
+          (entry['html'] as String).isEmpty) {
+        throw const FormatException('Invalid study stage');
+      }
+      return DeliveryView(data['title'] as String, const [], const [], const [],
+          html: entry['html'] as String);
     }
     final blocked = data['delivery_grade'] == 'blocked';
     final candidates = mode == 'prepare';
@@ -66,7 +83,9 @@ class DeliveryBlock {
 }
 
 class DeliveryView {
-  const DeliveryView(this.title, this.items, this.warnings, this.actions);
+  const DeliveryView(this.title, this.items, this.warnings, this.actions,
+      {this.html});
+  final String? html;
   final String title;
   final List<DeliveryBlock> items;
   final List<String> warnings, actions;

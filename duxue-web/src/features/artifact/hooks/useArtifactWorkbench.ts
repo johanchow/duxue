@@ -49,6 +49,7 @@ export function useArtifactWorkbench(
           title: d.title,
           number,
           courseware: cw,
+          canAskStage: cw && d.current_version?.rendered_html?.includes('data-mathstage-lib="state"'),
           path,
           stateRevision: d.state_revision,
           editable: Boolean(

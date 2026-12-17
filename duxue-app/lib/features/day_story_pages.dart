@@ -1,3 +1,4 @@
+import 'artifact/ward_stage_page.dart';
 import 'material_picker.dart';
 import 'learning_contribution.dart';
 import '../shared/chat_image_source.dart';
@@ -177,6 +178,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
   int? recordingSetupGeneration;
   int tab = 0;
   String? _learnerAction, _failedAction;
+  Map<String, dynamic>? _failedObservation;
   List<MaterialSelection> _selections = const [];
   List<MaterialSelection> _failedSelections = const [];
   List<String> _failedAttachmentKeys = const [];
@@ -918,7 +920,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
             TextButton(
                 onPressed:
                     _chatBusy ? null : () => _submitPlanInput(failedPlanText!,
-                        attachmentKeys: _failedAttachmentKeys, display: _failedVoiceDisplay, commandId: _failedCommandId, pronunciation: _failedPronunciation),
+                        attachmentKeys: _failedAttachmentKeys, display: _failedVoiceDisplay, commandId: _failedCommandId, stageObservation: _failedObservation, pronunciation: _failedPronunciation),
                 child: const Text('重试')),
           ]),
         ),
@@ -991,6 +993,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     _questionTiming?.finish('cancelled');
     _chatGeneration++;
     _learnerAction = _failedAction = null;
+    _failedObservation = null;
     _selections = _failedSelections = const [];
     planSending = false;
     planMessages.clear();
@@ -1462,15 +1465,21 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
+  Future<void> _askStage(String thread, String question, Map<String,dynamic>? observation) async {
+    if (!mounted || thread != companionThreadId || _chatBusy) return;
+    Navigator.of(context).pop();
+    await _submitPlanInput(question, attachmentKeys: const [], fromStage: true, stageObservation: observation);
+  }
+
   Future<void> _submitPlanInput(String text,
-      {required List<String> attachmentKeys, bool pronunciation = false, String? display, String? commandId}) async {
+      {required List<String> attachmentKeys, bool pronunciation = false, String? display, String? commandId, bool fromStage = false, Map<String,dynamic>? stageObservation}) async {
     if (_chatBusy) return;
     final speechGeneration = _speechGeneration;
     final timing = ref.read(conversationLatencyProvider).start('ward');
     _questionTiming = timing;
     final sendId = commandId ?? _newCommandId();
-    final action = commandId == null ? _learnerAction : _failedAction;
-    final selected = commandId == null ? _selections : _failedSelections;
+    final action = fromStage ? null : commandId == null ? _learnerAction : _failedAction;
+    final selected = fromStage ? const <MaterialSelection>[] : commandId == null ? _selections : _failedSelections;
     final photoTimer = Stopwatch()..start();
     _photoCommandId = null;
     _photoLatency = null;
@@ -1490,6 +1499,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
           commandId: sendId,
           onStage: onStage,
           voiceDisplayText: display,
+          stageObservation: stageObservation,
           threadId: companionThreadId,
           expectedThreadVersion: companionThreadVersion,
           attachmentKeys: attachmentKeys,
@@ -1513,6 +1523,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
           _failedCommandId = sendId;
           _failedPronunciation = pronunciation;
           _failedAction = action;
+          _failedObservation = stageObservation;
           _failedSelections = selected;
           _failedAttachmentKeys = attachmentKeys;
           _failedVoiceDisplay = display;
@@ -1736,6 +1747,12 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                     : null,
                 visual: message.visual),
             if (message.interactionRef?['artifact_id'] case final String id)
+              if (message.interactionRef?['artifact_type'] == 'interactive_courseware' &&
+                  message.interactionRef?['version'] is int)
+                OutlinedButton.icon(icon: const Icon(Icons.explore), label: const Text('打开互动探索'),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    WardStagePage(id: id, threadId: companionThreadId, onAsk: _askStage))))
+              else
               OutlinedButton.icon(icon: const Icon(Icons.menu_book), label: const Text('打开绘本'),
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WardStoryPage(id: id)))),
             if (message.readable)

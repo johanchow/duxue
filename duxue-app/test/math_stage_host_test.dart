@@ -1,10 +1,79 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:duxue_app/core/api/models/artifact_delivery.dart';
 import 'package:duxue_app/shared/renderers/math_stage_host.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('study requires an explicitly requested verified student stage', () {
+    const request = DeliveryRequest('a', 1,
+        mode: 'study', audience: 'student', stage: true);
+    final response = {
+      'artifact_id': 'a',
+      'version': 1,
+      'mode': 'study',
+      'audience': 'student',
+      'policy': 'delivery-1',
+      'title': 'Test',
+      'delivery_grade': 'ready',
+      'stage': {'html': '<svg/>'}
+    };
+    expect(request.params['stage'], 'study');
+    expect(request.parse(response).html, '<svg/>');
+    expect(() => request.parse({...response, 'delivery_grade': 'blocked'}),
+        throwsFormatException);
+    expect(
+        () => const DeliveryRequest('a', 1, mode: 'study', audience: 'student')
+            .parse(response),
+        throwsFormatException);
+  });
+
+  testWidgets(
+      'private snapshot is single-use, bounded and tied to a live frame',
+      (tester) async {
+    final spec = jsonDecode(File('../contracts/render/contract.json')
+        .readAsStringSync())['mathstage_state'];
+    expect(stageDocument('<svg/>'), contains(spec['request']));
+    late ValueChanged<String> event;
+    late String token;
+    final reader = StageReader(request: (key) async {
+      token = key;
+    });
+    Widget view(String html) => MaterialApp(
+        home: MathStageHost(
+            html: html,
+            reader: reader,
+            surface: (_, receive) {
+              event = receive;
+              return const SizedBox();
+            }));
+    await tester.pumpWidget(view('v1'));
+    void respond(String key, Object value) => event(jsonEncode({
+          'type': 'snapshot',
+          'token': key,
+          'parameters': {'tilt': value}
+        }));
+    final first = reader.read();
+    final old = token;
+    final second = reader.read();
+    respond(old, 15);
+    respond(token, 0);
+    expect(await first, isNull);
+    expect(await second, {'tilt': 0});
+    final bad = reader.read();
+    respond(token, '15');
+    expect(await bad, isNull);
+    final stale = reader.read();
+    await tester.pumpWidget(view('v2'));
+    respond(token, 5);
+    expect(await stale, isNull);
+    final timeout = reader.read();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(await timeout, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('app forwards stage lifecycle events and excludes the web picker',
       (tester) async {
     final contract = jsonDecode(

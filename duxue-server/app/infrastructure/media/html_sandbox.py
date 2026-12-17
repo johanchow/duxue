@@ -853,6 +853,15 @@ def assemble_sandbox_html(
         f'<meta http-equiv="Content-Security-Policy" content="{_SANDBOX_CSP}">',
         f'<script data-mathstage-lib="bridge">{_MATHSTAGE_BRIDGE_SCRIPT}</script>',
     ]
+    from app.infrastructure.media.stage_state import stage_manifest
+
+    manifest = stage_manifest(html_document)
+    if manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
+        state_js = _load_vendor_text("mathstage-state.js").replace(
+            "__DX_MANIFEST__", json.dumps(manifest, ensure_ascii=True)
+        )
+        marker = " data-dx-orbit-check" if manifest["orbit"] else ""
+        head_parts.append(f'<script data-mathstage-lib="state"{marker}>{state_js}</script>')
     if stylesheet:
         # Only trusted, bundled CSS supplied by the caller. Keep CSP first.
         head_parts.insert(1, f'<style data-dx-theme>{stylesheet}</style>')
