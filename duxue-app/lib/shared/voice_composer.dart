@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'app_ui.dart';
 import '../core/token_storage.dart';
 import '../core/voice_transcription_service.dart';
 import '../core/telemetry.dart';
@@ -245,27 +246,31 @@ class _VoiceComposerState extends State<VoiceComposer> {
                     onLongPressEnd: (_) => _cancelArmed ? _cancel() : _stop(),
                     onLongPressCancel: _cancel,
                     child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
-                        height: 52,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
+                        constraints: const BoxConstraints(minHeight: 52),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 6, horizontal: 10),
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                             color: _recording
                                 ? (_cancelArmed
                                     ? const Color(0xffffe4e6)
-                                    : const Color(0xffdbeafe))
-                                : const Color(0xfff1f5f9),
-                            borderRadius: BorderRadius.circular(14),
+                                    : brandSoft)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(28),
                             border: Border.all(
                                 color: _recording && _cancelArmed
                                     ? Colors.redAccent
-                                    : const Color(0xffcbd5e1))),
+                                    : _recording ? brandPrimary : appLine)),
                         child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(_recording ? Icons.mic : Icons.mic_none,
                                   color: _cancelArmed
                                       ? Colors.redAccent
-                                      : Colors.blue),
+                                      : brandPrimary),
                               const SizedBox(width: 8),
                               Flexible(
                                   child: Column(
@@ -287,8 +292,8 @@ class _VoiceComposerState extends State<VoiceComposer> {
                                       Text(widget.helperText!,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.blueGrey)),
+                                              fontSize: 12,
+                                              color: appMuted)),
                                   ])),
                             ]))))),
         if (widget.showImageAction) ...[

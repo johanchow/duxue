@@ -1,3 +1,4 @@
+import '../app_ui.dart';
 import 'chemistry_tex.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -32,7 +33,7 @@ class ChatMarkdownBody extends StatelessWidget {
       TextStyle(
         fontSize: 14,
         height: 1.45,
-        color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A),
+        color: isDark ? const Color(0xFFE2E8F0) : appInk,
       ),
     ).merge(style);
 
@@ -248,13 +249,13 @@ class _MarkdownPalette {
     }
     return _MarkdownPalette(
       baseStyle: baseStyle,
-      codeBackground: const Color(0xFFEFF6FF),
-      codeBorder: const Color(0xFFCBD5E1),
+      codeBackground: brandSoft,
+      codeBorder: appLine,
       codeText: const Color(0xFF1E293B),
-      quoteBorder: const Color(0xFF94A3B8),
-      quoteText: const Color(0xFF475569),
-      tableHeaderBackground: const Color(0xFFF1F5F9),
-      tableBorder: const Color(0xFFCBD5E1),
+      quoteBorder: brandPrimary,
+      quoteText: appMuted,
+      tableHeaderBackground: brandSoft,
+      tableBorder: appLine,
     );
   }
 

@@ -16,7 +16,10 @@ import 'package:duxue_app/features/ward_pages.dart';
 import 'package:duxue_app/main.dart' show routerProvider;
 import 'package:duxue_app/providers.dart';
 import 'package:duxue_app/shared/voice_composer.dart';
+import 'package:duxue_app/shared/app_ui.dart';
+import 'package:duxue_app/shared/study_illustration.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1216,6 +1219,54 @@ void main() {
     expect(find.byKey(const Key('active-sprint-card')), findsOneWidget);
     expect(find.byKey(const Key('companion-chat-list')), findsOneWidget);
     expect(api.creates, 1);
+  });
+
+  testWidgets('student home paints through both system bars and respects insets',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 40, bottom: 24);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(_SprintApi())],
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const WardDayPage(wardId: 'ward-1'))));
+    await tester.pumpAndSettle();
+    final chrome = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+        find.ancestor(
+            of: find.byType(StudyIllustration),
+            matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>)).first);
+    expect(chrome.value.statusBarColor, Colors.transparent);
+    expect(chrome.value.statusBarIconBrightness, Brightness.dark);
+    expect(chrome.value.systemNavigationBarColor, Colors.transparent);
+    expect(tester.getTopLeft(find.byTooltip('更多')).dy, greaterThanOrEqualTo(40));
+    expect(tester.getBottomLeft(find.text('首页')).dy, lessThanOrEqualTo(696));
+    expect(find.byTooltip('专注挑战').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('scaled student chat leaves room for the full voice bar',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+        overrides: [apiProvider.overrideWithValue(_SprintApi())],
+        child: MaterialApp(
+            theme: buildAppTheme(),
+            home: const MediaQuery(
+                data: MediaQueryData(
+                    size: Size(360, 720),
+                    disableAnimations: true,
+                    textScaler: TextScaler.linear(1.5)),
+                child: WardDayPage(wardId: 'ward-1')))));
+    await tester.pumpAndSettle();
+    expect(find.byType(StudyIllustration), findsOneWidget);
+    await _wardMenu(tester, '当前对话');
+    final messages = find.byKey(const Key('companion-chat-list'));
+    expect(tester.getBottomLeft(messages).dy,
+        lessThan(tester.getTopLeft(find.byType(VoiceComposer)).dy));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('ward lands quietly and only opens conversations on request',

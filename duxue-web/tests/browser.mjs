@@ -280,9 +280,48 @@ try {
     throw new Error('Unexpected route ' + path);
   });
   await page.goto(url);
-  await page.getByRole('heading', { name: '会互动的课件，会启发的AI伴学' }).waitFor();
-  assert.equal(await page.title(), '知芽工作台 · 教师与家长的 AI 教育工作台');
+  await page.locator('.season-hero h1').waitFor();
+  assert.equal(await page.locator('.season-hero h1').textContent(), '小学至高中教育场景的通用AI智能体');
+  assert.equal(await page.title(), '知芽 · K–12 AI 伴学答疑、智能备课与批改');
   await page.getByRole('link', { name: '知芽首页', exact: true }).locator('img').evaluate(image => image.decode());
+  const brandColor = 'rgb(84, 85, 214)';
+
+  assert.equal(await page.locator('.season-copy p').textContent(), '让孩子更独立地学、让老师更高效地教、让家长更放心地放手');
+  assert(await page.locator('.sunrise').evaluate(canvas => {
+    const scene = canvas.getBoundingClientRect();
+    const hero = canvas.parentElement.getBoundingClientRect();
+    return scene.left === hero.left && scene.right === hero.right;
+  }), 'mountain scenery should span the entire hero');
+  assert(await page.locator('.season-hero h1 em').evaluate(el => el.offsetHeight < 1.5 * parseFloat(getComputedStyle(el).fontSize)));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await page.locator('.season-hero').evaluate(el => getComputedStyle(el, '::before').animationName), 'none');
+  await page.locator('.showcase[data-glass=off]').waitFor();
+  await page.locator('[data-glass-ready]').first().waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.hero-ctas a').first().evaluate(el => getComputedStyle(el).backgroundColor), brandColor);
+  assert.equal(await page.locator('.showcase-header').evaluate(el => getComputedStyle(el).backdropFilter), 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.locator('.showcase[data-glass=on]').waitFor();
+  assert.equal(await page.locator('[data-glass-host]').count(), 3);
+  if (await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) {
+    await page.waitForFunction(() => document.querySelectorAll('[data-glass-ready] canvas').length === 3);
+    const lens = page.locator('.hero-ctas a').last().locator('canvas');
+    assert(await lens.evaluate(c => c.width > 0 && c.height > 0));
+  }
+  const toggle = page.locator('.glass-switch');
+  await toggle.click();
+  await page.locator('.showcase[data-glass=off]').waitFor();
+  assert.equal(await page.locator('[data-glass-host] canvas').count(), 0);
+  await toggle.click();
+  await page.locator('.showcase[data-glass=on]').waitFor();
+  // The sun settles after 2.4s. Moving the pointer must not shift any ridge.
+  await page.waitForTimeout(2550);
+  const pixels = selector => page.locator(selector).evaluate(c => c.toDataURL());
+  const landscape = await pixels('.sunrise');
+  const flock = await pixels('.sunrise-flock');
+  await page.mouse.move(1280, 365);
+  await page.waitForTimeout(350);
+  assert.equal((await pixels('.sunrise')) === landscape, true, 'landscape shifted after sunrise');
+  assert.notEqual((await pixels('.sunrise-flock')) === flock, true, 'birds stopped after sunrise');
   const favicon = await page.locator('link[rel="icon"]').getAttribute('href');
   const iconResponse = await page.request.get(new URL(favicon, url).href);
   assert.equal(iconResponse.status(), 200);
@@ -292,24 +331,39 @@ try {
     (await page.getByRole('link', { name: /下载知芽 App/ }).count()) >= 1,
     'app download links missing',
   );
-    assert.equal(await page.locator('.showcase-features article').count(), 3);
-  await page.evaluate(() => {
-    const demo = document.querySelector('#demo');
-    window.scrollTo({ top: demo.getBoundingClientRect().top + scrollY - innerHeight * .4, behavior: 'instant' });
-  });
-  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#demo .chapter-sheet')).opacity) < .99);
-  await page.locator('#demo').scrollIntoViewIfNeeded();
-  await page.getByRole('complementary', { name: '页面章节' }).getByRole('link', { name: '产品视频' }).waitFor();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('#demo .chapter-sheet')).transform === 'none');
-  assert(await page.locator('.showcase-particles').evaluate(async canvas => {
-    const before = canvas.toDataURL();
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return canvas.toDataURL() === before;
-  }));
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  assert.deepEqual(await page.locator('main section[id]').evaluateAll(nodes => nodes.slice(0,4).map(n => n.id)),
+    ['top', 'explore', 'workflow', 'family']);
+  assert.equal(await page.locator('.showcase-content').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(249, 248, 245)');
+  await page.locator('.hero-ctas a').first().click();
+  const transcript = page.locator('.transcript');
+  assert.match(await transcript.innerText(), /地球绕太阳的轨道/);
+  await transcript.locator('summary').click();
+  assert.match(await transcript.innerText(), /地轴与轨道面/);
+  await page.getByRole('button', { name:'换个角度' }).click();
+  assert.equal(await transcript.locator('details').evaluate(el => el.open), false);
+  assert.match(await transcript.innerText(), /南半球夏天/);
+  await page.getByRole('button', { name:'动手验证' }).click();
+  assert.match(await transcript.innerText(), /用手电筒垂直照桌面/);
+  assert.equal(await page.locator('.lesson-modal iframe').count(), 0);
+  await page.locator('.preview-lesson').click();
+  const originalLesson = page.frameLocator('.lesson-modal iframe');
+  await originalLesson.locator('#canvas3d canvas').waitFor({timeout:10000});
+  assert.equal(await page.locator('.lesson-modal iframe').getAttribute('sandbox'), 'allow-scripts');
+  await originalLesson.locator('#btnNext').click();
+  assert.match(await originalLesson.locator('#stepInd').innerText(), /1 \/ 14/);
+  await originalLesson.locator('#btnPlay').click();
+  await originalLesson.locator('#stepInd').filter({hasText:'2 / 14'}).waitFor({timeout:9000});
+  await originalLesson.locator('#btnPlay').click();
+  await originalLesson.locator('#btnReplay').click();
+  assert.match(await originalLesson.locator('#stepInd').innerText(), /0 \/ 14/);
+  await page.locator('.lesson-modal button').click();
+  await page.locator('.lesson-modal iframe').waitFor({state:'detached'});
+  await page.locator('.report-example img').evaluate(img => img.decode());
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1440, height: 900 });
 
+  await page.locator('.prompt-options summary').click();
   await page.getByRole('button', { name: '数学 · 二次函数图像', exact: true }).click();
   await page.getByText('“帮我制作一个可调节参数的二次函数课件，观察图像的开口、顶点和对称轴”', { exact: true }).waitFor();
   await page.getByRole('button', { name: '数学 · 二次函数图像', exact: true }).evaluate(e => {
@@ -355,6 +409,8 @@ try {
   await page.getByLabel('显示名称').fill('测试老师');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
+  assert.equal(await page.locator('.starter-icon').count(), 4);
+  assert.equal(await page.locator('.starter-icon').first().evaluate(el => getComputedStyle(el).stroke), brandColor);
   await page.locator('.brand[title="知芽 · 教师与家长工作台"] img').evaluate(image => image.decode());
 
   assert.equal(await page.getByLabel('教学任务').inputValue(), '帮我制作一个可调节参数的二次函数课件，观察图像的开口、顶点和对称轴');

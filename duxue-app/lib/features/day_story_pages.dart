@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,6 +21,7 @@ import '../core/user_error_message.dart';
 import '../providers.dart';
 import '../core/conversation_latency.dart';
 import '../shared/app_ui.dart';
+import '../shared/study_illustration.dart';
 import '../shared/chat_markdown.dart';
 import '../shared/reply_progress.dart';
 import '../shared/voice_composer.dart';
@@ -400,46 +402,69 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(fit: StackFit.expand, children: [
-        SafeArea(child: switch (tab) {
-          0 => _home(context),
-          1 => const WardWorksLibrary(),
-          _ => _profile(context)
-        }),
-      ]),
-      bottomNavigationBar: NavigationBar(
-          selectedIndex: tab,
-          onDestinationSelected: (value) {
-            if (value != 0) unawaited(_stopSpeech());
-            setState(() {
-              if (value != 0) _discardSprintSetup();
-              if (value == 0) hiddenSprintId = null;
-              tab = value;
-            });
-            if (value == 0) _refreshSprint();
-          },
-          destinations: const [
-            NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home),
-                label: '首页'),
-            NavigationDestination(
-                icon: Icon(Icons.eco_outlined),
-                selectedIcon: Icon(Icons.eco),
-                label: '作品'),
-            NavigationDestination(
-                icon: Icon(Icons.person_outline),
-                selectedIcon: Icon(Icons.person),
-                label: '我的')
-          ]),
+    final quiet = tab == 0 && !chatOpen;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: lightPageBars,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: appSurface,
+          gradient: quiet
+              ? const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xfffffaf2), Color(0xfff9f8fa), Color(0xffeeeffd)],
+                  stops: [0, .48, 1],
+                )
+              : null,
+        ),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(bottom: false, child: switch (tab) {
+            0 => _home(context),
+            1 => const WardWorksLibrary(),
+            _ => _profile(context)
+          }),
+          bottomNavigationBar: NavigationBar(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            indicatorColor: const Color(0x205455d6),
+            height: 72,
+            selectedIndex: tab,
+            onDestinationSelected: (value) {
+              if (value != 0) unawaited(_stopSpeech());
+              setState(() {
+                if (value != 0) _discardSprintSetup();
+                if (value == 0) hiddenSprintId = null;
+                tab = value;
+              });
+              if (value == 0) _refreshSprint();
+            },
+            destinations: const [
+              NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home),
+                  label: '首页'),
+              NavigationDestination(
+                  icon: Icon(Icons.eco_outlined),
+                  selectedIcon: Icon(Icons.eco),
+                  label: '作品'),
+              NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: '我的')
+            ]),
+        ),
+      ),
     );
   }
 
   Widget _home(BuildContext context) {
-    return Stack(children: [
-      if (chatOpen) _chatOverlay() else _quietHome(),
-        Positioned(left: 16, right: 16, bottom: 12, child: _chatEntry()),
+    // Reserve the actual composer height, including attachments and scaled text.
+    return Column(children: [
+      Expanded(child: chatOpen ? _chatOverlay() : _quietHome()),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: _chatEntry()),
     ]);
   }
 
@@ -524,11 +549,12 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                     ],
                   ]))));
 
-  Widget _quietHome() => Positioned.fill(
-          child: Column(children: [
+  Widget _quietHome() => Column(children: [
         Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
             child: Row(children: [
+              const Icon(Icons.spa_outlined, color: brandPrimary, size: 23),
+              const SizedBox(width: 7),
               const Expanded(
                   child: Text('知芽',
                       style: TextStyle(
@@ -537,9 +563,10 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
               _homeMenu(),
             ])),
         Expanded(
-            child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                    20, 24, 20, stagedImages.isNotEmpty ? 184 : 112),
+            child: Align(
+              alignment: const Alignment(0, -.16),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
                 child: Column(children: [
                   if (sprintSetupOpen)
                     _spokenSprintCard()
@@ -547,24 +574,17 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                     if (_activeSprintCard() case final card?)
                       card
                     else ...[
-                      const SizedBox(height: 40),
-                      const BrandLogo(size: 48),
-                      const SizedBox(height: 18),
                       const Text('先做手边的一小步',
+                          textAlign: TextAlign.center,
                           style: TextStyle(
-                              fontSize: 23, fontWeight: FontWeight.w600)),
+                              fontSize: 26, height: 1.35, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
                       const Text('有问题，随时找我。',
-                          style: TextStyle(color: Colors.blueGrey)),
-                      const SizedBox(height: 28),
-                      Tooltip(
-                          message: '专注挑战',
-                          child: OutlinedButton.icon(
-                              onPressed: sprintBusy ? null : _openSprint,
-                              icon: const Icon(
-                                  Icons.local_fire_department_outlined),
-                              label:
-                                  Text(sprint == null ? '试一轮专注挑战' : '查看本轮挑战'))),
+                          style: TextStyle(color: appMuted, fontSize: 16)),
+                      const SizedBox(height: 16),
+                      StudyIllustration(
+                          onPressed: sprintBusy ? null : _openSprint,
+                          label: sprint == null ? '试一轮专注挑战' : '查看本轮挑战'),
                     ],
                     if (startCue?['status'] == 'presented') ...[
                       const SizedBox(height: 20),
@@ -582,8 +602,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                           onCommand: _actOnStartCue),
                     ],
                   ],
-                ]))),
-      ]));
+                ])))),
+      ]);
 
   Widget _spokenSprintCard() => SprintPanel(
       title: '试一轮专注挑战',
@@ -724,7 +744,14 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
-  Widget _chatEntry() => AppCard(
+  Widget _chatEntry() => Container(
+      decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: .84),
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: Colors.white),
+          boxShadow: const [
+            BoxShadow(color: Color(0x1054518f), blurRadius: 26, offset: Offset(0, 8)),
+          ]),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(children: [
@@ -912,7 +939,6 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       banner: sprintSetupOpen ? _spokenSprintCard() : _activeSprintCard(),
       title: '知芽',
       subtitle: '问功课，也可以聊聊好奇的事。',
-      bottomInset: stagedImages.isNotEmpty ? 164 : 92,
       onClose: _closeHomeOverlay,
       closeTooltip: '收起对话',
       action: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1969,7 +1995,6 @@ class _HomeOverlay extends StatelessWidget {
     required this.subtitle,
     required this.onClose,
     required this.child,
-    this.bottomInset = 82,
     this.action,
     this.banner,
     this.closeTooltip = '关闭',
@@ -1979,56 +2004,50 @@ class _HomeOverlay extends StatelessWidget {
   final String subtitle;
   final VoidCallback? onClose;
   final Widget child;
-  final double bottomInset;
   final Widget? action;
   final Widget? banner;
 
   @override
-  Widget build(BuildContext context) => Positioned.fill(
-      child: ColoredBox(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          child: SafeArea(
-              child: Padding(
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  child: Material(
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                      clipBehavior: Clip.antiAlias,
-                      child: Column(children: [
-                        Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
-                            child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const CircleAvatar(
-                                      backgroundColor: brandPrimary,
-                                      foregroundColor: Colors.white,
-                                      child: Icon(Icons.auto_awesome)),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                        Text(title,
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 16)),
-                                        Text(subtitle,
-                                            style: const TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.blueGrey)),
-                                      ])),
-                                  if (action != null) action!,
-                                  if (onClose != null)
-                                    IconButton(
-                                        onPressed: onClose,
-                                        tooltip: closeTooltip,
-                                        icon: const Icon(Icons.close)),
-                                ])),
-                        if (banner != null) banner!,
-                        const Divider(height: 1),
-                        Expanded(child: child),
-                      ]))))));
+  Widget build(BuildContext context) => SafeArea(
+    child: Material(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const CircleAvatar(
+                        backgroundColor: brandPrimary,
+                        foregroundColor: Colors.white,
+                        child: Icon(Icons.auto_awesome)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                          Text(title,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16)),
+                          Text(subtitle,
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  color: appMuted)),
+                        ])),
+                    if (action != null) action!,
+                    if (onClose != null)
+                      IconButton(
+                          onPressed: onClose,
+                          tooltip: closeTooltip,
+                          icon: const Icon(Icons.close)),
+                  ])),
+          if (banner != null) banner!,
+          const Divider(height: 1),
+          Expanded(child: child),
+        ])));
 }
 
 class _ChatLine {
@@ -2131,23 +2150,21 @@ class _ChatBubble extends StatelessWidget {
               constraints: BoxConstraints(maxWidth: maxWidth),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                  color: isWard
-                      ? const Color(0xffcee9dd)
-                      : const Color(0xfff8fafc),
-                  border: Border.all(
-                      color: isWard
-                          ? const Color(0xffa9b4af)
-                          : const Color(0xffe2e8f0)),
-                  borderRadius: BorderRadius.circular(16)),
+                  color: isWard ? brandSoft : Colors.white,
+                  borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(20),
+                      topRight: const Radius.circular(20),
+                      bottomLeft: Radius.circular(isWard ? 20 : 5),
+                      bottomRight: Radius.circular(isWard ? 5 : 20))),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (!isWard)
                       Text(label,
                           style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: Colors.blueGrey)),
+                              color: brandPrimary)),
                     if (count > 0) ...[
                       const SizedBox(height: 6),
                       Wrap(spacing: 6, runSpacing: 6, children: [
@@ -2199,7 +2216,9 @@ class _ChatBubble extends StatelessWidget {
                     if (text.isNotEmpty &&
                         !(count > 0 && text == '请看这张图片。')) ...[
                       const SizedBox(height: 4),
-                      ChatMarkdownBody(text: text),
+                      ChatMarkdownBody(
+                          text: text,
+                          style: TextStyle(fontSize: isWard ? 16 : 17, height: 1.75)),
                     ],
                     if (visual != null) ...[
                       const SizedBox(height: 8),

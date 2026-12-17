@@ -202,3 +202,22 @@ flowchart LR
 App 的首个纵向切片由[产物路由](../../duxue-app/lib/features/artifact_destination.dart)、[状态控制器](../../duxue-app/lib/features/artifact/controllers/artifact_controller.dart)、[文档块渲染器](../../duxue-app/lib/shared/renderers/block_registry.dart)和[互动舞台](../../duxue-app/lib/shared/renderers/math_stage_host.dart)组成。角色参与资源详情分发，旧版分步课件保留原生视图。
 
 Web 的[回合提交与重试](../../duxue-web/src/features/chat/hooks/useChatTurn.ts)、[产物加载和媒体更新](../../duxue-web/src/features/artifact/hooks/useArtifactWorkbench.ts)、[内容块](../../duxue-web/src/renderers/blocks/BlockRenderer.tsx)与[互动舞台](../../duxue-web/src/renderers/MathStageHost.tsx)已独立。后续改动沿同一方向逐步收敛存量页面。
+
+## 暖白靛蓝浅色主题
+
+Web 的语义变量由 [style.css](../../duxue-web/src/style.css) 定义，官网沿用同一套变量。Flutter 的 [buildAppTheme](../../duxue-app/lib/shared/app_ui.dart) 统一生成配色、卡片、导航和输入样式。页面按用途取色。
+
+| 用途 | Web | Flutter |
+|---|---|---|
+| 暖白底与正文 | `--paper` / `--ink` | `appSurface` / `appInk` |
+| 次要信息与分隔线 | `--muted` / `--line` | `appMuted` / `appLine` |
+| 主操作与选中态 | `--brand` | `brandPrimary` |
+| 浅色气泡与其前景 | `--brand-soft` / `--on-brand-soft` | `brandSoft` / `brandDeep` |
+| 插图点缀 | `--accent-warm` | `brandWarm` |
+
+正文和公式保留实体底，横向滚动限于过宽的公式区。学生回答与讲解按角色区分字号和气泡，底部输入区按实际高度参与布局。官网导航与学生端专注挑战入口使用局部折射，详见下节。课件内的学科色彩、核验状态和告警语义独立于品牌色。
+
+### 液态玻璃与降级
+
+- 官网首屏使用 [Sunrise](../../duxue-web/src/features/landing/Sunrise.tsx) 绘制分层山景。两枚入口和角色导航按需加载 [Liquid Glass UI](https://liquidglass.onemorethink.dev/) 的 [GlassLayer](../../duxue-web/src/ui/liquid-glass/glass-layer.tsx)，采样范围限定在首屏。引擎、DOM 采样和渲染层取自官方 [registry](https://liquidglass.onemorethink.dev/r/liquid-glass.json)，保留 MIT 许可。为兼容 ES2017，采样器的两处 dotAll 改用等价字符集。顶栏继续使用 [GlassRim](../../duxue-web/src/ui/GlassRim.tsx) 的 SVG 位移贴图。关闭玻璃或系统要求减少动效、降低透明度时不挂载渲染层。无 WebGL2 时控件保留 CSS 外观。样例来源见[官网样例](../../duxue-web/README.md#官网样例)。
+- Flutter [StudyIllustration](../../duxue-app/lib/shared/study_illustration.dart) 把专注挑战按钮叠在山间日出插画上。入场动画仅播放一次，关闭动画或高对比度时直接绘制终帧。使用 liquid_glass_renderer 1.0.0-dev.3，Android 与 iOS 显式启用 Flutter GPU。关闭动画、高对比度、缺少着色器支持或设置 `--dart-define=DUXUE_GLASS=false` 时用实体按钮。Flutter GPU 不可用时渲染库另有 FakeGlass 回退。玻璃不覆盖原生 WebView。

@@ -1,7 +1,78 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-const brandPrimary = Color(0xff266a58);
-const appSurface = Color(0xfff6faf7);
+const lightPageBars = SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: Brightness.dark,
+  statusBarBrightness: Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: Brightness.dark,
+);
+
+Future<void> prepareSystemBars() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+  SystemChrome.setSystemUIOverlayStyle(lightPageBars);
+}
+
+const brandPrimary = Color(0xff5455d6);
+const appSurface = Color(0xfff9f8f5);
+
+const appInk = Color(0xff252334);
+const appMuted = Color(0xff636174);
+const appLine = Color(0xffe3e1ea);
+const brandSoft = Color(0xffefeeff);
+const brandWarm = Color(0xffdb8546);
+const brandDeep = Color(0xff393a9e);
+
+ThemeData buildAppTheme() {
+  final scheme = ColorScheme.fromSeed(seedColor: brandPrimary).copyWith(
+    primary: brandPrimary,
+    onPrimary: Colors.white,
+    primaryContainer: brandSoft,
+    onPrimaryContainer: brandDeep,
+    secondaryContainer: brandSoft,
+    onSecondaryContainer: brandDeep,
+    surface: appSurface,
+    onSurface: appInk,
+    onSurfaceVariant: appMuted,
+    outline: const Color(0xff737187),
+    outlineVariant: appLine,
+  );
+  final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: const BorderSide(color: appLine));
+  return ThemeData(
+    colorScheme: scheme,
+    scaffoldBackgroundColor: appSurface,
+    useMaterial3: true,
+    appBarTheme: const AppBarTheme(
+        systemOverlayStyle: lightPageBars,
+        backgroundColor: appSurface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false),
+    navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.white, indicatorColor: brandSoft, elevation: 0),
+    cardTheme: CardThemeData(
+        color: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: appLine))),
+    inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: Colors.white,
+        border: inputBorder,
+        enabledBorder: inputBorder,
+        focusedBorder: inputBorder.copyWith(
+            borderSide: const BorderSide(color: brandPrimary, width: 2))),
+  );
+}
 
 class BrandLogo extends StatelessWidget {
   const BrandLogo({required this.size, super.key});
@@ -46,7 +117,7 @@ class SectionLabel extends StatelessWidget {
         padding: const EdgeInsets.only(top: 18, bottom: 8),
         child: Text(text.toUpperCase(),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: Colors.blueGrey,
+                color: appMuted,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 1)),
       );

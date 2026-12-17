@@ -1,6 +1,7 @@
 import { DeliveryView } from './features/artifact/DeliveryView';
 import { useDeliveryQueue } from './features/artifact/useDeliveryQueue';
 import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
+import { StarterIcon } from './ui/StarterIcon';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
 import { ChatMediaGallery } from './renderers/ChatMediaGallery';
@@ -1418,9 +1419,10 @@ export default function Workspace({
                 )}
                 {showEmptyHero && (
                   <div className="starters" aria-label={pick('快捷示例', 'Quick examples')}>
-                    {starters.map((s) => (
+                    {starters.map((s, index) => (
                       <button type="button" className="starter" key={s.title} disabled={busy}
                         onClick={() => { setDraft(s.prompt); promptInput.current?.focus(); }}>
+                        <StarterIcon index={index} />
                         <div className="starter-head"><strong>{s.title}</strong><span className="starter-tag">{s.tag}</span></div>
                         <small>{s.desc}</small>
                       </button>
