@@ -735,7 +735,7 @@
 .seasons {
   justify-content: flex-start;
   flex-wrap: wrap;
-  margin-top: 26px;
+  margin: 20px clamp(14px, 4vw, 32px) 0;
 }
 .studio {
   background: linear-gradient(154deg, #edecfc, #f7f6fc 68%, #fffaf2);

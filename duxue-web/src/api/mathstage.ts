@@ -60,7 +60,10 @@ export function stageEvent(value: unknown) {
 
 // A fresh MessagePort binds a response to exactly one request and frame.
 // No global message listener, transcript, geometry or author-provided strings.
-export type StageValues = Record<string, number>;
+export type StageValues = {
+  parameters: Record<string, number>;
+  observations?: Record<string, number | null>;
+};
 export type StageReader = {
   id: string;
   version: number;
@@ -70,12 +73,19 @@ export type StageReaderRef = { current: StageReader | null };
 
 export function stageParameters(value: unknown): StageValues | undefined {
   if (!value || typeof value !== 'object') return;
-  const { version, parameters } = value as Record<string, unknown>;
-  if (version !== 1 || !parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return;
-  const entries = Object.entries(parameters);
-  if (!entries.length || entries.length > 16 || entries.some(([name, n]) =>
-    !/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(name) || typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > 1e12)) return;
-  return Object.fromEntries(entries);
+  const { version, parameters, observations } = value as Record<string, unknown>;
+  if (version !== 1 && version !== 2) return;
+  function valid(map: unknown, nullable: boolean): boolean {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+    const entries = Object.entries(map);
+    return entries.length <= 16 && entries.every(([name, n]) =>
+      /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(name) && ((nullable && n === null) ||
+        (typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e12)));
+  }
+  if (!valid(parameters, false) || (version === 2 && !valid(observations, true))) return;
+  const result: StageValues = { parameters: parameters as StageValues['parameters'] };
+  if (version === 2) result.observations = observations as StageValues['observations'];
+  if (Object.keys(result.parameters).length || Object.keys(result.observations ?? {}).length) return result;
 }
 
 export function readStageParameters(frame: Window, timeoutMs = 250): Promise<StageValues | undefined> {

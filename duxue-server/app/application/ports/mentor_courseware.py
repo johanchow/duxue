@@ -58,6 +58,7 @@ class HtmlSandboxCheckResult:
     errors: tuple[str, ...] = ()
     screenshot_data_url: str | None = None
     text_preview: str = ""
+    stage_checks: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class PedagogicalJudgePort(Protocol):
         revision_instruction: str | None = None,
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
+        stage_checks: tuple[dict, ...] = (),
     ) -> PedagogicalJudgeResult: ...
 
 

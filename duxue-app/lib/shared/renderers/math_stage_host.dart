@@ -20,9 +20,9 @@ function readStage(token) {
   port.onmessage = e => {
     clearTimeout(timer);
     port.close();
-    if (e.data?.version !== 1) return;
-    const raw = JSON.stringify({type:"snapshot",token,parameters:e.data.parameters});
-    if (raw.length < 2048) StageEvents.postMessage(raw);
+    if (![1,2].includes(e.data?.version)) return;
+    const raw = JSON.stringify({type:"snapshot",token,parameters:e.data.parameters,observations:e.data.version===2?e.data.observations:undefined});
+    if (raw.length < 3072) StageEvents.postMessage(raw);
   };
   document.querySelector('iframe').contentWindow.postMessage({type:'mathstage:read'},'*',[channel.port2]);
 }
@@ -33,7 +33,7 @@ addEventListener('message',e=>{
 });</script><iframe sandbox="allow-scripts" srcdoc="$source"></iframe>''';
 }
 
-typedef StageValues = Map<String, num>;
+typedef StageValues = Map<String, Map<String, num?>>;
 
 /// Reads are disposable. The response token never crosses into the untrusted iframe.
 class StageReader {
@@ -76,20 +76,29 @@ class StageReader {
 
   void _receive(Map data) {
     if (_token == null || data['token'] != _token || _pending == null) return;
-    final values = data['parameters'];
-    if (values is! Map ||
-        values.isEmpty ||
-        values.length > 16 ||
-        values.entries.any((e) =>
-            e.key is! String ||
-            !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,39}$').hasMatch(e.key) ||
-            e.value is! num ||
-            !e.value.isFinite ||
-            e.value.abs() > 1e12)) {
-      cancel();
-      return;
+    final snapshot = <String, Map<String, num?>>{};
+    for (final field in [
+      'parameters',
+      if (data.containsKey('observations')) 'observations'
+    ]) {
+      final values = data[field];
+      if (values is! Map ||
+          values.length > 16 ||
+          values.entries.any((e) =>
+              e.key is! String ||
+              !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,39}$').hasMatch(e.key) ||
+              (e.value == null
+                  ? field != 'observations'
+                  : e.value is! num ||
+                      !e.value.isFinite ||
+                      e.value.abs() > 1e12))) {
+        cancel();
+        return;
+      }
+      snapshot[field] = Map<String, num?>.from(values);
     }
-    _pending!.complete(Map<String, num>.from(values));
+    _pending!
+        .complete(snapshot.values.every((v) => v.isEmpty) ? null : snapshot);
     _pending = null;
   }
 }

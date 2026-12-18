@@ -531,6 +531,7 @@ class SandboxPrerunResult:
     text_preview: str = ""
     stage: str = "ok"
     interactions_tested: int = 0
+    stage_checks: tuple[dict, ...] = ()
 
 
 @lru_cache(maxsize=8)
@@ -856,7 +857,7 @@ def assemble_sandbox_html(
     from app.infrastructure.media.stage_state import stage_manifest
 
     manifest = stage_manifest(html_document)
-    if manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
+    if manifest.get("outputs") or manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
         state_js = _load_vendor_text("mathstage-state.js").replace(
             "__DX_MANIFEST__", json.dumps(manifest, ensure_ascii=True)
         )
@@ -1072,6 +1073,8 @@ def _prerun_via_socket(
                     break
         raw = b"".join(chunks).split(b"\n", 1)[0]
         data = json.loads(raw.decode("utf-8"))
+        if "data-dx-checks" in assembled_html.lower() and data.get("passed") and "stage_checks" not in data:
+            return SandboxPrerunResult(passed=False, errors=("执行器不支持画面对照检查",), stage="sandbox_transport")
         if learning_actions and data.get("passed") and data.get("verified_action_ids") != [
             a["control_id"] for a in learning_actions
         ]:
@@ -1082,6 +1085,7 @@ def _prerun_via_socket(
             screenshot_data_url=data.get("screenshot_data_url"),
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
+            stage_checks=tuple(data.get("stage_checks") or ()),
             interactions_tested=int(data.get("interactions_tested") or 0),
         )
     except Exception as exc:  # noqa: BLE001
@@ -1162,6 +1166,7 @@ def prerun_html_sandbox(
             screenshot_data_url=result.get("screenshot_data_url"),
             text_preview=result.get("text_preview", ""),
             stage=result.get("stage", "browser_prerun"),
+            stage_checks=tuple(result.get("stage_checks") or ()),
             interactions_tested=int(result.get("interactions_tested") or 0),
         )
     finally:

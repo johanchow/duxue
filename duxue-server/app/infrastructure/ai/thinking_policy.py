@@ -93,8 +93,7 @@ def supports_json_object_with_thinking(model: str | None) -> bool:
     normalized = (model or "").strip().lower()
     return (
         is_deepseek_model(normalized)
-        or normalized.startswith("qwen4-max")
-        or normalized.startswith(("glm-5.3", "glm-5.4"))
+        or normalized.startswith(("qwen4-max", "glm-5.3", "glm-5.4"))
     )
 
 
@@ -114,6 +113,19 @@ def resolve_provider_thinking(
 ) -> ProviderThinkingParams:
     """Translate abstract ``effort`` (or legacy flags) into provider/model-family API parameters."""
     normalized_provider = (provider or "dashscope").strip().lower()
+    if normalized_provider not in {"dashscope", "bedrock"}:
+        if effort is not None:
+            if effort == "off":
+                return ProviderThinkingParams(enable_thinking=False, reasoning_effort=None)
+            return ProviderThinkingParams(enable_thinking=True, reasoning_effort=effort, effective_effort=effort)
+        if reasoning_effort is not None:
+            return ProviderThinkingParams(
+                enable_thinking=True,
+                reasoning_effort=reasoning_effort,
+                effective_effort=normalize_thinking_effort(reasoning_effort),
+            )
+        return ProviderThinkingParams(enable_thinking=bool(enable_thinking), reasoning_effort=None)
+
     if normalized_provider == "bedrock":
         claude = is_claude_model(model)
         if effort is not None:

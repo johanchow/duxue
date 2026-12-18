@@ -116,6 +116,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
             errors=res.errors,
             screenshot_data_url=res.screenshot_data_url,
             text_preview=res.text_preview,
+            stage_checks=res.stage_checks,
         )
 
     def validate_and_prepare(self, visual: VisualSpec) -> VisualSpec:
@@ -800,6 +801,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         )
 
         def _retry_revision(reason_detail: str) -> tuple[dict[str, Any], tuple[str, ...], str]:
+            from app.infrastructure.ai.client import can_start_repair
+            if not can_start_repair():
+                raise CoursewareInvariantViolationError("html_patch_failed", "剩余时间不足以再次修订")
             logger.warning(
                 "courseware.revise retry triggered (%s), requesting concrete change or full html_document",
                 reason_detail,
@@ -922,6 +926,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
         source_image_urls: tuple[str, ...] = (),
+        stage_checks: tuple[dict, ...] = (),
     ) -> PedagogicalJudgeResult:
         try:
             payload: dict[str, Any] = {
@@ -934,6 +939,8 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
             }
             if learning_actions:
                 payload["learning_actions"] = list(learning_actions)
+            if stage_checks:
+                payload["stage_checks"] = list(stage_checks)
             if draft.runtime_libs:
                 payload["injected_lib_docs"] = primitive_docs_for(draft.runtime_libs)
             if draft.html_document:

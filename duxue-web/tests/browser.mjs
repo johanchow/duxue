@@ -23,6 +23,7 @@ try {
   <body>
     <h1>乘法竖式互动舞台</h1>
     <input type="range" data-dx-param="speed" min="0" max="10" value="5">
+    <span data-dx-output="product">92</span>
     <p id="status">第 1 步：个位 4×23 = 92</p>
     <button id="next">下一步演示</button>
     <button id="ask">💬 追问老师</button>
@@ -153,7 +154,7 @@ try {
       const body = route.request().postDataJSON();
       assert.equal(body.thread_id, id);
       if (body.content === '现在的速度呢') {
-        assert.deepEqual(body.stage_observation, {thread_id:id,artifact_id:id,version:1,parameters:{speed:0}});
+        assert.deepEqual(body.stage_observation, {thread_id:id,artifact_id:id,version:1,parameters:{speed:0},observations:{product:92}});
         historyTurn(body.content, [], '画面读数为零');
         return route.fulfill({contentType:'text/event-stream',body:`data: ${JSON.stringify({type:'result',value:{content:'画面读数为零'}})}\n\n`});
       }
@@ -352,6 +353,19 @@ try {
   await page.getByRole('button', { name:'动手验证' }).click();
   assert.match(await transcript.innerText(), /用手电筒垂直照桌面/);
   assert.equal(await page.locator('.lesson-modal iframe').count(), 0);
+  const openSeasons = page.getByRole('button', { name: '打开 3D 四季实验' });
+  const seasons = page.frameLocator('#explore .lesson-modal iframe');
+  await openSeasons.click();
+  await seasons.locator('canvas').first().waitFor();
+  assert.equal(await page.locator('#explore iframe').getAttribute('sandbox'), 'allow-scripts');
+  await seasons.getByRole('button', { name: '冬至' }).click();
+  assert.equal(await seasons.locator('#sPhase').inputValue(), '180');
+  await seasons.getByRole('button', { name: /地轴不倾斜/ }).click();
+  assert.equal(await seasons.locator('#sTilt').inputValue(), '0');
+  assert.equal(await seasons.getByText('50.0°', { exact: true }).count(), 2);
+  await page.locator('#explore .lesson-modal button').focus();
+  await page.keyboard.press('Escape');
+  await page.locator('#explore iframe').waitFor({ state: 'detached' });
   await page.locator('.preview-lesson').click();
   const originalLesson = page.frameLocator('.lesson-modal iframe');
   await originalLesson.locator('#canvas3d canvas').waitFor({timeout:10000});
@@ -363,10 +377,16 @@ try {
   await originalLesson.locator('#btnPlay').click();
   await originalLesson.locator('#btnReplay').click();
   assert.match(await originalLesson.locator('#stepInd').innerText(), /0 \/ 14/);
-  await page.locator('.lesson-modal button').click();
+  await page.locator('.lesson-modal[open] button').click();
   await page.locator('.lesson-modal iframe').waitFor({state:'detached'});
   await page.locator('.report-example img').evaluate(img => img.decode());
   await page.setViewportSize({ width: 390, height: 844 });
+  await openSeasons.click();
+  await seasons.locator('canvas').first().waitFor();
+  assert.equal(await seasons.locator('#sTilt').inputValue(), '23.5');
+  assert(await seasons.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.locator('#explore .lesson-modal button').click();
+  await page.locator('#explore iframe').waitFor({ state: 'detached' });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({ width: 1440, height: 900 });
 

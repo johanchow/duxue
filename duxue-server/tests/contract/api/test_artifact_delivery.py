@@ -647,7 +647,7 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
     db.flush()
     aid = row.id
     source = {
-        "html_document": '<input type="range" data-dx-param="angle" data-dx-unit="deg" min="0" max="90">',
+        "html_document": '<input type="range" data-dx-param="angle" data-dx-unit="deg" min="0" max="90"><span data-dx-output="total">382</span>',
         "verification_status": "verified",
         "delivery_grade": "verified",
     }
@@ -680,7 +680,7 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
     assert "__DX_STAGE_STATE__" in result.json()["stage"]["html"]
     assert client.get(url, headers=foreign).status_code == 404
     obs = StageObservation(
-        thread_id=tid, artifact_id=aid, version=1, parameters={"angle": 0}
+        thread_id=tid, artifact_id=aid, version=1, parameters={"angle": 0}, observations={"total": 382}
     )
     assert resolve_observation(db, owner, "ward", tid, obs)["parameters"] == {
         "angle": {"value": 0, "unit": "deg"}
@@ -729,6 +729,7 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
     assert (
         calls[0]["previous"]["stage_observation"]["parameters"]["angle"]["value"] == 0
     )
+    assert calls[0]["previous"]["stage_observation"]["observations"]["total"]["value"] == 382
     assert calls[0]["content"] == question
     assert (
         db.query(CompanionMessage)
@@ -778,7 +779,7 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
                 artifact_id=aid,
                 version_no=1,
                 payload={
-                    "html_document": '<input data-dx-param="tilt" type="range" data-dx-unit="deg">'
+                    "html_document": '<input data-dx-param="tilt" type="range" data-dx-unit="deg"><span data-dx-output="slope">未定义</span>'
                 },
             ),
         ]
@@ -806,7 +807,7 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
 
     monkeypatch.setattr(guardian_experience, "run_adult_composite_turn", invoke)
 
-    def send(thread_id, tilt):
+    def send(thread_id, tilt, field="slope"):
         return client.post(
             "/v1/agent/turns",
             headers=headers,
@@ -820,14 +821,17 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
                     "artifact_id": aid,
                     "version": 1,
                     "parameters": {"tilt": tilt},
+                    "observations": {field: None},
                 },
             },
         )
 
     assert send(wrong, 0).status_code == 404
     assert send(tid, 101).status_code == 422
+    assert send(tid, 0, "unknown").status_code == 422
     result = send(tid, 0)
     assert result.status_code == 200, result.text
+    assert seen[0]["observations"] == {"slope": {"value": None, "unit": ""}}
     assert seen[0]["parameters"] == {"tilt": {"value": 0, "unit": "deg"}}
     assert send(tid, 0).status_code == 200
     assert len(seen) == 1

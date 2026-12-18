@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from html_sandbox_executor.stage_checks import verify_checks
+
 MAX_WIRE_BYTES = 4_000_000
 MAX_REQUESTS_BEFORE_RECYCLE = 50
 DEFAULT_TIMEOUT_MS = 8000
@@ -803,6 +805,7 @@ class WarmChromiumWorker:
                     raw_jpg
                 ).decode("ascii")
             interactions_tested = 0
+            evidence = []
             if not errors:
                 interactions_tested = _exercise_controls(
                     page,
@@ -810,6 +813,13 @@ class WarmChromiumWorker:
                     req.get("learning_actions", []),
                     require_direct_interaction=bool(req.get("require_direct_interaction", False)),
                 )
+            if not errors and "data-dx-checks" in assembled_html.lower():
+                # Smoke tests may have changed unrelated sliders or flipped a pole.
+                # Start the comparisons from the authored defaults in the same offline context.
+                page.goto("about:blank", timeout=timeout_ms)
+                page.set_content(assembled_html, wait_until="load", timeout=timeout_ms)
+                check_errors, evidence = verify_checks(page, assembled_html)
+                errors.extend(check_errors)
         finally:
             context.close()
 
@@ -828,6 +838,7 @@ class WarmChromiumWorker:
             "screenshot_data_url": screenshot_url,
             "text_preview": text_preview,
             "stage": "ok",
+            "stage_checks": evidence,
             "verified_action_ids": [
                 a["control_id"] for a in req.get("learning_actions", [])
             ],

@@ -121,9 +121,17 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 
 - 2026-12-17　[产物表现层](../../docs/technical/design-server.md#产物表现层)接入课件和独立 SVG。测试 Admin 工作草稿 rev2（`4b1373aa26ea`）仅修改四个创作与修订 Prompt，已回读、预检，未发布。部署时先更新 Server，再发布对应配置，避免旧渲染器拿到无法解析的变量。回归时要覆盖预跑与最终沙箱的一致性、主题变更后授课复核失效、图示缓存和不可变源内容。Homebrew 的 libpq 与 PostgreSQL 工具混用可能导致 initdb 失败，集成测试可将同一套 PostgreSQL bin 目录放在 PATH 最前。
 - 2026-12-17　[DDD 分层图](../../docs/technical/ddd-overview.md#五layered-architecture-map)已区分编辑预览和授课复核的表现层调用时机。新增技术层时同步检查分层图和阶段职责表，领域清单按业务边界维护。
-- 2026-12-17　[通用教育互动创作](../../docs/technical/topic-mathstage-interactive-v2.md)记录目标流程与现状差异。原专题自身已有版本号，运行时和局部修订协议继续由原专题维护。
+- 2026-12-17　[通用教育互动创作](../../docs/technical/topic-mathstage-interactive.md)已合并入主专题文档（含 DDD 分层架构图与各层边界），原 v2 独立草案已移除。
 - 2026-12-17　Ward 端 ASR 接入会话上下文与 K12 轻量后置纠偏：`VoiceTranscriptionService` / `VoiceComposer` 在 `/ws/asr/transcribe` 首帧透传 `thread_id` 与 `k12_correction`，服务端 [asr_context.py](../../duxue-server/app/infrastructure/ai/asr_context.py) 校验归属后保留首轮 2 条题干及最近 3 条对话作为语境（防止长对话挤掉原题），并支持可选 `ASR_VOCABULARY_ID` 透传与 2.5s 超时降级；禁止纠偏层脑补原文未提及的图形名称或答案。Android 真机复测已验证带负号坐标与地轴倾角术语纠偏生效，服务端 `test_asr_context.py` + `test_e2e.py`（10 passed）及 Flutter `app_ui_test.dart` + `models_test.dart`（77 passed）通过。
-- 2026-12-17　[MathStage v2 评审](../../docs/technical/topic-mathstage-interactive-v2.md)将任务保护与科学核验分别判定。现有绘本已复用产物和版本表，迁移重点是统一命令及阅读入口。追问用一次性宿主快照，不以交互次数推断理解。
-- 2026-12-17　[MathStage 共享状态](../../docs/technical/topic-mathstage-interactive-v2.md#53-沙箱与宿主共用的只读状态契约) 已接入公转 SVG 检查和 Web / Flutter 按需追问。成人课件根记录可能没有 source_thread_id，校验当前可见对话的真实回执。Web 工作台版本取 number。Ward 只读交付须有已批准版本，创作侧尚未签发。测试 Admin 工作草稿 9a596216-8211-4635-a75c-246dba625823 rev 3，运行时预检摘要 a8c56adb7c74，未发布。
-- 2026-12-17　[Ward 互动自由探索](../../docs/technical/topic-mathstage-interactive-v2.md#61-规划前确定保护范围)已接入学生版本审批，取代上条的未签发状态。测试 Admin 同一工作草稿更新到 rev 4（a039e28173b9），未发布。保护中的任务仍走辅导。快照须对应可见来源消息，清空对话后已保存作品可重开但不能沿用原对话追问。学生修订原始请求和成人求解缓存都不能留存当轮读数。
+- 2026-12-17　[MathStage v2 评审](../../docs/technical/topic-mathstage-interactive.md#四内容依据contentbaseline与科学实验可靠性边界)将任务保护与科学核验分别判定。现有绘本已复用产物和版本表，迁移重点是统一命令及阅读入口。追问用一次性宿主快照，不以交互次数推断理解。
+- 2026-12-17　[MathStage 共享状态](../../docs/technical/topic-mathstage-interactive.md#52-追问时由宿主按需拉取一次快照) 已接入公转 SVG 检查和 Web / Flutter 按需追问。成人课件根记录可能没有 source_thread_id，校验当前可见对话的真实回执。Web 工作台版本取 number。Ward 只读交付须有已批准版本，创作侧尚未签发。测试 Admin 工作草稿 9a596216-8211-4635-a75c-246dba625823 rev 3，运行时预检摘要 a8c56adb7c74，未发布。
+- 2026-12-17　[Ward 互动自由探索](../../docs/technical/topic-mathstage-interactive.md#61-规划前分流保护范围rolepolicy)已接入学生版本审批，取代上条的未签发状态。测试 Admin 同一工作草稿更新到 rev 4（a039e28173b9），未发布。保护中的任务仍走辅导。快照须对应可见来源消息，清空对话后已保存作品可重开但不能沿用原对话追问。学生修订原始请求和成人求解缓存都不能留存当轮读数。
 - 2026-12-17　真实模型生成公转示意约 98 秒、放大地球修订约 19 秒，隔离 Chromium 验证两版 phase=137 且地球半径 19→24。模型追问读出 137°，代写请求被拒。模拟器仅验到学生绑定页，未接 Android 真机，完整真机验收待补。
+- 2026-12-17　Android 真机 Ward 五项互动探索（405d000、测试 Admin 草稿 rev 4，a039e28173b9）。五项均经语音生成并打开，约 77–111 秒。用相同版本回放，楞次定律作品把电流正负直接当磁铁运动方向，翻转 S 极后解说相反；导数将 0 夹到 0.004 却显示 0.00，且 unit 单位导致 px/dx 未被登记。平抛 12 组同高同落，内接矩形 4×3 最大面积 12。遗传实验真机问画面能读目标 500 株，读不到实际紫花 362、白花 138。后续需验证关键状态变化与解说的一致性、零值边界及可读观测量。
+- 2026-12-18　[Stage Observation v2 与五组实验](../../docs/technical/topic-mathstage-learning-reliability.md#五隔离实验与验收)。Android Chrome 真机快照 + 隔离学生 API 追问已读到遗传实际样本及导数未定义。原生包安装被系统取消，Flutter 仅分析和自动测试。两次生成均漏检楞次定律动态解说，作者对照只能证明采样关系。测试草稿 rev 4 未改，实验配置增量与脱离业务库的样本在本地 duxue-server/var/stage-experiment-20261218/（忽略提交）。部署先升级沙箱。
+
+- 2026-12-18，测试草稿 rev9 学生端 Three.js 四季试做。首个自动公转作品的 phase 在 360° 回绕 0°，沙箱只测端点会误拒，手动中间值可变。第二个作品通过审核但春秋分两半球同季，原生修订后四个节气与零倾角已在 Chromium 复测。快照能读 0°，追问却误称晨昏线与地轴重合。仅本机预览 duxue-server/var/seasons-preview/globe-v2.html，未发布。
+
+- 2026-12-18　[LiveTalk 专题](../../docs/technical/topic-live-talk.md)设计评审。IMS 的启动实例与生成入房凭据是两种 API。选定模型、地域和 SDK 组合后，先实测工具下发及录音回调，再冻结通话契约。Ward 实时语音若绕过逐轮教学门禁，首轮试点仅开放成人测试。
+- 2026-12-18　[LiveTalk 契约复核](../../docs/technical/topic-live-talk.md#五关键数据契约摘要)。[IMS 逐句与整通回调](https://help.aliyun.com/zh/ims/user-guide/agent-callback)结构不同，问答可共用sentence_id，去重需区分角色和音频对象。Ward 保存 creative_work 会触发创作足迹，口语复盘需隔离。
+- 2026-12-18　[LiveTalk v3 设计](../../docs/technical/topic-live-talk.md)取代前述成人限定试点建议。场景和评价由目标驱动，首期单实时 Agent 共用语音与文字上下文。面板双向能力与发言权按[组合验收](../../docs/technical/topic-live-talk.md#六验证顺序与验收条件)核实，现有全局角色策略未改。

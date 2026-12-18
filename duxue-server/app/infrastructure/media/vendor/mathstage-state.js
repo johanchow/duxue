@@ -15,6 +15,24 @@
     }
     return values;
   }
+  function observations() {
+    const values = Object.create(null);
+    const seen = new Set();
+    for (const el of document.querySelectorAll('[data-dx-output]')) {
+      const key = el.dataset.dxOutput;
+      if (!Object.prototype.hasOwnProperty.call(manifest.outputs, key)) continue;
+      if (seen.has(key)) { delete values[key]; continue; }
+      seen.add(key);
+      if (el.checkVisibility
+          ? !el.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})
+          : !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+      const text = el.textContent.trim();
+      if (text === '未定义' || text === 'undefined') values[key] = null;
+      else if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) &&
+               Math.abs(Number(text)) <= 1e12) values[key] = Number(text);
+    }
+    return values;
+  }
   function orbitGeometry() {
     const root = document.querySelector('svg[data-dx-model="orbit"]');
     function unique(selector) {
@@ -41,8 +59,11 @@
       earth: point(earth,'cx','cy'), sun: point(sun,'cx','cy') };
   }
   function read(scope) {
-    if (scope === "parameters") return { version: 1, parameters: parameters() };
-    return { version: 1, parameters: parameters(),
+    const snapshot = manifest.outputs
+      ? {version: 2, parameters: parameters(), observations: observations()}
+      : {version: 1, parameters: parameters()};
+    if (scope === "parameters") return snapshot;
+    return { ...snapshot,
       orbit: manifest.orbit ? orbitGeometry() : null,
       scene: scope !== 'orbit' && typeof window.__MATHSTAGE_SCENE_STATE__ === 'function'
         ? window.__MATHSTAGE_SCENE_STATE__() : null };

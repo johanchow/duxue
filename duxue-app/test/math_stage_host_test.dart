@@ -60,7 +60,20 @@ void main() {
     respond(old, 15);
     respond(token, 0);
     expect(await first, isNull);
-    expect(await second, {'tilt': 0});
+    expect(await second, {
+      'parameters': {'tilt': 0}
+    });
+    final current = reader.read();
+    event(jsonEncode({
+      'type': 'snapshot',
+      'token': token,
+      'parameters': {},
+      'observations': {'slope': null, 'n': 362}
+    }));
+    expect(await current, {
+      'parameters': {},
+      'observations': {'slope': null, 'n': 362}
+    });
     final bad = reader.read();
     respond(token, '15');
     expect(await bad, isNull);
