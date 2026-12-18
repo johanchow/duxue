@@ -226,7 +226,7 @@ export default function Landing({
                 <div className="hero-ctas">
                   <a data-glass-host="" className="showcase-button" href="#explore">
                     {glass && <GlassLayer material="tinted" backdrop=".season-hero" />}
-                    {pick('体验四季答疑', 'Explore seasons')} <span aria-hidden="true">↗</span>
+                    {pick('体验四季实验', 'Explore seasons')} <span aria-hidden="true">↗</span>
                   </a>
                   <a data-glass-host="" className="showcase-secondary-btn" href="#workflow">
                     {glass && <GlassLayer backdrop=".season-hero" tint={0.32} blur={1.2} />}

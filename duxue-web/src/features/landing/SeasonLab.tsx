@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useI18n } from '../../i18n';
+import { LessonPreview } from './LessonPreview';
 import { Rich } from '../../renderers/Rich';
 
 // Verbatim excerpts from the passed student journey adaptive-seasons-transfer.
@@ -30,13 +31,26 @@ export function SeasonLab() {
     <section id="explore" className="chapter child-story">
       <div className="showcase-container story-pair">
         <div className="story-copy">
-          <div className="story-label">01　 /　{pick('孩子 · 探究式答疑', 'STUDENTS · GUIDED Q&A')}</div>
+          <div className="story-label">01　 /　{pick('孩子 · 自主探索', 'STUDENTS · EXPLORATION')}</div>
           <h2>
             {pick('地球绕太阳转，', 'Earth orbits the Sun. ')}
             <br />
             {pick('为什么会有四季？', 'Why do seasons change?')}
           </h2>
-          <p>{pick('从一个猜想，到一次手电筒实验。', 'From a guess to a flashlight experiment.')}</p>
+          <p>{pick('把地轴倾角调到 0°，看看南北半球的白天有多长。', 'Set Earth’s tilt to 0° and compare daylight in both hemispheres.')}</p>
+          <LessonPreview
+            className="showcase-button"
+            example="seasons"
+            title={pick('学生作品 · 3D 四季实验', '3D seasons experiment · Chinese')}
+          >
+            {pick('打开 3D 四季实验', 'Explore seasons in 3D')} <span aria-hidden="true">↗</span>
+          </LessonPreview>
+        </div>
+        <article className="dialogue" lang="zh-CN">
+          <div className="panel-title">
+            <b>{pick('测试对话节选', 'Student test transcript · Chinese')}</b>
+            <span>0{index + 1} / 03</span>
+          </div>
           <div className="seasons">
             {[
               pick('提出猜想', 'Hypothesis'),
@@ -47,12 +61,6 @@ export function SeasonLab() {
                 {label}
               </button>
             ))}
-          </div>
-        </div>
-        <article className="dialogue" lang="zh-CN">
-          <div className="panel-title">
-            <b>{pick('测试对话节选', 'Student test transcript · Chinese')}</b>
-            <span>0{index + 1} / 03</span>
           </div>
           <div aria-live="polite" className="transcript">
             <div className="student-question">{question}</div>

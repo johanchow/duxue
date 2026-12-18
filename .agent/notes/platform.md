@@ -458,6 +458,8 @@
 - 2026-12-16，测试 Admin 工作草稿 rev11（89e1e82b132c）回读及预检通过。图片核验使用独立证据提示和 low 思考强度，普通文字沿用原配置。证据诊断为可选字段，缺失时不放宽拒绝。两次原图回放交付可见两题，故意错判第二题的反例被定位到 row=2、verdict。小样本不足以评估整体误拒率，参见[回放设计](../../docs/technical/eval-offline.md#现有链路缺陷回归)。
 - 2026-12-16　测试 Admin 工作草稿 rev13（4c5dc4038245）更新 edu.main-agent、edu.creative-author、edu.creative-review，已核对运行回执并预检，未发布。相同校园调查图片及指令逐块复评，rev11 混入答案，rev12 仍有需手删的教师说明，rev13 独立学生单与带示范的自学卡均通过。单例结果尚不能保证不同模型和任务都能稳定满足用途。见[评审方法](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)。
 
+- 2026-12-17，Server `112c815` 部署成功后，测试 Admin 草稿 rev16 的 6 个探索与作业保护场景复测通过。测试 R27 → R28，正式 R16 → R17（cn）。两套发布包 87 个文件逐项一致，摘要 `e85cbb61fc8c51880021d22d1cd9c9398b4ae0ed66c263f6682d912933023e8a`。发布前后同一组 5 个正式进程均已回执加载 R17，公网 API、Admin 健康。私有备份与回读证据在忽略目录 `duxue-server/var/qa/admin-promotion-20261217.6zXkV1/`。本次只发布 Admin 配置，未修改服务端评估模式。
+
 - 2026-12-18　测试 Admin 工作草稿 rev 5（3a42377ecc4a）替换全部 8 个 deepseek-v4.1-flash-1017 模型槽为 deepseek-v4.1-flash-1214，保留无日期版本。真实 JSON 流式 off / medium 均通过，回读配置一致。测试发布仍为 R35。
 - 2026-12-18　测试 Admin rev 6（b673b09e270a），仅 courseware.author / revise 主槽更换为 minimax / MiniMax-M4，R35 未发布变更。国内站使用 api.minimax.cn/v1，thinking_mode=reasoning_effort 才会转发 low。修正兼容流式 usage 统计参数及推理等级记录。固定 Rev 5 / 6、同一审核器、禁止实验回退，五组新建 Qwen 首次审核通过 3/5，M4 Low 5/5 达到 200s 超时。修订耗时 24.16 / 81.25 秒，两版都漏检 S 极解说问题。单轮对照记录和可操作页面在本地 duxue-server/var/m4-compare/compare.html。暂不建议发布。
 - 2026-12-18　测试 Admin 草稿 rev 7（2a6d61dbd6ac），仅 courseware.author / revise 改为 MiniMax-M4-Highspeed，实测线上请求参数 low，测试发布仍为 R35。强路径禁用实验回退，五项生成中四项达到 24576 Token 上限，导数 122.54s 生成后截图超时。SwiftShader 复测 900ms 失败、3000ms 通过（该帧 976ms）。修订 29.58s，S 极靠近带符号磁通量仍讲反。隔离调高到 32768 后楞次定律仍截断。对照见 duxue-server/var/m4-compare/highspeed.html（本地忽略目录），未发布。

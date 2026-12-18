@@ -129,3 +129,9 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-17　真实模型生成公转示意约 98 秒、放大地球修订约 19 秒，隔离 Chromium 验证两版 phase=137 且地球半径 19→24。模型追问读出 137°，代写请求被拒。模拟器仅验到学生绑定页，未接 Android 真机，完整真机验收待补。
 - 2026-12-17　Android 真机 Ward 五项互动探索（405d000、测试 Admin 草稿 rev 4，a039e28173b9）。五项均经语音生成并打开，约 77–111 秒。用相同版本回放，楞次定律作品把电流正负直接当磁铁运动方向，翻转 S 极后解说相反；导数将 0 夹到 0.004 却显示 0.00，且 unit 单位导致 px/dx 未被登记。平抛 12 组同高同落，内接矩形 4×3 最大面积 12。遗传实验真机问画面能读目标 500 株，读不到实际紫花 362、白花 138。后续需验证关键状态变化与解说的一致性、零值边界及可读观测量。
 - 2026-12-18　[Stage Observation v2 与五组实验](../../docs/technical/topic-mathstage-learning-reliability.md#五隔离实验与验收)。Android Chrome 真机快照 + 隔离学生 API 追问已读到遗传实际样本及导数未定义。原生包安装被系统取消，Flutter 仅分析和自动测试。两次生成均漏检楞次定律动态解说，作者对照只能证明采样关系。测试草稿 rev 4 未改，实验配置增量与脱离业务库的样本在本地 duxue-server/var/stage-experiment-20261218/（忽略提交）。部署先升级沙箱。
+
+- 2026-12-18，测试草稿 rev9 学生端 Three.js 四季试做。首个自动公转作品的 phase 在 360° 回绕 0°，沙箱只测端点会误拒，手动中间值可变。第二个作品通过审核但春秋分两半球同季，原生修订后四个节气与零倾角已在 Chromium 复测。快照能读 0°，追问却误称晨昏线与地轴重合。仅本机预览 duxue-server/var/seasons-preview/globe-v2.html，未发布。
+
+- 2026-12-18　[LiveTalk 专题](../../docs/technical/topic-live-talk.md)设计评审。IMS 的启动实例与生成入房凭据是两种 API。选定模型、地域和 SDK 组合后，先实测工具下发及录音回调，再冻结通话契约。Ward 实时语音若绕过逐轮教学门禁，首轮试点仅开放成人测试。
+- 2026-12-18　[LiveTalk 契约复核](../../docs/technical/topic-live-talk.md#五关键数据契约摘要)。[IMS 逐句与整通回调](https://help.aliyun.com/zh/ims/user-guide/agent-callback)结构不同，问答可共用sentence_id，去重需区分角色和音频对象。Ward 保存 creative_work 会触发创作足迹，口语复盘需隔离。
+- 2026-12-18　[LiveTalk v3 设计](../../docs/technical/topic-live-talk.md)取代前述成人限定试点建议。场景和评价由目标驱动，首期单实时 Agent 共用语音与文字上下文。面板双向能力与发言权按[组合验收](../../docs/technical/topic-live-talk.md#六验证顺序与验收条件)核实，现有全局角色策略未改。

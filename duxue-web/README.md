@@ -51,6 +51,6 @@ MATHSTAGE_PYTHON="$browser_test_venv/bin/python3" npm run test:browser
 
 ## 官网样例
 
-- 学生区使用评测用例 `adaptive-seasons-transfer` 通过记录中的三轮问答节选。保留原文与轮次，只展示文本，不携带用户、会话或请求标识。首页山景仅用于品牌展示，渲染与回退见[前端设计](../docs/technical/ARCHITECTURE-frontend.md#液态玻璃与降级)。
+- 学生区的「3D 四季实验」来自学生端「3D 四季实验 · 定轴变光探因」第 2 版。经静态安全检查，用 [render_stage](../duxue-server/app/presentation/artifact/__init__.py) 以 `guardian_view=False` 离线装配为 `public/examples/seasons.txt`，`seasons.webp` 为同版首屏回退图。访客点击后由 [LessonPreview](src/features/landing/LessonPreview.tsx) 加载至隔离的 MathStageHost。替换样例时复测两分两至的半球季节和零倾角读数。旁边的三轮问答独立取自评测用例 `adaptive-seasons-transfer` 的通过记录，保留原文与轮次，不携带用户、会话或请求标识。首页山景仅用于品牌展示，渲染与回退见[前端设计](../docs/technical/ARCHITECTURE-frontend.md#液态玻璃与降级)。
 - 教师区展示 2025 年高考全国一卷数学第 17 题测试课件。预览图截自第 10 步。独立的 `public/examples/pyramid.txt` 由服务端 [assemble_sandbox_html](../duxue-server/app/infrastructure/media/html_sandbox.py) 从课件版本的 HTML 与 three、katex 依赖离线装配，使用 guardian_view。更换样例时先检查正文及脚本，运行 check_html_static_safety，不导出版本对象、账号、照片或附件地址。导出仅对模型区补充 `touch-action: pan-y pinch-zoom`，保留原脚本和推导。保持纯文本分发，由 [MathStageHost](src/renderers/MathStageHost.tsx) 在隔离环境中运行。首页不连接测试库，也不重新生成课件。
 - 家长区来自 Flutter 晚报组件的测试数据截图。样例展示学习记录与证据缺失提示，不关联其他展区的对话。
