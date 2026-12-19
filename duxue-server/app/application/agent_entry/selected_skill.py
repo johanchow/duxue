@@ -21,6 +21,7 @@ _COURSEWARE_REVISED_TEXT = "已开始修订当前交互课件，完成后会自�
 @dataclass(frozen=True)
 class CompositeTurnOutcome:
     documents: tuple[Any, ...] = ()
+    document_targets: tuple[str | None, ...] = ()
     reply: dict[str, Any] | None = None
     recommend_courseware: bool = False
     courseware_prompt: str | None = None
@@ -453,6 +454,7 @@ def run_adult_composite_turn(
 
     fragments = {}
     documents: list[Any] = []
+    document_targets: list[str | None] = []
     completed_steps: list[dict[str, Any]] = []
     executed_skills: list[str] = []
     # Scoped to this turn (and hence one active version/anchor). Reserve only
@@ -689,6 +691,7 @@ def run_adult_composite_turn(
             )
             if not dup_title:
                 documents.append(doc)
+                document_targets.append(args.get("target_artifact_id"))
         executed_skills.append(target_skill)
         fragments.update(collect(doc, target_skill, len(completed_steps)+1, owner))
         summary = ws.summarize_document(doc)
@@ -981,6 +984,8 @@ def run_adult_composite_turn(
         if active_id != target:
             return OrchestratorStep(action="load_skill", skill_id=target)
 
+        selected_op = getattr(pending_choice, "artifact_operation", None)
+        selected_target_id = (getattr(pending_choice, "target_artifact_id", None) or "").strip() or None
         dispatched.add(step_key)
         pending_choice = None
 
@@ -992,6 +997,12 @@ def run_adult_composite_turn(
                 if target == "edu.creative_studio"
                 else "grading_report"
             )
+            resolved_target_id = None
+            if selected_op == "revise":
+                if selected_target_id:
+                    resolved_target_id = selected_target_id
+                elif active_artifact and active_artifact.get("artifact_type") == kind:
+                    resolved_target_id = str(active_artifact.get("artifact_id") or "").strip() or None
             return OrchestratorStep(
                 action="call_tool",
                 tool_id="artifact.create_or_revise",
@@ -1002,6 +1013,7 @@ def run_adult_composite_turn(
                     "attachment_keys": step_attachments,
                     "tool_results": list(state["tool_results"]),
                     "intermediate_only": intermediate_only,
+                    "target_artifact_id": resolved_target_id,
                 },
             )
 
@@ -1149,6 +1161,7 @@ def run_adult_composite_turn(
         raise RuntimeError("adult composite turn did not pass its execution gates")
     return CompositeTurnOutcome(
         documents=tuple(documents),
+        document_targets=tuple(document_targets),
         reply=domain_reply,
         recommend_courseware=recommend_courseware,
         courseware_prompt=courseware_prompt,

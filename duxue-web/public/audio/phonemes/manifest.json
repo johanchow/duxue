@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "base_path": "/audio/phonemes",
+  "banks": {
+    "ipa": {
+      "label": "英语国际音标（48音）",
+      "items": {
+        "i_long": "/iː/", "i_short": "/ɪ/", "e": "/e/", "ae": "/æ/",
+        "a_long": "/ɑː/", "caret": "/ʌ/", "o_short": "/ɒ/", "o_long": "/ɔː/",
+        "u_short": "/ʊ/", "u_long": "/uː/", "er_long": "/ɜː/", "schwa": "/ə/",
+        "ei": "/eɪ/", "ai": "/aɪ/", "oi": "/ɔɪ/", "au": "/aʊ/",
+        "ou": "/əʊ/", "ia": "/ɪə/", "ea": "/eə/", "ua": "/ʊə/",
+        "p": "/p/", "b": "/b/", "t": "/t/", "d": "/d/", "k": "/k/", "g": "/ɡ/",
+        "f": "/f/", "v": "/v/", "s": "/s/", "z": "/z/",
+        "th_voiceless": "/θ/", "th_voiced": "/ð/", "sh": "/ʃ/", "zh": "/ʒ/",
+        "ch": "/tʃ/", "dzh": "/dʒ/", "tr": "/tr/", "dr": "/dr/",
+        "ts": "/ts/", "dz": "/dz/", "h": "/h/", "r": "/r/", "l": "/l/",
+        "m": "/m/", "n": "/n/", "ng": "/ŋ/", "w": "/w/", "j": "/j/"
+      }
+    },
+    "pinyin": {
+      "label": "汉语拼音（23声母 + 24韵母 + 16整体认读）",
+      "items": {
+        "b": "b", "p": "p", "m": "m", "f": "f", "d": "d", "t": "t", "n": "n", "l": "l",
+        "g": "g", "k": "k", "h": "h", "j": "j", "q": "q", "x": "x",
+        "zh": "zh", "ch": "ch", "sh": "sh", "r": "r", "z": "z", "c": "c", "s": "s",
+        "y": "y", "w": "w",
+        "a": "a", "o": "o", "e": "e", "i": "i", "u": "u", "v": "ü",
+        "ai": "ai", "ei": "ei", "ui": "ui", "ao": "ao", "ou": "ou", "iu": "iu",
+        "ie": "ie", "ve": "üe", "er": "er",
+        "an": "an", "en": "en", "in": "in", "un": "un", "vn": "ün",
+        "ang": "ang", "eng": "eng", "ing": "ing", "ong": "ong",
+        "zhi": "zhi", "chi": "chi", "shi": "shi", "ri": "ri",
+        "zi": "zi", "ci": "ci", "si": "si",
+        "yi": "yi", "wu": "wu", "yu": "yu", "ye": "ye", "yue": "yue",
+        "yuan": "yuan", "yin": "yin", "yun": "yun", "ying": "ying"
+      }
+    },
+    "phonics": {
+      "label": "自然拼读（26字母音 + 18高频组合）",
+      "items": {
+        "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f", "g": "g",
+        "h": "h", "i": "i", "j": "j", "k": "k", "l": "l", "m": "m", "n": "n",
+        "o": "o", "p": "p", "q": "q", "r": "r", "s": "s", "t": "t", "u": "u",
+        "v": "v", "w": "w", "x": "x", "y": "y", "z": "z",
+        "sh": "sh", "ch": "ch", "th_voiceless": "th(清)", "th_voiced": "th(浊)",
+        "ph": "ph", "wh": "wh", "ck": "ck", "ng": "ng", "nk": "nk",
+        "ee": "ee", "ea": "ea", "oo_long": "oo(长)", "oo_short": "oo(短)",
+        "ai": "ai", "ay": "ay", "oa": "oa", "ou": "ou", "ow": "ow"
+      }
+    }
+  }
+}

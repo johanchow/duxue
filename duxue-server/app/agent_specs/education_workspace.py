@@ -66,6 +66,8 @@ class SkillChoice(SkillChoiceLegacy):
         default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
     )
     sub_goal: str | None = Field(default=None, max_length=2400)
+    artifact_operation: Literal["create", "revise"] | None = None
+    target_artifact_id: str | None = Field(default=None, max_length=64)
     source_image_refs: list[str] = Field(
         default_factory=list,
         max_length=8,
@@ -220,6 +222,8 @@ class MainAgentStep(Proposal):
         default=False, description="本步仅为后续交付准备核验依据或素材，不单独展示"
     )
     sub_goal: str | None = Field(default=None, max_length=2400)
+    artifact_operation: Literal["create", "revise"] | None = None
+    target_artifact_id: str | None = Field(default=None, max_length=64)
     source_image_refs: list[str] = Field(
         default_factory=list,
         max_length=8,

@@ -2418,6 +2418,7 @@ dialog::backdrop {
 }
 .speak-chip:hover { background: #dbeafe; border-color: #93c5fd; }
 .speak-chip-loading { opacity: 0.65; }
+.speak-chip-missing { color: #64748b; background: #f8fafc; border-color: #cbd5e1; border-style: dashed; }
 .speak-chip-icon { font-size: 0.85em; }
 @media print {
   .speak-chip { border: none; background: transparent; color: inherit; padding: 0; margin: 0; }

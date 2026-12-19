@@ -11,6 +11,18 @@ const MAX_CACHE = 64;
 const audioCache = new Map<string, string>();
 let activeAudio: HTMLAudioElement | null = null;
 
+const PHONEME_BANKS = new Set(['ipa', 'pinyin', 'phonics']);
+const PHONEME_ID_RE = /^[a-z0-9_]{1,24}$/;
+
+function parsePhonemeHref(href?: string): { bank: string; id: string } | null {
+  if (!href || !href.startsWith('phoneme:')) return null;
+  const parts = href.slice('phoneme:'.length).split(':');
+  if (parts.length !== 2) return null;
+  const [bank, id] = parts.map((s) => s.trim());
+  if (!PHONEME_BANKS.has(bank) || !PHONEME_ID_RE.test(id)) return null;
+  return { bank, id };
+}
+
 function parseSpeakHref(href?: string): { locale: string; text: string } | null {
   if (!href || !href.startsWith('speak:')) return null;
   const rest = href.slice('speak:'.length);
@@ -122,6 +134,50 @@ function SpeakChip({
   );
 }
 
+function PhonemeChip({
+  bank,
+  id,
+  children,
+}: {
+  bank: string;
+  id: string;
+  children: ReactNode;
+}) {
+  const [missing, setMissing] = useState(false);
+
+  async function play() {
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    const url = `/audio/phonemes/${bank}/${id}.mp3`;
+    const audio = new Audio(url);
+    activeAudio = audio;
+    try {
+      await audio.play();
+      setMissing(false);
+    } catch {
+      setMissing(true);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className={missing ? 'speak-chip speak-chip-missing' : 'speak-chip'}
+      onClick={() => void play()}
+      title={missing ? `音频文件待放入：/audio/phonemes/${bank}/${id}.mp3` : `点击听标准音素发音`}
+      aria-label={`朗读音素 ${textOf(children)}`}
+    >
+      <span className="speak-chip-icon" aria-hidden="true">{missing ? '🔇' : '🔊'}</span>
+      <span>{children}</span>
+    </button>
+  );
+}
+
 export function Rich({ text }: { text?: string }) {
   const markdown = (text || '')
     .replace(/\\\[([\s\S]*?)\\\]/g, (_, value) => '\n$$\n' + value + '\n$$\n')
@@ -131,10 +187,20 @@ export function Rich({ text }: { text?: string }) {
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { trust: false }]]}
-        urlTransform={(url) => (url.startsWith('speak:') ? url : '')}
+        urlTransform={(url) =>
+          url.startsWith('speak:') || url.startsWith('phoneme:') ? url : ''
+        }
         components={{
           img: ({ alt }) => <span>{alt}</span>,
           a: ({ href, children }) => {
+            const phoneme = parsePhonemeHref(href);
+            if (phoneme) {
+              return (
+                <PhonemeChip bank={phoneme.bank} id={phoneme.id}>
+                  {children}
+                </PhonemeChip>
+              );
+            }
             const parsed = parseSpeakHref(href);
             if (parsed) {
               return (
