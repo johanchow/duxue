@@ -1,3 +1,4 @@
+import dynamic from 'next/dynamic';
 import { DeliveryView } from './features/artifact/DeliveryView';
 import { useDeliveryQueue } from './features/artifact/useDeliveryQueue';
 import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
@@ -24,6 +25,8 @@ import {
   getVerificationLabels,
 } from './workbench';
 import { chatPathFor, parseChatThreadId } from './chat-route';
+
+const LiveTalk = dynamic(() => import('./features/chat/LiveTalk').then(m => m.LiveTalk), { ssr: false });
 
 const startersZh = [
   {
@@ -159,6 +162,7 @@ export default function Workspace({
   initialPrompt?: string;
   initialThreadId?: string;
 }) {
+  const [liveThread, setLiveThread] = useState('');
   const { locale, isEn, t, pick } = useI18n();
   const kinds = getArtifactLabels(locale);
   const deliveryLabels = getDeliveryLabels(locale);
@@ -1632,6 +1636,25 @@ export default function Workspace({
                       <button type="button" className="composer-upload-btn" disabled={busy || !draft.trim()}
                         onClick={() => void send(undefined, true)}>{pick('问问当前画面', 'Ask about this view')}</button>
                     )}
+                    <button type="button" className="composer-upload-btn"
+                      disabled={busy || !!revisionTarget || !!files.length || !!selections.length}
+                      onClick={async () => {
+                        if (tid) return setLiveThread(tid);
+                        setCreating(true);
+                        try {
+                          const thread = await api('v1/conversations', 'POST', {title: draft.trim().slice(0, 60) || pick('实时对谈','Live conversation')});
+                          active.current.id = thread.thread_id;
+                          setTid(thread.thread_id);
+                          syncThreadUrl(thread.thread_id, 'replace');
+                          setThreads(old => [thread, ...old]);
+                          setLiveThread(thread.thread_id);
+                        } catch (e) { fail(e); } finally { setCreating(false); }
+                      }}>{pick('实时对谈','Live call')}</button>
+                    {liveThread && liveThread === tid && <LiveTalk initial={draft.slice(0,4000)}
+                      thread={liveThread} dismiss={() => {
+                        setLiveThread('');
+                        void open(liveThread, 'none').catch(fail);
+                      }} />}
                     <span className="composer-hint">
                       {draft.length > maxPromptLength * 0.75
                         ? `${draft.length} / ${maxPromptLength}`

@@ -1,3 +1,5 @@
+import '../core/live_talk.dart';
+import 'live_talk_page.dart';
 import 'artifact/ward_stage_page.dart';
 import 'material_picker.dart';
 import 'learning_contribution.dart';
@@ -470,6 +472,27 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     ]);
   }
 
+  Future<void> _openLiveTalk() async {
+    final api = ref.read(apiProvider);
+    try {
+      await _stopSpeech();
+      if (!mounted) return;
+      if (companionThreadId == null) {
+        final created = await api.createConversation();
+        if (!mounted) return;
+        companionThreadId = created['thread_id'] as String;
+        companionThreadVersion = created['version'] as int;
+        await ref.read(tokenStorageProvider).saveCompanionThread(companionThreadId!, companionThreadVersion!);
+      }
+      if (!mounted) return;
+      final talk = LiveTalkApi(api, companionThreadId!);
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => LiveTalkPage(api: talk)));
+      if (mounted) await _refreshTranscript();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('无法打开实时对谈')));
+    }
+  }
+
   Widget _homeMenu() => PopupMenuButton<String>(
         tooltip: '更多',
         onSelected: (value) {
@@ -483,6 +506,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
               _openChat();
             case 'works':
               Navigator.push(context, MaterialPageRoute(builder: (_) => const WardWorksLibrary()));
+            case 'liveTalk':
+              unawaited(_openLiveTalk());
             case 'history':
               _chooseThread();
             case 'sprint':
@@ -494,6 +519,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         itemBuilder: (_) => [
           CheckedPopupMenuItem(value: 'autoRead', checked: _autoRead, child: const Text('自动朗读 Agent 回复')),
           PopupMenuItem(value: 'current', child: Text('当前对话')),
+          PopupMenuItem(value: 'liveTalk', enabled: !_chatBusy, child: Text('实时对谈')),
           PopupMenuItem(value: 'history', child: Text('历史对话')),
           PopupMenuItem(value: 'works', child: Text('我的作品')),
           PopupMenuItem(value: 'sprint', child: Text('专注挑战')),

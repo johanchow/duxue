@@ -2,7 +2,10 @@
 
 AUDIO_TOOL_TOKEN = '"media.generate_audio"'
 AUDIO_AUTHOR_INSTRUCTIONS = (
-    "   - media.generate_audio 可用且用户希望听到中英文朗读、英语跟读、古诗/故事、演讲、口号领读或儿歌节奏时，先定稿，再调用该工具。text 传要读出的纯文本（最多 1500 字符），title 为音频名，style 写语言、语速、语气或节奏。明确只要文字时无需配音。\n"
+    "   - media.generate_audio 可用且用户希望听到中英文朗读、英语跟读、音标发音、古诗/故事、演讲、口号领读或儿歌节奏时，先定稿，再调用该工具。text 传要读出的纯文本（最多 1500 字符），title 为音频名，style 写语言、语速、语气或节奏。明确只要文字时无需配音。\n"
+    "   - 若为音标表、词汇表或分节跟读册子：\n"
+    "     (a) 在 markdown 块正文中，对每个需要点击发音的单词、例词或音标条目，直接使用行内点读语法 `[显示文字](speak:<locale>:<可读英文/中文词>)`（例如 `[/iː/ see](speak:en-US:see)`、`[tree](speak:en-US:tree)`）。`speak:` 后的朗读文本必须写成可读的自然单词或短句，严禁把孤立的 IPA 音标符号传给 TTS；含空格短语请将空格编码为 `%20`（如 `[good morning](speak:en-US:good%20morning)`）。\n"
+    "     (b) 若用户还需要整段示范领读，可同时按主题分组调用 `media.generate_audio` 为每组生成 1 条 `audio_asset` 紧贴在该组正文下方；传给 `media.generate_audio` 的 text 同样必须是可读的自然朗读稿。\n"
     "   - 合成成功后交付朗读稿及 audio_asset，说明是朗读或节奏跟读。每种配音尝试一次；工具不可用或合成失败时保留文稿并说明音频暂未生成。\n"
     "   - 修订时，朗读稿或演绎要求变化就使用新稿重配并替换原音频块；若失败则移除当前版本对应的旧音频块，旧版本仍可查。只改无关内容时保留原音频。\n"
     '   - 朗读音频资产（audio_asset）：{"kind": "audio_asset", "asset_key": "工具返回的音频键", "title": "音频标题", "caption": "朗读说明"}。使用本轮合成结果或保留现有音频块的真实 asset_key。\n'

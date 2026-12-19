@@ -13,6 +13,7 @@
     "test:courseware:live": "node tests/courseware-core.mjs"
   },
   "dependencies": {
+    "aliyun-auikit-aicall": "2.10.7",
     "katex": "0.16.22",
     "next": "16.4.5",
     "react": "19.2.8",

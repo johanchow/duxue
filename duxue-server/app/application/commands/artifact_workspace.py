@@ -136,3 +136,25 @@ def expire_temporary(db):
         )
     db.commit()
     return len(ids)
+
+
+def create_talk_report(db, parent, session_id, objective, feedback, evidence):
+    """One version per call, created in the same transaction as its receipt."""
+    from datetime import timedelta
+    from app.infrastructure.persistence.models import LiveTalkReport
+
+    work = LiveTalkReport(
+        id=session_id,
+        owner_id=parent.ward_id or parent.guardian_id,
+        source_thread_id=parent.id,
+        title="对谈复盘 · " + objective[:68],
+        payload={"owner_role": "ward" if parent.ward_id else "guardian"},
+        expires_at=now() + timedelta(days=7),
+    )
+    db.add(work)
+    db.flush()
+    db.add(ArtifactVersion(work_id=work.id, number=1, pages={
+        "objective": objective, "feedback": feedback, "evidence": list(evidence)
+    }))
+    db.flush()
+    return work

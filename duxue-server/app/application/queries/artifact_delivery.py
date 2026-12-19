@@ -174,7 +174,7 @@ def _segments(snapshot):
 def _verified_stage(snapshot):
     return (
         snapshot.get("delivery_grade") == "verified"
-        and snapshot.get("verification_status") == "verified"
+        and snapshot.get("verification_status") in ("verified", "low_confidence")
         and isinstance(snapshot.get("html_document"), str)
         and bool(snapshot["html_document"].strip())
     )
@@ -314,7 +314,7 @@ def get_delivery(
             # Selection keys identify exact reviewed fields, never grant access.
             identity = [
                 POLICY,
-                actor.user_id,
+                str(actor.user_id),
                 str(artifact_id),
                 version,
                 index,

@@ -41,10 +41,21 @@ def proposal(unit, payload, images=None):
         except ModelGatewayError as error:
             if str(error) != "invalid_model_candidate":
                 raise
+            unit_def = load_definitions().units.get(unit)
+            schema_props = (
+                unit_def.output_schema.get("properties")
+                if unit_def and isinstance(unit_def.output_schema, dict)
+                else None
+            )
+            allowed_fields = (
+                list(schema_props)
+                if isinstance(schema_props, dict) and schema_props
+                else list(UNITS[unit].model_fields)
+            )
             corrected = {
                 **payload,
-                "required_output_fields": list(UNITS[unit].model_fields),
-                "validation_error": "上一次结构错误。仅输出当前步骤要求的 JSON 字段。",
+                "required_output_fields": allowed_fields,
+                "validation_error": "上一次结构或字段长度不符合 Schema（注意 greeting 须 ≤100 字符）。仅输出当前 Schema 允许的 JSON 字段。",
             }
             raw = components.invoke_json_component(
                 spec=spec, user=build_context(unit, payload=corrected, images=images)
@@ -54,9 +65,31 @@ def proposal(unit, payload, images=None):
     name = unit.replace(".", "-")
     catalog = load_catalog()
     if name in catalog.specs:
-        run = execute_workflow(
-            catalog.spec(name), handlers={unit: invoke}, conditions={}
-        )
+        spec = catalog.spec(name)
+        handlers = {unit: invoke}
+        conditions = {}
+        if name == "edu-talk-plan" and len(spec.nodes) > 1:
+            handlers.update(
+                {
+                    "talk_plan.mark_clarify": lambda state: state["results"][
+                        name + ".run"
+                    ].unwrap(),
+                    "talk_plan.freeze_plan": lambda state: state["results"][
+                        name + ".run"
+                    ].unwrap(),
+                }
+            )
+            conditions.update(
+                {
+                    "clarify": lambda state: bool(
+                        state["results"][name + ".run"].unwrap().get("clarification")
+                    ),
+                    "ready": lambda state: not bool(
+                        state["results"][name + ".run"].unwrap().get("clarification")
+                    ),
+                }
+            )
+        run = execute_workflow(spec, handlers=handlers, conditions=conditions)
         return UNITS[unit].model_validate(run["results"][name + ".run"].unwrap())
     return invoke({})
 

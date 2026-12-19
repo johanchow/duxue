@@ -1,8 +1,14 @@
 import type { NextConfig } from 'next';
 const config: NextConfig = {
+  transpilePackages: ['aliyun-auikit-aicall', 'aliyun-rtc-sdk'],
   devIndicators: false,
   output: process.env.DUXUE_WEB_STANDALONE === '1' ? 'standalone' : undefined,
-  turbopack: { root: process.cwd() },
+  turbopack: {
+    root: process.cwd(),
+    resolveAlias: {
+      'aliyun-rtc-sdk': 'aliyun-rtc-sdk/dist/aliyun-rtc-sdk.es.js',
+    },
+  },
   async headers() {
     return [
       {
@@ -20,7 +26,9 @@ const config: NextConfig = {
       // Aliyun's CAPTCHA CDN requires the requesting site's origin.
       ...['/', '/chat/:threadId', '/auth-captcha'].map((source) => ({
         source,
-        headers: [{ key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }],
+        headers: [
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
       })),
     ];
   },

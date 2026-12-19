@@ -1033,6 +1033,10 @@ class InteractiveCourseware(EduArtifact):
     __mapper_args__ = {"polymorphic_identity": "interactive_courseware"}
 
 
+class LiveTalkReport(EduArtifact):
+    __mapper_args__ = {"polymorphic_identity": "live_talk_report"}
+
+
 class GradingReport(EduArtifact):
     __mapper_args__ = {"polymorphic_identity": "grading_report"}
 
@@ -1055,3 +1059,35 @@ class ArtifactCommand(Base):
 
 CreativeWorkVersion = ArtifactVersion
 CreativeWorkCommand = ArtifactCommand
+
+
+class LiveTalkSession(Base):
+    __tablename__ = "live_talk_sessions"
+    __table_args__ = (
+        UniqueConstraint("thread_id", "request_id", name="uq_live_talk_request"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    thread_id: Mapped[str] = mapped_column(ForeignKey("conversation_threads.id"), index=True)
+    request_id: Mapped[str] = mapped_column(Uuid(as_uuid=False))
+    clear_version: Mapped[int] = mapped_column(Integer)
+    objective: Mapped[str] = mapped_column(Text)
+    brief: Mapped[dict | None] = mapped_column(JSON)
+    instructions: Mapped[str] = mapped_column(Text)
+    preview: Mapped[str] = mapped_column(Text)
+    review_status: Mapped[str] = mapped_column(String(24))
+    review: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), index=True)
+    instance_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LiveTalkEvent(Base):
+    __tablename__ = "live_talk_events"
+    session_id: Mapped[str] = mapped_column(ForeignKey("live_talk_sessions.id"),primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(128),primary_key=True)
+    source: Mapped[str] = mapped_column(String(24))
+    speaker: Mapped[str] = mapped_column(String(12))
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)

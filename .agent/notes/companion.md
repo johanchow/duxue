@@ -118,6 +118,7 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-16，成人端多图片上传与批改上限在服务端、Guardian Web（含 `/api` 代理白名单 `images/[0-7]`）和 App 统一提至 8 张，App 相册支持 `pickMultiImage` 一次多选；Guardian Web 资源库新增 URL 驱动的纯 Delivery 播放队列（`?delivery=<id>:<ver>,...&index=<n>`），刷新页面或打开链接仅保留队列与位置，切换条目时保持投屏受众，`saved_artifacts` 只读投影补出当前 `version`。
 
 - 2026-12-16，[资源库连续讲解](../../docs/technical/domain-artifact-workspace.md#资源库连续讲解)按版本隔离复核与揭示进度。投屏切换不能重置到教师模式。复选框与标题点击区要分开，绝对定位会挡住资源卡片。回归入口为 Web 的 `npm run test:browser` 和服务端带认证代理的交付测试。
+- 2026-12-19，LiveTalk v3.2（[topic-live-talk.md](../../docs/technical/topic-live-talk.md)）：`edu-talk-plan` 拆出 `clarify`/`ready` 条件分支并改用专用 `edu.talk_plan.context`；`TalkPlan`/`TalkBrief` 新增 `language`、`role`、`review_instructions`、`speech_rate`（5 档：`0.75x/0.9x/1.0x/1.15x/1.3x`），入房由 `assemble_realtime_system_prompt` 按 5 区块结构化装配（含关键指点写面板提醒与 4000 字材料截断），Web 通话页采用极简底部主控（静音 + 实时 `updateTtsSpeechRate` 语速 + 结束）加右上角计时与「更多」抽屉（字幕/手动发言/切麦）。踩坑：`proposal()` 重试必须从当前生效 Admin `output_schema["properties"]` 取 `required_output_fields`，不可直接用 Python `model_fields`，否则新代码遇旧 Admin 快照的 `additionalProperties: false` 会二次 `contract_error` 死锁；Admin 升级脚本见 `duxue-server/scripts/upgrade_live_talk_plan.py`（需重启 8011 `agent_admin` 后执行）。
 
 - 2026-12-17　[产物表现层](../../docs/technical/design-server.md#产物表现层)接入课件和独立 SVG。测试 Admin 工作草稿 rev2（`4b1373aa26ea`）仅修改四个创作与修订 Prompt，已回读、预检，未发布。部署时先更新 Server，再发布对应配置，避免旧渲染器拿到无法解析的变量。回归时要覆盖预跑与最终沙箱的一致性、主题变更后授课复核失效、图示缓存和不可变源内容。Homebrew 的 libpq 与 PostgreSQL 工具混用可能导致 initdb 失败，集成测试可将同一套 PostgreSQL bin 目录放在 PATH 最前。
 - 2026-12-17　[DDD 分层图](../../docs/technical/ddd-overview.md#五layered-architecture-map)已区分编辑预览和授课复核的表现层调用时机。新增技术层时同步检查分层图和阶段职责表，领域清单按业务边界维护。
@@ -135,3 +136,10 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-18　[LiveTalk 专题](../../docs/technical/topic-live-talk.md)设计评审。IMS 的启动实例与生成入房凭据是两种 API。选定模型、地域和 SDK 组合后，先实测工具下发及录音回调，再冻结通话契约。Ward 实时语音若绕过逐轮教学门禁，首轮试点仅开放成人测试。
 - 2026-12-18　[LiveTalk 契约复核](../../docs/technical/topic-live-talk.md#五关键数据契约摘要)。[IMS 逐句与整通回调](https://help.aliyun.com/zh/ims/user-guide/agent-callback)结构不同，问答可共用sentence_id，去重需区分角色和音频对象。Ward 保存 creative_work 会触发创作足迹，口语复盘需隔离。
 - 2026-12-18　[LiveTalk v3 设计](../../docs/technical/topic-live-talk.md)取代前述成人限定试点建议。场景和评价由目标驱动，首期单实时 Agent 共用语音与文字上下文。面板双向能力与发言权按[组合验收](../../docs/technical/topic-live-talk.md#六验证顺序与验收条件)核实，现有全局角色策略未改。
+- 2026-12-18　[LiveTalk 首轮接入](../../docs/technical/topic-live-talk.md#七首轮实现与联调入口)。准备与复盘走测试 Admin，未配置语音时允许预览。参考插件会记录 RTC Token，移动端改用自维护桥接。真通话、手动发言时长、工具触发和录音授权以[验收清单](../specs/live-talk.md)为准。
+- 2026-12-19　LiveTalk Web 的 RTC 入房可早于 agentDataChannelAvailable。SDK 2.10.7 在 enablePushToTalk 返回失败前就会更新模式并静音。应先订阅当前引擎的数据通道就绪事件，之后才允许切换，仍须等 pushToTalkChanged 才能开始发言。
+- 2026-12-19　[级联面板协议与实测](../../docs/technical/topic-live-talk.md#73-级联工作流的面板文字)。上海 IMS 控制台提供的中文方括号与在线文档样例字符不同，使用控制台实际配置。板书和口语可能共用同一个 sentenceId 并以空字幕结束，不能只读取最后一条。
+- 2026-12-19　[实时对谈聚合](../../docs/technical/domain-conversation.md#21-aggregate-map)与线程按 ID 关联。确认和补充都校验预览版本，推理期间释放锁，推理返回后重读。通用 artifact.get_view 读取复盘也须检查原线程、清空版本与可见历史，不能只检查 owner_id。
+- 2026-12-19　[开场与音频状态](../../docs/technical/topic-live-talk.md#开场与音频状态)。IMS 不会因系统指令要求先问候就主动启动一轮。对谈准备 Agent 先确定谁开口，将可选 greeting 随约定冻结。Web 实测须保留自动播放限制并核对实际媒体元素，不能单凭 RTC 入房或收到字幕判定有声。
+
+- 2026-12-19　[IMS 端到端语音试用与回退](../../docs/technical/topic-live-talk.md#74-ims-端到端语音试用)。分别验证语音应答、纯文字触发与会前指令遵循，不能从 RTC 接通推断三者都生效。

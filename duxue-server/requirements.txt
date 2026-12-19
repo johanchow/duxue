@@ -65,3 +65,4 @@ langfuse>=5.0.2,<6.0.0
 structlog>=24.4.0
 alibabacloud-dypnsapi20170525==2.0.0
 alibabacloud-captcha20230305==1.1.5
+alibabacloud-ice20201109==6.20.5

@@ -298,7 +298,10 @@ class AgentCatalog:
                 {'conditions': {'eligible','ineligible'} if spec.id == 'behavior-observation' else set(), 'handlers':set()}
                 if spec.id in OBSERVATION_WORKFLOWS or spec.id in GAOKAO_WORKFLOWS or spec.id in GUARDIAN_MENTOR_WORKFLOWS
                 else {"conditions": {"permitted", "denied"}, "handlers": set()} if spec.id == "ward-creative"
-                else {"conditions": set(), "handlers": set()} if spec.id in {u.replace(".", "-") for u in WORKSPACE_UNITS}
+                else {"conditions": set(), "handlers": set()} if (
+                    spec.id in {u.replace(".", "-") for u in WORKSPACE_UNITS}
+                    and (spec.id not in MULTI_NODE_BINDINGS or len(spec.nodes) <= 1)
+                )
                 else (
                     MULTI_NODE_BINDINGS[spec.id]
                     if spec.id != "edu-skill-runner" or "edu.main-agent" in load_definitions().units

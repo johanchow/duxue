@@ -21,11 +21,13 @@ export async function api(
   method = 'GET',
   body?: unknown,
   extraHeaders?: Record<string, string>,
+  keepalive = false,
 ) {
   const file = body instanceof File;
   const locale = getActiveLocale();
   const r = await fetch('/api/' + path, {
     method,
+    keepalive,
     cache: 'no-store',
     headers: {
       ...localeHeaders(),

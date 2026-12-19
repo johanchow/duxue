@@ -177,7 +177,10 @@ export function Artifact({
     ? (controls?.version_summaries || []).map((item: Data) => item.version_no)
     : controls?.versions || [];
   const saved = data?.saved || data?.retention_status === 'saved';
-  const review = () => openDelivery({ id: resource.artifact_id, version });
+  const review = () => {
+    if (cw) void document.documentElement.requestFullscreen?.().catch(() => {});
+    openDelivery({ id: resource.artifact_id, version, ...(cw ? { directPresent: true } : {}) });
+  };
   const paperDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (deleting && !paperDialog.current?.open) paperDialog.current?.showModal();

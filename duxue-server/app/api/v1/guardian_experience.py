@@ -564,3 +564,31 @@ def speech(
     return Response(
         content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"}
     )
+
+
+class InlineSpeakRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=200)
+    locale: str = Field(default="en-US", min_length=2, max_length=16)
+    rate: float = 1.0
+
+
+@router.post("/speech/speak")
+def speak_inline(
+    body: InlineSpeakRequest,
+    _principal: Annotated[Principal, Depends(current_guardian)],
+):
+    rate = canonical_rate(body.rate)
+    if rate is None:
+        raise HTTPException(400, "unsupported speech rate")
+    try:
+        audio = AliyunSpeechSynthesizer().synthesize(
+            text=body.text, locale=body.locale, rate=rate
+        )
+    except SpeechSynthesisError as error:
+        raise HTTPException(503, {"code": "tts_error", "reason": error.code}) from error
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )

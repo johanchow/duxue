@@ -116,6 +116,25 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (path === 'v1/agent/turns' && route.request().postDataJSON()?.skill_hint === 'edu.live_talk') {
+      const body = route.request().postDataJSON();
+      assert.equal(body.content, '我们模拟辩论');
+      assert.equal(body.review, true);
+      assert.equal(body.minutes, 8);
+      return reply({session_id:id, revision:0, voice_available:true,status:'clarify',preview:'你希望我扮演哪一方？'});
+    }
+    if (path.endsWith('/live-talk/reports')) {
+      return reply([{session_id:id,title:'对谈复盘 · 面试',feedback:'追问时给出了实例',saved:false}]);
+    }
+    if (path.endsWith('/live-talk/'+id+'/report/save')) {
+      assert.equal(route.request().method(),'POST');
+      return reply({saved:true});
+    }
+    if (path.endsWith('/live-talk/'+id+'/answers')) {
+      assert.deepEqual(route.request().postDataJSON(), {revision:0,answer:'反方'});
+      return reply({session_id:id, revision:1, voice_available:true, status:'ready', preview:'我会扮演反方，围绕你的论据追问。'});
+    }
+
     if (path.endsWith('/delivery')) {
       if (deliveryDenied) return reply({},403);
       const [, , artifact_id, , v] = path.split('/');
@@ -552,11 +571,32 @@ try {
   workbench = true;
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.reload();
+  await page.getByLabel('教学任务').fill('我们模拟辩论');
+  await page.getByRole('button',{name:'实时对谈'}).click();
+  const talk = page.getByRole('dialog',{name:'实时对谈'});
+  await talk.getByRole('checkbox',{name:'根据对谈转写生成复盘'}).check();
+  await talk.getByText('时长与背景材料',{exact:false}).click();
+  await talk.getByRole('combobox').selectOption('8');
+  await talk.getByRole('button',{name:'预览安排'}).click();
+  await talk.getByPlaceholder('回答上面的问题').fill('反方');
+  await talk.getByRole('button',{name:'补充安排'}).click();
+  await talk.getByText('我会扮演反方，围绕你的论据追问。').waitFor();
+  assert(await talk.getByRole('button',{name:'开始对谈'}).isEnabled());
+  await talk.getByPlaceholder('比如，你来扮演面试官，围绕项目经历追问。').fill('换个角色');
+  assert(await talk.getByRole('button',{name:'预览安排'}).isVisible());
+  await talk.getByText('本对话的复盘报告').click();
+  await talk.getByText('对谈复盘 · 面试').click();
+  await talk.getByText('追问时给出了实例').waitFor();
+  await talk.getByRole('button',{name:'保存复盘报告'}).click();
+  await talk.getByRole('button',{name:'报告已保存'}).waitFor();
+  await talk.getByRole('button',{name:'关闭'}).click();
+  assert.equal(await page.getByLabel('教学任务').inputValue(), '我们模拟辩论');
   await page.getByLabel('教学任务').fill('批改这两页作业');
   await page.locator('input[type=file]').setInputFiles([
     { name: '第一页.png', mimeType: 'image/png', buffer: png },
     { name: '第二页.png', mimeType: 'image/png', buffer: png },
   ]);
+  await page.locator('.composer img').nth(1).waitFor();
   assert.equal(await page.locator('.composer img').count(), 2);
   await page.getByLabel('教学任务').press('Enter');
   await page.getByLabel('正在发送的消息').getByText('批改这两页作业').waitFor();

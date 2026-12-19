@@ -263,7 +263,49 @@ CREATIVE_UNITS = {
     "edu.creative-author": CreativeDraft,
     "edu.creative-review": DeliveryReview,
 }
+
+
+class TalkPlan(BaseModel):
+    greeting: str | None = Field(default=None, min_length=1, max_length=100)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    language: str | None = Field(default=None, max_length=64)
+    role: str | None = Field(default=None, max_length=120)
+    preview: str | None = Field(default=None, max_length=480)
+    instructions: str | None = Field(default=None, max_length=6000)
+    review_instructions: str | None = Field(default=None, max_length=2000)
+    clarification: str | None = Field(default=None, max_length=240)
+
+    @field_validator(
+        "language",
+        "role",
+        "preview",
+        "instructions",
+        "review_instructions",
+        "clarification",
+        mode="before",
+    )
+    @classmethod
+    def _empty_to_none(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _require_plan_or_clarification(self):
+        if not self.clarification and (not self.preview or not self.instructions):
+            raise ValueError("ready plan requires both preview and instructions")
+        return self
+
+
+class TalkReview(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    feedback: str = Field(min_length=1, max_length=4000)
+    evidence: list[str] = Field(min_length=1, max_length=24)
+
+
+LIVE_TALK_UNITS = {"edu.talk-plan": TalkPlan, "edu.talk-review": TalkReview}
 OPTIONAL_UNITS = {
+    **LIVE_TALK_UNITS,
     ASSESSOR: Assessment,
     **CREATIVE_UNITS,
     "edu.main-agent": MainAgentStep,
@@ -343,6 +385,10 @@ MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
             "publishing",
         },
     },
+    "edu-talk-plan": {
+        "handlers": {"talk_plan.mark_clarify", "talk_plan.freeze_plan"},
+        "conditions": {"clarify", "ready"},
+    },
 }
 
 
@@ -363,7 +409,14 @@ def multi_node_bindings(files: dict | set) -> dict[str, dict[str, set[str]]]:
     use_legacy_runner = "agents/edu.main-agent.json" not in names
     result: dict[str, dict[str, set[str]]] = {}
     for flow_id, bindings in MULTI_NODE_BINDINGS.items():
-        if f"workflows/{flow_id}.json" not in names:
+        flow_path = f"workflows/{flow_id}.json"
+        if flow_path not in names:
+            continue
+        if (
+            flow_id == "edu-talk-plan"
+            and isinstance(files, dict)
+            and len((files.get(flow_path) or {}).get("nodes", [])) <= 1
+        ):
             continue
         if flow_id == "edu-skill-runner" and use_legacy_runner:
             result[flow_id] = _LEGACY_SKILL_RUNNER_BINDINGS
@@ -531,7 +584,7 @@ def contracts(files=None, *, include_audio=True):
     result = {}
     for name, model in UNITS.items():
         path = f"agents/{name}.json"
-        if files is None and name in {"edu.skill-planner", "edu.general-agent", ASSESSOR}:
+        if files is None and name in {*LIVE_TALK_UNITS, "edu.skill-planner", "edu.general-agent", ASSESSOR}:
             continue
         if files and name in OPTIONAL_UNITS and path not in files:
             continue
@@ -564,6 +617,33 @@ def contracts(files=None, *, include_audio=True):
                 *CREATIVE_UNITS,
             },
         )
+        if name == "edu.talk-plan" and files:
+            existing_props = files[path]["output_schema"]["properties"]
+            if "greeting" not in existing_props:
+                # Older Admin drafts did not pass the first utterance to IMS.
+                doc["output_schema"]["properties"].pop("greeting", None)
+            if "language" not in existing_props:
+                doc["output_schema"]["properties"].pop("language", None)
+            if "role" not in existing_props:
+                doc["output_schema"]["properties"].pop("role", None)
+            if "review_instructions" not in existing_props:
+                # Preserve compilation of snapshots before structured plan/review split.
+                doc["output_schema"]["properties"].pop("review_instructions", None)
+                doc["output_schema"]["properties"]["preview"] = {
+                    "type": "string",
+                    "title": "Preview",
+                    "maxLength": 480,
+                    "minLength": 1,
+                }
+                doc["output_schema"]["properties"]["instructions"] = {
+                    "type": "string",
+                    "title": "Instructions",
+                    "maxLength": 6000,
+                    "minLength": 1,
+                }
+                doc["output_schema"]["required"] = ["preview", "instructions"]
+        if name == "edu.talk-plan" and not (files and files[path].get("requires_agent_switch") is True):
+            doc.pop("requires_agent_switch", None)
         if name == "edu.creative-author" and (
             not include_audio or (files is not None and "tools/media.generate_audio.json" not in files)
         ):
@@ -683,6 +763,33 @@ def contracts(files=None, *, include_audio=True):
 
 def workflow(unit):
     name = unit.replace(".", "-")
+    if name == "edu-talk-plan":
+        return {
+            "id": name,
+            "kind": "workflow",
+            "handler": name,
+            "entry": name + ".run",
+            "nodes": [
+                {"id": name + ".run", "kind": "agent", "ref": unit},
+                {
+                    "id": name + ".clarify",
+                    "kind": "action",
+                    "handler_id": "talk_plan.mark_clarify",
+                },
+                {
+                    "id": name + ".ready",
+                    "kind": "action",
+                    "handler_id": "talk_plan.freeze_plan",
+                },
+            ],
+            "edges": [
+                {"from": "START", "to": name + ".run"},
+                {"from": name + ".run", "to": name + ".clarify", "condition_id": "clarify"},
+                {"from": name + ".run", "to": name + ".ready", "condition_id": "ready"},
+                {"from": name + ".clarify", "to": "END"},
+                {"from": name + ".ready", "to": "END"},
+            ],
+        }
     return {
         "id": name,
         "kind": "workflow",

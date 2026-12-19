@@ -105,6 +105,17 @@ def run_turn(
     if "message" in payload and "content" not in payload:
         payload["content"] = payload.pop("message")
     hint = payload.pop("skill_hint", None)
+    if hint == "edu.live_talk":
+        # Explicit preview only. Starting the microphone and room requires a separate join.
+        from app.api.v1.live_talk import Prepare, prepare
+        try:
+            tid = UUID(str(payload.pop("thread_id", "")))
+            objective = payload.pop("content", "")
+            request_id = payload.pop("command_id", "")
+            preview = Prepare.model_validate(dict(payload, objective=objective, request_id=request_id))
+        except ValueError:
+            raise HTTPException(422, "请提供对话、请求编号和对谈目标") from None
+        return prepare(tid, preview, actor, db)
     requested = payload.pop("requested_artifacts", [])
     artifact_skills = {
         "grading_report": "edu.worksheet_grading",

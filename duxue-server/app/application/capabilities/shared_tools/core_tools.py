@@ -164,6 +164,11 @@ def handle_artifact_get_view(args: dict[str, Any], ctx: ToolContext) -> dict[str
     )
     if row is None:
         raise LookupError("产物不存在或无访问权限")
+    if row.artifact_type == "live_talk_report":
+        from app.application.commands.live_talk import report_visible
+
+        if not report_visible(ctx.db, ctx.actor_id, ctx.actor_role, ctx.thread_id, row):
+            raise LookupError("产物不存在或无访问权限")
     if row.artifact_type in {"grading_report", "lesson_pack", "creative_work"}:
         owned_row = workspace_documents.owned(ctx.db, ctx.actor_id, artifact_uuid)
         return workspace_documents.view(ctx.db, owned_row, version_no=version_no)

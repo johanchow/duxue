@@ -4,7 +4,7 @@
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)  
 > 关联：[DDD 系统总览](ddd-overview.md) · [ArtifactWorkspace 领域](domain-artifact-workspace.md) · [Tutoring 领域](domain-tutoring.md) · [ProblemSolving](domain-problem-solving.md) · [Agent 配置设计](design-agent.md) · [教育通用 Agent PRD](../product/prd-edu-agent.md)
 
-全系统 Domain Inventory、Domain Map 与分层图唯一归属 [ddd-overview.md](ddd-overview.md)。本文件定义极薄的 **`Conversation`（Supporting Domain）**——负责双端 `1:N` 多对话线程与交互信封契约——以及位于 Application 层的 **`EduAgentOrchestrator`（Process Manager）** 与代码级 **`RolePolicy`**。
+全系统 Domain Inventory、Domain Map 与分层图唯一归属 [ddd-overview.md](ddd-overview.md)。本文件定义 **`Conversation`（Supporting Domain）**——负责双端 `1:N` 多对话线程、实时对谈生命周期与交互信封契约——以及位于 Application 层的 **`EduAgentOrchestrator`（Process Manager）** 与代码级 **`RolePolicy`**。
 
 ---
 
@@ -15,7 +15,8 @@
   1. 管理双端账号（`owner_id + owner_role`）下的 **`1:N` 多对话线程（`ConversationThread`）**：默认续接最近活跃的 1 个对话，支持按需新建、切换、重命名、删除与清空可见历史（`history_generation`）；
   2. 管理每次复合目标执行的运行态投影（`AgentRun`：规划步骤、工具进度、SSE 推送与取消）；
   3. 在 Application 层通过 **`EduAgentOrchestrator`（Process Manager）** + 代码级 **`RolePolicy`** 执行 Goal-Driven Agent Loop，按角色裁剪可用 Skills/Tools 与必经 Gates，协调 `Tutoring`、`ArtifactWorkspace`、`ProblemSolving`、`Study`、`Memory` 与 `Evaluation`；
-  4. 守卫**关闭词汇表交互信封协议**，防止模型直接发明前端 UI 协议。
+  4. 维护[实时对谈](topic-live-talk.md)的准备、确认、接通、结束与复盘状态。场景策略由 Agent 决定，报告版本和保存由 ArtifactWorkspace 管理。
+  5. 守卫**关闭词汇表交互信封协议**，防止模型直接发明前端 UI 协议。
 - **非目标**：
   - **绝不成为拥有业务规则的“上帝 Domain”**：不拥有作业答案保护状态机（归 [Tutoring](domain-tutoring.md)）、不拥有产物版本链与核验规则（归 [ArtifactWorkspace](domain-artifact-workspace.md)）、不拥有客观求解器（归 [ProblemSolving](domain-problem-solving.md)）；
   - 原 `planning` / `reflection` 路由与 Handoff 状态机彻底移除。
@@ -37,8 +38,9 @@
 
 | 术语 | 本域中的含义 | 明确不是 |
 | :--- | :--- | :--- |
-| `ConversationThread` | 本域唯一聚合根，代表归属某账号/角色的一条独立对话线程（支持 `1:N`） | 业务学习会话（`TutoringSession`）或教育产物（`EduArtifact`） |
+| `ConversationThread` | 线程聚合根，代表归属某账号/角色的一条独立对话线程（支持 `1:N`） | 业务学习会话（`TutoringSession`）或教育产物（`EduArtifact`） |
 | `ConversationMessage` | 线程内单条可见消息实体（含文本、私有附件引用、关闭词汇表 `interaction_envelope`） | 领域事实账本或模型原始草稿 |
+| `LiveTalkSession` | 一场实时对谈的独立聚合根，通过 `thread_id` 引用所属线程 | 线程内部实体或持续占用的 AgentRun |
 | `AgentRun` | 单次用户输入在 `EduAgentOrchestrator` 内的有界执行实例（共享回执记录终态，Redis 传递进度与取消通知） | 新的业务 Domain 或持久化聚合根 |
 | `RolePolicy` | 代码级强制的角色能力与护栏策略，按 `guardian \| ward` 锁定工具白名单与必经 Gates | 前端隐藏按钮或可被 Prompt 覆盖的软提示 |
 | `EduSkill` | 统一声明式教育技能 SOP（元数据 + Markdown `instructions`），详细契约见 [design-agent.md §4.5](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象) | 独立业务 Domain |
@@ -49,21 +51,23 @@
 ## 二、Domain Model
 
 ### 2.1 Aggregate Map
-- **图示说明**：本域仅拥有 **1 个写聚合根**（`ConversationThread`），按 DDD 规范无需绘制域内多聚合图。
-- **跨聚合引用与一致性**：与 `EduArtifact`、`TutoringSession`、`Study` 均无共享事务或直接对象引用，仅通过只读 ID（`artifact_id`、`context_ward_id`、`offer_id`）松耦合；消费 `HelpOfferReady.v1` 并发布 `HelpOfferPresented.v1` 通过 Outbox 最终一致。
+一个线程可以发起多场对谈。每场对谈以 `session_id` 独立处理回调和超时，无需载入全部历史。应用层校验线程归属、历史代次与清空版本，开始时先锁线程再锁会话，保证同一线程只启动一个实例。推理、创建实例和停止实例均在数据库事务之外执行。
+
+复盘交付通过应用层协调，在一次短事务中创建报告版本、追加原线程回执并完成复盘状态。聚合之间只记录 ID。独立的 Study 提醒仍通过 Outbox 传递。
 
 ### 2.2 Aggregate Root Summary
-
-本域拥有 **1 个 Aggregate Root**：
 
 | Aggregate Root | Consistency boundary | Business responsibility |
 | :--- | :--- | :--- |
 | `ConversationThread` | 单条对话线程的归属（`owner_id` + `owner_role`）、`title`、可选成人只读 `context_ward_id`、状态（`active \| deleted`）、`history_generation`、可见消息追加与最后活跃时间 | 守卫账号与角色归属隔离、成人绑定学生校验前置、可见历史代际递增（丢弃旧代迟到回调）与软删除终态 |
+| [`LiveTalkSession`](../../duxue-server/app/contexts/companion/domain/live_talk.py) | 一场对谈的准备版本、确认后的约定、通话和复盘状态 | 拒绝过期确认与重复启动。通话后允许单独重试失败的复盘 |
 
 ### 2.3 Entity & Value Object Inventory
 
 | Object | Kind | Identity | Behavior and invariant responsibility |
 | :--- | :--- | :--- | :--- |
+| `TalkBrief` | Value Object | None | 会前每次补充生成新值，确认后冻结，供实时指令生成与会后复盘共用 |
+| `LiveTalkEvent` | Entity（归属 `LiveTalkSession`） | `session_id + event_id` | 逐条持久化及去重，跟踪投递状态，复盘按需读取已提交的证据 |
 | `ConversationMessage` | Entity（归属 `ConversationThread`） | `message_id` | 线程内 append-only 消息，记录 `sender`、`history_generation`、正文、授权附件键与关闭词汇表 `interaction_envelope`（含可选 `artifact_id`） |
 | `InteractionEnvelope` | Value Object | None | 关闭词汇表投影：`kind` 仅允许 `text \| text_visual \| pronounce \| artifact_card \| focus_guard_prompt \| help_offer`；模型不得直接构造 |
 | `RolePolicyDecision` | Value Object | None | 给定角色、专注态与显式绑定关系后产出的不可变执行许可：允许工具集、必经 Gate 清单与是否允许只读学生上下文 |
@@ -74,6 +78,18 @@
 
 ```mermaid
 classDiagram
+    class LiveTalkSession {
+        +session_id: UUID
+        +thread_id: UUID
+        +status: str
+        +review_status: str
+        +start(occupied, revision)
+        +end()
+        +retry_review()
+    }
+    LiveTalkSession "0..*" --> "1" ConversationThread : thread_id
+    LiveTalkSession "1" *-- "1" TalkBrief
+    LiveTalkSession "1" *-- "0..*" LiveTalkEvent
     class ConversationThread {
         +thread_id: UUID
         +owner_id: UUID

@@ -683,7 +683,12 @@ def run_adult_composite_turn(
             first_failure = exc
             raise
         if not args.get("intermediate_only"):
-            documents.append(doc)
+            dup_title = any(
+                existing.kind == doc.kind and existing.title.strip() == doc.title.strip()
+                for existing in documents
+            )
+            if not dup_title:
+                documents.append(doc)
         executed_skills.append(target_skill)
         fragments.update(collect(doc, target_skill, len(completed_steps)+1, owner))
         summary = ws.summarize_document(doc)
@@ -691,6 +696,7 @@ def run_adult_composite_turn(
             {
                 "step": len(completed_steps) + 1,
                 "skill_id": target_skill,
+                "sub_goal": sub_goal.strip(),
                 "intermediate_only": bool(args.get("intermediate_only")),
                 "status": "completed",
                 "summary": summary,

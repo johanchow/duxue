@@ -81,3 +81,22 @@ test('delivery is versioned and read only', () => {
     assert(!allowed('GET',path.replace('/2/','/0/')));
   }
 });
+
+test('LiveTalk routes bind actions to one thread and never proxy provider callbacks', () => {
+  const base = 'v1/conversations/' + id + '/live-talk';
+  assert.equal(allowed('POST', base), true);
+  assert.equal(allowed('GET', base + '/' + id), true);
+  assert.equal(allowed('GET',base + '/reports'),true);
+  for (const action of ['answers','join','messages','end','review/retry','report/save']) {
+    const path = base + '/' + id + '/' + action;
+    assert.equal(allowed('POST', path), true);
+    assert.equal(allowed('GET', path), false);
+  }
+  assert.equal(allowed('POST','v1/live-talk/ims'),false);
+  assert.equal(allowed('POST',base + '/join'),false);
+});
+
+test('inline speak TTS route is POST-only', () => {
+  assert.equal(allowed('POST', 'guardian/experience/speech/speak'), true);
+  assert.equal(allowed('GET', 'guardian/experience/speech/speak'), false);
+});

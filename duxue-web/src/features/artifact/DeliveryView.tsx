@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MathStageHost } from '../../renderers/MathStageHost';
 import { api } from '../../api';
 import {
@@ -44,9 +44,13 @@ export function DeliveryView({
   restored: boolean;
 }) {
   const target = items[currentIndex];
-  const [covered, setCovered] = useState(restored);
+  const direct = Boolean(items.length === 1 && target.directPresent);
+  const wasFullscreen = useRef(Boolean(document.fullscreenElement));
+  const [covered, setCovered] = useState(() => restored && !direct);
   const [reviews, setReviews] = useState<Record<string, Review>>({});
-  const [view, setView] = useState<Scope>(prepare);
+  const [view, setView] = useState<Scope>(() =>
+    direct ? { ...prepare, stage: 'preview' } : prepare,
+  );
   const [active, setActive] = useState(
     () => !document.hidden && navigator.onLine,
   );
@@ -100,9 +104,26 @@ export function DeliveryView({
       window.removeEventListener('online', update);
     };
   }, []);
+  useEffect(() => {
+    if (!direct) return;
+    const onFsChange = () => {
+      if (document.fullscreenElement) {
+        wasFullscreen.current = true;
+      } else if (wasFullscreen.current) {
+        wasFullscreen.current = false;
+        close();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [direct, close]);
   function leave() {
     if (document.fullscreenElement)
       void document.exitFullscreen().catch(() => {});
+    if (direct) {
+      close();
+      return;
+    }
     if (presenting) setCovered(true);
     if (reviewing && !scope.stage) close();
     else setView(prepare);
@@ -124,39 +145,49 @@ export function DeliveryView({
       </main>
     );
   return (
-    <main className="delivery">
-      <div className="delivery-topbar delivery-controls">
-        <button onClick={leave}>
-          {reviewing && !scope.stage
-            ? pick('返回编辑', 'Back to editor')
-            : pick('返回复核', 'Back to review')}
+    <main className={direct ? 'delivery delivery-direct' : 'delivery'}>
+      {direct ? (
+        <button
+          type="button"
+          className="delivery-exit-float"
+          onClick={leave}
+        >
+          {pick('退出全屏', 'Exit')}
         </button>
-        {items.length > 1 && (reviewing || presenting) && (
-          <div
-            className="delivery-queue-nav"
-            role="navigation"
-            aria-label={pick('连讲队列', 'Delivery queue')}
-          >
-            <button
-              type="button"
-              disabled={currentIndex <= 0}
-              onClick={() => navigate(currentIndex - 1)}
+      ) : (
+        <div className="delivery-topbar delivery-controls">
+          <button onClick={leave}>
+            {reviewing && !scope.stage
+              ? pick('返回编辑', 'Back to editor')
+              : pick('返回复核', 'Back to review')}
+          </button>
+          {items.length > 1 && (reviewing || presenting) && (
+            <div
+              className="delivery-queue-nav"
+              role="navigation"
+              aria-label={pick('连讲队列', 'Delivery queue')}
             >
-              {pick('上一份', 'Previous')}
-            </button>
-            <span className="delivery-queue-counter">
-              {currentIndex + 1} / {items.length}
-            </span>
-            <button
-              type="button"
-              disabled={currentIndex >= items.length - 1}
-              onClick={() => navigate(currentIndex + 1)}
-            >
-              {pick('下一份', 'Next')}
-            </button>
-          </div>
-        )}
-      </div>
+              <button
+                type="button"
+                disabled={currentIndex <= 0}
+                onClick={() => navigate(currentIndex - 1)}
+              >
+                {pick('上一份', 'Previous')}
+              </button>
+              <span className="delivery-queue-counter">
+                {currentIndex + 1} / {items.length}
+              </span>
+              <button
+                type="button"
+                disabled={currentIndex >= items.length - 1}
+                onClick={() => navigate(currentIndex + 1)}
+              >
+                {pick('下一份', 'Next')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {reviewing && items.length > 1 && (
         <div className="delivery-controls queue-review">
           <strong>
@@ -197,6 +228,7 @@ export function DeliveryView({
           key={deliveryPath(target, scope)}
           target={target}
           scope={scope}
+          direct={direct}
           reviewState={review}
           updateReview={updateReview}
           change={setView}
@@ -214,6 +246,7 @@ export function DeliveryView({
 function Preview({
   target,
   scope,
+  direct,
   change,
   reviewState,
   updateReview,
@@ -221,6 +254,7 @@ function Preview({
 }: {
   target: Target;
   scope: Scope;
+  direct?: boolean;
   change: (scope: Scope) => void;
   reviewState: Review;
   updateReview: (fn: (prev: Review) => Review) => void;
@@ -241,6 +275,23 @@ function Preview({
       try {
         const data = readDelivery(await api(path), target, scope);
         if (!live) return;
+        if (direct && scope.mode === 'prepare') {
+          if (data.stage?.id) {
+            updateReview(() => ({
+              approved: [],
+              reveal: 0,
+              stage: data.stage!.id,
+            }));
+            change({
+              ...prepare,
+              mode: 'present',
+              audience: 'student',
+              stage: data.stage.id,
+            });
+            return;
+          }
+          change(prepare);
+        }
         if (scope.mode === 'prepare' && !scope.stage) {
           const available = new Set(data.candidates?.map((c) => c.id));
           updateReview((prev) => {
@@ -287,20 +338,25 @@ function Preview({
       reveal: 0,
     });
   }
+  const pureStage = Boolean(direct && !review && doc.stage);
   return (
     <article className={review ? 'delivery-review' : 'delivery-preview'}>
-      <small>
-        {scope.audience === 'teacher'
-          ? pick('教师用 · 请勿分发', 'Teacher only')
-          : pick('学生用', 'Student')}{' '}
-        · v{target.version}
-      </small>
-      <h1>{doc.title}</h1>
-      {doc.warnings.map((w) => (
-        <p role="status" key={w}>
-          {w}
-        </p>
-      ))}
+      {!pureStage && (
+        <>
+          <small>
+            {scope.audience === 'teacher'
+              ? pick('教师用 · 请勿分发', 'Teacher only')
+              : pick('学生用', 'Student')}{' '}
+            · v{target.version}
+          </small>
+          <h1>{doc.title}</h1>
+          {doc.warnings.map((w) => (
+            <p role="status" key={w}>
+              {w}
+            </p>
+          ))}
+        </>
+      )}
       {doc.stage ? (
         <>
           <MathStageHost
