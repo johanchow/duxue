@@ -53,9 +53,12 @@ export function watchAudio(
   rtc.on('autoPlayFailed', blocked);
   rtc.on('speakingVolumeChanged', (id, volume) => {
     if (disposed || volume < 5) return;
-    // ARTC uses an empty id for local capture on Web.
-    if (!id || id === rtc.userId) voice('me');
-    else if (id === uid || id === rtc.agentInfo?.userId) voice('ai');
+    // ARTC uses an empty id for local capture on Web; use a higher floor so room noise stays quiet.
+    if (!id || id === rtc.userId) {
+      if (volume >= 20) voice('me');
+    } else if (id === uid || id === rtc.agentInfo?.userId) {
+      voice('ai');
+    }
   });
   let timeout: ReturnType<typeof setTimeout>;
   function joined() {

@@ -272,14 +272,22 @@ CREATIVE_UNITS = {
 class TalkPlan(BaseModel):
     greeting: str | None = Field(default=None, min_length=1, max_length=100)
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    goal: str | None = Field(default=None, max_length=200)
+    method: str | None = Field(default=None, max_length=64)
+    material: str | None = Field(default=None, max_length=200)
     language: str | None = Field(default=None, max_length=64)
     role: str | None = Field(default=None, max_length=120)
     preview: str | None = Field(default=None, max_length=480)
     instructions: str | None = Field(default=None, max_length=6000)
     review_instructions: str | None = Field(default=None, max_length=2000)
     clarification: str | None = Field(default=None, max_length=240)
+    search: SearchStep | None = None
 
     @field_validator(
+        "greeting",
+        "goal",
+        "method",
+        "material",
         "language",
         "role",
         "preview",
@@ -296,8 +304,23 @@ class TalkPlan(BaseModel):
 
     @model_validator(mode="after")
     def _require_plan_or_clarification(self):
-        if not self.clarification and (not self.preview or not self.instructions):
-            raise ValueError("ready plan requires both preview and instructions")
+        if not self.search and not self.clarification:
+            missing = [
+                name
+                for name in (
+                    "goal",
+                    "method",
+                    "material",
+                    "language",
+                    "role",
+                    "preview",
+                    "instructions",
+                    "greeting",
+                )
+                if not getattr(self, name)
+            ]
+            if missing:
+                raise ValueError(f"ready plan requires {', '.join(missing)}")
         return self
 
 
@@ -390,8 +413,12 @@ MULTI_NODE_BINDINGS: dict[str, dict[str, set[str]]] = {
         },
     },
     "edu-talk-plan": {
-        "handlers": {"talk_plan.mark_clarify", "talk_plan.freeze_plan"},
-        "conditions": {"clarify", "ready"},
+        "handlers": {
+            "talk_plan.web_search",
+            "talk_plan.mark_clarify",
+            "talk_plan.freeze_plan",
+        },
+        "conditions": {"need_search", "clarify", "ready"},
     },
 }
 
@@ -416,12 +443,18 @@ def multi_node_bindings(files: dict | set) -> dict[str, dict[str, set[str]]]:
         flow_path = f"workflows/{flow_id}.json"
         if flow_path not in names:
             continue
-        if (
-            flow_id == "edu-talk-plan"
-            and isinstance(files, dict)
-            and len((files.get(flow_path) or {}).get("nodes", [])) <= 1
-        ):
-            continue
+        if flow_id == "edu-talk-plan" and isinstance(files, dict):
+            node_ids = {
+                n.get("id") for n in (files.get(flow_path) or {}).get("nodes", [])
+            }
+            if len(node_ids) <= 1:
+                continue
+            if "edu-talk-plan.search" not in node_ids:
+                result[flow_id] = {
+                    "handlers": {"talk_plan.mark_clarify", "talk_plan.freeze_plan"},
+                    "conditions": {"clarify", "ready"},
+                }
+                continue
         if flow_id == "edu-skill-runner" and use_legacy_runner:
             result[flow_id] = _LEGACY_SKILL_RUNNER_BINDINGS
         else:
@@ -623,13 +656,16 @@ def contracts(files=None, *, include_audio=True):
         )
         if name == "edu.talk-plan" and files:
             existing_props = files[path]["output_schema"]["properties"]
-            if "greeting" not in existing_props:
-                # Older Admin drafts did not pass the first utterance to IMS.
-                doc["output_schema"]["properties"].pop("greeting", None)
-            if "language" not in existing_props:
-                doc["output_schema"]["properties"].pop("language", None)
-            if "role" not in existing_props:
-                doc["output_schema"]["properties"].pop("role", None)
+            for optional_prop in ("greeting", "goal", "method", "material", "language", "role"):
+                if optional_prop not in existing_props:
+                    doc["output_schema"]["properties"].pop(optional_prop, None)
+            if "search" not in existing_props:
+                doc["output_schema"]["properties"].pop("search", None)
+                defs = doc["output_schema"].get("$defs")
+                if isinstance(defs, dict):
+                    defs.pop("SearchStep", None)
+                    if not defs:
+                        doc["output_schema"].pop("$defs", None)
             if "review_instructions" not in existing_props:
                 # Preserve compilation of snapshots before structured plan/review split.
                 doc["output_schema"]["properties"].pop("review_instructions", None)
@@ -776,6 +812,11 @@ def workflow(unit):
             "nodes": [
                 {"id": name + ".run", "kind": "agent", "ref": unit},
                 {
+                    "id": name + ".search",
+                    "kind": "action",
+                    "handler_id": "talk_plan.web_search",
+                },
+                {
                     "id": name + ".clarify",
                     "kind": "action",
                     "handler_id": "talk_plan.mark_clarify",
@@ -788,6 +829,8 @@ def workflow(unit):
             ],
             "edges": [
                 {"from": "START", "to": name + ".run"},
+                {"from": name + ".run", "to": name + ".search", "condition_id": "need_search"},
+                {"from": name + ".search", "to": name + ".run"},
                 {"from": name + ".run", "to": name + ".clarify", "condition_id": "clarify"},
                 {"from": name + ".run", "to": name + ".ready", "condition_id": "ready"},
                 {"from": name + ".clarify", "to": "END"},

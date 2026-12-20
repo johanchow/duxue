@@ -103,6 +103,7 @@ test('room join does not imply playable audio and a blocked track can recover', 
   await control.resume();
   assert.equal(statuses.at(-1), 'playing');
   for (const [uid, level] of [
+    ['', 12],
     ['', 25],
     ['ai', 40],
     ['other', 33],
@@ -115,4 +116,33 @@ test('room join does not imply playable audio and a blocked track can recover', 
   control.dispose();
   events.get('autoPlayFailed')!();
   assert.equal(statuses.at(-1), 'playing');
+});
+
+test('call diagnostics only disable processing in raw mode and omit private data', async () => {
+  const { captureOptions, traceAudio } = await import('../src/features/chat/traceAudio.ts');
+  assert.equal(captureOptions('off'), undefined);
+  assert.equal(captureOptions('normal'), undefined);
+  assert.deepEqual(captureOptions('raw')?.rtcEngineConfig, {
+    useSysEchoCancellation: false,
+    useSysNoiseSuppression: false,
+    useSysAutoGainControl: false,
+  });
+  const handlers = new Map<string, Function>();
+  const logs: unknown[] = [];
+  const sdk = {
+    on: (name: string, fn: Function) => handlers.set(name, fn),
+    get getRTCInstance() { return this; },
+    getAudioTrack: async () => undefined,
+  };
+  const cleanup = traceAudio(sdk as never, (data) => logs.push(data));
+  handlers.get('agentSubtitleNotify')!({text: 'private', end: true});
+  handlers.get('errorOccurred')!(42, 'private');
+  handlers.get('rtcRemoteAudioStats')!([{stats: {bytesReceived: 512, token:'private'}}]);
+  assert.match(JSON.stringify(logs), /512/);
+  assert.match(JSON.stringify(logs), /42/);
+  assert.doesNotMatch(JSON.stringify(logs), /private/);
+  cleanup();
+  const length = logs.length;
+  handlers.get('agentStateChanged')!(2);
+  assert.equal(logs.length, length);
 });

@@ -66,6 +66,15 @@ class IMS:
                 greeting=greeting,
                 user_online_timeout=60,
                 user_offline_timeout=30,
+                asr_config=models.AIAgentConfigAsrConfig(
+                    vad_model="near_meeting_16k",
+                    vad_level=11,
+                    vad_duration=400,
+                ),
+                turn_detection_config=models.AIAgentConfigTurnDetectionConfig(
+                    mode="Semantic",
+                    eagerness="Medium",
+                ),
                 tts_config=tts_config,
                 llm_config=models.AIAgentConfigLlmConfig(
                     llm_system_prompt=instructions

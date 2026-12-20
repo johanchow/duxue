@@ -337,6 +337,8 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
             doc["id"]: (
                 list(education_workspace.GENERAL_AGENT_ALLOWED_TOOLS)
                 if doc["id"] in {"edu.main-agent", "edu.general-agent"}
+                else ["tutoring.web_search"]
+                if doc["id"] == "edu.talk-plan"
                 else []
             )
             for doc in workspace.values()

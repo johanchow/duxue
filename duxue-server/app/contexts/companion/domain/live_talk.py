@@ -18,6 +18,9 @@ class TalkBrief:
     include_context: bool = False
     greeting: str | None = None
     review_instructions: str | None = None
+    goal: str | None = None
+    method: str | None = None
+    material: str | None = None
     language: str | None = None
     role: str | None = None
     speech_rate: float = 1.0
@@ -54,6 +57,9 @@ class LiveTalkSession:
             agreement="",
             greeting=None,
             review_instructions=None,
+            goal=None,
+            method=None,
+            material=None,
             language=None,
             role=None,
         )
@@ -65,6 +71,9 @@ class LiveTalkSession:
         clarify: bool,
         greeting: str | None,
         review_instructions: str | None = None,
+        goal: str | None = None,
+        method: str | None = None,
+        material: str | None = None,
         language: str | None = None,
         role: str | None = None,
     ):
@@ -78,6 +87,9 @@ class LiveTalkSession:
                 agreement="" if clarify else preview,
                 greeting=None if clarify else greeting,
                 review_instructions=None if clarify else review_instructions,
+                goal=None if clarify else goal,
+                method=None if clarify else method,
+                material=None if clarify else material,
                 language=None if clarify else language,
                 role=None if clarify else role,
             ),

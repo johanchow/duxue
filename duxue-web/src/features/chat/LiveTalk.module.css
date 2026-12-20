@@ -82,6 +82,64 @@
 .dialog p[role='alert'] {
   color: #a02524;
 }
+.optionBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f4f8f7;
+}
+.reportCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #192e30;
+  cursor: pointer;
+}
+.reportCheck input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #10645e;
+  cursor: pointer;
+}
+.planCard,
+.reportCriteria {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f8f7;
+  font-size: 14px;
+}
+.planCard strong,
+.reportCriteria strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #192e30;
+}
+.planGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+.planGrid dt {
+  color: #496161;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.planGrid dd {
+  margin: 0;
+  color: #192e30;
+  overflow-wrap: anywhere;
+}
+.reportCriteria p {
+  margin: 0;
+}
 .dialog details {
   margin: 12px 0;
   padding: 10px 12px;

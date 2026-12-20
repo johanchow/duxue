@@ -168,6 +168,8 @@ def talk_plan(*, payload, images=None, inspected_crops=None):
         "actor_role",
         "review_requested",
         "board_mode",
+        "search_results",
+        "remaining_search_budget",
         "required_output_fields",
         "validation_error",
     ):

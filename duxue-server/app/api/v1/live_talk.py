@@ -55,9 +55,17 @@ def view(row):
         "revision": brief.revision,
         "minutes": brief.minutes,
         "speech_rate": brief.speech_rate,
+        "goal": brief.goal,
+        "method": brief.method,
+        "material": brief.material,
         "language": brief.language,
         "role": brief.role,
         "preview": row.preview,
+        "review_instructions": (
+            brief.review_instructions
+            if row.review_status != "skipped" and row.status != "clarify"
+            else None
+        ),
         "review_status": row.review_status,
         "review": row.review,
         "recording": False,

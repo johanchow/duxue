@@ -160,9 +160,11 @@ export function Meeting(p: Props) {
             ? pick('正在思考', 'Thinking')
             : p.manual && !p.speaking
               ? pick('等待你开始发言', 'Waiting for your turn')
-              : local
-                ? pick('正在听你说', 'Listening')
-                : pick('正在聆听', 'Listening');
+              : p.muted
+                ? pick('麦克风已静音', 'Microphone muted')
+                : local
+                  ? pick('正在听你说', 'Listening')
+                  : pick('正在聆听', 'Listening');
   function tool(
     icon: keyof typeof icons,
     label: string,

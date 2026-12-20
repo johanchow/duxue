@@ -6,8 +6,12 @@ export type Talk = {
   revision: number;
   minutes?: number;
   speech_rate?: number;
+  goal?: string | null;
+  method?: string | null;
+  material?: string | null;
   language?: string | null;
   role?: string | null;
+  review_instructions?: string | null;
   voice_available: boolean;
   ai_first: boolean;
   status: string;

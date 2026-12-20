@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type Engine from 'aliyun-auikit-aicall';
-import { talkApi, type Talk, type TalkReport } from '../../api/live-talk';
+import { talkApi, type Talk } from '../../api/live-talk';
 import { useI18n } from '../../i18n';
 import { BoardCaptions } from './boardCaptions';
 import { bindCallExit, watchTurnControls } from './turnControls';
@@ -30,12 +30,8 @@ export function LiveTalk({
     undefined,
   );
   const [goal, setGoal] = useState(initial);
-  const [answer, setAnswer] = useState('');
-  const [minutes, setMinutes] = useState(15);
+  const lastGoal = useRef(initial);
   const [speechRate, setSpeechRate] = useState(1.0);
-  const [background, setBackground] = useState('');
-  const [context, setContext] = useState(false);
-  const [reports, setReports] = useState<TalkReport[]>();
   const [saved, setSaved] = useState<string[]>([]);
   const [review, setReview] = useState(false);
   const [talk, setTalk] = useState<Talk>();
@@ -166,19 +162,14 @@ export function LiveTalk({
   }
 
   async function prepare() {
-    const next =
-      talk && answer.trim()
-        ? await api.answer(talk, answer.trim())
-        : await api.prepare(
-            goal,
-            review,
-            minutes,
-            background,
-            context,
-            speechRate,
-          );
+    const text = goal.trim();
+    if (!text) return;
+    if (!talk) lastGoal.current = text;
+    const next = talk
+      ? await api.answer(talk, text)
+      : await api.prepare(text, review);
     setTalk(next);
-    setAnswer('');
+    setGoal('');
   }
 
   async function join() {
@@ -278,7 +269,10 @@ export function LiveTalk({
       const room = await api.join(id, talk.revision);
       liveId.current = id;
       if (leaving.current) return finish();
-      callTimer.current = setTimeout(() => void finish(), minutes * 60000);
+      callTimer.current = setTimeout(
+        () => void finish(),
+        (talk.minutes ?? 15) * 60000,
+      );
       if (room.board_protocol === 'caption_v1') frames = new BoardCaptions();
       await rtc.call(room.user_id, {
         instanceId: room.instance_id,
@@ -416,8 +410,13 @@ export function LiveTalk({
           }}
           onMute={() =>
             void run(async () => {
-              await engine.current?.mute(!muted);
-              setMuted(!muted);
+              const nextMuted = !muted;
+              await engine.current?.mute(nextMuted);
+              setMuted(nextMuted);
+              if (nextMuted) {
+                clearTimeout(silence.current.me);
+                setMe(false);
+              }
             })
           }
           send={async (text) => {
@@ -466,121 +465,92 @@ export function LiveTalk({
             maxLength={4000}
             disabled={busy}
             rows={4}
-            placeholder={pick(
-              '比如，你来扮演面试官，围绕项目经历追问。',
-              'For example, interview me about a recent project.',
-            )}
-            onChange={(e) => {
-              setGoal(e.target.value);
-              setAnswer('');
-              setTalk(undefined);
-            }}
+            placeholder={
+              talk?.status === 'clarify'
+                ? pick('回答上面的问题', 'Answer the question')
+                : talk?.status === 'ready'
+                  ? pick(
+                      '如需补充或修改本场安排，可在此重新输入',
+                      'Enter any changes or additions here',
+                    )
+                  : pick(
+                      '比如，你来扮演面试官，围绕项目经历追问。',
+                      'For example, interview me about a recent project.',
+                    )
+            }
+            onChange={(e) => setGoal(e.target.value)}
           />
-          <details>
-            <summary>
-              {pick('时长、语速与背景材料', 'Duration, speed and background')} ·{' '}
-              {minutes} {pick('分钟', 'min')} · {speechRate}x
-            </summary>
-            <label>
-              {pick('时长上限（分钟）', 'Time limit (minutes)')}
-              <select
-                disabled={busy}
-                value={minutes}
-                onChange={(e) => {
-                  setMinutes(Number(e.target.value));
-                  setTalk(undefined);
-                  setAnswer('');
-                }}
-              >
-                {Array.from({ length: 15 }, (_, i) => (
-                  <option key={i} value={i + 1}>
-                    {i + 1}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {pick('AI 语速', 'AI speech rate')}
-              <select
-                disabled={busy}
-                value={speechRate}
-                onChange={(e) => {
-                  setSpeechRate(Number(e.target.value));
-                  setTalk(undefined);
-                  setAnswer('');
-                }}
-              >
-                <option value={0.75}>{pick('0.75x（很慢）', '0.75x (Very slow)')}</option>
-                <option value={0.9}>{pick('0.9x（较慢）', '0.9x (Slow)')}</option>
-                <option value={1.0}>{pick('1.0x（正常）', '1.0x (Normal)')}</option>
-                <option value={1.15}>{pick('1.15x（较快）', '1.15x (Fast)')}</option>
-                <option value={1.3}>{pick('1.3x（快速）', '1.3x (Very fast)')}</option>
-              </select>
-            </label>
-            <textarea
-              maxLength={8000}
-              disabled={busy}
-              value={background}
-              rows={3}
-              placeholder={pick(
-                '可粘贴简历、讲稿或其他背景材料',
-                'Paste relevant background here',
-              )}
-              onChange={(e) => {
-                setBackground(e.target.value);
-                setTalk(undefined);
-                setAnswer('');
-              }}
-            />
-            <label>
+          <div className={styles.optionBar}>
+            <label className={styles.reportCheck}>
               <input
                 type="checkbox"
+                checked={review}
                 disabled={busy}
-                checked={context}
                 onChange={(e) => {
-                  setContext(e.target.checked);
-                  setTalk(undefined);
-                  setAnswer('');
+                  setReview(e.target.checked);
+                  if (talk) {
+                    if (!goal.trim() && lastGoal.current) {
+                      setGoal(lastGoal.current);
+                    }
+                    setTalk(undefined);
+                  }
                 }}
               />
-              {pick(
-                '参考本对话中我最近的 4 条文字输入',
-                'Use my last four text inputs in this chat',
-              )}
+              <span>{pick('是否需要报告', 'Generate a report afterwards')}</span>
             </label>
-          </details>
-          {talk?.status === 'ready' && (talk.language || talk.role) && (
-            <p>
-              {talk.language
-                ? `${pick('语言', 'Language')}：${talk.language}`
-                : ''}
-              {talk.language && talk.role ? ' · ' : ''}
-              {talk.role ? `${pick('扮演角色', 'Role')}：${talk.role}` : ''}
-            </p>
+          </div>
+          {talk?.status === 'clarify' && talk.preview && (
+            <p aria-live="polite">{talk.preview}</p>
           )}
-          <p aria-live="polite">{talk?.preview}</p>
-          {talk && ['clarify', 'ready'].includes(talk.status) && (
-            <textarea
-              value={answer}
-              disabled={busy}
-              rows={2}
-              maxLength={2000}
-              placeholder={
-                talk.status === 'clarify'
-                  ? pick('回答上面的问题', 'Answer the question')
-                  : pick('补充或调整安排（可选）', 'Adjust the plan (optional)')
-              }
-              onChange={(e) => setAnswer(e.target.value)}
-            />
-          )}
-
-          {talk?.status === 'ready' && (
-            <p>
-              {pick(
-                '目前会自动判断发言结束，长时间停顿时 AI 可能提前回应。',
-                'Long pauses may trigger a response before you finish.',
-              )}
-            </p>
+          {talk?.status === 'ready' &&
+            (talk.goal ||
+              talk.method ||
+              talk.material ||
+              talk.language ||
+              talk.role) && (
+              <div className={styles.planCard}>
+                <strong>{pick('本场对谈确认', 'Session summary')}</strong>
+                <dl className={styles.planGrid}>
+                  {talk.goal && (
+                    <>
+                      <dt>{pick('目标', 'Goal')}</dt>
+                      <dd>{talk.goal}</dd>
+                    </>
+                  )}
+                  {talk.method && (
+                    <>
+                      <dt>{pick('方式', 'Method')}</dt>
+                      <dd>{talk.method}</dd>
+                    </>
+                  )}
+                  {talk.material && (
+                    <>
+                      <dt>{pick('材料', 'Material')}</dt>
+                      <dd>{talk.material}</dd>
+                    </>
+                  )}
+                  {talk.language && (
+                    <>
+                      <dt>{pick('语言', 'Language')}</dt>
+                      <dd>{talk.language}</dd>
+                    </>
+                  )}
+                  {talk.role && (
+                    <>
+                      <dt>{pick('各自角色', 'Roles')}</dt>
+                      <dd>{talk.role}</dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            )}
+          {talk?.status === 'ready' && review && talk.review_instructions && (
+            <div className={styles.reportCriteria}>
+              <strong>
+                {pick('报告评价维度与标准', 'Report evaluation criteria')}
+              </strong>
+              <p>{talk.review_instructions}</p>
+            </div>
           )}
           {talk?.voice_available === false && (
             <p role="status">
@@ -590,70 +560,23 @@ export function LiveTalk({
               )}
             </p>
           )}
-          <label>
-            <input
-              type="checkbox"
-              checked={review}
-              disabled={busy}
-              onChange={(e) => {
-                setReview(e.target.checked);
-                setAnswer('');
-                setTalk(undefined);
-              }}
-            />
-            {pick('根据对谈转写生成复盘', 'Review the transcript afterwards')}
-          </label>
-          <p>
-            {pick(
-              '最多 15 分钟。语音由阿里云实时处理，不录音。文字发言保存在本次对话中，开启复盘后会保存转写。',
-              'Up to 15 minutes. Alibaba Cloud processes audio live without recording. Text is saved, and review also saves the transcript.',
-            )}
-          </p>
-          <details
-            onToggle={(e) => {
-              if (e.currentTarget.open && !reports)
-                void run(async () => setReports(await api.reports()));
-            }}
-          >
-            <summary>
-              {pick('本对话的复盘报告', 'Reports in this chat')}
-            </summary>
-            <p>
-              {pick(
-                '临时报告保留 7 天，保存后可在本对话中回看。',
-                'Temporary reports expire after seven days. Save to keep them in this chat.',
-              )}
-            </p>
-            {reports?.length === 0 && (
-              <p>{pick('暂无报告', 'No reports yet')}</p>
-            )}
-            {reports?.map((item) => (
-              <details key={item.session_id}>
-                <summary>{item.title}</summary>
-                <p style={{ whiteSpace: 'pre-wrap' }}>{item.feedback}</p>
-                {!item.saved && saveButton(item.session_id)}
-              </details>
-            ))}
-          </details>
           <footer>
             <button
               className={styles.primary}
               disabled={
                 busy ||
-                !goal.trim() ||
-                (talk?.status === 'clarify' && !answer.trim()) ||
-                (talk?.status === 'ready' &&
-                  !answer.trim() &&
-                  !talk.voice_available)
+                (talk?.status === 'ready'
+                  ? !goal.trim() && !talk.voice_available
+                  : !goal.trim())
               }
               onClick={() =>
-                run(talk?.status === 'ready' && !answer.trim() ? join : prepare)
+                run(talk?.status === 'ready' && !goal.trim() ? join : prepare)
               }
             >
               {busy
                 ? pick('请稍候…', 'Please wait…')
-                : talk && (answer.trim() || talk.status === 'clarify')
-                  ? pick('补充安排', 'Update plan')
+                : talk && (goal.trim() || talk.status === 'clarify')
+                  ? pick('更新安排', 'Update plan')
                   : talk?.status === 'ready'
                     ? pick('开始对谈', 'Start call')
                     : pick('预览安排', 'Preview')}
