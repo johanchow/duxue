@@ -753,7 +753,12 @@ def test_stage_kit_geometry_primitives_build_exact_triangle_to_parallelogram():
         var para = kit.orderCCW([A, B, tri2[0], C]);
         world.polygon([A, B, C], { fill: 'rgba(14,165,233,0.25)', stroke: kit.COLORS.primary });
         world.polygon(tri2, { fill: 'rgba(249,115,22,0.25)', stroke: kit.COLORS.accent });
-        world.polygon(para, { fill: 'none', stroke: kit.COLORS.slate, 'stroke-dasharray': '4 3' });
+        world.polygon(para, { fill: 'none', stroke: kit.COLORS.slate, dash: '4 3' });
+        world.axes({ step: { x: 2, y: 1 } });
+        var lEl = world.line(A, B, { stroke: kit.COLORS.ink, strokeWidth: 2.4, dash: '4 3' });
+        var aEl = world.arrow(A, C, { color: kit.COLORS.primary, strokeWidth: 2.2, label: 'AC' });
+        world.point(M, { label: 'M' });
+        world.label(B, 'B');
         window.__GEO_RESULT__ = {
           tri1Area: kit.polygonArea([A, B, C]),
           tri2Area: kit.polygonArea(tri2),
@@ -761,6 +766,10 @@ def test_stage_kit_geometry_primitives_build_exact_triangle_to_parallelogram():
           reflectedC: kit.reflectPoint(C, A, B),
           vecLen: kit.vecLen(kit.vecSub(B, A)),
           polyCount: world.svg.querySelectorAll('polygon').length,
+          lineX1: lEl.getAttribute('x1'),
+          lineStrokeWidth: lEl.getAttribute('stroke-width'),
+          lineDash: lEl.getAttribute('stroke-dasharray'),
+          arrowX2: aEl.getAttribute('x2'),
         };
       })();
       </script>
@@ -779,6 +788,10 @@ def test_stage_kit_geometry_primitives_build_exact_triangle_to_parallelogram():
             assert res["reflectedC"][1] == pytest.approx(-3.0, abs=1e-6)
             assert res["vecLen"] == pytest.approx(6.0, abs=1e-6)
             assert res["polyCount"] == 3
+            assert res["lineX1"] != "NaN" and float(res["lineX1"]) >= 0
+            assert res["lineStrokeWidth"] == "2.4"
+            assert res["lineDash"] == "4 3"
+            assert res["arrowX2"] != "NaN" and float(res["arrowX2"]) >= 0
             page.close()
         finally:
             browser.close()

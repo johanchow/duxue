@@ -122,11 +122,30 @@
     function scaleX(dw) { return (dw / (xMax - xMin)) * plotW; }
     function scaleY(dh) { return (dh / (yMax - yMin)) * plotH; }
 
+    var ATTR_ALIAS = {
+      strokeWidth: 'stroke-width',
+      dash: 'stroke-dasharray',
+      strokeDasharray: 'stroke-dasharray',
+      fontSize: 'font-size',
+      fontWeight: 'font-weight',
+      textAnchor: 'text-anchor',
+      fillOpacity: 'fill-opacity',
+      strokeOpacity: 'stroke-opacity',
+      strokeLinecap: 'stroke-linecap',
+      strokeLinejoin: 'stroke-linejoin',
+    };
+
+    function _isPt(v) {
+      return Array.isArray(v) || (v !== null && typeof v === 'object' && 'x' in v && 'y' in v);
+    }
+
     function add(tag, attrs, parent) {
       var node = document.createElementNS(SVG_NS, tag);
       if (attrs) {
         Object.keys(attrs).forEach(function (k) {
-          if (attrs[k] !== undefined && attrs[k] !== null) node.setAttribute(k, String(attrs[k]));
+          if (attrs[k] !== undefined && attrs[k] !== null) {
+            node.setAttribute(ATTR_ALIAS[k] || k, String(attrs[k]));
+          }
         });
       }
       (parent || layer).appendChild(node);
@@ -148,6 +167,12 @@
     }
 
     function line(x1, y1, x2, y2, attrs, parent) {
+      if (_isPt(x1) && _isPt(y1)) {
+        var p1 = _xy(x1), p2 = _xy(y1);
+        parent = y2;
+        attrs = x2;
+        x1 = p1[0]; y1 = p1[1]; x2 = p2[0]; y2 = p2[1];
+      }
       var a = toPx(x1, y1), b = toPx(x2, y2);
       return add('line', Object.assign({
         x1: a.x.toFixed(1), y1: a.y.toFixed(1),
@@ -156,6 +181,13 @@
     }
 
     function label(wx, wy, text, optsLabel, parent) {
+      if (_isPt(wx)) {
+        var lp = _xy(wx);
+        parent = optsLabel;
+        optsLabel = text;
+        text = wy;
+        wx = lp[0]; wy = lp[1];
+      }
       var o = optsLabel || {};
       var p = toPx(wx, wy);
       var pad = 10;
@@ -174,15 +206,23 @@
     }
 
     function arrow(x1, y1, x2, y2, optsArrow, parent) {
+      if (_isPt(x1) && _isPt(y1)) {
+        var ap1 = _xy(x1), ap2 = _xy(y1);
+        parent = y2;
+        optsArrow = x2;
+        x1 = ap1[0]; y1 = ap1[1]; x2 = ap2[0]; y2 = ap2[1];
+      }
       var o = optsArrow || {};
+      var strokeColor = o.color || o.stroke || COLORS.primary;
       var node = line(x1, y1, x2, y2, {
-        stroke: o.color || COLORS.primary,
-        'stroke-width': o.width || 3,
+        stroke: strokeColor,
+        'stroke-width': o.strokeWidth || o.width || 3,
+        'stroke-dasharray': o.dash || o.strokeDasharray,
         'marker-end': 'url(#dx-kit-arrow)',
       }, parent);
       if (o.label) {
         label((x1 + x2) / 2, (y1 + y2) / 2, o.label, {
-          fill: o.color || COLORS.primary,
+          fill: strokeColor,
           dx: o.labelDx || 14,
           dy: o.labelDy || -4,
           anchor: o.anchor || 'start',
@@ -195,7 +235,8 @@
 
     function axes(optsAxes, parent) {
       var o = optsAxes || {};
-      var stepX = o.stepX || 1, stepY = o.stepY || 1;
+      var stepX = o.stepX || (o.step && o.step.x) || 1;
+      var stepY = o.stepY || (o.step && o.step.y) || 1;
       for (var gx = Math.ceil(xMin / stepX) * stepX; gx <= xMax; gx += stepX) {
         line(gx, yMin, gx, yMax, { stroke: COLORS.grid, 'stroke-width': 1 }, parent);
       }
@@ -233,12 +274,18 @@
         d: segs.join(' '),
         fill: 'none',
         stroke: o.color || COLORS.primary,
-        'stroke-width': o.width || 2.8,
-        'stroke-dasharray': o.dashed ? '6 4' : undefined,
+        'stroke-width': o.strokeWidth || o.width || 2.8,
+        'stroke-dasharray': o.dash || (o.dashed ? '6 4' : undefined),
       }, parent);
     }
 
     function point(wx, wy, optsPt, parent) {
+      if (_isPt(wx)) {
+        var pp = _xy(wx);
+        parent = optsPt;
+        optsPt = wy;
+        wx = pp[0]; wy = pp[1];
+      }
       var o = optsPt || {};
       var p = toPx(wx, wy);
       var g = add('g', o.draggable ? { 'data-draggable': 'true', id: o.id, style: 'cursor:grab;' } : { id: o.id }, parent);
