@@ -29,6 +29,12 @@ export function CoursewareProblemCard({
   }, [coursewareId, model.photoCount]);
 
   useEffect(() => {
+    if (isDrafting && model.hasVerifiedSolution) {
+      setShowSolution(true);
+    }
+  }, [isDrafting, model.hasVerifiedSolution]);
+
+  useEffect(() => {
     if (!expanded || model.photoCount <= 0 || loadedFor === coursewareId) return;
     let live = true;
     api(`guardian/courseware/${coursewareId}/photos`)

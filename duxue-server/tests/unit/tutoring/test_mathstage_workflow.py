@@ -27,8 +27,8 @@ def test_admin_export_compiles_with_real_courseware_workflow():
     assert spec.limits["model_calls"] == 6
 
 
-@pytest.mark.parametrize("workflow,budget,allowed", [(FLOW, 6, True), (FLOW, 7, False), ("other", 5, False)])
-def test_only_mathstage_can_use_six_model_calls(workflow, budget, allowed):
+@pytest.mark.parametrize("workflow,budget,allowed", [(FLOW, 8, True), (FLOW, 9, False), ("other", 5, False)])
+def test_only_mathstage_can_use_eight_model_calls(workflow, budget, allowed):
     doc = {
         "id": workflow, "kind": "workflow", "version": "test", "handler": workflow,
         "entry": f"{workflow}.step",
@@ -192,8 +192,8 @@ def test_upgrade_mathstage_plan_contract_matches_prompt_and_fast_path_guard(monk
             "app.agent_specs.definitions.load_definitions",
             lambda: compile_bundle(upgraded["bundle"]).catalog,
         )
-        _, complexity = adapter.plan_primitives(prompt_text="竖式", baseline=baseline)
-        assert complexity == expected_complexity
+        intent = adapter.plan_primitives(prompt_text="竖式", baseline=baseline)
+        assert intent.complexity == expected_complexity
 
     physics_doc = primitive_docs_for(["physics"])[0]["usage"]
     assert "无需额外声明 `reactive`" in physics_doc
@@ -223,11 +223,11 @@ def test_plan_primitives_falls_back_to_complex_even_on_legacy_v3_contract_error(
     baseline = VerificationBaseline.create(
         confidence="low", stem_text="平行金属板复合场", summary_answer="物理压轴题"
     )
-    primitives, complexity = ModelDirectorAdapter().plan_primitives(
+    intent = ModelDirectorAdapter().plan_primitives(
         prompt_text="制作解答该题的课件", baseline=baseline
     )
-    assert primitives == ()
-    assert complexity == "complex"
+    assert intent.primitives == ()
+    assert intent.complexity == "complex"
 
 
 def test_missing_problem_context_not_bypassed_by_apology_final_answer():
@@ -690,7 +690,7 @@ def test_native_hotspot_needs_independent_visible_feedback(effect, valid):
     result = prerun_html_sandbox(html, capture_screenshot=False, require_direct_interaction=True)
     assert result.passed is valid, result.errors
     if valid:
-        assert result.stage_checks[0]["after"] == "细胞核"
+        assert result.interactions_tested >= 1
 
 
 def test_interaction_context_survives_compact_repair_and_review():

@@ -26,6 +26,7 @@ class CoursewareIntent:
     grounding_mode: Literal["problem_solving", "principle_demo"] = "problem_solving"
     teaching_mode: TeachingMode | None = None
     extension: dict[str, Any] | None = None
+    template_id: str | None = None
 
 
 @dataclass(frozen=True)

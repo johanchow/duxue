@@ -70,7 +70,11 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         else:
             IDS[unit_id].model_validate(payload)
     elif unit_id in MATHSTAGE_UNITS:
-        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v6":
+        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v7":
+            from app.agent_specs.mathstage import TemplateDualModeInteractionPlan
+
+            TemplateDualModeInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v6":
             from app.agent_specs.mathstage import DualModeInteractionPlan
 
             DualModeInteractionPlan.model_validate(payload)
@@ -86,6 +90,14 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             from app.agent_specs.mathstage import ActionCoursewarePlan
 
             ActionCoursewarePlan.model_validate(payload)
+        elif unit_id in {"courseware.author", "courseware.author-fast"} and unit.output_contract == f"{unit_id}.output.v4":
+            from app.agent_specs.mathstage import ShellHtmlDraft
+
+            ShellHtmlDraft.model_validate(payload)
+        elif unit_id == "courseware.revise" and unit.output_contract == f"{unit_id}.output.v4":
+            from app.agent_specs.mathstage import ShellHtmlRevision
+
+            ShellHtmlRevision.model_validate(payload)
         elif unit_id in {"courseware.author", "courseware.author-fast"} and unit.output_contract == f"{unit_id}.output.v3":
             from app.agent_specs.mathstage import SceneHtmlDraft
 

@@ -18,8 +18,39 @@ AUTHOR_FAST = "courseware.author-fast"
 REVISE = "courseware.revise"
 REVIEW = "courseware.review"
 SANDBOX = "media.script_sandbox_prerun"
-# Author + two sandbox repairs + review + teaching repair + final review.
-MAX_MODEL_CALLS = 6
+# Author + up to two sandbox repairs + up to two review repairs + reviews (bounded by 120s window).
+MAX_MODEL_CALLS = 8
+
+LATEST_CONTRACTS: dict[str, str] = {
+    PLAN: f"{PLAN}.output.v7",
+    AUTHOR: f"{AUTHOR}.output.v4",
+    AUTHOR_FAST: f"{AUTHOR_FAST}.output.v4",
+    REVISE: f"{REVISE}.output.v4",
+    REVIEW: f"{REVIEW}.output.v2",
+}
+
+
+def detect_contract_drift(files_or_units: dict | None) -> list[dict[str, str]]:
+    """Detect when active Admin bundle contracts lag behind the latest code-supported MathStage contracts."""
+    if not isinstance(files_or_units, dict):
+        return []
+    drifts: list[dict[str, str]] = []
+    for unit_id, latest in LATEST_CONTRACTS.items():
+        prefix = "gates" if unit_id == REVIEW else "agents"
+        doc = files_or_units.get(f"{prefix}/{unit_id}.json") or files_or_units.get(unit_id)
+        if doc is None:
+            continue
+        active = doc.get("output_contract") if isinstance(doc, dict) else getattr(doc, "output_contract", None)
+        if active and active != latest:
+            drifts.append(
+                {
+                    "unit_id": unit_id,
+                    "active": str(active),
+                    "latest": latest,
+                    "message": f"{unit_id} 当前生效 {active}，落后于代码最新 {latest}（新架构能力未启用）",
+                }
+            )
+    return drifts
 
 
 class CoursewarePlan(BaseModel):
@@ -75,6 +106,10 @@ class ExtensionIntent(BaseModel):
 class DualModeInteractionPlan(GroundingInteractionPlan):
     teaching_mode: Literal["problem_walkthrough", "concept_exploration"] = "concept_exploration"
     extension: ExtensionIntent | None = None
+
+
+class TemplateDualModeInteractionPlan(DualModeInteractionPlan):
+    template_id: Literal["buoyancy_caochong"] | None = None
 
 
 class LearningAction(BaseModel):
@@ -156,6 +191,22 @@ class SceneHtmlRevision(HtmlRevision):
     scene_spec: BoardSceneSpec | None = None
 
 
+class ShellHtmlDraft(HtmlDraft):
+    runtime_libs: list[
+        Literal[
+            "kit", "shell", "katex", "three", "arith", "geom", "board-v1", "reactive", "physics", "chem"
+        ]
+    ] = Field(default_factory=list)
+
+
+class ShellHtmlRevision(HtmlRevision):
+    runtime_libs: list[
+        Literal[
+            "kit", "shell", "katex", "three", "arith", "geom", "board-v1", "reactive", "physics", "chem"
+        ]
+    ] = Field(default_factory=list)
+
+
 class ReviewResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     passed: StrictBool
@@ -211,7 +262,7 @@ def bindings_for(files) -> dict[str, set[str]]:
         wf = files.get(f"workflows/{FLOW}.json") or {}
         nodes = wf.get("nodes") or []
         plan = files.get(f"agents/{PLAN}.json") or {}
-        if plan.get("output_contract") in {PLAN + ".output.v5", PLAN + ".output.v6"} or any(
+        if plan.get("output_contract") in {PLAN + ".output.v5", PLAN + ".output.v6", PLAN + ".output.v7"} or any(
             isinstance(n, dict) and n.get("id") == f"{FLOW}.grounding" for n in nodes
         ):
             return GROUNDING_BINDINGS
@@ -232,6 +283,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
+        template_dual_plan = name == PLAN and files is not None and (
+            files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v7"
+        )
         dual_mode_plan = name == PLAN and files is not None and (
             files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v6"
         )
@@ -249,6 +303,11 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
                 == PLAN + ".output.v3"
             )
         )
+        shell_contract = name in {AUTHOR, AUTHOR_FAST, REVISE} and (
+            files is not None
+            and files.get(f"agents/{name}.json", {}).get("output_contract")
+            == name + ".output.v4"
+        )
         scene_contract = name in {AUTHOR, AUTHOR_FAST, REVISE} and (
             (files is None and include_legacy_v3)
             or (
@@ -257,7 +316,7 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
                 == name + ".output.v3"
             )
         )
-        versioned_libs = action_plan or scene_contract or (
+        versioned_libs = shell_contract or action_plan or scene_contract or (
             not gate
             and files is not None
             and files.get(f"agents/{name}.json", {}).get("output_contract")
@@ -289,12 +348,14 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             + (
                 ".output.v2"
                 if scientific_review
+                else ".output.v7"
+                if template_dual_plan
                 else ".output.v6"
                 if dual_mode_plan
                 else ".output.v5"
                 if grounding_plan
                 else ".output.v4"
-                if lightweight
+                if lightweight or shell_contract
                 else ".output.v3"
                 if action_plan or scene_contract
                 else ".output.v2"
@@ -313,12 +374,18 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
         output_model = (
             ScientificReviewResult
             if scientific_review
+            else TemplateDualModeInteractionPlan
+            if template_dual_plan
             else DualModeInteractionPlan
             if dual_mode_plan
             else GroundingInteractionPlan
             if grounding_plan
             else InteractionPlan
             if lightweight
+            else ShellHtmlRevision
+            if shell_contract and name == REVISE
+            else ShellHtmlDraft
+            if shell_contract
             else ActionCoursewarePlan
             if action_plan
             else SceneHtmlRevision

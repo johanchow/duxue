@@ -719,7 +719,8 @@ def _exercise_native_controls(
                 tested += 1
                 if after_ext_text != before_ext_text or after_ext_vis != before_ext_vis:
                     effective_btns += 1
-                    if is_continuous_shell:
+                    is_stepper_only_btn = txt in {"上一步", "下一步", "上一页", "下一页", "Prev", "Next", "◀ 上一步", "下一步 ▶"}
+                    if is_continuous_shell or (not is_stepper_only_btn and teaching_mode != "concept_exploration"):
                         direct_tested += 1
                     if frames is not None and len(frames) < 4:
                         lbl = (btn.get_attribute("id") or txt or f"btn#{clicked_btns}")[:24]
@@ -746,9 +747,9 @@ def _exercise_native_controls(
             errors.append(
                 "互动探索不可退化为纯翻页静态课件: 请至少提供 1 个直接操纵或科学变量控件（滑块/拖拽点/开关/步进操作）并真实联动模型"
             )
-        elif effective_btns == 0:
+        else:
             errors.append(
-                "缺少直接操纵交互控件: 页面仅含静态内容或无效按钮，请至少提供 1 个可实时联动画面的"
+                "缺少直接操纵交互控件: 页面仅含静态内容或翻页按钮，请至少提供 1 个可实时联动画面的"
                 "滑块（input[type=range]）、拖拽点（data-draggable）、开关（checkbox）、下拉选择（select）或有效互动按钮"
             )
 

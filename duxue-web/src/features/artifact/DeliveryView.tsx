@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MathStageHost } from '../../renderers/MathStageHost';
+import { CoursewareProblemCard } from './components/CoursewareProblemCard';
+import { buildProblemCardModel, type ProblemCardModel } from './problemCardModel';
 import { api } from '../../api';
 import {
   deliveryPath,
@@ -54,6 +56,26 @@ export function DeliveryView({
   const [active, setActive] = useState(
     () => !document.hidden && navigator.onLine,
   );
+  const [problemModel, setProblemModel] = useState<ProblemCardModel | null>(null);
+  const [showProblem, setShowProblem] = useState(false);
+
+  useEffect(() => {
+    setProblemModel(null);
+    setShowProblem(false);
+    if (!direct) return;
+    let live = true;
+    api(`guardian/courseware/${target.id}${target.version ? `?version=${target.version}` : ''}`)
+      .then((d) => {
+        if (!live) return;
+        setProblemModel(buildProblemCardModel(d));
+      })
+      .catch(() => {
+        // Non-courseware or unavailable source metadata: keep fullscreen stage unaffected.
+      });
+    return () => {
+      live = false;
+    };
+  }, [direct, target.id, target.version]);
   const key = keyOf(target);
   const review = reviews[key] ?? empty;
   const reviewing = view.mode === 'prepare';
@@ -147,13 +169,36 @@ export function DeliveryView({
   return (
     <main className={direct ? 'delivery delivery-direct' : 'delivery'}>
       {direct ? (
-        <button
-          type="button"
-          className="delivery-exit-float"
-          onClick={leave}
-        >
-          {pick('退出全屏', 'Exit')}
-        </button>
+        <>
+          <div className="delivery-float-actions">
+            {problemModel && (
+              <button
+                type="button"
+                className="delivery-exit-float"
+                aria-expanded={showProblem}
+                onClick={() => setShowProblem((on) => !on)}
+              >
+                {showProblem ? pick('收起原题', 'Hide Problem') : pick('查看原题', 'Original Problem')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="delivery-exit-float"
+              onClick={leave}
+            >
+              {pick('退出全屏', 'Exit')}
+            </button>
+          </div>
+          {showProblem && problemModel && (
+            <div className="delivery-problem-popover" role="region" aria-label={pick('全屏原题对照', 'Fullscreen original problem')}>
+              <CoursewareProblemCard
+                coursewareId={target.id}
+                model={problemModel}
+                isDrafting={false}
+              />
+            </div>
+          )}
+        </>
       ) : (
         <div className="delivery-topbar delivery-controls">
           <button onClick={leave}>

@@ -59,6 +59,8 @@ _FORBIDDEN_SVG_RE = re.compile(
     re.IGNORECASE,
 )
 _RUNTIME_LIB_GLOBAL_MARKERS: dict[str, tuple[str, ...]] = {
+    "kit": ("MathStageKit",),
+    "shell": ("MathStageShell",),
     "katex": ("katex.", "renderMathInElement", "katex-display"),
     "three": ("THREE.",),
     "arith": ("MathStageArith",),
@@ -311,9 +313,9 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         self,
         *,
         prompt_text: str,
-        baseline: VerificationBaseline,
+        baseline: VerificationBaseline | None,
         has_attachments: bool = False,
-    ) -> CoursewareIntent | tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[dict, ...]]:
+    ) -> CoursewareIntent:
         """Mode A progressive disclosure: ask courseware.plan for needed primitives & complexity."""
         from app.agent_specs.definitions import load_definitions
         from app.infrastructure.media.html_sandbox import (
@@ -321,26 +323,26 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             normalize_runtime_libs,
         )
 
-        lightweight = False
-        grounding_plan = False
-        dual_mode_plan = False
         try:
             with pin_release():
                 plan = load_definitions().units.get("courseware.plan")
                 if plan is None:
-                    return (), "complex"
-            dual_mode_plan = plan.output_contract == "courseware.plan.output.v6"
-            grounding_plan = dual_mode_plan or plan.output_contract == "courseware.plan.output.v5"
-            lightweight = grounding_plan or plan.output_contract == "courseware.plan.output.v4"
-            action_plan = plan.output_contract == "courseware.plan.output.v3"
+                    return CoursewareIntent((), "complex", {})
+            from app.infrastructure.media.stage_templates import (
+                TEMPLATE_CATALOG,
+                list_template_catalog,
+            )
+
             allowed = plan.output_schema["properties"]["recommended_primitives"]["items"]["enum"]
             user_msg = json.dumps(
                 {
                     "prompt_text": prompt_text,
-                    "subject": baseline.subject,
-                    "stem_text": baseline.stem_text[:600],
-                    **({"has_attachments": has_attachments} if grounding_plan else {}),
-                    **({"verification_baseline": baseline.to_dict()} if action_plan else {}),
+                    "subject": baseline.subject if baseline is not None else "",
+                    "stem_text": (baseline.stem_text or "")[:600]
+                    if baseline is not None
+                    else prompt_text[:600],
+                    "has_attachments": has_attachments,
+                    "available_templates": list_template_catalog(),
                     "primitive_catalog": [item for item in PRIMITIVE_CATALOG if item["id"] in allowed],
                 },
                 ensure_ascii=False,
@@ -365,36 +367,37 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 and set(primitives) <= {"arith", "katex"}
                 else "complex"
             )
-            if lightweight:
-                intent = (
-                    {key: data[key] for key in ("composition", "stages")}
-                    if data.get("composition") is not None and data.get("stages") is not None
-                    else {}
-                )
-                if intent and intent["composition"] != "single_stage":
-                    complexity = "complex"
-                raw_grounding = data.get("grounding_mode") if (grounding_plan or dual_mode_plan) else "problem_solving"
-                grounding_mode = (
-                    raw_grounding
-                    if raw_grounding in {"problem_solving", "principle_demo"}
-                    else "problem_solving"
-                )
-                raw_tmode = data.get("teaching_mode") if dual_mode_plan else None
-                teaching_mode = (
-                    raw_tmode
-                    if raw_tmode in {"problem_walkthrough", "concept_exploration"}
-                    else None
-                )
-                raw_ext = data.get("extension") if dual_mode_plan and isinstance(data.get("extension"), dict) else None
-                return CoursewareIntent(
-                    primitives,
-                    complexity,
-                    intent,
-                    grounding_mode,
-                    teaching_mode=teaching_mode,
-                    extension=raw_ext,
-                )
-            return primitives, complexity
+            intent = (
+                {key: data[key] for key in ("composition", "stages")}
+                if data.get("composition") is not None and data.get("stages") is not None
+                else {}
+            )
+            if intent and intent["composition"] != "single_stage":
+                complexity = "complex"
+            raw_grounding = data.get("grounding_mode")
+            grounding_mode = (
+                raw_grounding
+                if raw_grounding in {"problem_solving", "principle_demo"}
+                else "problem_solving"
+            )
+            raw_tmode = data.get("teaching_mode")
+            teaching_mode = (
+                raw_tmode
+                if raw_tmode in {"problem_walkthrough", "concept_exploration"}
+                else None
+            )
+            raw_ext = data.get("extension") if isinstance(data.get("extension"), dict) else None
+            raw_tpl = data.get("template_id")
+            template_id = str(raw_tpl) if isinstance(raw_tpl, str) and raw_tpl in TEMPLATE_CATALOG else None
+            return CoursewareIntent(
+                primitives,
+                complexity,
+                intent,
+                grounding_mode,
+                teaching_mode=teaching_mode,
+                extension=raw_ext,
+                template_id=template_id,
+            )
         except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
             from app.infrastructure.observability.telemetry import (
                 record_llm_failure_audit,
@@ -406,9 +409,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 error=str(exc),
             )
             logger.warning("courseware.plan fallback to complex path: %s", exc)
-            if lightweight:
-                return CoursewareIntent((), "complex", {})
-            return (), "complex"
+            return CoursewareIntent((), "complex", {})
 
     def draft_initial(
         self,
@@ -466,11 +467,17 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "严禁在课件中凭空编造具体小题的最终数值或表达式结论，也严禁在解答中写空洞敷衍的“需自行严格推导”；"
                 "请聚焦构建可调参数、实时联动画面的物理/数学情境交互探究模型，并在待核验小题处诚实标注「待核验」。"
             )
+        component = "courseware.author-fast" if fast_path else "courseware.author"
         if learning_actions:
             payload["learning_actions"] = list(learning_actions)
-        docs = primitive_docs_for(recommended_primitives)
+        docs = primitive_docs_for(("kit", "shell", *recommended_primitives))
         if docs:
             payload["available_primitives"] = docs
+        payload["shell_kit_preference"] = (
+            "优先在 runtime_libs 中声明 [\"kit\", \"shell\", ...] 并调用 window.MathStageShell.mount('#dx-app', ...) "
+            "+ window.MathStageKit（createWorld 世界坐标 / timeline 过程动画 / undef 边界），"
+            "省去手写 CSS 布局、顶栏 Tab 与推导列表胶水代码，将正文控制在精炼篇幅内。"
+        )
         if compact_mode:
             payload["compact_mode"] = True
             if interaction_plan is None:
@@ -493,7 +500,6 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             ]
             if image_parts:
                 user_msg = [{"type": "text", "text": user_msg}, *image_parts]
-        component = "courseware.author-fast" if fast_path else "courseware.author"
         data = _call_chat_json(
             component=component,
             model=self._model,
@@ -821,6 +827,11 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         }
         if interaction_plan:
             payload_dict["interaction_plan"] = interaction_plan
+        if critique:
+            payload_dict["repair_strategy"] = (
+                "【局部补丁优先、结构性重写兜底】优先使用 1–4 条精确 patches（html_document 留空 \"\"）"
+                "定点修复 critique 指出的函数/控件/公式；仅当需更换整体结构时才将 patches 置空并返回完整 html_document。"
+            )
         if focus_hints:
             payload_dict["focus_hints"] = focus_hints
         if source_image_urls:

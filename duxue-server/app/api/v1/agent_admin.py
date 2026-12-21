@@ -113,7 +113,9 @@ def catalog():
 def validate(body: ValidateInput):
     try:
         snapshot = compile_bundle(body.bundle)
-        from app.application.capabilities.tutoring.image_review import require_configuration
+        from app.application.capabilities.tutoring.image_review import (
+            require_configuration,
+        )
         try:
             require_configuration(body.bundle)
             runtime_errors = []
@@ -123,10 +125,14 @@ def validate(body: ValidateInput):
             from app.agent_specs.judge_preflight import probe_judge_contracts
 
             runtime_errors.extend(probe_judge_contracts(snapshot))
+        from app.agent_specs.mathstage import detect_contract_drift
+
+        contract_drift = detect_contract_drift(body.bundle.get("files") or {})
         return {
             "valid": True,
             "runtime_ready": not runtime_errors,
             "runtime_errors": runtime_errors,
+            "contract_drift": contract_drift,
             "digest": snapshot.digest,
             "compatibility": body.bundle["compatibility"],
         }

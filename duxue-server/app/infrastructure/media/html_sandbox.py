@@ -43,6 +43,20 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     },
 )
 PRIMITIVE_DOCS: dict[str, str] = {
+    "shell": (
+        "统一离线交互壳 `shell`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageShell`）：\n"
+        "严禁手写整页 CSS 布局、顶栏 Tab、推导列表或重置按钮！直接调用 `window.MathStageShell.mount('#dx-app', config)`：\n"
+        "- 互动探索模式：`{ composition: 'single_stage'|'continuous_scene', controlsTitle, stages: [{id,label}], readouts: [{key,label,unit,outputKey,digits}], controls: [{id,kind:'slider'|'stepper'|'action'|'presets', ...}] }`；\n"
+        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula}]}], allowFullSolution, fullSolution, extension?: {enabled,label,title,readouts,controls}, onChange, onExtensionAction }`。\n"
+        "自动接管响应式双视口布局、自上而下累积推导、切问进度保持、原题/拓展隔离与 `__DX_STAGE_STATE__`。"
+    ),
+    "kit": (
+        "科学绘图与时间调度底座 `kit`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageKit`）：\n"
+        "- 世界坐标（x 向右、y 向上，消灭 SVG y 轴倒置）：`const world = kit.createWorld({ container: shell.stageRoot, width, height, xRange, yRange })`，提供 `clear/axes/line/rect/arrow/curve/point/label/toPx/toWorld/bindDrag` 与 `kit.COLORS`；\n"
+        "- 极简数值与故障区分：正常值直接返回有限 `number`，数学无定义用 `kit.undef('原因')`，未测量用 `kit.pending('待测')`（原生 `NaN`/`Infinity` 自动判故障阻断）；\n"
+        "- 过程动画轻量时间轴：`const tl = kit.timeline({ duration, events: [{at:0.5, label:'碰撞接触', pauseMs:350}], onFrame(progress, ev) { ... } })`（自动支持播放/暂停/重播/倍速与沙箱 `seek` 中间帧采样）；\n"
+        "- 单源驱动：`kit.run({ shell, initialState, update, compute, draw })`。"
+    ),
     "reactive": (
         "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动登记至 `window.__MATHSTAGE_CONTROLS__` 供沙箱真实交互验收；严禁手写假 `store` 绕过）：\n"
         "- 状态读写：`const store = window.MathStageReactive.createStore({ a: 1, showAux: true, step: 0 })`；`store.get('a')`（单项）、`store.snapshot()`（全量快照）、`store.derived('delta', s => ...)`、`store.subscribe(snap => { ... })`、`store.set(k, v)` / `store.patch({...})` / `store.reset()`\n"
@@ -177,6 +191,9 @@ _STATIC_VIOLATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 _KATEX_FONT_URL_RE = re.compile(r"url\([^)]*fonts/[^)]*\)", re.IGNORECASE)
 _KATEX_AUTO_RENDER_INIT = """
 (function(){
+  if (window.katex && typeof window.renderMathInElement === 'function' && !window.katex.renderMathInElement) {
+    window.katex.renderMathInElement = window.renderMathInElement;
+  }
   function runKaTeX(){
     if (typeof window.renderMathInElement === 'function') {
       window.renderMathInElement(document.body, {

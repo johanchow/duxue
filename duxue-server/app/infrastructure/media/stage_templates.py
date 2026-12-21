@@ -63,6 +63,8 @@ TEMPLATE_CATALOG: dict[str, dict[str, Any]] = {
     "buoyancy_caochong": {
         "id": "buoyancy_caochong",
         "version": "1.0.0",
+        "title": "曹冲称象 · 等量代换浮力实验",
+        "use_when": "曹冲称象故事、等量代换称重与浮力吃水线对照实验（空船→大象上船→画水线→离船→装石头对齐水线→换石重验证）",
         "js_file": "buoyancy-caochong.js",
         "mount_fn": "mountBuoyancyCaochong",
         "schema": BuoyancyCaochongConfig,
@@ -73,6 +75,14 @@ TEMPLATE_CATALOG: dict[str, dict[str, Any]] = {
         "semantic_fields": frozenset({"title", "subject_name", "weight_item_name"}),
     }
 }
+
+
+def list_template_catalog() -> list[dict[str, str]]:
+    """Compact golden template descriptors for courseware.plan routing."""
+    return [
+        {"id": meta["id"], "title": meta["title"], "use_when": meta["use_when"]}
+        for meta in TEMPLATE_CATALOG.values()
+    ]
 
 
 @lru_cache(maxsize=16)

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildProblemCardModel, teachingModeLabel } from '../src/features/artifact/problemCardModel.ts';
 
 test('problem_walkthrough builds clean problem card without leaking prompt_text creation instructions', () => {
@@ -47,4 +48,11 @@ test('teachingModeLabel maps dual modes for zh-CN and en-US', () => {
   assert.equal(teachingModeLabel('concept_exploration', 'zh-CN'), '互动探索');
   assert.equal(teachingModeLabel('problem_walkthrough', 'en-US'), 'Interactive Walkthrough');
   assert.equal(teachingModeLabel(undefined, 'zh-CN'), null);
+});
+
+test('fullscreen DeliveryView renders floating original-problem toggle and popover overlay', () => {
+  const src = readFileSync(new URL('../src/features/artifact/DeliveryView.tsx', import.meta.url), 'utf8');
+  assert.match(src, /CoursewareProblemCard/);
+  assert.match(src, /查看原题/);
+  assert.match(src, /delivery-problem-popover/);
 });

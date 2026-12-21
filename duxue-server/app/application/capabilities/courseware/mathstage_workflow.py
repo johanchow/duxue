@@ -12,6 +12,7 @@ from app.agent_specs.mathstage import FLOW, MAX_MODEL_CALLS, REVIEW, SANDBOX
 from app.agent_specs.runtime import GateDecision, execute_workflow
 from app.application.ports.mentor_courseware import (
     CoursewareIntent,
+    DirectorDraftResult,
     HtmlSandboxCheckResult,
 )
 from app.contexts.tutoring.domain.mentor_courseware import (
@@ -187,6 +188,7 @@ def produce(
             else None
         )
         state["extension_intent"] = None
+        state["template_id"] = None
         if exploration:
             state["source_image_urls"] = courseware.images
             return {}
@@ -245,6 +247,16 @@ def produce(
                         )
                     )
                 state["extension_intent"] = planned.extension if state["teaching_mode"] == "problem_walkthrough" else None
+                raw_tpl = getattr(planned, "template_id", None)
+                if raw_tpl and not has_attachments and not state["revision"]:
+                    from app.infrastructure.media.stage_templates import (
+                        TEMPLATE_CATALOG,
+                    )
+
+                    if raw_tpl in TEMPLATE_CATALOG:
+                        state["template_id"] = raw_tpl
+                        state["grounding_mode"] = "principle_demo"
+                        state["teaching_mode"] = "concept_exploration"
             elif (
                 isinstance(planned, tuple)
                 and len(planned) in {2, 3}
@@ -255,11 +267,20 @@ def produce(
                 state["complexity"] = planned[1]
                 if len(planned) == 3:
                     state["learning_actions"] = planned[2]
+        root_span.set_attributes(
+            {
+                "courseware.teaching_mode": str(state.get("teaching_mode") or ""),
+                "courseware.grounding_mode": str(state.get("grounding_mode") or ""),
+                "courseware.template_hit": bool(state.get("template_id")),
+                "courseware.template_id": str(state.get("template_id") or ""),
+            }
+        )
         return {
             "recommended_primitives": list(state["recommended_primitives"]),
             "complexity": state["complexity"],
             "grounding_mode": state["grounding_mode"],
             "teaching_mode": state.get("teaching_mode"),
+            "template_id": state.get("template_id"),
             "learning_actions": list(state["learning_actions"]),
             **interaction_context(),
         }
@@ -345,25 +366,48 @@ def produce(
                     )
                     state["expected_revision"] = attached.state_revision
                     state["baseline_attached"] = True
-                use_fast = kind == "initial_fast"
-                stage(
-                    "directing",
-                    "正在快速生成互动课件…" if use_fast else "正在生成互动课件…",
-                )
-                state["author_error"] = None
-                try:
-                    draft = _draft_initial_call(compact_mode=False, fast_path=use_fast)
-                except ModelGatewayError as exc:
-                    if has_compact_node:
-                        state["author_error"] = exc
-                        return {"author_error": getattr(exc, "outcome", None) or str(exc)}
-                    if _can_compact_retry(exc):
-                        state["compact_repairs"] += 1
-                        count_call()
-                        stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
-                        draft = _draft_initial_call(compact_mode=True, fast_path=use_fast)
-                    else:
-                        raise
+                if state.get("template_id"):
+                    from app.infrastructure.media.stage_templates import (
+                        TEMPLATE_CATALOG,
+                        assemble_template_html,
+                    )
+
+                    tpl_id = state["template_id"]
+                    tpl_meta = TEMPLATE_CATALOG[tpl_id]
+                    stage("directing", f"命中黄金母版「{tpl_meta['title']}」，正在快速组装…")
+                    tpl_cfg = {}
+                    if courseware.target_grade_hint:
+                        tpl_cfg["grade_hint"] = str(courseware.target_grade_hint)[:30]
+                    tpl_html, tpl_libs, validated_cfg = assemble_template_html(tpl_id, tpl_cfg)
+                    draft = DirectorDraftResult(
+                        change_summary=validated_cfg["title"],
+                        methodology_key=tpl_meta["use_when"][:120],
+                        html_document=tpl_html,
+                        runtime_libs=tpl_libs,
+                        fallback_summary=validated_cfg["title"],
+                        short_title=validated_cfg["title"][:40],
+                    )
+                    state["author_error"] = None
+                else:
+                    use_fast = kind == "initial_fast"
+                    stage(
+                        "directing",
+                        "正在快速生成互动课件…" if use_fast else "正在生成互动课件…",
+                    )
+                    state["author_error"] = None
+                    try:
+                        draft = _draft_initial_call(compact_mode=False, fast_path=use_fast)
+                    except ModelGatewayError as exc:
+                        if has_compact_node:
+                            state["author_error"] = exc
+                            return {"author_error": getattr(exc, "outcome", None) or str(exc)}
+                        if _can_compact_retry(exc):
+                            state["compact_repairs"] += 1
+                            count_call()
+                            stage("directing", "初稿篇幅过长，正在自动切换精简模式重生成…")
+                            draft = _draft_initial_call(compact_mode=True, fast_path=use_fast)
+                        else:
+                            raise
             elif kind == "initial_compact":
                 state["compact_repairs"] += 1
                 state["author_error"] = None
@@ -590,6 +634,18 @@ def produce(
         baseline = state["baseline"]
         raw_html = draft.html_document if html_document is None else html_document
         effective_html = inject_courseware_anchors(raw_html) if not exploration and raw_html.strip() else raw_html
+        libs = draft.runtime_libs if effective_html else ()
+        active_units = load_definitions().units
+        root_span.set_attributes(
+            {
+                "courseware.used_shell_kit": bool(set(libs) & {"kit", "shell"}),
+                "courseware.runtime_libs": ",".join(libs),
+                "courseware.delivery_grade": delivery_grade,
+                "courseware.plan_contract": getattr(active_units.get("courseware.plan"), "output_contract", "") or "",
+                "courseware.author_contract": getattr(active_units.get("courseware.author"), "output_contract", "") or "",
+                "courseware.review_contract": getattr(active_units.get("courseware.review"), "output_contract", "") or "",
+            }
+        )
         candidate = CoursewareVersion(
             version_no=0,
             parent_version_no=base_version_no,
@@ -601,7 +657,7 @@ def produce(
             if baseline.confidence != "low"
             else "low_confidence",
             html_document=effective_html,
-            runtime_libs=draft.runtime_libs if effective_html else (),
+            runtime_libs=libs,
             learning_actions=state["learning_actions"],
             fallback_screenshot=check.screenshot_data_url,
             fallback_summary=draft.fallback_summary or check.text_preview,
@@ -783,7 +839,7 @@ def produce(
             and not {"judge_unavailable", "judge_invalid_output"}.intersection(
                 verdict.issues
             )
-            and state["review_repairs"] < 1
+            and state["review_repairs"] < 2
             and room_to_repair()
         )
 

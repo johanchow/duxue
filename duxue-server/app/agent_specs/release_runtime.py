@@ -37,7 +37,9 @@ class ReleaseRuntime:
             raise ValueError("缓存配置区域不匹配")
         snapshot = compile_bundle(release["bundle"], region=self.expected_region)
         if self.expected_environment == "prod":
-            from app.application.capabilities.tutoring.image_review import require_configuration
+            from app.application.capabilities.tutoring.image_review import (
+                require_configuration,
+            )
             require_configuration(release["bundle"])
         if release["digest"] != snapshot.digest:
             raise ValueError("release digest mismatch")
@@ -54,6 +56,10 @@ class ReleaseRuntime:
             Path(name).unlink(missing_ok=True)
         snapshot.catalog.activation = {k: release[k] for k in ("id", "generation", "activated_at") if k in release}
         self.current = (release, snapshot)
+        from app.agent_specs.mathstage import detect_contract_drift
+
+        for drift in detect_contract_drift(release["bundle"].get("files") or {}):
+            logging.getLogger(__name__).warning("[config-drift] %s", drift["message"])
 
     def tick(self, *, acknowledge=True):
         headers = {"Authorization": "Bearer " + self.token}

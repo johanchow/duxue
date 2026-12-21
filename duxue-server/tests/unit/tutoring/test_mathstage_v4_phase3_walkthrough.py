@@ -556,13 +556,18 @@ def test_upgrade_v4_phase3_cleans_conflicting_prompts_and_is_idempotent():
 
     p3 = upgrader.upgrade_v4_phase3(rev37)
     files = p3["bundle"]["files"]
-    assert files["agents/courseware.plan.json"]["output_contract"] == "courseware.plan.output.v6"
+    assert files["agents/courseware.plan.json"]["output_contract"] == "courseware.plan.output.v7"
     assert "teaching_mode" in files["agents/courseware.plan.json"]["output_schema"]["properties"]
     author_tmpl = files["agents/courseware.author.json"]["prompt"]["template"]
+    assert files["agents/courseware.author.json"]["output_contract"] == "courseware.author.output.v4"
+    assert "kit" in files["agents/courseware.author.json"]["output_schema"]["properties"]["runtime_libs"]["items"]["enum"]
+    assert "shell" in files["agents/courseware.author.json"]["output_schema"]["properties"]["runtime_libs"]["items"]["enum"]
+    assert "template_id" in files["agents/courseware.plan.json"]["output_schema"]["properties"]
     assert "局部推导只展开当前内容" not in author_tmpl
     assert "以点击为核心的原生按钮或 SVG 热点" not in author_tmpl
     assert "无需手写 `data-dx-path`" in author_tmpl
     assert "problem_walkthrough" in author_tmpl and "concept_exploration" in author_tmpl
+    assert "局部补丁优先" in files["agents/courseware.revise.json"]["prompt"]["template"]
     assert files["gates/courseware.review.json"]["output_contract"] == "courseware.review.output.v2"
     compiled = compile_bundle(p3["bundle"])
     assert compiled.digest == p3["digest"]
@@ -570,3 +575,165 @@ def test_upgrade_v4_phase3_cleans_conflicting_prompts_and_is_idempotent():
     # Strictly idempotent
     p3_again = upgrader.upgrade_v4_phase3(p3)
     assert p3_again["digest"] == p3["digest"]
+
+
+def test_katex_exposes_render_math_in_element_alias_so_html_steps_never_escape():
+    html = """<!DOCTYPE html><html><body>
+      <div id="steps"><div class="step"><div class="t">第 1 步 · 建系</div><div class="h">以 $A$ 为原点</div></div></div>
+      <script>
+      (function(){
+        var el = document.getElementById('steps');
+        var K = window.katex;
+        if (K && K.renderMathInElement) {
+          K.renderMathInElement(el, { delimiters: [{left:'$',right:'$',display:false}], throwOnError: false });
+        } else {
+          // Simulates LLM fallback that mistakenly assigns raw innerHTML to textContent when K.renderMathInElement is missing.
+          el.textContent = el.innerHTML;
+        }
+      })();
+      </script>
+    </body></html>"""
+    assembled = assemble_sandbox_html(html, runtime_libs=("katex",))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 800, "height": 400})
+            page.set_content(assembled, wait_until="load")
+            body_text = page.locator("body").inner_text()
+            assert "<div" not in body_text
+            assert "第 1 步 · 建系" in body_text
+            assert page.locator("#steps .katex").count() >= 1
+            page.close()
+        finally:
+            browser.close()
+
+
+def test_workflow_routes_golden_template_without_calling_author_llm():
+    from app.application.ports.mentor_courseware import (
+        CoursewareIntent,
+        HtmlSandboxCheckResult,
+        PedagogicalJudgeResult,
+    )
+    from tests.unit.tutoring.test_html_courseware_gates import _setup
+
+    cid, repo, _, _, director, judge, renderer, _, orch = _setup()
+    director.plan_primitives = MagicMock(
+        return_value=CoursewareIntent(
+            primitives=(),
+            complexity="complex",
+            interaction={"composition": "continuous_scene", "stages": [{"mode": "direct_action", "goal": "称象"}]},
+            grounding_mode="principle_demo",
+            teaching_mode="concept_exploration",
+            template_id="buoyancy_caochong",
+        )
+    )
+    renderer.verify_html_stage.return_value = HtmlSandboxCheckResult(
+        passed=True,
+        screenshot_data_url="data:image/jpeg;base64,OK",
+    )
+    judge.review.return_value = PedagogicalJudgeResult(
+        passed=True,
+        scientific_status="passed",
+    )
+    orch.run_initial(cid)
+    cw = repo.get(cid)
+    assert cw.status == "ready"
+    assert director.draft_initial.call_count == 0  # bypassed 75s Author LLM completely!
+    assert cw.current_version.runtime_libs == ("kit", "shell")
+    assert "mountBuoyancyCaochong" in cw.current_version.html_document
+
+
+def test_detect_contract_drift_and_release_runtime_warning(tmp_path, caplog):
+    import logging
+
+    from app.agent_specs.mathstage import LATEST_CONTRACTS, detect_contract_drift
+    from app.agent_specs.release_runtime import ReleaseRuntime
+
+    fixture_path = Path(__file__).parents[2] / "fixtures" / "mathstage-admin.json"
+    record = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    # Legacy fixture must report drift for all lagging MathStage units
+    legacy_drifts = detect_contract_drift(record["bundle"]["files"])
+    drifted_ids = {d["unit_id"] for d in legacy_drifts}
+    assert set(LATEST_CONTRACTS.keys()).issubset(drifted_ids)
+
+    # Upgraded v4-phase3 bundle must report zero drift
+    base = {**record, "environment": "test", "kind": "draft"}
+    upgraded = upgrader.upgrade_v4_phase3(upgrader.upgrade_interactions(upgrader.upgrade_grounding(base)))
+    assert detect_contract_drift(upgraded["bundle"]["files"]) == []
+
+    # ReleaseRuntime.accept emits [config-drift] warnings on lagging release, silent on upgraded
+    rt = ReleaseRuntime(
+        source="http://127.0.0.1:9999/api/internal",
+        token="test",
+        cache=tmp_path / "release.json",
+        expected_environment="test",
+    )
+    with caplog.at_level(logging.WARNING, logger="app.agent_specs.release_runtime"):
+        rt.accept({**record, "id": "rel-legacy", "environment": "test", "kind": "release"})
+    assert any("[config-drift]" in rec.message for rec in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="app.agent_specs.release_runtime"):
+        rt.accept({**upgraded, "id": "rel-v4", "environment": "test", "kind": "release"})
+    assert not any("[config-drift]" in rec.message for rec in caplog.records)
+
+
+def test_director_adapter_runs_pure_latest_path_without_opt_in_gating(monkeypatch):
+    from app.application.ports.mentor_courseware import CoursewareIntent
+    from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
+
+    fixture_path = Path(__file__).parents[2] / "fixtures" / "mathstage-admin.json"
+    record = json.loads(fixture_path.read_text(encoding="utf-8"))
+    monkeypatch.setattr(
+        "app.agent_specs.definitions.load_definitions",
+        lambda: compile_bundle(record["bundle"]).catalog,
+    )
+
+    captured_plan_user: dict = {}
+    captured_author_user: dict = {}
+
+    def _fake_call_chat_json(*, component, user="", **kw):
+        if component == "courseware.plan":
+            captured_plan_user.update(json.loads(user))
+            return {
+                "recommended_primitives": ["katex"],
+                "complexity": "complex",
+                "grounding_mode": "principle_demo",
+                "teaching_mode": "concept_exploration",
+                "template_id": "buoyancy_caochong",
+            }
+        captured_author_user.update(json.loads(user))
+        return {
+            "html_document": "<!DOCTYPE html><html><body>ok</body></html>",
+            "runtime_libs": ["kit", "shell"],
+            "title": "演示",
+            "summary": "说明",
+            "learning_steps": [],
+            "checkpoints": [],
+        }
+
+    monkeypatch.setattr(
+        "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
+        _fake_call_chat_json,
+    )
+
+    adapter = ModelDirectorAdapter()
+    intent = adapter.plan_primitives(prompt_text="曹冲称象原理演示", baseline=None, has_attachments=False)
+    assert isinstance(intent, CoursewareIntent)
+    assert intent.template_id == "buoyancy_caochong"
+    assert any(t["id"] == "buoyancy_caochong" for t in captured_plan_user["available_templates"])
+
+    baseline = VerificationBaseline.create(
+        confidence="high", stem_text="弹性碰撞题干", summary_answer="v0/2", subject="物理"
+    )
+    draft = adapter.draft_initial(
+        prompt_text="弹性碰撞讲题",
+        baseline=baseline,
+        recommended_primitives=("katex",),
+        teaching_mode="problem_walkthrough",
+    )
+    assert draft.runtime_libs == ("kit", "shell")
+    assert "MathStageShell" in captured_author_user["shell_kit_preference"]
+    assert any(d["id"] == "kit" for d in captured_author_user["available_primitives"])
+    assert any(d["id"] == "shell" for d in captured_author_user["available_primitives"])

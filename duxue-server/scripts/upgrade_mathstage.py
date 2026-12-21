@@ -385,6 +385,11 @@ def upgrade_interactions(record):
             "提供清晰易用的**分步演播控制栏**", "仅在适合演播时提供分步控制栏"
         ).replace("初稿即内置与内容强绑定的过程时间轴滑块", "按教学需要可选用过程时间轴滑块")
         prompt["template"] += "\n" + guidance
+    wf_path = f"workflows/{FLOW}.json"
+    if wf_path in files:
+        wf_limits = files[wf_path].setdefault("limits", {})
+        wf_limits["model_calls"] = MAX_MODEL_CALLS
+
     bundle["compatibility"] = contract_compatibility(files)
     return {**record, "bundle": bundle, "digest": compile_bundle(bundle).digest,
             "migration_source": {k: record[k] for k in ("id", "kind", "revision", "digest")}}
@@ -474,6 +479,11 @@ def upgrade_grounding(record):
         new_edges.append(e)
     wf["edges"] = new_edges
 
+    wf_path = f"workflows/{FLOW}.json"
+    if wf_path in files:
+        wf_limits = files[wf_path].setdefault("limits", {})
+        wf_limits["model_calls"] = MAX_MODEL_CALLS
+
     bundle["compatibility"] = contract_compatibility(files)
     return {
         **record,
@@ -508,6 +518,11 @@ def upgrade_v4_review(record):
     template = review["prompt"]["template"]
     if _V4_REVIEW_GUIDANCE not in template:
         review["prompt"]["template"] = template.rstrip() + "\n\n" + _V4_REVIEW_GUIDANCE
+    wf_path = f"workflows/{FLOW}.json"
+    if wf_path in files:
+        wf_limits = files[wf_path].setdefault("limits", {})
+        wf_limits["model_calls"] = MAX_MODEL_CALLS
+
     bundle["compatibility"] = contract_compatibility(files)
     return {
         **record,
@@ -518,13 +533,14 @@ def upgrade_v4_review(record):
     }
 
 
-_PHASE3_PLAN_GUIDANCE = """同时输出主教学形态 `teaching_mode`（正交于 `grounding_mode` 与 L1 组织策略）：
+_PHASE3_PLAN_GUIDANCE = """同时输出主教学形态 `teaching_mode`（正交于 `grounding_mode` 与 L1 组织策略）与可选黄金母版 `template_id`：
+- 若用户请求完全匹配 `available_templates` 中的黄金母版（如曹冲称象匹配 `"buoyancy_caochong"`）且无原题图片，直接返回 `"template_id": "<对应id>"`、`"grounding_mode": "principle_demo"`、`"teaching_mode": "concept_exploration"`，由平台确定性秒出；否则 `"template_id": null`。
 - `"problem_walkthrough"`（动态讲题）：用户给出具体习题、小问或附带原题图，需要逐步讲清推导与结论时选择；仅当用户明确要求变参探究时附带 `"extension": {"enabled": true, "mode": "sandbox_lab"}`，默认关闭拓展。
 - `"concept_exploration"`（互动探索）：概念/原理实验与规律发现任务时选择，直接进入可操纵实验室。
-仅返回严格 JSON 对象，示例：{"recommended_primitives":["katex"],"complexity":"complex","grounding_mode":"problem_solving","teaching_mode":"problem_walkthrough","composition":"guided_sequence","stages":[{"mode":"guided_derivation","goal":"按小问逐步推导演示"}]}"""
+仅返回严格 JSON 对象，示例：{"recommended_primitives":["katex"],"complexity":"complex","grounding_mode":"problem_solving","teaching_mode":"problem_walkthrough","template_id":null,"composition":"guided_sequence","stages":[{"mode":"guided_derivation","goal":"按小问逐步推导演示"}]}"""
 
-_PHASE3_AUTHOR_DUAL_MODE = """【双形态分流规范（MathStage v4 Phase 3，按输入 `teaching_mode` 执行对应区块）】
-- 公共底线：2D 优先原生 SVG/Canvas + 原生控件 + Pointer Events；数学公式统一 KaTeX；所有可见科学参数必须真实作用于当前模型与图表（严禁假滑块）；过程演化严禁每步清空重建 DOM 导致瞬移；外层已有标题栏，禁止重复大横幅 `<header>`/`<h1>`；无需手写 `data-dx-path` 等自定义测试路径属性，平台自动探测并结合多态连环图核验。
+_PHASE3_AUTHOR_DUAL_MODE = """【双形态分流与 StageShell/StageKit 规范（MathStage v4 Phase 3，按输入 `teaching_mode` 执行对应区块）】
+- 公共底线：优先在 `runtime_libs` 声明 `["kit", "shell", ...]` 调用 `window.MathStageShell.mount('#dx-app', ...)` 与 `window.MathStageKit`（世界坐标 y 向上、`kit.timeline` 过程动画、`kit.undef` 边界），大幅缩减手写 CSS/顶栏/推导区胶水代码；数学公式统一 KaTeX；所有可见科学参数必须真实作用于当前模型与图表（严禁假滑块）；过程演化严禁每步清空重建 DOM 导致瞬移；外层已有标题栏，禁止重复大横幅 `<header>`/`<h1>`；无需手写 `data-dx-path` 等自定义测试路径属性，平台自动探测并结合多态连环图核验。
 - 当 `teaching_mode="problem_walkthrough"`（动态讲题）：
   1) 宿主持有原图与完整题干；课件按小问组织，主线锁定原题已知量（一般符号标明示意取值），严禁把改参滑块混进原题底部；
   2) 推导区采用自上而下增量累积：首次推进在下方追加并高亮当前步，保留前序已揭示步骤可读，回看与切问保留进度且同步舞台；分步演示初始不提前剧透答案，完整解析仅在授权时于独立视图查看；
@@ -546,16 +562,20 @@ def upgrade_v4_phase3(record):
     """Upgrade test draft to Phase 3: teaching_mode v6 plan, cleaned dual-mode author prompts, and v2 scientific review."""
     if record["environment"] != "test" or record["kind"] != "draft":
         raise ValueError("仅升级测试工作草稿")
-    # Ensure grounding workflow topology + v2 scientific review first (skip grounding rewrite if already v6).
+    # Ensure grounding workflow topology + v2 scientific review first (skip grounding rewrite if already v6/v7).
     plan_doc = record["bundle"]["files"].get(f"agents/{PLAN}.json", {})
-    base_record = record if plan_doc.get("output_contract") == PLAN + ".output.v6" else upgrade_grounding(record)
+    base_record = (
+        record
+        if plan_doc.get("output_contract") in {PLAN + ".output.v6", PLAN + ".output.v7"}
+        else upgrade_grounding(record)
+    )
     upgraded = upgrade_v4_review(base_record)
     bundle = deepcopy(upgraded["bundle"])
     files = bundle["files"]
 
     plan_path = f"agents/{PLAN}.json"
     plan = files[plan_path]
-    plan["output_contract"] = PLAN + ".output.v6"
+    plan["output_contract"] = PLAN + ".output.v7"
     plan["output_schema"] = contracts(files)[plan_path]["output_schema"]
     if _PHASE3_PLAN_GUIDANCE not in plan["prompt"]["template"]:
         plan["prompt"]["template"] = plan["prompt"]["template"].rstrip() + "\n\n" + _PHASE3_PLAN_GUIDANCE
@@ -564,12 +584,18 @@ def upgrade_v4_phase3(record):
         path = f"agents/{unit}.json"
         if path not in files:
             continue
+        files[path]["output_contract"] = f"{unit}.output.v4"
+        files[path]["output_schema"] = contracts(files)[path]["output_schema"]
         tmpl = files[path]["prompt"]["template"]
         for stale in _PHASE3_CONFLICT_FRAGMENTS:
             tmpl = tmpl.replace(stale, "")
         tmpl = tmpl.replace("\n\n\n", "\n\n").rstrip()
         if _PHASE3_AUTHOR_DUAL_MODE not in tmpl:
             tmpl = tmpl + "\n\n" + _PHASE3_AUTHOR_DUAL_MODE
+        if unit == REVISE:
+            patch_rule = "【局部补丁优先、结构性重写兜底】除大面积结构重构外，一律优先返回 1–4 条精确 patches（html_document 留空 \"\"），严禁为小改动重写整份 HTML。"
+            if patch_rule not in tmpl:
+                tmpl = tmpl + "\n" + patch_rule
         files[path]["prompt"]["template"] = tmpl
 
     review_path = f"gates/{REVIEW}.json"
@@ -580,6 +606,11 @@ def upgrade_v4_phase3(record):
     )
     if sym_rule not in rev_tmpl:
         files[review_path]["prompt"]["template"] = rev_tmpl.rstrip() + "\n" + sym_rule
+
+    wf_path = f"workflows/{FLOW}.json"
+    if wf_path in files:
+        wf_limits = files[wf_path].setdefault("limits", {})
+        wf_limits["model_calls"] = MAX_MODEL_CALLS
 
     bundle["compatibility"] = contract_compatibility(files)
     return {
