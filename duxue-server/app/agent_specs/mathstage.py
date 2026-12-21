@@ -26,7 +26,7 @@ LATEST_CONTRACTS: dict[str, str] = {
     AUTHOR: f"{AUTHOR}.output.v4",
     AUTHOR_FAST: f"{AUTHOR_FAST}.output.v4",
     REVISE: f"{REVISE}.output.v4",
-    REVIEW: f"{REVIEW}.output.v2",
+    REVIEW: f"{REVIEW}.output.v3",
 }
 
 
@@ -214,8 +214,15 @@ class ReviewResult(BaseModel):
     issues: list[str] = Field(default_factory=list)
 
 
+RepairScope = Literal["local_patch", "rewrite_logic", "regenerate"]
+
+
 class ScientificReviewResult(ReviewResult):
     scientific_status: Literal["passed", "failed", "insufficient_evidence", "not_applicable"] = "passed"
+
+
+class ScientificReviewResultV3(ScientificReviewResult):
+    repair_scope: RepairScope | None = None
 
 
 MODELS = {
@@ -322,6 +329,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             and files.get(f"agents/{name}.json", {}).get("output_contract")
             == name + ".output.v2"
         )
+        scientific_review_v3 = gate and files is not None and (
+            files.get(f"gates/{REVIEW}.json", {}).get("output_contract") == REVIEW + ".output.v3"
+        )
         scientific_review = gate and files is not None and (
             files.get(f"gates/{REVIEW}.json", {}).get("output_contract") == REVIEW + ".output.v2"
         )
@@ -346,7 +356,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
             output_contract=name
             + (
-                ".output.v2"
+                ".output.v3"
+                if scientific_review_v3
+                else ".output.v2"
                 if scientific_review
                 else ".output.v7"
                 if template_dual_plan
@@ -372,7 +384,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             ),
         )
         output_model = (
-            ScientificReviewResult
+            ScientificReviewResultV3
+            if scientific_review_v3
+            else ScientificReviewResult
             if scientific_review
             else TemplateDualModeInteractionPlan
             if template_dual_plan

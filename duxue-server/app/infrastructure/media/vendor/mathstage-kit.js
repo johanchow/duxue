@@ -259,6 +259,16 @@
       return g;
     }
 
+    function polygon(pts, attrs) {
+      var list = Array.isArray(pts) ? pts : [];
+      var d = list.map(function (pt) {
+        var xy = Array.isArray(pt) ? pt : [pt.x, pt.y];
+        var px = toPx(xy[0], xy[1]);
+        return px.x.toFixed(2) + ',' + px.y.toFixed(2);
+      }).join(' ');
+      return add('polygon', Object.assign({ points: d }, attrs || {}));
+    }
+
     function bindDrag(targetEl, onMove) {
       var dragging = false;
       targetEl.style.touchAction = 'none';
@@ -306,6 +316,7 @@
       axes: axes,
       curve: curve,
       point: point,
+      polygon: polygon,
       bindDrag: bindDrag,
     };
   }
@@ -496,8 +507,89 @@
     return handle;
   }
 
+  function _xy(p) {
+    return Array.isArray(p) ? [Number(p[0]), Number(p[1])] : [Number(p.x), Number(p.y)];
+  }
+
+  function lerp(a, b, t) {
+    return Number(a) + (Number(b) - Number(a)) * Number(t);
+  }
+
+  function midpoint(a, b) {
+    var p1 = _xy(a), p2 = _xy(b);
+    return [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+  }
+
+  function rotatePoint(pt, center, angleRad) {
+    var p = _xy(pt), c = _xy(center);
+    var cosA = Math.cos(angleRad), sinA = Math.sin(angleRad);
+    var dx = p[0] - c[0], dy = p[1] - c[1];
+    return [c[0] + dx * cosA - dy * sinA, c[1] + dx * sinA + dy * cosA];
+  }
+
+  function rotatePoints(pts, center, angleRad) {
+    return (Array.isArray(pts) ? pts : []).map(function (pt) {
+      return rotatePoint(pt, center, angleRad);
+    });
+  }
+
+  function reflectPoint(pt, lineA, lineB) {
+    var p = _xy(pt), a = _xy(lineA), b = _xy(lineB);
+    var ux = b[0] - a[0], uy = b[1] - a[1];
+    var len2 = ux * ux + uy * uy;
+    if (len2 < 1e-12) return [p[0], p[1]];
+    var t = ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / len2;
+    var fx = a[0] + t * ux, fy = a[1] + t * uy;
+    return [2 * fx - p[0], 2 * fy - p[1]];
+  }
+
+  function reflectPoints(pts, lineA, lineB) {
+    return (Array.isArray(pts) ? pts : []).map(function (pt) {
+      return reflectPoint(pt, lineA, lineB);
+    });
+  }
+
+  function translatePoints(pts, dx, dy) {
+    var ox = Number(dx) || 0, oy = Number(dy) || 0;
+    return (Array.isArray(pts) ? pts : []).map(function (pt) {
+      var p = _xy(pt);
+      return [p[0] + ox, p[1] + oy];
+    });
+  }
+
+  function orderCCW(pts) {
+    var arr = (Array.isArray(pts) ? pts : []).map(_xy);
+    if (arr.length <= 2) return arr;
+    var cx = 0, cy = 0;
+    for (var i = 0; i < arr.length; i++) { cx += arr[i][0]; cy += arr[i][1]; }
+    cx /= arr.length; cy /= arr.length;
+    return arr.slice().sort(function (p1, p2) {
+      return Math.atan2(p1[1] - cy, p1[0] - cx) - Math.atan2(p2[1] - cy, p2[0] - cx);
+    });
+  }
+
+  function polygonArea(pts) {
+    var arr = (Array.isArray(pts) ? pts : []).map(_xy);
+    if (arr.length < 3) return 0;
+    var sum = 0;
+    for (var i = 0; i < arr.length; i++) {
+      var j = (i + 1) % arr.length;
+      sum += arr[i][0] * arr[j][1] - arr[j][0] * arr[i][1];
+    }
+    return Math.abs(sum) * 0.5;
+  }
+
+  function vecAdd(a, b) { var p = _xy(a), q = _xy(b); return [p[0] + q[0], p[1] + q[1]]; }
+  function vecSub(a, b) { var p = _xy(a), q = _xy(b); return [p[0] - q[0], p[1] - q[1]]; }
+  function vecScale(v, k) { var p = _xy(v), s = Number(k); return [p[0] * s, p[1] * s]; }
+  function vecLen(v) { var p = _xy(v); return Math.hypot(p[0], p[1]); }
+  function vecNorm(v) {
+    var p = _xy(v), l = Math.hypot(p[0], p[1]);
+    return l < 1e-12 ? [0, 0] : [p[0] / l, p[1] / l];
+  }
+
   global.MathStageKit = {
-    version: 'v4-proto-2',
+    version: 'v4-proto-3',
     COLORS: COLORS,
     undef: undef,
     pending: pending,
@@ -505,6 +597,20 @@
     isPending: isPending,
     formatValue: formatValue,
     clamp: clamp,
+    lerp: lerp,
+    midpoint: midpoint,
+    rotatePoint: rotatePoint,
+    rotatePoints: rotatePoints,
+    reflectPoint: reflectPoint,
+    reflectPoints: reflectPoints,
+    translatePoints: translatePoints,
+    orderCCW: orderCCW,
+    polygonArea: polygonArea,
+    vecAdd: vecAdd,
+    vecSub: vecSub,
+    vecScale: vecScale,
+    vecLen: vecLen,
+    vecNorm: vecNorm,
     createWorld: createWorld,
     timeline: timeline,
     run: run,

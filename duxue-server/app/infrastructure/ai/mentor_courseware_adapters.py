@@ -748,6 +748,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         critique: str | None = None,
         interaction_plan: dict | None = None,
         source_image_urls: tuple[str, ...] = (),
+        repair_scope: str | None = None,
     ) -> DirectorDraftResult:
         if critique is None and current_version.html_document.strip():
             if target_step_id and target_step_id.startswith(("node-", "blk-")):
@@ -828,10 +829,17 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         if interaction_plan:
             payload_dict["interaction_plan"] = interaction_plan
         if critique:
-            payload_dict["repair_strategy"] = (
-                "【局部补丁优先、结构性重写兜底】优先使用 1–4 条精确 patches（html_document 留空 \"\"）"
-                "定点修复 critique 指出的函数/控件/公式；仅当需更换整体结构时才将 patches 置空并返回完整 html_document。"
-            )
+            if repair_scope == "rewrite_logic":
+                payload_dict["repair_strategy"] = (
+                    "【几何/变换整块重写模式】本次错误属于几何变换、顶点坐标或物理计算逻辑错误，严禁只打零碎单行补丁（极易漏改关联顶点/轮廓/标注）！"
+                    "请用一个完整补丁整块替换整个 `compute()` 与 `draw()` 逻辑（或直接输出完整 html_document），"
+                    "并优先调用 `MathStageKit` 确定性原语（`kit.midpoint` / `kit.rotatePoints` / `kit.reflectPoints` / `kit.orderCCW` / `world.polygon`）保证几何关系 100% 一致。"
+                )
+            else:
+                payload_dict["repair_strategy"] = (
+                    "【局部补丁优先、结构性重写兜底】优先使用 1–4 条精确 patches（html_document 留空 \"\"）"
+                    "定点修复 critique 指出的语法、样式遮挡、控件或公式问题；仅当需更换整体结构时才将 patches 置空并返回完整 html_document。"
+                )
         if focus_hints:
             payload_dict["focus_hints"] = focus_hints
         if source_image_urls:
@@ -1065,6 +1073,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
 
 _VALID_SEVERITIES = frozenset({"P0", "P1", "P2"})
 _VALID_SCIENTIFIC_STATUSES = frozenset({"passed", "failed", "insufficient_evidence", "not_applicable"})
+_VALID_REPAIR_SCOPES = frozenset({"local_patch", "rewrite_logic", "regenerate"})
 
 
 def _valid_finding(item: Any) -> bool:
@@ -1089,6 +1098,8 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
         )
     raw_sci = data.get("scientific_status")
     sci_status = raw_sci if isinstance(raw_sci, str) and raw_sci in _VALID_SCIENTIFIC_STATUSES else None
+    raw_scope = data.get("repair_scope")
+    repair_scope = raw_scope if isinstance(raw_scope, str) and raw_scope in _VALID_REPAIR_SCOPES else None
     sci_blocks = sci_status in {"failed", "insufficient_evidence"}
     raw_findings = data.get("findings")
     if isinstance(raw_findings, list) and raw_findings:
@@ -1113,6 +1124,7 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
                 critique=str(data.get("critique") or ""),
                 issues=tuple(str(i) for i in (data.get("issues") or ())) or (f"scientific_{sci_status}",),
                 scientific_status=sci_status,
+                repair_scope=repair_scope,
             )
         all_p0_issues = tuple(
             f"[P0][{f['location'].strip()}] {f['observed'].strip()[:160]}"
@@ -1140,6 +1152,7 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
             critique="\n".join(lines),
             issues=all_p0_issues,
             scientific_status=sci_status,
+            repair_scope=repair_scope,
         )
     passed = bool(data["passed"]) and not sci_blocks
     issues = tuple(str(i) for i in (data.get("issues") or ()))
@@ -1150,4 +1163,5 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
         critique=str(data.get("critique") or ""),
         issues=issues,
         scientific_status=sci_status,
+        repair_scope=repair_scope,
     )

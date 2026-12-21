@@ -378,7 +378,15 @@ def produce(
                     tpl_cfg = {}
                     if courseware.target_grade_hint:
                         tpl_cfg["grade_hint"] = str(courseware.target_grade_hint)[:30]
-                    tpl_html, tpl_libs, validated_cfg = assemble_template_html(tpl_id, tpl_cfg)
+                    try:
+                        tpl_html, tpl_libs, validated_cfg = assemble_template_html(tpl_id, tpl_cfg)
+                    except ValueError as tpl_exc:
+                        logger.warning(
+                            "Golden template %s config validation failed (%s); regenerating with defaults",
+                            tpl_id,
+                            tpl_exc,
+                        )
+                        tpl_html, tpl_libs, validated_cfg = assemble_template_html(tpl_id, {})
                     draft = DirectorDraftResult(
                         change_summary=validated_cfg["title"],
                         methodology_key=tpl_meta["use_when"][:120],
@@ -451,29 +459,62 @@ def produce(
                 )
                 if kind == "sandbox":
                     state["sandbox_repairs"] += 1
+                    repair_scope = "local_patch"
                     critique = "沙箱预运行未通过：\n" + "\n".join(
                         state["sandbox"].errors
                     )
                 else:
                     state["review_repairs"] += 1
+                    repair_scope = getattr(state["review"], "repair_scope", None) or "local_patch"
                     critique = state["review"].critique
-                repair_kwargs = {
-                    **interaction_context(),
-                    "current_version": current,
-                    "baseline": state["baseline"],
-                    "instruction": instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
-                    "target_step_id": target_step_id,
-                    "critique": critique,
-                }
                 source_imgs = state.get("source_image_urls") or ()
                 try:
-                    if source_imgs:
-                        try:
-                            draft = owner._director.draft_revision(**repair_kwargs, source_image_urls=source_imgs)
-                        except TypeError:
-                            draft = owner._director.draft_revision(**repair_kwargs)
+                    if kind == "review" and repair_scope == "regenerate" and not state["revision"]:
+                        stage("directing", "检测到科学模型根本偏差，正在重新构建互动课件…")
+                        regen_prompt = (
+                            f"{prompt_text}\n\n"
+                            f"【上轮科学核验否决（严禁重犯）】：{critique[:600]}\n"
+                            "请彻底放弃有误的旧模型，重新建立正确的物理/几何关系并用 MathStageKit 确定性原语绘制。"
+                        )
+                        draft = owner._director.draft_initial(
+                            **interaction_context(),
+                            prompt_text=regen_prompt,
+                            baseline=state["baseline"],
+                            target_grade_hint=courseware.target_grade_hint,
+                            **(
+                                {"recommended_primitives": state["recommended_primitives"]}
+                                if state["recommended_primitives"]
+                                else {}
+                            ),
+                            **(
+                                {"teaching_mode": state["teaching_mode"]}
+                                if state.get("teaching_mode")
+                                else {}
+                            ),
+                            **({"source_image_urls": source_imgs} if source_imgs else {}),
+                        )
                     else:
-                        draft = owner._director.draft_revision(**repair_kwargs)
+                        repair_kwargs = {
+                            **interaction_context(),
+                            "current_version": current,
+                            "baseline": state["baseline"],
+                            "instruction": instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
+                            "target_step_id": target_step_id,
+                            "critique": critique,
+                        }
+                        extra_repair: dict = {"repair_scope": repair_scope}
+                        if source_imgs:
+                            extra_repair["source_image_urls"] = source_imgs
+                        try:
+                            draft = owner._director.draft_revision(**repair_kwargs, **extra_repair)
+                        except TypeError:
+                            if source_imgs:
+                                try:
+                                    draft = owner._director.draft_revision(**repair_kwargs, source_image_urls=source_imgs)
+                                except TypeError:
+                                    draft = owner._director.draft_revision(**repair_kwargs)
+                            else:
+                                draft = owner._director.draft_revision(**repair_kwargs)
                 except (CoursewareInvariantViolationError, ModelGatewayError) as exc:
                     if kind == "review" and state.get("sandbox") and state["sandbox"].passed:
                         logger.warning(

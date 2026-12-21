@@ -568,7 +568,8 @@ def test_upgrade_v4_phase3_cleans_conflicting_prompts_and_is_idempotent():
     assert "无需手写 `data-dx-path`" in author_tmpl
     assert "problem_walkthrough" in author_tmpl and "concept_exploration" in author_tmpl
     assert "局部补丁优先" in files["agents/courseware.revise.json"]["prompt"]["template"]
-    assert files["gates/courseware.review.json"]["output_contract"] == "courseware.review.output.v2"
+    assert files["gates/courseware.review.json"]["output_contract"] == "courseware.review.output.v3"
+    assert "repair_scope" in files["gates/courseware.review.json"]["provider_output_schema"]["properties"]
     compiled = compile_bundle(p3["bundle"])
     assert compiled.digest == p3["digest"]
 
@@ -737,3 +738,83 @@ def test_director_adapter_runs_pure_latest_path_without_opt_in_gating(monkeypatc
     assert "MathStageShell" in captured_author_user["shell_kit_preference"]
     assert any(d["id"] == "kit" for d in captured_author_user["available_primitives"])
     assert any(d["id"] == "shell" for d in captured_author_user["available_primitives"])
+
+
+def test_stage_kit_geometry_primitives_build_exact_triangle_to_parallelogram():
+    html = """<!DOCTYPE html><html><body class="dx-stage"><div id="dx-app"></div>
+      <script>
+      (function(){
+        var kit = window.MathStageKit;
+        var world = kit.createWorld({ container: '#dx-app', width: 600, height: 300, xRange: [-2, 10], yRange: [-1, 5] });
+        var A = [0, 0], B = [6, 0], C = [2, 3];
+        var M = kit.midpoint(B, C);
+        var tri2 = kit.rotatePoints([A, B, C], M, Math.PI);
+        var para = kit.orderCCW([A, B, tri2[0], C]);
+        world.polygon([A, B, C], { fill: 'rgba(14,165,233,0.25)', stroke: kit.COLORS.primary });
+        world.polygon(tri2, { fill: 'rgba(249,115,22,0.25)', stroke: kit.COLORS.accent });
+        world.polygon(para, { fill: 'none', stroke: kit.COLORS.slate, 'stroke-dasharray': '4 3' });
+        window.__GEO_RESULT__ = {
+          tri1Area: kit.polygonArea([A, B, C]),
+          tri2Area: kit.polygonArea(tri2),
+          paraArea: kit.polygonArea(para),
+          reflectedC: kit.reflectPoint(C, A, B),
+          vecLen: kit.vecLen(kit.vecSub(B, A)),
+          polyCount: world.svg.querySelectorAll('polygon').length,
+        };
+      })();
+      </script>
+    </body></html>"""
+    assembled = assemble_sandbox_html(html, runtime_libs=("kit",))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 800, "height": 400})
+            page.set_content(assembled, wait_until="load")
+            res = page.evaluate("() => window.__GEO_RESULT__")
+            assert res["tri1Area"] == pytest.approx(9.0, abs=1e-6)
+            assert res["tri2Area"] == pytest.approx(9.0, abs=1e-6)
+            assert res["paraArea"] == pytest.approx(18.0, abs=1e-6)
+            assert res["reflectedC"][0] == pytest.approx(2.0, abs=1e-6)
+            assert res["reflectedC"][1] == pytest.approx(-3.0, abs=1e-6)
+            assert res["vecLen"] == pytest.approx(6.0, abs=1e-6)
+            assert res["polyCount"] == 3
+            page.close()
+        finally:
+            browser.close()
+
+
+def test_repair_scope_routes_rewrite_logic_and_regenerate_appropriately():
+    from app.application.ports.mentor_courseware import (
+        HtmlSandboxCheckResult,
+        PedagogicalJudgeResult,
+    )
+    from tests.unit.tutoring.test_html_courseware_gates import _draft, _setup
+
+    # 1) rewrite_logic -> passes repair_scope="rewrite_logic" to draft_revision
+    cid1, repo1, _, _, director1, judge1, renderer1, _, orch1 = _setup()
+    renderer1.verify_html_stage.return_value = HtmlSandboxCheckResult(True, screenshot_data_url="data:image/jpeg;base64,OK")
+    judge1.review.side_effect = [
+        PedagogicalJudgeResult(False, critique="旋转顶点错位", scientific_status="failed", repair_scope="rewrite_logic"),
+        PedagogicalJudgeResult(True, scientific_status="passed"),
+    ]
+    orch1.run_initial(cid1)
+    assert director1.draft_revision.call_count == 1
+    assert director1.draft_revision.call_args.kwargs.get("repair_scope") == "rewrite_logic"
+    assert repo1.get(cid1).current_version.delivery_grade == "verified"
+
+    # 2) regenerate -> drops broken draft and calls draft_initial with anti-pattern feedback instead of draft_revision
+    cid2, repo2, _, _, director2, judge2, renderer2, _, orch2 = _setup()
+    director2.draft_initial.side_effect = [
+        _draft("<h1>坏模型</h1>"),
+        _draft("<h1>重建正确模型</h1>"),
+    ]
+    renderer2.verify_html_stage.return_value = HtmlSandboxCheckResult(True, screenshot_data_url="data:image/jpeg;base64,OK")
+    judge2.review.side_effect = [
+        PedagogicalJudgeResult(False, critique="浮力方向反了", scientific_status="failed", repair_scope="regenerate"),
+        PedagogicalJudgeResult(True, scientific_status="passed"),
+    ]
+    orch2.run_initial(cid2)
+    assert director2.draft_revision.call_count == 0
+    assert director2.draft_initial.call_count == 2
+    assert "浮力方向反了" in director2.draft_initial.call_args_list[1].kwargs["prompt_text"]
+    assert repo2.get(cid2).current_version.delivery_grade == "verified"

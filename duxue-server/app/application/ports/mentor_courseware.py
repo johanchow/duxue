@@ -65,6 +65,7 @@ class DirectorDraftResult:
 
 
 ScientificStatus = Literal["passed", "failed", "insufficient_evidence", "not_applicable"]
+RepairScope = Literal["local_patch", "rewrite_logic", "regenerate"]
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class PedagogicalJudgeResult:
     critique: str = ""
     issues: tuple[str, ...] = ()
     scientific_status: ScientificStatus | None = None
+    repair_scope: RepairScope | None = None
 
 
 class MentorCoursewareRepository(Protocol):

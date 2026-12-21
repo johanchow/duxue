@@ -599,13 +599,24 @@ def upgrade_v4_phase3(record):
         files[path]["prompt"]["template"] = tmpl
 
     review_path = f"gates/{REVIEW}.json"
+    files[review_path]["output_contract"] = f"{REVIEW}.output.v3"
+    files[review_path]["provider_output_schema"] = contracts(files)[review_path]["provider_output_schema"]
     rev_tmpl = files[review_path]["prompt"]["template"]
     sym_rule = (
         "双形态对称验收：动态讲题（problem_walkthrough）重点核对小问完整、连续过程非瞬移、累积推导与主线无假滑块（不因缺改参滑块拒绝）；"
         "互动探索（concept_exploration）严拒纯翻页伪探索与假滑块，核对核心变量真联动与边界。"
     )
     if sym_rule not in rev_tmpl:
-        files[review_path]["prompt"]["template"] = rev_tmpl.rstrip() + "\n" + sym_rule
+        rev_tmpl = rev_tmpl.rstrip() + "\n" + sym_rule
+    scope_rule = (
+        "修复粒度标注（repair_scope，仅在未通过时填写）："
+        "语法/样式遮挡/文案小错填 `local_patch`；"
+        "几何旋转/对称/顶点顺序/坐标变换错误填 `rewrite_logic`（触发整块重写绘制逻辑，避免零碎补丁漏改顶点）；"
+        "物理/科学模型方向反转或根本性原理错误填 `regenerate`（丢弃坏底稿重新构建）。"
+    )
+    if scope_rule not in rev_tmpl:
+        rev_tmpl = rev_tmpl.rstrip() + "\n" + scope_rule
+    files[review_path]["prompt"]["template"] = rev_tmpl
 
     wf_path = f"workflows/{FLOW}.json"
     if wf_path in files:

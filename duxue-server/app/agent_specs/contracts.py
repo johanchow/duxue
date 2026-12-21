@@ -106,6 +106,10 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             from app.agent_specs.mathstage import SceneHtmlRevision
 
             SceneHtmlRevision.model_validate(payload)
+        elif unit_id == "courseware.review" and unit.output_contract == "courseware.review.output.v3":
+            from app.agent_specs.mathstage import ScientificReviewResultV3
+
+            ScientificReviewResultV3.model_validate(payload)
         elif unit_id == "courseware.review" and unit.output_contract == "courseware.review.output.v2":
             from app.agent_specs.mathstage import ScientificReviewResult
 
