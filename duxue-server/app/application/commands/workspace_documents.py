@@ -134,8 +134,51 @@ def read_audio(db, row, block_id, version):
     raise HTTPException(404, "音频不可用")
 
 
-def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
+def _enforce_task_contract(doc, task_contract=None):
+    """Hard-block safety/answer leaks; honestly downgrade completeness gaps to draft_needs_review instead of dropping drafts."""
+    from app.contexts.artifact_workspace.domain.v2_contract import (
+        TaskContract,
+        apply_deterministic_repairs,
+        plan_doc_repairs,
+        validate_blocks_against_contract,
+    )
+
+    raw = task_contract or (doc.context or {}).get("task_contract")
+    if not raw:
+        return None
+    contract = raw if isinstance(raw, TaskContract) else TaskContract.model_validate(raw)
+    actions = plan_doc_repairs(contract, doc.blocks)
+    repaired_blocks = apply_deterministic_repairs(doc.blocks, actions)
+    result = validate_blocks_against_contract(contract, repaired_blocks)
+    if result.hard_blocked:
+        raise HTTPException(
+            422,
+            f"触碰交付硬红线: {', '.join(result.violations)}",
+        )
+    remaining_actions = [a.model_dump() for a in plan_doc_repairs(contract, repaired_blocks)]
+    return {
+        "contract": contract.model_dump(),
+        "blocks": repaired_blocks,
+        "delivery_grade": result.delivery_grade,
+        "review_warnings": result.review_warnings,
+        "repair_actions": remaining_actions,
+    }
+
+
+def create(
+    db,
+    doc,
+    owner,
+    thread,
+    keys,
+    role="guardian",
+    *,
+    material_refs=(),
+    task_contract=None,
+):
     require_review(doc, "write")
+    contract_outcome = _enforce_task_contract(doc, task_contract)
+    effective_blocks = contract_outcome["blocks"] if contract_outcome else doc.blocks
     cls = (
         LessonPack
         if doc.kind == "lesson_pack"
@@ -148,6 +191,8 @@ def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
         payload["owner_role"] = role
     root = cls(
         owner_id=owner,
+        owner_role="ward" if role == "ward" else "guardian",
+        container_kind="block_doc",
         title=doc.title,
         source_thread_id=thread.id,
         expires_at=None,
@@ -156,7 +201,14 @@ def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
     )
     db.add(root)
     db.flush()
-    version = {"title": doc.title, "blocks": doc.blocks, "context": doc.context or {}}
+    version = {"title": doc.title, "blocks": effective_blocks, "context": doc.context or {}}
+    if contract_outcome:
+        version["task_contract"] = contract_outcome["contract"]
+        version["delivery_grade"] = contract_outcome["delivery_grade"]
+        if contract_outcome["review_warnings"]:
+            version["review_warnings"] = contract_outcome["review_warnings"]
+        if contract_outcome["repair_actions"]:
+            version["repair_actions"] = contract_outcome["repair_actions"]
     if doc.fragment_origins:
         version["fragment_origins"] = doc.fragment_origins
     if material_refs:
@@ -186,7 +238,9 @@ def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
     }
 
 
-def revise_from_document(db, doc, owner, artifact_id, *, material_refs=()):
+def revise_from_document(
+    db, doc, owner, artifact_id, *, material_refs=(), task_contract=None
+):
     """Publish a new version (v2+) on an existing owned document artifact."""
     require_review(doc, "write")
     row = owned(db, owner, artifact_id, lock=True)
@@ -195,7 +249,11 @@ def revise_from_document(db, doc, owner, artifact_id, *, material_refs=()):
     current_view = artifact_workspace.view(db, row)
     prev_version = current_view["version"]
     snapshot = deepcopy(current_view["pages"])
-    metadata = retained_metadata(snapshot, doc.blocks)
+    contract_outcome = _enforce_task_contract(
+        doc, task_contract or snapshot.get("task_contract")
+    )
+    effective_blocks = contract_outcome["blocks"] if contract_outcome else doc.blocks
+    metadata = retained_metadata(snapshot, effective_blocks)
     refs = list(snapshot.get("material_refs", []))
     for ref in material_refs:
         if ref not in refs:
@@ -203,9 +261,27 @@ def revise_from_document(db, doc, owner, artifact_id, *, material_refs=()):
     blocks = {
         **metadata,
         "title": doc.title,
-        "blocks": doc.blocks,
+        "blocks": effective_blocks,
         "context": doc.context or {},
         "change_summary": workspace.delivery_summary(doc),
+        **(
+            {
+                "task_contract": contract_outcome["contract"],
+                "delivery_grade": contract_outcome["delivery_grade"],
+                **(
+                    {"review_warnings": contract_outcome["review_warnings"]}
+                    if contract_outcome["review_warnings"]
+                    else {}
+                ),
+                **(
+                    {"repair_actions": contract_outcome["repair_actions"]}
+                    if contract_outcome["repair_actions"]
+                    else {}
+                ),
+            }
+            if contract_outcome
+            else {}
+        ),
         **({"material_refs": refs} if refs else {}),
     }
     artifact_workspace.apply(db, row, "revise", blocks)
@@ -258,10 +334,56 @@ def owned(db, owner, artifact_id, lock=False):
     return row
 
 
+def _hydrate_references(db, owner_id, blocks):
+    """Safely resolve exact-version content_ref and stage_ref without leaking across owners."""
+    from app.application.commands.edu_contents import resolve_content
+    from app.contexts.artifact_workspace.domain.v2_contract import ContentRef
+
+    hydrated = []
+    for block in blocks:
+        item = block
+        cref = item.get("content_ref")
+        if isinstance(cref, dict) and cref.get("content_id") and cref.get("version"):
+            try:
+                parsed = ContentRef.model_validate(cref)
+                resolved = resolve_content(db, owner_id=owner_id, ref=parsed)
+                item = {**item, "resolved_content": resolved, "content_available": True}
+            except (HTTPException, ValueError):
+                item = {**item, "content_available": False}
+
+        if item.get("kind") == "stage_ref":
+            stage_id = str(item.get("artifact_id") or "")
+            stage_ver = item.get("version")
+            summary = {"artifact_id": stage_id, "version": stage_ver, "available": False}
+            if stage_id and isinstance(stage_ver, int) and stage_ver >= 1:
+                stage_row = (
+                    db.query(EduArtifact)
+                    .filter(
+                        EduArtifact.id == stage_id,
+                        EduArtifact.owner_id == str(owner_id),
+                        EduArtifact.container_kind == "interactive_stage",
+                    )
+                    .one_or_none()
+                )
+                if stage_row is not None and db.get(ArtifactVersion, (stage_row.id, stage_ver)) is not None:
+                    summary = {
+                        "artifact_id": stage_row.id,
+                        "version": stage_ver,
+                        "title": stage_row.title,
+                        "container_kind": "interactive_stage",
+                        "available": True,
+                    }
+            item = {**item, "stage_summary": summary}
+        hydrated.append(item)
+    return hydrated
+
+
 def view(db, row, *, for_revision=False, version_no=None):
     data = artifact_workspace.view(db, row, version_no=version_no)
     version = data.pop("pages")
-    blocks = artifact_media_async.media_view(version["blocks"], row.owner_id)
+    blocks = _hydrate_references(
+        db, row.owner_id, artifact_media_async.media_view(version["blocks"], row.owner_id)
+    )
     for idx, block in enumerate(blocks):
         if url := _audio_url(row, block, data["version"]):
             blocks[idx] = {**block, "data_url": url}
@@ -310,6 +432,24 @@ def view(db, row, *, for_revision=False, version_no=None):
         "media_status": media_status,
         "media_message": media_message,
         "artifact_type": row.artifact_type,
+        "container_kind": row.container_kind,
+        "layout_mode": version.get("layout_mode") or "scroll",
+        "delivery_grade": version.get("delivery_grade") or "verified",
+        **(
+            {"review_warnings": version["review_warnings"]}
+            if version.get("review_warnings")
+            else {}
+        ),
+        **(
+            {"repair_actions": version["repair_actions"]}
+            if version.get("repair_actions")
+            else {}
+        ),
+        **(
+            {"task_contract": version["task_contract"]}
+            if version.get("task_contract")
+            else {}
+        ),
         **({"delivery_context": version.get("context", {})} if for_revision else {}),
         "verification_status": "creative"
         if row.artifact_type == "creative_work"

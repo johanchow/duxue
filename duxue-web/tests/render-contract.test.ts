@@ -8,7 +8,12 @@ import {
   verificationLabels,
 } from '../src/workbench.ts';
 
-import { blockKinds, parseBlock } from '../src/api/artifact-block.ts';
+import {
+  blockKinds,
+  containerKinds,
+  docLayoutModes,
+  parseBlock,
+} from '../src/api/artifact-block.ts';
 
 import { unsupportedAllowlist, chatVisualCaption } from '../src/api/visual.ts';
 import { bridgeEvents, stageEvent } from '../src/api/mathstage.ts';
@@ -42,7 +47,24 @@ test('all contract block kinds parse, with forward-compatible fallback', () => {
     [...blockKinds].sort(),
     [...contract.artifact_blocks].sort(),
   );
+  assert.deepEqual([...containerKinds], [...contract.container_kinds]);
+  assert.deepEqual([...docLayoutModes], [...contract.doc_layout_modes]);
   for (const kind of blockKinds) assert.equal(parseBlock({ kind }).kind, kind);
+  const stage = parseBlock({
+    kind: 'stage_ref',
+    stage_summary: {
+      artifact_id: 'stage-1',
+      version: 2,
+      title: '椭圆动态演示',
+      available: true,
+    },
+  });
+  assert.equal(stage.kind, 'stage_ref');
+  if (stage.kind === 'stage_ref') {
+    assert.equal(stage.artifact_id, 'stage-1');
+    assert.equal(stage.version, 2);
+    assert.equal(stage.available, true);
+  }
   assert.equal(parseBlock({ kind: 'future' }).kind, 'unknown');
 });
 

@@ -832,3 +832,81 @@ def test_repair_scope_routes_rewrite_logic_and_regenerate_appropriately():
     assert director2.draft_initial.call_count == 2
     assert "浮力方向反了" in director2.draft_initial.call_args_list[1].kwargs["prompt_text"]
     assert repo2.get(cid2).current_version.delivery_grade == "verified"
+
+
+def test_walkthrough_renders_inline_katex_and_auto_full_solution_tab():
+    """Inline $...$ in caption/steps renders via KaTeX and missing fullSolution auto-builds the 完整解题 tab."""
+    html = """<!doctype html><html><head><style>:root{--dx-text:#ffffff;}</style></head><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '已知椭圆焦距 $2c=4$，过点 $(2,1)$。' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '求椭圆 $C$ 的标准方程。',
+            steps: [
+              {
+                title: '第 1 步：确定焦点与关系式',
+                text: '避免误用 $a^2=b^2-c^2$，应使用 $a^2=b^2+c^2$。',
+                caption: '舞台中橙色为轴上焦点 $(\\\\pm2,0)$、灰点为题面所给 $(2,1)$、绿色为 $b$、红色为 $a$。',
+                formula: '$a^2 = b^2 + 4$'
+              },
+              {
+                title: '代入已知点求解',
+                text: '将 $(2,1)$ 代入椭圆方程解得 $a^2=6, b^2=2$。',
+                caption: '最终得 $\\\\frac{x^2}{6}+\\\\frac{y^2}{2}=1$。',
+                formula: '\\\\frac{x^2}{6}+\\\\frac{y^2}{2}=1'
+              }
+            ]
+          }
+        ],
+        onChange: function() {}
+      });
+      var world = kit.createWorld(shell.stageRoot, { width: 480, height: 300, xmin: -4, xmax: 4, ymin: -3, ymax: 3 });
+      world.axes({ stepX: 1, stepY: 1 });
+    })();
+    </script></body></html>"""
+
+    # Note: deliberately omit "katex" from runtime_libs to verify shell auto-injects KaTeX when $...$ is present
+    assembled = assemble_sandbox_html(html, runtime_libs=("kit", "shell"))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1024, "height": 768})
+            page.set_content(assembled, wait_until="load")
+
+            # 1) Caption bar & derivation step body render KaTeX without raw '$'
+            assert page.locator("#dx-stage-caption .katex").count() >= 4
+            assert "$" not in page.locator("#dx-stage-caption").inner_text()
+            assert page.locator("#dx-derivation-list .katex").count() >= 2
+            assert "$" not in page.locator("#dx-derivation-list").inner_text()
+
+            # 1b) Formula box stays dark ink on white background even under dark --dx-text, and step number never duplicates
+            formula_color = page.locator("#dx-derivation-list .dx-wt-step-formula").first.evaluate(
+                "el => getComputedStyle(el).color"
+            )
+            assert formula_color == "rgb(15, 23, 42)"
+            step_head_text = page.locator("#dx-derivation-list .dx-wt-step-head").first.inner_text()
+            assert step_head_text.count("第 1 步") == 1
+            assert "确定焦点与关系式" in step_head_text
+
+            # 2) Auto-synthesized "完整解题" tab exists and shows all steps at once
+            sol_tab = page.locator("#dx-view-solution")
+            assert sol_tab.count() == 1
+            assert sol_tab.inner_text() == "完整解题"
+            sol_tab.click()
+            sol_panel = page.locator("#dx-panel-solution")
+            assert sol_panel.is_visible()
+            assert sol_panel.locator(".katex").count() >= 4
+            assert "第 2 步 · 代入已知点求解" in sol_panel.inner_text()
+
+            # 3) Clicking "舞台演示 ↗" on step 2 jumps straight back to walkthrough step 2
+            sol_panel.get_by_role("button", name="舞台演示 ↗").nth(1).click()
+            assert page.locator("#dx-panel-walkthrough").is_visible()
+            assert "第 2 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.close()
+        finally:
+            browser.close()

@@ -4,7 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 
 from app.infrastructure.persistence.models import EduArtifact
 
@@ -16,6 +16,7 @@ def saved_artifacts(
     role,
     artifact_type,
     cursor,
+    container_kind=None,
 ):
     before = None
     if cursor:
@@ -38,25 +39,10 @@ def saved_artifacts(
         EduArtifact.owner_id == owner_id,
         EduArtifact.saved,
         EduArtifact.artifact_type.in_(kinds),
+        EduArtifact.owner_role == ("ward" if role == "ward" else "guardian"),
     )
-
-    owner_role = func.coalesce(
-        EduArtifact.payload["owner_role"].as_string(), "guardian"
-    )
-    if role == "ward":
-        query = query.filter(
-            or_(
-                (EduArtifact.artifact_type == "creative_work")
-                & (
-                    func.coalesce(EduArtifact.payload["owner_role"].as_string(), "ward")
-                    == "ward"
-                ),
-                (EduArtifact.artifact_type == "interactive_courseware")
-                & (owner_role == "ward"),
-            )
-        )
-    else:
-        query = query.filter(owner_role != "ward")
+    if container_kind:
+        query = query.filter(EduArtifact.container_kind == container_kind)
     if artifact_type:
         query = query.filter(EduArtifact.artifact_type == artifact_type)
     if before:
@@ -77,6 +63,7 @@ def saved_artifacts(
         "items": [
             {
                 "artifact_type": row.artifact_type,
+                "container_kind": row.container_kind,
                 **(
                     {
                         "courseware_id": row.id,
@@ -85,7 +72,7 @@ def saved_artifacts(
                         "thumbnail": row.payload.get("thumbnail"),
                         "subject": row.payload.get("subject"),
                     }
-                    if role != "ward" and row.artifact_type == "interactive_courseware"
+                    if role != "ward" and row.container_kind == "interactive_stage"
                     else {}
                 ),
                 "artifact_id": row.id,

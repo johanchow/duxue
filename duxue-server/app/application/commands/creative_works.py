@@ -124,7 +124,12 @@ def persist_candidate(db, thread, interaction, *, sources=()):
     story = Story.model_validate(interaction.pop("candidate"))
     work = CreativeWork(
         payload={"version_sources": {"1": sources}} if sources else {},
-        ward_id=thread.ward_id, source_thread_id=thread.id, title=story.title, expires_at=None
+        ward_id=thread.ward_id,
+        owner_role="ward",
+        container_kind="block_doc",
+        source_thread_id=thread.id,
+        title=story.title,
+        expires_at=None,
     )
     db.add(work)
     db.flush()

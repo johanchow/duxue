@@ -18,6 +18,7 @@
     '.dx-shell-stage-root svg{display:block;width:100%;height:auto;touch-action:none;}',
     '.dx-shell-caption{padding:10px 14px;background:#0f172a;color:#f8fafc;font-size:13px;line-height:1.5;}',
     '.dx-shell-caption strong{color:#93c5fd;margin-right:6px;}',
+    '.dx-shell-caption .katex{color:inherit;font-size:1.02em;}',
     '.dx-shell-side{display:flex;flex-direction:column;gap:10px;}',
     '.dx-shell-panel{background:var(--dx-surface,#fff);border:1px solid var(--dx-border,#e2e8f0);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;}',
     '.dx-shell-heading{font-size:13px;font-weight:700;color:var(--dx-text,#0f172a);margin:0;}',
@@ -54,12 +55,13 @@
     '.dx-wt-qbtn.is-active{background:var(--dx-primary,#4f46e5);border-color:var(--dx-primary,#4f46e5);color:#fff;}',
     '.dx-wt-qstem{padding:8px 12px;background:#eff6ff;border-left:3px solid var(--dx-primary,#4f46e5);border-radius:8px;font-size:13px;color:#1e293b;}',
     '.dx-wt-steps{display:flex;flex-direction:column;gap:8px;max-height:440px;overflow-y:auto;}',
-    '.dx-wt-step{text-align:left;border:1px solid #e2e8f0;background:#f8fafc;border-radius:10px;padding:9px 11px;cursor:pointer;transition:border-color .12s,background .12s;width:100%;}',
-    '.dx-wt-step.is-current{border-color:var(--dx-primary,#4f46e5);background:#eef2ff;box-shadow:0 0 0 2px rgba(79,70,229,.12);}',
-    '.dx-wt-step-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--dx-muted,#475569);margin-bottom:4px;}',
+    '.dx-wt-step{text-align:left;border:1px solid #e2e8f0;background:#f8fafc;color:#0f172a;border-radius:10px;padding:9px 11px;cursor:pointer;transition:border-color .12s,background .12s;width:100%;}',
+    '.dx-wt-step.is-current{border-color:var(--dx-primary,#4f46e5);background:#eef2ff;color:#0f172a;box-shadow:0 0 0 2px rgba(79,70,229,.12);}',
+    '.dx-wt-step-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#475569;margin-bottom:4px;}',
     '.dx-wt-step.is-current .dx-wt-step-head{color:var(--dx-primary,#4f46e5);}',
-    '.dx-wt-step-body{font-size:13px;color:var(--dx-text,#0f172a);line-height:1.55;}',
-    '.dx-wt-step-formula{margin-top:6px;padding:6px 8px;background:#fff;border-radius:6px;border:1px dashed #cbd5e1;font-size:13px;overflow-x:auto;}',
+    '.dx-wt-step-body{font-size:13px;color:#0f172a;line-height:1.55;}',
+    '.dx-wt-step-formula{margin-top:6px;padding:6px 8px;background:#fff;color:#0f172a;border-radius:6px;border:1px dashed #cbd5e1;font-size:13px;overflow-x:auto;}',
+    '.dx-wt-step-formula .katex,.dx-wt-step-body .katex{color:#0f172a;}',
     '.dx-wt-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--dx-surface,#fff);border-top:1px solid #e2e8f0;}',
     '.dx-wt-hidden{display:none!important;}',
   ].join('\n');
@@ -83,11 +85,46 @@
     return node;
   }
 
+  function renderRichText(node, text) {
+    if (!node) return;
+    var str = text === undefined || text === null ? '' : String(text);
+    node.textContent = str;
+    if (!str) return;
+    if (typeof global.renderMathInElement === 'function') {
+      try {
+        global.renderMathInElement(node, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '\\[', right: '\\]', display: true },
+            { left: '$', right: '$', display: false },
+            { left: '\\(', right: '\\)', display: false },
+          ],
+          throwOnError: false,
+        });
+      } catch (_) {}
+    }
+  }
+
+  function formatStepHeading(stepIdx, title) {
+    var raw = title === undefined || title === null ? '' : String(title).trim();
+    var cleaned = raw.replace(/^(?:第\s*\d+\s*步|步骤\s*\d+|Step\s*\d+)\s*[：:·.\-—\s]*/i, '').trim();
+    var prefix = '第 ' + (stepIdx + 1) + ' 步';
+    return cleaned ? (prefix + ' · ' + cleaned) : prefix;
+  }
+
   function renderFormula(node, tex) {
     if (!tex) return;
+    var raw = String(tex).trim();
+    var displayMode = false;
+    if (raw.slice(0, 2) === '$$' && raw.slice(-2) === '$$' && raw.length > 4) {
+      raw = raw.slice(2, -2).trim();
+      displayMode = true;
+    } else if (raw.charAt(0) === '$' && raw.charAt(raw.length - 1) === '$' && raw.length > 2) {
+      raw = raw.slice(1, -1).trim();
+    }
     if (global.katex && typeof global.katex.render === 'function') {
       try {
-        global.katex.render(String(tex), node, { throwOnError: false, displayMode: false });
+        global.katex.render(raw, node, { throwOnError: false, displayMode: displayMode });
         return;
       } catch (_) {}
     }
@@ -104,9 +141,12 @@
     var subquestions = Array.isArray(config.subquestions) && config.subquestions.length
       ? config.subquestions
       : [{ id: 'q1', label: '第 (1) 问', prompt: '', steps: [] }];
+    var hasExplicitFullSolution = Array.isArray(config.fullSolution) && config.fullSolution.length > 0;
+    var hasStepDerivedSolution = subquestions.some(function (sq) {
+      return Array.isArray(sq.steps) && sq.steps.length > 0;
+    });
     var hasFullSolution = config.allowFullSolution !== false
-      && Array.isArray(config.fullSolution)
-      && config.fullSolution.length > 0;
+      && (hasExplicitFullSolution || hasStepDerivedSolution);
     var extCfg = config.extension && config.extension.enabled ? config.extension : null;
     var onChange = typeof config.onChange === 'function' ? config.onChange : function () {};
     var onExtAction = typeof config.onExtensionAction === 'function' ? config.onExtensionAction : function () {};
@@ -115,7 +155,7 @@
     var activeView = 'walkthrough'; // 'problem' | 'walkthrough' | 'solution' | 'extension'
     var activeQ = 0;
 
-    // Top bar: segmented [原题 | 分步讲解 | 完整解析] + optional [拓展探究 ↗]
+    // Top bar: segmented [原题 | 分步讲解 | 完整解题] + optional [拓展探究 ↗]
     var topbar = el('div', { class: 'dx-wt-topbar', 'data-dx-shell-progress': '1' });
     var tabs = el('div', { class: 'dx-wt-tabs', role: 'tablist', 'aria-label': '讲题视图' });
     var btnProblem = el('button', { type: 'button', class: 'dx-wt-tab', id: 'dx-view-problem', role: 'tab' }, '原题');
@@ -124,7 +164,7 @@
     tabs.appendChild(btnWalkthrough);
     var btnSolution = null;
     if (hasFullSolution) {
-      btnSolution = el('button', { type: 'button', class: 'dx-wt-tab', id: 'dx-view-solution', role: 'tab' }, '完整解析');
+      btnSolution = el('button', { type: 'button', class: 'dx-wt-tab', id: 'dx-view-solution', role: 'tab' }, '完整解题');
       tabs.appendChild(btnSolution);
     }
     topbar.appendChild(tabs);
@@ -140,34 +180,97 @@
     var panelProblem = el('div', { class: 'dx-shell-panel dx-wt-hidden', id: 'dx-panel-problem' });
     panelProblem.appendChild(el('div', { class: 'dx-shell-heading' }, '完整原题'));
     if (config.problem && config.problem.stem) {
-      panelProblem.appendChild(el('p', { style: 'margin:0;font-size:13px;line-height:1.65;' }, config.problem.stem));
+      var stemP = el('p', { style: 'margin:0;font-size:13px;line-height:1.65;' });
+      renderRichText(stemP, config.problem.stem);
+      panelProblem.appendChild(stemP);
     }
     var probList = el('ol', { style: 'margin:0;padding-left:18px;font-size:13px;line-height:1.65;' });
     subquestions.forEach(function (sq) {
-      probList.appendChild(el('li', null, sq.prompt || sq.label));
+      var li = el('li');
+      renderRichText(li, sq.prompt || sq.label);
+      probList.appendChild(li);
     });
     panelProblem.appendChild(probList);
     root.appendChild(panelProblem);
 
-    // Panel 2: Full Solution panel (only created when authorized & provided)
+    // Panel 2: Full Solution panel (only created when authorized & provided or derivable from steps)
     var panelSolution = null;
     if (hasFullSolution) {
       panelSolution = el('div', { class: 'dx-shell-panel dx-wt-hidden', id: 'dx-panel-solution' });
-      panelSolution.appendChild(el('div', { class: 'dx-shell-heading' }, '完整解析（独立核验）'));
-      config.fullSolution.forEach(function (item) {
-        var box = el('div', { class: 'dx-shell-metric' });
-        box.appendChild(el('div', { style: 'font-weight:700;margin-bottom:4px;' }, item.title || ''));
-        if (item.body) box.appendChild(el('div', { style: 'font-size:13px;margin-bottom:4px;' }, item.body));
-        if (item.formula) {
-          var fnode = el('div', { class: 'dx-wt-step-formula' });
-          renderFormula(fnode, item.formula);
-          box.appendChild(fnode);
-        }
-        if (item.answer) {
-          box.appendChild(el('div', { class: 'dx-shell-status is-ok', style: 'margin-top:6px;' }, '结论：' + item.answer));
-        }
-        panelSolution.appendChild(box);
-      });
+      panelSolution.appendChild(el('div', { class: 'dx-shell-heading' }, hasExplicitFullSolution ? '完整解题（独立核验）' : '完整解题（全步骤汇总）'));
+      if (hasExplicitFullSolution) {
+        config.fullSolution.forEach(function (item) {
+          var box = el('div', { class: 'dx-shell-metric' });
+          var tNode = el('div', { style: 'font-weight:700;margin-bottom:4px;' });
+          renderRichText(tNode, item.title || '');
+          box.appendChild(tNode);
+          if (item.body) {
+            var bNode = el('div', { style: 'font-size:13px;line-height:1.6;margin-bottom:4px;' });
+            renderRichText(bNode, item.body);
+            box.appendChild(bNode);
+          }
+          if (item.formula) {
+            var fnode = el('div', { class: 'dx-wt-step-formula' });
+            renderFormula(fnode, item.formula);
+            box.appendChild(fnode);
+          }
+          if (item.answer) {
+            var ansNode = el('div', { class: 'dx-shell-status is-ok', style: 'margin-top:6px;' });
+            renderRichText(ansNode, '结论：' + item.answer);
+            box.appendChild(ansNode);
+          }
+          panelSolution.appendChild(box);
+        });
+      } else {
+        subquestions.forEach(function (sq, qIdx) {
+          var steps = Array.isArray(sq.steps) ? sq.steps : [];
+          if (!steps.length) return;
+          var group = el('div', { class: 'dx-shell-metric', style: 'display:flex;flex-direction:column;gap:8px;' });
+          var qHead = el('div', { style: 'font-weight:700;font-size:14px;color:var(--dx-primary,#4f46e5);' });
+          renderRichText(qHead, sq.label || ('第 (' + (qIdx + 1) + ') 问'));
+          group.appendChild(qHead);
+          if (sq.prompt && sq.prompt !== sq.label) {
+            var qPromptNode = el('div', { class: 'dx-wt-qstem' });
+            renderRichText(qPromptNode, sq.prompt);
+            group.appendChild(qPromptNode);
+          }
+          steps.forEach(function (st, sIdx) {
+            var row = el('div', { style: 'padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;' });
+            var rowHead = el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;' });
+            var sTitle = el('div', { style: 'font-size:12px;font-weight:700;color:#334155;' });
+            renderRichText(sTitle, formatStepHeading(sIdx, st.title));
+            rowHead.appendChild(sTitle);
+            var jumpBtn = el('button', {
+              type: 'button',
+              class: 'dx-shell-btn',
+              style: 'min-height:26px;padding:2px 8px;font-size:11px;',
+            }, '舞台演示 ↗');
+            jumpBtn.addEventListener('click', function () {
+              pauseActiveTimeline();
+              activeQ = qIdx;
+              progressByQ[qIdx].currentStep = sIdx;
+              if (sIdx > progressByQ[qIdx].revealedUntil) progressByQ[qIdx].revealedUntil = sIdx;
+              activeView = 'walkthrough';
+              renderShellUI();
+              onChange(snapshot());
+            });
+            rowHead.appendChild(jumpBtn);
+            row.appendChild(rowHead);
+            if (st.text) {
+              var sBody = el('div', { class: 'dx-wt-step-body' });
+              renderRichText(sBody, st.text);
+              row.appendChild(sBody);
+            }
+            if (st.formula) {
+              var sf = el('div', { class: 'dx-wt-step-formula' });
+              renderFormula(sf, st.formula);
+              row.appendChild(sf);
+            }
+            group.appendChild(row);
+          });
+          panelSolution.appendChild(group);
+        });
+      }
       root.appendChild(panelSolution);
     }
 
@@ -335,8 +438,9 @@
       if (panelExt) panelExt.classList.toggle('dx-wt-hidden', activeView !== 'extension');
 
       qBtns.forEach(function (qb, idx) { qb.classList.toggle('is-active', idx === activeQ); });
-      qStem.textContent = sq.prompt || sq.label || '';
-      qStem.style.display = qStem.textContent ? '' : 'none';
+      var stemText = sq.prompt || sq.label || '';
+      renderRichText(qStem, stemText);
+      qStem.style.display = stemText ? '' : 'none';
 
       // Progressive append derivation list: render 0..revealedUntil, highlight currentStep, never discard revealed steps.
       derivList.innerHTML = '';
@@ -348,8 +452,14 @@
             class: 'dx-wt-step' + (stepIdx === pq.currentStep ? ' is-current' : ''),
             'data-dx-step-idx': String(stepIdx),
           });
-          card.appendChild(el('div', { class: 'dx-wt-step-head' }, (stepIdx === pq.currentStep ? '▶ ' : '') + '第 ' + (stepIdx + 1) + ' 步 · ' + (st.title || '')));
-          if (st.text) card.appendChild(el('div', { class: 'dx-wt-step-body' }, st.text));
+          var stepHead = el('div', { class: 'dx-wt-step-head' });
+          renderRichText(stepHead, (stepIdx === pq.currentStep ? '▶ ' : '') + formatStepHeading(stepIdx, st.title));
+          card.appendChild(stepHead);
+          if (st.text) {
+            var stepBody = el('div', { class: 'dx-wt-step-body' });
+            renderRichText(stepBody, st.text);
+            card.appendChild(stepBody);
+          }
           if (st.formula) {
             var fn = el('div', { class: 'dx-wt-step-formula' });
             renderFormula(fn, st.formula);
@@ -368,7 +478,9 @@
       var cur = steps[pq.currentStep] || {};
       captionBar.innerHTML = '';
       captionBar.appendChild(el('strong', null, (sq.label || '') + ' · 第 ' + (pq.currentStep + 1) + ' 步'));
-      captionBar.appendChild(document.createTextNode(cur.caption || cur.text || ''));
+      var capSpan = el('span');
+      renderRichText(capSpan, cur.caption || cur.text || '');
+      captionBar.appendChild(capSpan);
       btnPrev.disabled = pq.currentStep <= 0;
       btnNext.disabled = steps.length === 0 || pq.currentStep >= steps.length - 1;
       stepCounter.textContent = steps.length ? ('第 ' + (pq.currentStep + 1) + ' / ' + steps.length + ' 步') : '';
@@ -493,7 +605,7 @@
         });
         if (extDerived.caption) {
           var cap = document.getElementById('dx-ext-caption');
-          if (cap) cap.textContent = String(extDerived.caption);
+          if (cap) renderRichText(cap, extDerived.caption);
         }
       },
     };
@@ -699,10 +811,12 @@
         });
         captionBar.innerHTML = '';
         if (derived.stageTitle) captionBar.appendChild(el('strong', null, derived.stageTitle));
-        captionBar.appendChild(document.createTextNode(derived.caption || ''));
+        var expCapSpan = el('span');
+        renderRichText(expCapSpan, derived.caption || '');
+        captionBar.appendChild(expCapSpan);
 
         if (derived.controlsTitle) controlsHeading.textContent = derived.controlsTitle;
-        statusBox.textContent = derived.statusText || '';
+        renderRichText(statusBox, derived.statusText || '');
         statusBox.style.display = derived.statusText ? '' : 'none';
         statusBox.className = 'dx-shell-status' + (derived.statusTone === 'ok' ? ' is-ok' : derived.statusTone === 'warn' ? ' is-warn' : '');
 

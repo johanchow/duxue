@@ -54,6 +54,7 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "科学绘图与时间调度底座 `kit`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageKit`）：\n"
         "- 世界坐标（x 向右、y 向上，消灭 SVG y 轴倒置）：`const world = kit.createWorld({ container: shell.stageRoot, width, height, xRange, yRange })`，提供 `clear/axes/line/rect/polygon/arrow/curve/point/label/toPx/toWorld/bindDrag` 与 `kit.COLORS`；\n"
         "- **高阶几何/物理确定性原语（严禁手算旋转/对称公式与手排多边形顶点）**：`kit.midpoint(a,b)`、`kit.rotatePoint(pt, center, rad)`、`kit.rotatePoints(pts, center, rad)`、`kit.reflectPoint(pt, lineA, lineB)`、`kit.reflectPoints(pts, lineA, lineB)`、`kit.translatePoints(pts, dx, dy)`、`kit.orderCCW(pts)`（防轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp(a,b,t)`、`kit.clamp(v,lo,hi)` 与矢量 `kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`；\n"
+        "- **解析几何确定性原语（严禁手算椭圆交点二次方程、中垂线方程与夹角反余弦）**：`kit.ellipsePoint(cx,cy,a,b,theta)`、`kit.perpendicularBisector(a,b)`（返回 `{mid,p1,p2,slope}`）、`kit.intersectLineEllipse(lineA,lineB,cx,cy,a,b)`（返回 0/1/2 个交点数组）、`kit.angleDeg(a,vertex,b)`（返回 0–180° 夹角，精确判锐/直/钝角）；\n"
         "- 极简数值与故障区分：正常值直接返回有限 `number`，数学无定义用 `kit.undef('原因')`，未测量用 `kit.pending('待测')`（原生 `NaN`/`Infinity` 自动判故障阻断）；\n"
         "- 过程动画轻量时间轴：`const tl = kit.timeline({ duration, events: [{at:0.5, label:'碰撞接触', pauseMs:350}], onFrame(progress, ev) { ... } })`（自动支持播放/暂停/重播/倍速与沙箱 `seek` 中间帧采样）；\n"
         "- 单源驱动：`kit.run({ shell, initialState, update, compute, draw })`。"
@@ -900,7 +901,10 @@ def assemble_sandbox_html(
         "physics" in libs and "draggableObject" in html_document
     ):
         head_parts.append(_offline_primitive_head_block("reactive", guardian_view=guardian_view))
-    if "katex" in libs:
+    if "katex" in libs or (
+        "shell" in libs
+        and any(tok in html_document for tok in ("$", "\\(", "\\["))
+    ):
         head_parts.append(_offline_katex_head_block())
     if "three" in libs:
         head_parts.append(_offline_three_head_block())

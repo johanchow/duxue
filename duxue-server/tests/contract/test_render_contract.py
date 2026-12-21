@@ -9,6 +9,10 @@ from app.api.v1.artifacts import library
 from app.api.v1.guardian_experience import _MENTOR_STAGES
 from app.application.capabilities.tutoring.tutor_visual import DeliveredVisual
 from app.contexts.artifact_workspace.domain.delivery import PRODUCTION_FAILURE_REASONS
+from app.contexts.artifact_workspace.domain.v2_contract import (
+    CONTAINER_KINDS,
+    DOC_LAYOUT_MODES,
+)
 from app.infrastructure.media.html_sandbox import _MATHSTAGE_BRIDGE_SCRIPT
 
 from app.agent_specs.education_workspace import CreativeBlock
@@ -33,6 +37,10 @@ def test_display_contract_covers_courseware_failures_and_creative_outputs():
     assert set(contract["sse_stages"]) == set(GUIDE_STAGES.values()) | set(_MENTOR_STAGES.values())
     artifact_filter = get_args(get_type_hints(library)["artifact_type"])[0]
     assert set(contract["artifact_types"]) == set(get_args(artifact_filter))
+    container_filter = get_args(get_type_hints(library)["container_kind"])[0]
+    assert tuple(contract["container_kinds"]) == CONTAINER_KINDS
+    assert set(contract["container_kinds"]) == set(get_args(container_filter))
+    assert tuple(contract["doc_layout_modes"]) == DOC_LAYOUT_MODES
     models = TypeAdapter(DeliveredVisual).json_schema()["$defs"].values()
     assert set(contract["visual_kinds"]) == {
         model["properties"]["kind"]["const"]

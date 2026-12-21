@@ -179,6 +179,8 @@ def persist_candidate(db, thread, interaction, candidate, *, sources):
     row = InteractiveCourseware(
         id=identifier,
         owner_id=thread.ward_id,
+        owner_role="ward",
+        container_kind="interactive_stage",
         source_thread_id=thread.id,
         title=interaction["content"],
         payload={
