@@ -57,6 +57,7 @@ try {
   let authenticated = false;
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
   const reportId = 'acc0ccbc-80e4-44c0-9667-722ecb315371';
+  const deliveryStage = { id: 'd'.repeat(64), html: sampleHtml };
   let workbench = false;
   let deliveryDenied = false;
   let mediaRequests = 0;
@@ -120,7 +121,7 @@ try {
       const body = route.request().postDataJSON();
       assert.equal(body.content, '我们模拟辩论');
       assert.equal(body.review, true);
-      assert.equal(body.minutes, 8);
+      assert.equal(body.minutes, 15);
       return reply({session_id:id, revision:0, voice_available:true,status:'clarify',preview:'你希望我扮演哪一方？'});
     }
     if (path.endsWith('/live-talk/reports')) {
@@ -138,10 +139,19 @@ try {
     if (path.endsWith('/delivery')) {
       if (deliveryDenied) return reply({},403);
       const [, , artifact_id, , v] = path.split('/');
-      const {audience,mode,approved,reveal} = Object.fromEntries(new URL(route.request().url()).searchParams);
+      const {audience,mode,approved,reveal,stage} = Object.fromEntries(new URL(route.request().url()).searchParams);
       const candidates = sample.blocks[0].text.split('\n\n').map((text,i) => ({kind:'text',text,id:String(i).repeat(24)}));
       const common = {artifact_id,version:Number(v),audience,mode,policy:'delivery-1',warnings:[],
         delivery_grade:'static',title:'学习材料',allowed_actions:[],blocks:[]};
+      if (artifact_id === id && mode === 'prepare' && stage === 'preview') {
+        assert.equal(audience, 'teacher');
+        return reply({...common, delivery_grade:'ready', candidates:[], stage:deliveryStage});
+      }
+      if (artifact_id === id && mode === 'present') {
+        assert.equal(audience, 'student');
+        assert.equal(stage, deliveryStage.id);
+        return reply({...common, delivery_grade:'ready', stage:deliveryStage});
+      }
       if (mode === 'prepare') return reply({...common,candidates,blocks:candidates});
       assert.equal(approved,'0'.repeat(24));
       return reply({...common,blocks:[{kind:'text',text:'PublicInterview'},...(reveal ? [{kind:'text',text:'PublicStep'}] : [])],
@@ -502,23 +512,18 @@ try {
   await paper.getByRole('button', { name: '打印 / PDF' }).waitFor();
   await more.press('Escape');
   assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
-  async function present() {
+  async function presentCourseware() {
     await page.getByRole('button', { name: '全屏授课' }).click();
-    await page.getByLabel('PublicInterview').check();
-    await page.getByRole('button', {name:'开始授课'}).click();
-    await page.getByText('PublicInterview').waitFor();
-    assert.equal(await page.locator('.shell, iframe, audio, img').count(),0);
-    assert.equal(await page.getByText('PublicStep').count(),0);
-    await page.getByRole('button', {name:'展示下一步'}).click();
-    await page.getByText('PublicStep').waitFor();
-    await page.getByRole('button', {name:'返回复核'}).click();
-    await page.getByRole('button', {name:'进入复核'}).waitFor();
-    assert.equal(await page.locator('.delivery-review, .delivery-preview').count(), 0);
-    await page.getByRole('button', {name:'进入复核'}).click();
-    assert.equal(await page.getByLabel('PublicInterview').isChecked(), true);
-    await page.getByRole('button', {name:'返回编辑'}).click();
+    const fullscreen = page.locator('.delivery-direct');
+    const fullscreenFrame = fullscreen.frameLocator('iframe.mathstage-frame');
+    await fullscreenFrame.getByText('第 1 步：个位 4×23 = 92').waitFor();
+    assert.equal(await page.locator('.shell, .delivery-review').count(), 0);
+    await fullscreenFrame.getByRole('button', { name: '下一步演示' }).click();
+    await fullscreenFrame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+    await fullscreen.getByRole('button', { name: '退出全屏' }).click();
+    await paper.waitFor();
   }
-  await present();
+  await presentCourseware();
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('.shell').isVisible(),false);
   await page.emulateMedia({ media: 'screen' });
@@ -729,7 +734,7 @@ try {
   await page.getByLabel('产物版本').selectOption('1');
   await page.getByLabel('更多产物操作').click();
   await page.getByLabel('产物版本').selectOption('');
-  await present();
+  await presentCourseware();
   assert.equal(await composer.inputValue(), '');
   assert.equal(commands, 1);
   await page.reload();

@@ -606,11 +606,12 @@ def test_mathstage_workflow_emits_node_and_check_spans_and_marks_denied_check_er
     review_checks = [
         s for s in check_spans if s.attributes.get("agent.step") == "interactive-courseware.review"
     ]
-    assert len(sandbox_checks) == 2
+    # The initial draft and both review repairs must pass the sandbox before review.
+    assert len(sandbox_checks) == 3
     assert all(s.attributes.get("agent.check.result") == "allowed" for s in sandbox_checks)
     assert all(s.status.status_code != StatusCode.ERROR for s in sandbox_checks)
 
-    assert len(review_checks) == 2
+    assert len(review_checks) == 3
     for span in review_checks:
         assert span.attributes.get("agent.check.result") == "denied"
         assert span.attributes.get("langfuse.observation.type") == "guardrail"
