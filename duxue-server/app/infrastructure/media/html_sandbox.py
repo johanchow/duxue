@@ -10,6 +10,7 @@ import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
@@ -914,6 +915,49 @@ def check_html_static_safety(html_document: str) -> list[str]:
     return violations
 
 
+class _StageStructure(HTMLParser):
+    """Locate broken start tags before the browser silently recovers the markup."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.errors: list[str] = []
+        self.ids: dict[str, bool] = {}
+
+    def handle_starttag(self, tag, attrs):
+        line, column = self.getpos()
+        location = f"第 {line} 行第 {column + 1} 列 <{tag}>"
+        raw = self.get_starttag_text()
+        # An encoded script example, a script string and a real start tag differ.
+        # Only flag literal markup captured inside this element's own attribute.
+        if "<script" in raw[1:].lower():
+            for name, value in attrs:
+                if value and re.search(r"</" + re.escape(tag) + r"\s*>.*?<script(?=[\s>])", value, re.IGNORECASE | re.DOTALL):
+                    self.errors.append(
+                        f"{location} 属性 {name} 吞入结束标签和脚本，检查属性闭合引号；"
+                        "先恢复脚本执行，再核对事件绑定"
+                    )
+                    break
+        props = dict(attrs)
+        key = props.get("id")
+        if key:
+            control = tag in {"input", "select", "button", "output"} or any(
+                attr in props for attr in ("data-dx-output", "data-dx-param", "data-draggable")
+            )
+            if key in self.ids and (control or self.ids[key]):
+                self.errors.append(f"{location} 交互元素 ID 重复: {key[:80]}")
+            self.ids[key] = control
+
+
+def _structure_errors(source: str) -> list[str]:
+    parser = _StageStructure()
+    try:
+        parser.feed(source)
+        parser.close()
+    except (ValueError, AssertionError):
+        return ["HTML 结构解析失败，请检查标签和属性是否闭合"]
+    return parser.errors[:3]
+
+
 def _common_leading_spaces(lines: Sequence[str]) -> str:
     indents = [
         len(ln) - len(ln.lstrip(" \t"))
@@ -1075,6 +1119,8 @@ def _prerun_via_socket(
         data = json.loads(raw.decode("utf-8"))
         if "data-dx-checks" in assembled_html.lower() and data.get("passed") and "stage_checks" not in data:
             return SandboxPrerunResult(passed=False, errors=("执行器不支持画面对照检查",), stage="sandbox_transport")
+        if "data-dx-path" in assembled_html.lower() and data.get("passed") and data.get("click_path_supported") is not True:
+            return SandboxPrerunResult(passed=False, errors=("执行器未确认交互路径",), stage="sandbox_transport")
         if learning_actions and data.get("passed") and data.get("verified_action_ids") != [
             a["control_id"] for a in learning_actions
         ]:
@@ -1112,6 +1158,10 @@ def prerun_html_sandbox(
     violations = check_html_static_safety(html_document)
     if violations:
         return SandboxPrerunResult(passed=False, errors=tuple(violations), stage="static_safety")
+
+    structure_errors = _structure_errors(html_document)
+    if structure_errors:
+        return SandboxPrerunResult(passed=False, errors=tuple(structure_errors), stage="html_structure")
 
     from app.infrastructure.media.scene_spec import (
         extract_embedded_scene_spec,

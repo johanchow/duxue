@@ -186,7 +186,7 @@ def test_upgrade_mathstage_plan_contract_matches_prompt_and_fast_path_guard(monk
     ]:
         monkeypatch.setattr(
             "app.infrastructure.ai.mentor_courseware_adapters._call_chat_json",
-            lambda **kw: resp,
+            lambda resp=resp, **kw: resp,
         )
         monkeypatch.setattr(
             "app.agent_specs.definitions.load_definitions",
@@ -232,7 +232,10 @@ def test_plan_primitives_falls_back_to_complex_even_on_legacy_v3_contract_error(
 
 def test_missing_problem_context_not_bypassed_by_apology_final_answer():
     from types import SimpleNamespace
-    from app.infrastructure.persistence.mentor_baseline_cache import build_baseline_from_solution
+
+    from app.infrastructure.persistence.mentor_baseline_cache import (
+        build_baseline_from_solution,
+    )
 
     verified = SimpleNamespace(
         confidence="low",
@@ -252,6 +255,7 @@ def test_missing_problem_context_not_bypassed_by_apology_final_answer():
 
 def test_director_honesty_notice_and_judge_attaches_source_images(monkeypatch):
     import json
+
     from app.application.ports.mentor_courseware import DirectorDraftResult
     from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
     from app.infrastructure.ai.mentor_courseware_adapters import (
@@ -339,6 +343,7 @@ def test_sandbox_rejects_stepper_only_ppt_when_direct_interaction_required():
 
 def test_problem_solving_invoke_once_records_failure_audit(monkeypatch):
     from types import SimpleNamespace
+
     from app.application.ports.problem_solving import QwenProblemSolverGateway
 
     audits: list[dict] = []
@@ -638,3 +643,272 @@ def test_sandbox_repair_preserves_initial_short_title():
     orch.run_initial(cid)
     assert director.draft_revision.call_count == 1
     assert repo.get(cid).title == title
+
+
+def test_lightweight_interaction_plan_reaches_author(monkeypatch):
+    from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
+    from app.infrastructure.ai import mentor_courseware_adapters as adapters
+    from scripts.upgrade_mathstage import upgrade_interactions
+
+    record = upgrade_interactions(snapshot())
+    catalog = compile_bundle(record["bundle"]).catalog
+    monkeypatch.setattr("app.agent_specs.definitions.load_definitions", lambda: catalog)
+    intent = {"composition": "single_stage", "stages": [
+        {"mode": "hotspot_explorer", "goal": "选取细胞器并观察功能"}
+    ]}
+    calls = []
+
+    def generate(**kw):
+        calls.append(json.loads(kw["user"]))
+        if kw["component"] == "courseware.plan":
+            return dict(intent, recommended_primitives=[], complexity="complex")
+        return {"change_summary": "细胞", "html_document": "<html><body>细胞</body></html>"}
+
+    monkeypatch.setattr(adapters, "_call_chat_json", generate)
+    director = adapters.ModelDirectorAdapter()
+    baseline = VerificationBaseline.create(confidence="low", stem_text="细胞", summary_answer="示意")
+    plan = director.plan_primitives(prompt_text="观察", baseline=baseline)
+    assert plan.interaction == intent
+    director.draft_initial(prompt_text="观察", baseline=baseline, interaction_plan=plan.interaction,
+                           compact_mode=True)
+    assert calls[-1]["interaction_plan"] == intent
+    assert "播放器" not in calls[-1]["interaction_guidelines"]
+    director.draft_initial(prompt_text="观察", baseline=baseline, compact_mode=True)
+    assert "播放器" not in calls[-1]["interaction_guidelines"]
+    assert "时间轴滑块" not in calls[-1]["interaction_guidelines"]
+    assert "基础控制栏" not in calls[-1]["compact_constraints"]
+
+
+@pytest.mark.parametrize("effect,valid", [
+    ("out.textContent='细胞核'", True), ("", False), ("this.textContent='已点'", False),
+])
+def test_native_hotspot_needs_independent_visible_feedback(effect, valid):
+    from app.infrastructure.media.html_sandbox import prerun_html_sandbox
+
+    html = f"""<!doctype html><html><body data-dx-path='[{{"click":"pick","output":"out"}}]'>
+      <h2>观察细胞结构并选择细胞器查看功能说明</h2><button id="pick" onclick="{effect}">选择</button><div id="out">待选</div></body></html>"""
+    result = prerun_html_sandbox(html, capture_screenshot=False, require_direct_interaction=True)
+    assert result.passed is valid, result.errors
+    if valid:
+        assert result.stage_checks[0]["after"] == "细胞核"
+
+
+def test_interaction_context_survives_compact_repair_and_review():
+    from app.application.ports.mentor_courseware import (
+        CoursewareIntent,
+        HtmlSandboxCheckResult,
+    )
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from tests.unit.tutoring.test_html_courseware_gates import _draft, _setup
+
+    cid, _, _, _, director, judge, renderer, _, orch = _setup()
+    intent = {"composition": "continuous_scene", "stages": [
+        {"mode": "direct_action", "goal": goal} for goal in ["上船", "标记", "离船", "加石", "对比"]
+    ]}
+    director.plan_primitives.return_value = CoursewareIntent((), "complex", intent)
+    director.draft_initial.side_effect = [
+        ModelGatewayError("truncated", outcome="length_truncated"), _draft("<h1>bad</h1>")
+    ]
+    renderer.verify_html_stage.side_effect = [
+        HtmlSandboxCheckResult(False, errors=("操作无效",)),
+        HtmlSandboxCheckResult(True, stage_checks=({"click": "mark", "after": "已标记"},)),
+    ]
+    orch.run_initial(cid)
+    assert director.draft_initial.call_count == 2
+    assert director.draft_initial.call_args.kwargs["compact_mode"]
+    for call in [*director.draft_initial.call_args_list, director.draft_revision.call_args,
+                 judge.review.call_args]:
+        assert call.kwargs["interaction_plan"] == intent
+    assert judge.review.call_args.kwargs["stage_checks"][0]["click"] == "mark"
+
+
+def test_v4_contract_is_opt_in_and_does_not_accept_dom_bindings():
+    from app.agent_specs.contracts import validate_output
+    from scripts.upgrade_mathstage import upgrade_interactions
+
+    original = snapshot()
+    upgraded = upgrade_interactions(original)
+    assert upgrade_interactions(upgraded)["digest"] == upgraded["digest"]
+    assert original == snapshot()
+    unit = compile_bundle(upgraded["bundle"]).catalog.units["courseware.plan"]
+    assert unit.output_contract == "courseware.plan.output.v4"
+    payload = {"complexity": "complex", "recommended_primitives": [],
+               "composition": "continuous_scene", "stages": [
+                   {"mode": "direct_action", "goal": goal}
+                   for goal in ["上船", "标记", "离船", "加石", "对比"]]}
+    validate_output(unit, payload)
+    with pytest.raises(ValueError):
+        validate_output(unit, dict(payload, composition="single_stage"))
+    from jsonschema import ValidationError
+    payload["stages"][0]["control_id"] = "button"
+    with pytest.raises(ValidationError):
+        validate_output(unit, payload)
+
+
+def test_truncated_v4_plan_falls_back_without_legacy_player(monkeypatch):
+    from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
+    from app.infrastructure.ai import mentor_courseware_adapters as adapters
+    from app.infrastructure.ai.errors import ModelGatewayError
+    from scripts.upgrade_mathstage import upgrade_interactions
+
+    catalog = compile_bundle(upgrade_interactions(snapshot())["bundle"]).catalog
+    monkeypatch.setattr("app.agent_specs.definitions.load_definitions", lambda: catalog)
+    calls = []
+
+    def generate(**kw):
+        calls.append(kw)
+        if kw["component"] == "courseware.plan":
+            raise ModelGatewayError("truncated", outcome="length_truncated")
+        return {"change_summary": "示意", "html_document": "<html><body>示意</body></html>"}
+
+    monkeypatch.setattr(adapters, "_call_chat_json", generate)
+    director = adapters.ModelDirectorAdapter()
+    baseline = VerificationBaseline.create(confidence="low", stem_text="示意", summary_answer="示意")
+    plan = director.plan_primitives(prompt_text="演示", baseline=baseline)
+    assert plan.complexity == "complex" and plan.interaction == {}
+    director.draft_initial(prompt_text="演示", baseline=baseline, interaction_plan=plan.interaction)
+    assert "播放器" not in calls[-1]["user"]
+
+
+def test_v5_grounding_upgrade_compiles_and_validates_contract():
+    from app.agent_specs.catalog import load_catalog
+    from app.agent_specs.contracts import validate_output
+    from app.agent_specs.definitions import use_definitions
+    from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
+
+    v4 = upgrade_interactions(snapshot())
+    v5 = upgrade_grounding(v4)
+    assert upgrade_grounding(v5)["digest"] == v5["digest"]
+    compiled = compile_bundle(v5["bundle"])
+    unit = compiled.catalog.units["courseware.plan"]
+    assert unit.output_contract == "courseware.plan.output.v5"
+    with use_definitions(compiled.catalog):
+        wf = load_catalog().spec("interactive-courseware")
+    assert any(n.id == "interactive-courseware.grounding" for n in wf.nodes)
+    edge_conds = {(e.source, e.target, e.condition) for e in wf.edges}
+    assert ("interactive-courseware.plan", "interactive-courseware.grounding", "needs_grounding") in edge_conds
+    assert ("interactive-courseware.plan", "interactive-courseware.author", "principle_demo_complex") in edge_conds
+    assert ("interactive-courseware.grounding", "interactive-courseware.author", "initial_complex") in edge_conds
+
+    payload = {
+        "complexity": "complex",
+        "recommended_primitives": [],
+        "composition": "continuous_scene",
+        "stages": [{"mode": "direct_action", "goal": "放象划线"}, {"mode": "guided_derivation", "goal": "对比载重"}],
+        "grounding_mode": "principle_demo",
+    }
+    validate_output(unit, payload)
+
+
+def test_v5_principle_demo_skips_problem_solving_and_publishes():
+    from app.agent_specs.definitions import use_definitions
+    from app.application.ports.mentor_courseware import CoursewareIntent
+    from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
+    from tests.unit.tutoring.test_html_courseware_gates import _setup
+
+    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(snapshot()))["bundle"])
+    with use_definitions(compiled.catalog):
+        cid, repo, _, _, director, _, _, verifier, orch = _setup()
+        intent = {"composition": "single_stage", "stages": [{"mode": "sandbox_lab", "goal": "曹冲称象"}]}
+        director.plan_primitives.return_value = CoursewareIntent(
+            (), "complex", intent, grounding_mode="principle_demo"
+        )
+        orch.run_initial(cid)
+        assert verifier.solve_and_verify.call_count == 0
+        cw = repo.get(cid)
+        assert cw.status == "ready"
+        assert cw.current_version.version_no == 1
+        assert cw.current_version.delivery_grade == "verified"
+        assert cw.current_version.verification_status == "low_confidence"
+
+
+def test_v5_problem_solving_and_attachments_run_grounding_node():
+    from uuid import uuid4
+
+    from app.agent_specs.definitions import use_definitions
+    from app.application.commands.mentor_courseware import CreateMentorCoursewareInput
+    from app.application.ports.mentor_courseware import CoursewareIntent
+    from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
+    from tests.unit.tutoring.test_html_courseware_gates import _setup
+
+    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(snapshot()))["bundle"])
+    with use_definitions(compiled.catalog):
+        # Case 1: explicit problem_solving runs grounding
+        cid, repo, _, cmds, director, _, _, verifier, orch = _setup()
+        intent = {"composition": "single_stage", "stages": [{"mode": "guided_derivation", "goal": "求解函数最值"}]}
+        director.plan_primitives.return_value = CoursewareIntent(
+            ("katex",), "complex", intent, grounding_mode="problem_solving"
+        )
+        orch.run_initial(cid)
+        assert verifier.solve_and_verify.call_count == 1
+        assert repo.get(cid).current_version.verification_status == "verified"
+
+        # Case 2: attached problem image forces grounding even if plan returns principle_demo
+        owner = uuid4()
+        created = cmds.create(
+            CreateMentorCoursewareInput(
+                guardian_id=owner,
+                command_id="with-photo",
+                prompt_text="讲讲这道题",
+                attachment_keys=["guardian/photo.png"],
+            )
+        )
+        verifier.solve_and_verify.reset_mock()
+        director.plan_primitives.return_value = CoursewareIntent(
+            (), "complex", intent, grounding_mode="principle_demo"
+        )
+        orch.run_initial(created.courseware_id)
+        assert verifier.solve_and_verify.call_count == 1
+        assert repo.get(created.courseware_id).current_version.verification_status == "verified"
+
+
+def test_combined_upgrade_preserves_grounding_in_both_orders():
+    from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
+
+    base = snapshot()
+    grounded = upgrade_grounding(base)
+    combined = upgrade_interactions(grounded)
+    assert combined["digest"] == upgrade_grounding(upgrade_interactions(base))["digest"]
+    assert combined["digest"] == upgrade_interactions(combined)["digest"]
+    assert combined["digest"] == upgrade_grounding(combined)["digest"]
+    files = combined["bundle"]["files"]
+    assert files["workflows/interactive-courseware.json"] == grounded["bundle"]["files"]["workflows/interactive-courseware.json"]
+    plan = files["agents/courseware.plan.json"]
+    assert plan["output_contract"] == "courseware.plan.output.v5"
+    template = plan["prompt"]["template"]
+    assert template.count("仅返回严格 JSON 对象，示例：") == 1
+    example = json.loads(template.split("仅返回严格 JSON 对象，示例：")[1])
+    assert {"composition", "stages", "grounding_mode"} <= example.keys()
+    assert "data-dx-path" in files["agents/courseware.author.json"]["prompt"]["template"]
+
+
+@pytest.mark.parametrize("elapsed,expected", [(24, 2), (101, 1)])
+def test_repair_window_starts_once_at_first_sandbox(monkeypatch, elapsed, expected):
+    from dataclasses import replace
+
+    from app.application.ports.mentor_courseware import HtmlSandboxCheckResult
+    from app.infrastructure.ai import client
+    from tests.unit.tutoring.test_html_courseware_gates import _draft, _setup
+
+    now = 0
+    monkeypatch.setattr(client, "monotonic", lambda: now)
+    cid, repo, _, _, director, _, renderer, _, orch = _setup()
+    draft = replace(_draft(), fallback_summary="静态示意")
+
+    def initial(**kw):
+        nonlocal now
+        now += 215
+        return draft
+
+    def repair(**kw):
+        nonlocal now
+        now += elapsed
+        return draft
+
+    director.draft_initial.side_effect = initial
+    director.draft_revision.side_effect = repair
+    renderer.verify_html_stage.return_value = HtmlSandboxCheckResult(False, errors=("结构异常",))
+    orch.run_initial(cid)
+    assert director.draft_revision.call_count == expected
+    assert f"自动修复 {expected} 次" in repo.get(cid).current_version.review_notes[0]
+    assert client.can_start_repair()

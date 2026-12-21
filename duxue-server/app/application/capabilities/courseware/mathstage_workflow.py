@@ -2,6 +2,7 @@
 
 import json
 import logging
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from hashlib import sha256
 
@@ -9,7 +10,10 @@ from app.agent_specs.catalog import load_catalog
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.mathstage import FLOW, MAX_MODEL_CALLS, REVIEW, SANDBOX
 from app.agent_specs.runtime import GateDecision, execute_workflow
-from app.application.ports.mentor_courseware import HtmlSandboxCheckResult
+from app.application.ports.mentor_courseware import (
+    CoursewareIntent,
+    HtmlSandboxCheckResult,
+)
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareInvariantViolationError,
     CoursewareVersion,
@@ -54,7 +58,6 @@ class Exploration:
     target_grade_hint: str = "学生自主探索，原理示意"
 
 
-@repair_budget(120)
 def produce(
     owner,
     courseware,
@@ -98,9 +101,13 @@ def produce(
         "author_error": None,
         "recommended_primitives": (),
         "complexity": "complex",
+        "interaction_plan": None,
         "learning_actions": (),
+        "grounding_mode": "principle_demo" if exploration else "problem_solving",
+        "baseline_attached": False,
     }
     has_compact_node = any(node.id == FLOW + ".author_compact" for node in spec.nodes)
+    has_grounding_node = any(node.id == FLOW + ".grounding" for node in spec.nodes)
     base_version = courseware.previous if exploration else next(
         (v for v in courseware.versions if v.version_no == base_version_no), None
     )
@@ -141,6 +148,18 @@ def produce(
                     "revision_base_missing", "修订核验基线不存在"
                 )
             state["expected_revision"] = started_state_revision
+            state["baseline_attached"] = True
+        elif has_grounding_node:
+            # Defer ProblemSolving to the explicit `grounding` node after `plan` decides whether
+            # this request has a concrete problem to solve or is a concept/principle demonstration.
+            baseline = VerificationBaseline.create(
+                confidence="low",
+                summary_answer="",
+                subject="principle_demo",
+                stem_text=prompt_text,
+            )
+            state["expected_revision"] = courseware.state_revision
+            state["baseline_attached"] = False
         else:
             stage("solving", "正在独立求解并核验题面…")
             baseline = owner._verifier.solve_and_verify(
@@ -157,6 +176,7 @@ def produce(
                 courseware_id=courseware.courseware_id, baseline=baseline
             )
             state["expected_revision"] = attached.state_revision
+            state["baseline_attached"] = True
         state["baseline"] = baseline
         state["original_baseline"] = baseline
         if exploration:
@@ -178,13 +198,35 @@ def produce(
         state["source_image_urls"] = tuple(source_images)
         return {}
 
+    def interaction_context():
+        plan = state["interaction_plan"]
+        return {"interaction_plan": plan} if plan is not None else {}
+
     def plan_step(_):
+        has_attachments = bool(not exploration and courseware.attachment_keys)
         if not state["revision"] and hasattr(owner._director, "plan_primitives"):
-            planned = owner._director.plan_primitives(
-                prompt_text=prompt_text,
-                baseline=state["baseline"],
-            )
-            if (
+            try:
+                planned = owner._director.plan_primitives(
+                    prompt_text=prompt_text,
+                    baseline=state["baseline"],
+                    has_attachments=has_attachments,
+                )
+            except TypeError:
+                planned = owner._director.plan_primitives(
+                    prompt_text=prompt_text,
+                    baseline=state["baseline"],
+                )
+            if isinstance(planned, CoursewareIntent):
+                state["interaction_plan"] = planned.interaction
+                state["recommended_primitives"] = planned.primitives
+                state["complexity"] = planned.complexity
+                if exploration:
+                    state["grounding_mode"] = "principle_demo"
+                elif has_attachments:
+                    state["grounding_mode"] = "problem_solving"
+                else:
+                    state["grounding_mode"] = planned.grounding_mode
+            elif (
                 isinstance(planned, tuple)
                 and len(planned) in {2, 3}
                 and isinstance(planned[0], (tuple, list))
@@ -197,7 +239,36 @@ def produce(
         return {
             "recommended_primitives": list(state["recommended_primitives"]),
             "complexity": state["complexity"],
+            "grounding_mode": state["grounding_mode"],
             "learning_actions": list(state["learning_actions"]),
+            **interaction_context(),
+        }
+
+    def grounding_step(_):
+        if exploration or state["revision"] or state.get("baseline_attached"):
+            return {"grounding": "skipped", "grounding_mode": state["grounding_mode"]}
+        stage("solving", "正在独立求解并核验题面…")
+        baseline = owner._verifier.solve_and_verify(
+            prompt_text=prompt_text,
+            attachment_keys=courseware.attachment_keys,
+            guardian_id=courseware.guardian_id,
+        )
+        if getattr(baseline, "missing_problem_context", False):
+            raise CoursewareInvariantViolationError(
+                "problem_context_missing",
+                "缺少具体题目内容或题图，请补充完整题目或上传题图后重试。",
+            )
+        attached = owner._commands.attach_baseline(
+            courseware_id=courseware.courseware_id, baseline=baseline
+        )
+        state["expected_revision"] = attached.state_revision
+        state["baseline"] = baseline
+        state["original_baseline"] = baseline
+        state["baseline_attached"] = True
+        return {
+            "grounding": "problem_solving",
+            "confidence": baseline.confidence,
+            "subject": baseline.subject,
         }
 
     def _can_compact_retry(exc: Exception) -> bool:
@@ -210,6 +281,7 @@ def produce(
 
     def _draft_initial_call(*, compact_mode: bool = False, fast_path: bool = False):
         kwargs = {
+            **interaction_context(),
             "prompt_text": prompt_text,
             "baseline": state["baseline"],
             "target_grade_hint": courseware.target_grade_hint,
@@ -234,6 +306,13 @@ def produce(
         def handler(_):
             count_call()
             if kind in {"initial", "initial_fast"}:
+                if not exploration and not state["revision"] and not state.get("baseline_attached"):
+                    attached = owner._commands.attach_baseline(
+                        courseware_id=courseware.courseware_id,
+                        baseline=state["baseline"],
+                    )
+                    state["expected_revision"] = attached.state_revision
+                    state["baseline_attached"] = True
                 use_fast = kind == "initial_fast"
                 stage(
                     "directing",
@@ -303,6 +382,7 @@ def produce(
                     state["review_repairs"] += 1
                     critique = state["review"].critique
                 repair_kwargs = {
+                    **interaction_context(),
                     "current_version": current,
                     "baseline": state["baseline"],
                     "instruction": instruction if state["revision"] else "精准修复审核报告的问题，保留未修改内容与交互",
@@ -349,6 +429,9 @@ def produce(
         return handler
 
     def sandbox(_):
+        # The first candidate opens a single window shared by every subsequent gate.
+        if "sandbox" not in state:
+            repair_scope.enter_context(repair_budget(120))
         stage("rendering", "正在离线沙箱预运行课件…")
         draft = state["draft"]
         if draft.html_document.strip():
@@ -397,6 +480,7 @@ def produce(
         count_call()
         stage("judging", "正在独立审核完整课件…")
         review_kwargs = {
+            **interaction_context(),
             "prompt_text": prompt_text,
             "baseline": state["baseline"],
             "draft": state["draft"],
@@ -531,7 +615,11 @@ def produce(
             )
         digest = fingerprint(draft, state["learning_actions"])
         if not check.passed:
-            notes = tuple(str(e) for e in check.errors[:3] if str(e).strip())
+            attempts = state["sandbox_repairs"]
+            summary = f"沙箱自动修复 {attempts} 次，复检仍未通过" if attempts else "沙箱自检未通过，未启动自动修复"
+            if not room_to_repair() and attempts < 2:
+                summary += "（剩余时间或调用次数不足）"
+            notes = (summary, *(str(e) for e in check.errors[:3] if str(e).strip()))
             if state["revision"]:
                 detail = (
                     "修订后的互动演示未通过离线沙箱自检：" + "；".join(notes)
@@ -547,9 +635,7 @@ def produce(
                     check=check,
                     delivery_grade="fallback_only",
                     review_warnings=("html_sandbox_failed",),
-                    review_notes=notes or (
-                        "互动演示沙箱自检未通过，已降级为静态步骤草稿，可直接预览并继续修复。",
-                    ),
+                    review_notes=notes,
                     html_document="",
                     stage_message="互动演示已降级为静态步骤草稿，可按提示继续修复",
                 )
@@ -613,6 +699,7 @@ def produce(
 
     raw_handlers = {
         "courseware.prepare": prepare,
+        "courseware.grounding": grounding_step,
         FLOW + ".plan": plan_step,
         FLOW + ".author": direct("initial"),
         FLOW + ".author_fast": direct("initial_fast"),
@@ -686,37 +773,51 @@ def produce(
         if wrapped is not None:
             traced_handlers[node.id] = wrapped
 
-    result = execute_workflow(
-        spec,
-        initial_state=state,
-        handlers=traced_handlers,
-        conditions={
-            "initial": lambda _: not state["revision"],
-            "initial_fast": lambda _: (
-                not state["revision"] and state.get("complexity") == "standard"
-            ),
-            "initial_complex": lambda _: (
-                not state["revision"] and state.get("complexity") != "standard"
-            ),
-            "revision": lambda _: state["revision"],
-            "author_succeeded": lambda _: state.get("author_error") is None,
-            "author_compact_retry": lambda _: author_compact_retry(),
-            "author_failed": lambda _: (
-                state.get("author_error") is not None and not author_compact_retry()
-            ),
-            "sandbox_passed": lambda _: state["sandbox"].passed,
-            "sandbox_retry": lambda _: sandbox_retry(),
-            "sandbox_failed": lambda _: (
-                not state["sandbox"].passed and not sandbox_retry()
-            ),
-            "review_passed": lambda _: state["review"].passed,
-            "review_retry": lambda _: review_retry(),
-            "review_failed": lambda _: (
-                not state["review"].passed and not review_retry()
-            ),
-            "publishing": lambda _: bool(state.get("published_verified")),
-        },
-    )
+    conditions = {
+        "initial": lambda _: not state["revision"],
+        "needs_grounding": lambda _: (
+            not state["revision"]
+            and not exploration
+            and state.get("grounding_mode") == "problem_solving"
+        ),
+        "principle_demo_fast": lambda _: (
+            not state["revision"]
+            and (exploration or state.get("grounding_mode") != "problem_solving")
+            and state.get("complexity") == "standard"
+        ),
+        "principle_demo_complex": lambda _: (
+            not state["revision"]
+            and (exploration or state.get("grounding_mode") != "problem_solving")
+            and state.get("complexity") != "standard"
+        ),
+        "initial_fast": lambda _: (
+            not state["revision"] and state.get("complexity") == "standard"
+        ),
+        "initial_complex": lambda _: (
+            not state["revision"] and state.get("complexity") != "standard"
+        ),
+        "revision": lambda _: state["revision"],
+        "author_succeeded": lambda _: state.get("author_error") is None,
+        "author_compact_retry": lambda _: author_compact_retry(),
+        "author_failed": lambda _: (
+            state.get("author_error") is not None and not author_compact_retry()
+        ),
+        "sandbox_passed": lambda _: state["sandbox"].passed,
+        "sandbox_retry": lambda _: sandbox_retry(),
+        "sandbox_failed": lambda _: (
+            not state["sandbox"].passed and not sandbox_retry()
+        ),
+        "review_passed": lambda _: state["review"].passed,
+        "review_retry": lambda _: review_retry(),
+        "review_failed": lambda _: (
+            not state["review"].passed and not review_retry()
+        ),
+        "publishing": lambda _: bool(state.get("published_verified")),
+    }
+    with ExitStack() as repair_scope:
+        result = execute_workflow(
+            spec, initial_state=state, handlers=traced_handlers, conditions=conditions,
+        )
     if exploration:
         if not state.get("reviewed_candidate"):
             raise CoursewareInvariantViolationError("unapproved_stage", "互动作品尚未通过审核")

@@ -12,6 +12,7 @@ from app.agent_specs.release_runtime import pin_release
 from app.application.capabilities.workspace.guardian_experience import _image
 from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
 from app.application.ports.mentor_courseware import (
+    CoursewareIntent,
     CoursewareMediaRenderPort,
     DirectorDraftResult,
     HtmlSandboxCheckResult,
@@ -197,7 +198,7 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
             if not baseline.missing_problem_context:
                 put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
             return baseline
-        except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
+        except Exception as exc:
             from app.infrastructure.observability.telemetry import (
                 record_llm_failure_audit,
             )
@@ -307,7 +308,8 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         *,
         prompt_text: str,
         baseline: VerificationBaseline,
-    ) -> tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[dict, ...]]:
+        has_attachments: bool = False,
+    ) -> CoursewareIntent | tuple[tuple[str, ...], str] | tuple[tuple[str, ...], str, tuple[dict, ...]]:
         """Mode A progressive disclosure: ask courseware.plan for needed primitives & complexity."""
         from app.agent_specs.definitions import load_definitions
         from app.infrastructure.media.html_sandbox import (
@@ -315,12 +317,15 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             normalize_runtime_libs,
         )
 
-        action_plan = False
+        lightweight = False
+        grounding_plan = False
         try:
             with pin_release():
                 plan = load_definitions().units.get("courseware.plan")
                 if plan is None:
                     return (), "complex"
+            grounding_plan = plan.output_contract == "courseware.plan.output.v5"
+            lightweight = grounding_plan or plan.output_contract == "courseware.plan.output.v4"
             action_plan = plan.output_contract == "courseware.plan.output.v3"
             allowed = plan.output_schema["properties"]["recommended_primitives"]["items"]["enum"]
             user_msg = json.dumps(
@@ -328,6 +333,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                     "prompt_text": prompt_text,
                     "subject": baseline.subject,
                     "stem_text": baseline.stem_text[:600],
+                    **({"has_attachments": has_attachments} if grounding_plan else {}),
                     **({"verification_baseline": baseline.to_dict()} if action_plan else {}),
                     "primitive_catalog": [item for item in PRIMITIVE_CATALOG if item["id"] in allowed],
                 },
@@ -353,6 +359,21 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 and set(primitives) <= {"arith", "katex"}
                 else "complex"
             )
+            if lightweight:
+                intent = (
+                    {key: data[key] for key in ("composition", "stages")}
+                    if data.get("composition") is not None and data.get("stages") is not None
+                    else {}
+                )
+                if intent and intent["composition"] != "single_stage":
+                    complexity = "complex"
+                raw_grounding = data.get("grounding_mode") if grounding_plan else "problem_solving"
+                grounding_mode = (
+                    raw_grounding
+                    if raw_grounding in {"problem_solving", "principle_demo"}
+                    else "problem_solving"
+                )
+                return CoursewareIntent(primitives, complexity, intent, grounding_mode)
             return primitives, complexity
         except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
             from app.infrastructure.observability.telemetry import (
@@ -365,6 +386,8 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 error=str(exc),
             )
             logger.warning("courseware.plan fallback to complex path: %s", exc)
+            if lightweight:
+                return CoursewareIntent((), "complex", {})
             return (), "complex"
 
     def draft_initial(
@@ -378,6 +401,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         fast_path: bool = False,
         learning_actions: tuple[dict, ...] = (),
         source_image_urls: tuple[str, ...] = (),
+        interaction_plan: dict | None = None,
     ) -> DirectorDraftResult:
         payload: dict[str, Any] = {
             "task": "draft_initial_html_courseware",
@@ -402,20 +426,20 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 "   - predict_verify（先猜后验微交互）\n"
                 "   - preset_state（典型临界关键帧一键预设）\n"
                 "   - reset_all（一键状态重置，标配）\n"
-                "3. 【具体题目 vs 理论讲解交互与布局边界】：\n"
                 "   - **标题与去重规范**：外层工作台顶栏已展示标题与版本，**课件 HTML 内部严禁生成重复的顶部大标题栏（`<header>` / `<h1>` 总结横幅）**，直接从顶栏视图切换条与核心主体开始，把首屏空间留给画布与推导。请在 `change_summary` 字段输出 12–20 字的精炼概括标题（如「第16题 · 递推化等差与错位相减」），不要照抄整段 OCR 题干。\n"
                 "   - **全页统一标准数学排版（硬性要求）**：动画演示与完整解析中的**所有数学公式与符号均须由 KaTeX 渲染**（标准教科书/手写体分式、上下标、斜体变量），**严禁在 SVG `<text>` 或 Canvas `fillText` 中直接拼接纯文本公式**（如 `a_{n+1}/n`、`b_n`）。代数/数列/微积分等推导动画请直接采用 **HTML DOM 舞台 + KaTeX + CSS 动效**（`transform`/`opacity`/高亮框）；几何/物理画图动画用 SVG/Canvas 画图形，公式标注用**覆盖在画布上的 HTML KaTeX 浮层**同步定位，并在每次步骤切换或动态更新 DOM 后重新调用 `katex.render` / `renderMathInElement`。\n"
-                "   - **图形舞台 + 同步分步推导 + 视频播放器式底栏**：\n"
-                "     (1) **图文同步演播**：在「动画演示」视图内，宽屏采用**左图右文**（左侧为单一主舞台与下方控制条，右侧为随步骤同步推进的「分步推导」栏；窄屏/移动端自动折为上舞台、下推导），严禁再额外塞入无关的独立“实验室卡片”。\n"
-                "         分步推导栏须随当前步骤同步高亮并展示从第 1 步到当前步的完整推理依据与 KaTeX 公式（如几何判定定理条件、关键代换式等），不得只留一句简短字幕；每步卡片保持独立块级节点以支持圈选追问与局部修订。\n"
-                "     (2) **解说字幕归位舞台**：当前步骤的讲解文字/字幕（如 `narr`）属于画面内容而非控制按钮，必须贴在**主舞台内部底部（或顶部）做成轻量字幕条**，**严禁塞进下方播放控制栏内**。\n"
-                "     (3) **高对比播放器控制条**：主舞台保持明亮浅色纸面底（`#ffffff`/`#f8fafc`），下方播放控制条做成**独立的高对比深色播放器底栏**（如 `#0f172a`/`#1e293b` 背景、浅色按钮、亮色进度滑块，单行紧凑排列：`[▶/⏸] [◀] [▶] [时间轴滑块 · 第k/N步] [倍速] [辅助开关] [重置]`），让用户一眼分辨「上方浅色看内容、下方深色是播放器控制」。\n"
-                "   - 若为「具体习题解答课件」（有固定题干、已知条件与小题设问）：\n"
-                "     (a) **原题的题干、解答与核验记录保持固定**，顶部居左提供清晰互斥的一级**视图切换条（Segmented Control，仅 3 项，严禁提供「分屏对照」模式）**：① **「原题」**：完整展示原题题干（KaTeX）与原题已知条件/原图，不挤占演示首屏；② **「动画演示」（默认）**：若题目有多个小问，在主舞台上方左侧提供简洁的 `(1)(2)(3)...` 小问切换胶囊，点击切换对应小问的单一主舞台演播；③ **「完整解析」**：全宽直接铺开各小问的「思路 → 关键公式推导（KaTeX）→ 最终答案高亮」。\n"
-                "     (b) 除过程时间轴滑块（<input type='range'> 驱动运动/变换进度）和图层开关（<input type='checkbox'> 控制辅助线/受力矢量/电场磁场等）外，**演示舞台允许临时改变一个已知条件**，直接嵌在原题讲解的关键一步里；是否加改参滑块取决于改变该量能否揭示本题的关键关系。若提供临时改参交互，必须同时满足：① 有明确观察目标（如“底边每减少 2 cm，每条腰增加多少？”）；② 改动有边界（清楚标明改了哪个条件、固定了哪些条件，题设不成立时说明原因）；③ 相关结果更新正确（只更新依赖量，固定量与不变量保持不变）；④ 原题与演示状态清楚可辨（标出当前演示条件，原题解析始终对应原题数据，并可一键复位回原题状态）。\n"
-                "   - 若为「概念/理论原理讲解课件」（如面积公式、函数图像、成像规律）：居中单主舞台 + 下方精简步骤条与控件栏，第 0 步不剧透并开放修改参数或拖拽改变几何形状的交互，实时联动公式与结论变化。"
             ),
         }
+        if interaction_plan is not None:
+            payload["interaction_plan"] = interaction_plan
+        else:
+            payload["interaction_guidelines"] += (
+                "   - 根据教学目标选择主操作。分步推导时同步展示当前依据和公式，连续情境可直接操作对象并观察反馈。\n"
+                "   - 若为「具体习题解答课件」（有固定题干、已知条件与小题设问）：\n"
+                "     (a) **原题的题干、解答与核验记录保持固定**，顶部居左提供清晰互斥的一级**视图切换条（Segmented Control，仅 3 项，严禁提供「分屏对照」模式）**：① **「原题」**：完整展示原题题干（KaTeX）与原题已知条件/原图，不挤占演示首屏；② **「动画演示」（默认）**：若题目有多个小问，在主舞台上方左侧提供简洁的 `(1)(2)(3)...` 小问切换胶囊，点击切换对应小问的单一主舞台演播；③ **「完整解析」**：全宽直接铺开各小问的「思路 → 关键公式推导（KaTeX）→ 最终答案高亮」。\n"
+                "     (b) **演示舞台允许临时改变一个已知条件**，直接嵌在原题讲解的关键一步里；是否加改参滑块取决于改变该量能否揭示本题的关键关系。若提供临时改参交互，必须同时满足：① 有明确观察目标（如“底边每减少 2 cm，每条腰增加多少？”）；② 改动有边界（清楚标明改了哪个条件、固定了哪些条件，题设不成立时说明原因）；③ 相关结果更新正确（只更新依赖量，固定量与不变量保持不变）；④ 原题与演示状态清楚可辨（标出当前演示条件，原题解析始终对应原题数据，并可一键复位回原题状态）。\n"
+                "   - 若为「概念/理论原理讲解课件」（如面积公式、函数图像、成像规律）：围绕核心现象提供直接操作，按需选择点击、拖拽或改参，实时呈现结果变化。"
+            )
         if baseline.subject == "principle_demo":
             payload["scope"] = "principle_demo"
         elif baseline.confidence == "low" and not baseline.approaches and not baseline.final_answers:
@@ -431,11 +455,12 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             payload["available_primitives"] = docs
         if compact_mode:
             payload["compact_mode"] = True
-            payload["compact_constraints"] = (
-                "上一次输出因篇幅过长被截断或格式不完整。请务必大幅精简代码体积："
-                "使用数据驱动的简洁结构、压缩 CSS 与次要装饰动效、聚焦单一典型例题与核心分步演播及基础控制栏，"
-                "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
-            )
+            if interaction_plan is None:
+                payload["compact_constraints"] = (
+                    "上一次输出因篇幅过长被截断或格式不完整。请务必大幅精简代码体积："
+                    "使用数据驱动的简洁结构、压缩 CSS 与次要装饰动效、聚焦核心操作与可见反馈，"
+                    "将完整 HTML/CSS/JS 控制在紧凑篇幅内以确保 JSON 完整闭合。"
+                )
         if source_image_urls:
             payload["source_images_note"] = (
                 f"已附带 {len(source_image_urls)} 张原题图片：请严格对照原图还原装置拓扑、顶点上下左右位置、"
@@ -526,14 +551,16 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             raw_plan = data
         else:
             patches = data.get("patches")
-            if isinstance(patches, list) and len(patches) == 1 and isinstance(patches[0], dict):
-                if str(patches[0].get("search") or "").strip().upper() == "REVISION_PLAN":
-                    try:
-                        parsed = json.loads(str(patches[0].get("replace") or ""))
-                        if isinstance(parsed, dict):
-                            raw_plan = parsed
-                    except json.JSONDecodeError:
-                        raw_plan = None
+            if (
+                isinstance(patches, list) and len(patches) == 1 and isinstance(patches[0], dict)
+                and str(patches[0].get("search") or "").strip().upper() == "REVISION_PLAN"
+            ):
+                try:
+                    parsed = json.loads(str(patches[0].get("replace") or ""))
+                    if isinstance(parsed, dict):
+                        raw_plan = parsed
+                except json.JSONDecodeError:
+                    raw_plan = None
         if not raw_plan:
             return None
         raw_ids = raw_plan.get("target_anchor_ids")
@@ -695,10 +722,11 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         instruction: str,
         target_step_id: str | None = None,
         critique: str | None = None,
+        interaction_plan: dict | None = None,
         source_image_urls: tuple[str, ...] = (),
     ) -> DirectorDraftResult:
         if critique is None and current_version.html_document.strip():
-            if target_step_id and (target_step_id.startswith("node-") or target_step_id.startswith("blk-")):
+            if target_step_id and target_step_id.startswith(("node-", "blk-")):
                 localized = self._try_anchor_localized_revision(
                     current_version=current_version,
                     baseline=baseline,
@@ -773,6 +801,8 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             "current_methodology_key": current_version.methodology_key,
             "verification_baseline": baseline.to_dict(),
         }
+        if interaction_plan:
+            payload_dict["interaction_plan"] = interaction_plan
         if focus_hints:
             payload_dict["focus_hints"] = focus_hints
         if source_image_urls:
@@ -928,6 +958,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         learning_actions: tuple[dict, ...] = (),
         source_image_urls: tuple[str, ...] = (),
         stage_checks: tuple[dict, ...] = (),
+        interaction_plan: dict | None = None,
     ) -> PedagogicalJudgeResult:
         try:
             payload: dict[str, Any] = {
@@ -938,6 +969,8 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 "fallback_summary": draft.fallback_summary,
                 "injected_runtime_libs": list(draft.runtime_libs),
             }
+            if interaction_plan:
+                payload["interaction_plan"] = interaction_plan
             if learning_actions:
                 payload["learning_actions"] = list(learning_actions)
             if stage_checks:

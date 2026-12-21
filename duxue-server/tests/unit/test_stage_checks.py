@@ -119,3 +119,121 @@ def test_outputs_only_and_invalid_values():
     for value in ["2", False, float("nan"), 1e13]:
         with pytest.raises(ValueError):
             StageObservation(**base, observations={"x": value})
+
+
+def test_click_path_checks_stage_lock_reentry_reset_and_delivery():
+    from app.presentation.artifact import render_stage
+
+    path = [{"blocked": "add"}] + [
+        {"click": key, "output": "reading", "expect": expected}
+        for key, expected in [
+            ("mark", "标记0"), ("add", "标记1"), ("other", "器材"),
+            ("back", "标记1"), ("retry", "标记0"), ("reset", "初始")
+        ]
+    ] + [{"blocked": "add"}]
+    html = """<!doctype html><body data-dx-path='PATH'>
+    <h2>标记水线后添加石头，切换模式再回看</h2><div id="reading">初始</div>
+    <button id="mark" onclick="add.disabled=false;show()">标记</button>
+    <button id="add" disabled onclick="n++;show()">添石</button>
+    <button id="other" onclick="reading.textContent='器材'">器材</button>
+    <button id="back" onclick="show()">返回</button>
+    <button id="retry" onclick="n=0;show()">重试</button>
+    <button id="reset" onclick="n=0;add.disabled=true;reading.textContent='初始'">全部重置</button>
+    <script>let n=0;function show(){reading.textContent='标记'+n}</script></body>"""
+    html = html.replace("PATH", json.dumps(path, ensure_ascii=False))
+    assert "data-dx-path" not in render_stage(html, (), guardian_view=True)
+    result = prerun_html_sandbox(html, require_direct_interaction=True)
+    assert result.passed, result.errors
+    assert len(result.stage_checks) == 6
+    broken = prerun_html_sandbox(html.replace(" disabled onclick", " onclick"))
+    assert not broken.passed and "前置条件" in str(broken.errors)
+
+
+def test_svg_group_click_uses_a_painted_child_not_the_gap():
+    html = """<!doctype html><body><h2>选择任意一个绿色区域观察器官名称</h2>
+    <svg width="300" height="100">
+      <rect width="300" height="100" fill="gray"/>
+      <g id="leaf" onclick="result.textContent='叶绿体'">
+        <circle cx="40" cy="50" r="20"/><circle cx="260" cy="50" r="20"/>
+      </g>
+    </svg><div id="result">未选择</div>
+    <div hidden data-dx-path='[{"click":"leaf","output":"result","expect":"叶绿体"}]'></div>
+    </body>"""
+    result = prerun_html_sandbox(html, require_direct_interaction=True)
+    assert result.passed, result.errors
+    assert result.stage_checks[0]["after"] == "叶绿体"
+
+
+def test_click_path_combines_with_numeric_checks_and_ignores_script_literals():
+    html = HTML.replace("CHECKS", json.dumps(CHECKS[:1])).replace(
+        "</body>", """<button id="pick" onclick="detail.textContent='等时'">比较</button>
+        <span id="detail">观察</span><script>const attr="data-dx-path";</script></body>"""
+    )
+    ordinary = prerun_html_sandbox(html)
+    assert ordinary.passed and len(ordinary.stage_checks) == 1
+    path = """<div hidden data-dx-path='[{"click":"pick","output":"detail"}]'></div>"""
+    combined = prerun_html_sandbox(html.replace("</body>", path + "</body>"))
+    assert combined.passed, combined.errors
+    assert combined.stage_checks[0]["after"] == "等时"
+    assert combined.stage_checks[1:] == ordinary.stage_checks
+
+
+def test_attribute_swallows_script_reports_source_before_browser():
+    html = """<!doctype html><body>
+<span data-tex='g=10 N/kg></span>
+<script>document.querySelector('span').textContent='重力常量示意';</script></body>"""
+    result = prerun_html_sandbox(html)
+    assert result.stage == "html_structure"
+    assert "data-tex" in result.errors[0] and "第 2 行" in result.errors[0]
+
+
+def test_moving_slider_can_be_operated_but_dead_slider_still_fails():
+    html = """<!doctype html><body><style>@keyframes slide {to {transform:translateX(160px)}}
+    input {animation:slide 1s linear infinite alternate}</style>
+    <p>调整自变量并观察实验读数如何变化</p><div id="reading">0</div>
+    <input id="motion" type="range" value="0" oninput="reading.textContent=this.value"></body>"""
+    result = prerun_html_sandbox(html, require_direct_interaction=True)
+    assert result.passed, result.errors
+    dead = prerun_html_sandbox(html.replace("reading.textContent=this.value", ""))
+    assert not dead.passed and "未观察到变化" in str(dead.errors)
+
+
+def test_slider_position_retries_only_one_timeout():
+    from unittest.mock import Mock
+
+    import pytest
+    from playwright.sync_api import Error, TimeoutError
+
+    from html_sandbox_executor.server import _position_native_slider
+
+    slider = Mock()
+    slider.evaluate.side_effect = [TimeoutError("busy"), None]
+    _position_native_slider(slider)
+    assert slider.evaluate.call_count == 2
+    slider.evaluate.reset_mock()
+    slider.evaluate.side_effect = TimeoutError("busy")
+    with pytest.raises(TimeoutError):
+        _position_native_slider(slider)
+    assert slider.evaluate.call_count == 2
+    slider.evaluate.reset_mock()
+    slider.evaluate.side_effect = Error("invalid script")
+    with pytest.raises(Error):
+        _position_native_slider(slider)
+    assert slider.evaluate.call_count == 1
+
+
+def test_structural_guard_distinguishes_encoded_examples_and_duplicate_controls():
+    from app.infrastructure.media.html_sandbox import _structure_errors
+
+    assert not _structure_errors("""<span title="&lt;/span&gt;&lt;script&gt;">例</span>
+        <script>const example = "<button id='a'>";</script><button id="a">开始</button>""")
+    assert "ID 重复" in _structure_errors('<div id="a"></div><input id="a">')[0]
+
+
+def test_nested_repair_window_cannot_extend_outer_deadline(monkeypatch):
+    now = [0]
+    monkeypatch.setattr(client, "monotonic", lambda: now[0])
+    with client.repair_budget(30), client.repair_budget(120):
+        now[0] = 10
+        assert not client.can_start_repair()
+    assert client.can_start_repair()

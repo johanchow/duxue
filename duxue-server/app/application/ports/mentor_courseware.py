@@ -18,6 +18,14 @@ ProductionStage = Literal["queued", "solving", "directing", "rendering", "judgin
 
 
 @dataclass(frozen=True)
+class CoursewareIntent:
+    primitives: tuple[str, ...]
+    complexity: str
+    interaction: dict | None = None
+    grounding_mode: Literal["problem_solving", "principle_demo"] = "problem_solving"
+
+
+@dataclass(frozen=True)
 class ProductionStatusSnapshot:
     courseware_id: str
     stage: ProductionStage
@@ -122,6 +130,7 @@ class PedagogicalDirectorPort(Protocol):
         recommended_primitives: tuple[str, ...] = (),
         fast_path: bool = False,
         learning_actions: tuple[dict, ...] = (),
+        interaction_plan: dict | None = None,
     ) -> DirectorDraftResult: ...
 
     def draft_revision(
@@ -132,6 +141,7 @@ class PedagogicalDirectorPort(Protocol):
         instruction: str,
         target_step_id: str | None = None,
         critique: str | None = None,
+        interaction_plan: dict | None = None,
     ) -> DirectorDraftResult: ...
 
 
@@ -149,6 +159,7 @@ class PedagogicalJudgePort(Protocol):
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
         stage_checks: tuple[dict, ...] = (),
+        interaction_plan: dict | None = None,
     ) -> PedagogicalJudgeResult: ...
 
 

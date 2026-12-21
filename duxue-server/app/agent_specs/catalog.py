@@ -316,7 +316,7 @@ class AgentCatalog:
                         },
                     }
                 ) if spec.id in MULTI_NODE_BINDINGS
-                else mathstage.BINDINGS if spec.id == mathstage.FLOW
+                else mathstage.GROUNDING_BINDINGS if spec.id == mathstage.FLOW
                 else bindings_for_release[spec.id]
             )
             if staged:

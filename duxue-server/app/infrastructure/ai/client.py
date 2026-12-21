@@ -23,7 +23,9 @@ _repair_deadline: ContextVar[float | None] = ContextVar("repair_deadline", defau
 
 @contextmanager
 def repair_budget(seconds: float):
-    token = _repair_deadline.set(monotonic() + seconds)
+    outer = _repair_deadline.get()
+    deadline = monotonic() + seconds
+    token = _repair_deadline.set(min(outer, deadline) if outer is not None else deadline)
     try:
         yield
     finally:

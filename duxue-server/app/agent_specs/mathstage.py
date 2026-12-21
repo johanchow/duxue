@@ -32,6 +32,40 @@ class CoursewarePlan(BaseModel):
     complexity: Literal["standard", "complex"] = "complex"
 
 
+class StageIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    mode: Literal["guided_derivation", "direct_action", "sandbox_lab", "hotspot_explorer",
+                  "construction", "challenge_feedback"]
+    goal: str = Field(min_length=1, max_length=48)
+
+
+class InteractionPlan(CoursewarePlan):
+    composition: Literal["single_stage", "continuous_scene", "guided_sequence", "parallel_modes"]
+    stages: list[StageIntent] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def consistent_composition(self):
+        if (self.composition == "single_stage") != (len(self.stages) == 1):
+            raise ValueError("单一舞台须有一个阶段，复合课件须有多个阶段")
+        return self
+
+
+class GroundingInteractionPlan(CoursewarePlan):
+    grounding_mode: Literal["problem_solving", "principle_demo"] = "problem_solving"
+    composition: Literal["single_stage", "continuous_scene", "guided_sequence", "parallel_modes"] | None = None
+    stages: list[StageIntent] | None = Field(default=None, min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def consistent_optional_composition(self):
+        if self.composition is None and self.stages is None:
+            return self
+        if self.composition is None or self.stages is None:
+            raise ValueError("composition 与 stages 须同时提供或同时省略")
+        if (self.composition == "single_stage") != (len(self.stages) == 1):
+            raise ValueError("单一舞台须有一个阶段，复合课件须有多个阶段")
+        return self
+
+
 class LearningAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     control_id: str = Field(min_length=1, max_length=80)
@@ -148,6 +182,25 @@ CONDITIONS = {
     "publishing",
 }
 BINDINGS = {"handlers": HANDLERS, "conditions": CONDITIONS}
+GROUNDING_HANDLERS = HANDLERS | {"courseware.grounding"}
+GROUNDING_CONDITIONS = CONDITIONS | {
+    "needs_grounding",
+    "principle_demo_fast",
+    "principle_demo_complex",
+}
+GROUNDING_BINDINGS = {"handlers": GROUNDING_HANDLERS, "conditions": GROUNDING_CONDITIONS}
+
+
+def bindings_for(files) -> dict[str, set[str]]:
+    if isinstance(files, dict):
+        wf = files.get(f"workflows/{FLOW}.json") or {}
+        nodes = wf.get("nodes") or []
+        plan = files.get(f"agents/{PLAN}.json") or {}
+        if plan.get("output_contract") == PLAN + ".output.v5" or any(
+            isinstance(n, dict) and n.get("id") == f"{FLOW}.grounding" for n in nodes
+        ):
+            return GROUNDING_BINDINGS
+    return BINDINGS
 FILES = {
     f"agents/{PLAN}.json",
     f"agents/{AUTHOR}.json",
@@ -164,6 +217,12 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
+        grounding_plan = name == PLAN and files is not None and (
+            files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v5"
+        )
+        lightweight = name == PLAN and files is not None and (
+            files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v4"
+        )
         action_plan = name == PLAN and (
             (files is None and include_legacy_v3)
             or (
@@ -207,7 +266,11 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
             output_contract=name
             + (
-                ".output.v3"
+                ".output.v5"
+                if grounding_plan
+                else ".output.v4"
+                if lightweight
+                else ".output.v3"
                 if action_plan or scene_contract
                 else ".output.v2"
                 if versioned_libs
@@ -223,7 +286,11 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             ),
         )
         output_model = (
-            ActionCoursewarePlan
+            GroundingInteractionPlan
+            if grounding_plan
+            else InteractionPlan
+            if lightweight
+            else ActionCoursewarePlan
             if action_plan
             else SceneHtmlRevision
             if scene_contract and name == REVISE

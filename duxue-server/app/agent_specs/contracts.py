@@ -70,7 +70,15 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         else:
             IDS[unit_id].model_validate(payload)
     elif unit_id in MATHSTAGE_UNITS:
-        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v3":
+        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v5":
+            from app.agent_specs.mathstage import GroundingInteractionPlan
+
+            GroundingInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v4":
+            from app.agent_specs.mathstage import InteractionPlan
+
+            InteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v3":
             from app.agent_specs.mathstage import ActionCoursewarePlan
 
             ActionCoursewarePlan.model_validate(payload)
@@ -120,7 +128,9 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             if not isinstance(payload["tool"], str):
                 raise ValueError("invalid tool request")
         else:
-            from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
+            from app.application.capabilities.tutoring.tutor_turn import (
+                TutorTurnCandidate,
+            )
             TutorTurnCandidate.model_validate(payload)
     elif unit_id == "evaluation.review-aspects":
         if not all(isinstance(row, dict) for row in payload["aspects"]):

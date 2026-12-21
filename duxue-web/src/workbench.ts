@@ -72,7 +72,7 @@ export const COURSEWARE_FAILURE_MESSAGES: Record<string, string> = {
   model_timeout: '生成服务响应超时，可能是当前任务耗时过长或服务短暂繁忙。',
   model_output_invalid: '模型未返回符合格式的课件结构，未能完成生成。',
   html_sandbox_failed:
-    '互动演示在离线沙箱自检中出现异常，自动修复后仍未稳定。',
+    '互动演示未通过离线运行检查。',
   pedagogical_review_failed:
     '独立教学审核发现演示步骤或数值与核验结论存在偏差，已拦截发布。',
   mathstage_budget_exhausted:
@@ -91,7 +91,7 @@ const coursewareFailureMessagesEn: Record<string, string> = {
   model_output_invalid:
     'The model returned an invalid courseware format. Please retry.',
   html_sandbox_failed:
-    'Interactive stage failed offline sandbox verification even after auto-repair.',
+    'The interactive stage did not pass offline verification.',
   pedagogical_review_failed:
     'Independent review detected a step or value mismatch with the verified baseline.',
   mathstage_budget_exhausted:

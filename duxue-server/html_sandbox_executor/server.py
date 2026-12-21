@@ -288,6 +288,91 @@ def _read_outcome(page: Any, element_id: str, *, optional: bool = False) -> str 
     return element.inner_text(timeout=800).strip()
 
 
+def _verify_click_path(page: Any) -> list[dict]:
+    """Replay a bounded native path. Only the browser's visible readout is evidence."""
+    bindings = page.locator("[data-dx-path]")
+    if bindings.count() != 1:
+        raise ValueError("须有唯一的 data-dx-path 声明")
+    raw = bindings.get_attribute("data-dx-path", timeout=500)
+    if raw is None or len(raw) > 4096:
+        raise ValueError("data-dx-path 缺失或过长")
+    steps = json.loads(raw)
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
+        raise ValueError("data-dx-path 须为 1–8 项数组")
+
+    def element(key):
+        if not isinstance(key, str) or not 1 <= len(key) <= 80:
+            raise ValueError("路径元素 ID 无效")
+        return page.locator("#" + page.evaluate("id => CSS.escape(id)", key))
+
+    def read(output, target_id):
+        if not output.count() or not output.is_visible():
+            return ""
+        return output.evaluate("""(el, id) => {
+          const target = document.getElementById(id);
+          if (el.contains(target) || target?.contains(el) ||
+              el.closest('button,select,input,textarea,[role=button]') ||
+              el.querySelector('button,select,input,textarea,[role=button]') ||
+              !el.checkVisibility({opacityProperty:true,visibilityProperty:true})) return '';
+          return (el.innerText || '').trim().slice(0, 512);
+        }""", target_id)
+
+    evidence = []
+    for step in steps:
+        if not isinstance(step, dict):
+            raise TypeError("路径项须为对象")
+        if set(step) == {"blocked"}:
+            target = element(step["blocked"])
+            if target.count() and target.is_visible() and target.is_enabled():
+                raise ValueError(f"前置条件未满足时已可操作: {step['blocked']}")
+            continue
+        if set(step) not in ({"click", "output"}, {"click", "output", "expect"}):
+            raise ValueError("路径项需要 click、output 和可选 expect")
+        key = step["click"]
+        target, output = element(key), element(step["output"])
+        before = read(output, key)
+        # An SVG group can contain disjoint shapes. Its bounding-box centre may
+        # belong to another hotspot. Keep real pointer hit testing enabled.
+        target.scroll_into_view_if_needed(timeout=800)
+        position = target.evaluate("""el => {
+          if (!(el instanceof SVGGraphicsElement)) return null;
+          const box = el.getBoundingClientRect();
+          const shapes = el.querySelectorAll('path,circle,ellipse,polygon,rect,text');
+          for (const shape of [el, ...Array.from(shapes).slice(0, 32)]) {
+            const r = shape.getBoundingClientRect();
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            if (el.contains(document.elementFromPoint(x, y)))
+              return {x: x - box.left, y: y - box.top};
+          }
+          return null;
+        }""", timeout=800)
+        target.click(position=position, timeout=800)
+        for _ in range(12):
+            page.wait_for_timeout(40)
+            after = read(output, key)
+            if after and after != before and step.get("expect", after) == after:
+                break
+        else:
+            if not after:
+                raise ValueError(f"{key} 无法观测独立可见结果 {step['output']}")
+            raise ValueError(f"{key} 反馈未变化或不符预期: {before!r} → {after!r}")
+        evidence.append({"click": key, "output": step["output"], "before": before, "after": after})
+    if not evidence:
+        raise ValueError("路径至少需要一个有效点击")
+    return evidence
+
+
+def _position_native_slider(slider: Any) -> None:
+    """Retry only idempotent positioning, never the actual key press."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    scroll = "el => el.scrollIntoView({block:'nearest', behavior:'instant'})"
+    try:
+        slider.evaluate(scroll, timeout=400)
+    except PlaywrightTimeoutError:
+        slider.evaluate(scroll, timeout=400)
+
+
 def _exercise_native_controls(
     page: Any, errors: list[str], *, require_direct_interaction: bool = False
 ) -> int:
@@ -306,11 +391,11 @@ def _exercise_native_controls(
         try:
             if not sl.is_visible() or sl.is_disabled():
                 continue
-            sl.scroll_into_view_if_needed(timeout=800)
+            _position_native_slider(sl)
             page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
             before_val = sl.input_value(timeout=800)
             before_text = page.evaluate("() => (document.body.innerText || '').trim()")
-            before_shot = page.screenshot(mask=mask, timeout=900)
+            before_shot = page.screenshot(mask=mask, animations="disabled", timeout=900)
             direction = sl.evaluate(
                 "el => Number(el.value) < (Number(el.max || 100) + Number(el.min || 0)) / 2"
             )
@@ -321,7 +406,7 @@ def _exercise_native_controls(
             page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
             after_val = sl.input_value(timeout=800)
             after_text = page.evaluate("() => (document.body.innerText || '').trim()")
-            after_shot = page.screenshot(mask=mask, timeout=900)
+            after_shot = page.screenshot(mask=mask, animations="disabled", timeout=900)
             if after_val == before_val or (
                 after_text == before_text and after_shot == before_shot
             ):
@@ -331,7 +416,7 @@ def _exercise_native_controls(
             tested += 1
             direct_tested += 1
         except PlaywrightError as exc:
-            errors.append(f"交互控件未生效: slider#{i + 1}: {exc}")
+            errors.append(f"滑块操作未能完成: slider#{i + 1}: {exc}")
             return tested
 
     # 2. Native draggable handles (up to 2): real pointer drag with zero JS error.
@@ -806,19 +891,31 @@ class WarmChromiumWorker:
                 ).decode("ascii")
             interactions_tested = 0
             evidence = []
+            if not errors and page.locator("[data-dx-path]").count():
+                from playwright.sync_api import Error as PlaywrightError
+
+                try:
+                    evidence = _verify_click_path(page)
+                except (ValueError, TypeError, PlaywrightError) as exc:
+                    errors.append(f"data-dx-path 核验失败: {str(exc)[:600]}")
+                if not errors:
+                    page.goto("about:blank", timeout=timeout_ms)
+                    page.set_content(assembled_html, wait_until="load", timeout=timeout_ms)
+                    page.wait_for_timeout(320)
             if not errors:
-                interactions_tested = _exercise_controls(
+                interactions_tested = len(evidence) + _exercise_controls(
                     page,
                     errors,
                     req.get("learning_actions", []),
-                    require_direct_interaction=bool(req.get("require_direct_interaction", False)),
+                    require_direct_interaction=not evidence and bool(req.get("require_direct_interaction", False)),
                 )
             if not errors and "data-dx-checks" in assembled_html.lower():
                 # Smoke tests may have changed unrelated sliders or flipped a pole.
                 # Start the comparisons from the authored defaults in the same offline context.
                 page.goto("about:blank", timeout=timeout_ms)
                 page.set_content(assembled_html, wait_until="load", timeout=timeout_ms)
-                check_errors, evidence = verify_checks(page, assembled_html)
+                check_errors, samples = verify_checks(page, assembled_html)
+                evidence.extend(samples)
                 errors.extend(check_errors)
         finally:
             context.close()
@@ -839,6 +936,7 @@ class WarmChromiumWorker:
             "text_preview": text_preview,
             "stage": "ok",
             "stage_checks": evidence,
+            "click_path_supported": True,
             "verified_action_ids": [
                 a["control_id"] for a in req.get("learning_actions", [])
             ],

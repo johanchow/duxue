@@ -65,7 +65,7 @@ def _bindings_for_files(files):
         if "gates/companion.scene-switch.json" not in files:
             result = {**result, "companion": {"conditions": set(), "handlers": {"decide"}}}
     if mathstage.FILES <= set(files):
-        result = {**result, mathstage.FLOW: mathstage.BINDINGS}
+        result = {**result, mathstage.FLOW: mathstage.bindings_for(files)}
     return result
 
 
