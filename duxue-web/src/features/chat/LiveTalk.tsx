@@ -33,7 +33,7 @@ export function LiveTalk({
   const lastGoal = useRef(initial);
   const [speechRate, setSpeechRate] = useState(1.0);
   const [saved, setSaved] = useState<string[]>([]);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState(true);
   const [talk, setTalk] = useState<Talk>();
   const [notes, setNotes] = useState<Note[]>([]);
   const audio = useRef<ReturnType<typeof watchAudio> | null>(null);
