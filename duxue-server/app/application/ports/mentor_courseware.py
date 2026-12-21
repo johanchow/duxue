@@ -15,6 +15,7 @@ from app.contexts.tutoring.domain.mentor_courseware import (
 )
 
 ProductionStage = Literal["queued", "solving", "directing", "rendering", "judging", "ready", "failed"]
+TeachingMode = Literal["problem_walkthrough", "concept_exploration"]
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,8 @@ class CoursewareIntent:
     complexity: str
     interaction: dict | None = None
     grounding_mode: Literal["problem_solving", "principle_demo"] = "problem_solving"
+    teaching_mode: TeachingMode | None = None
+    extension: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -60,11 +63,16 @@ class DirectorDraftResult:
     localized_diff: dict[str, Any] | None = None
 
 
+ScientificStatus = Literal["passed", "failed", "insufficient_evidence", "not_applicable"]
+
+
 @dataclass(frozen=True)
 class HtmlSandboxCheckResult:
     passed: bool
     errors: tuple[str, ...] = ()
     screenshot_data_url: str | None = None
+    storyboard_data_url: str | None = None
+    frame_labels: tuple[str, ...] = ()
     text_preview: str = ""
     stage_checks: tuple[dict, ...] = ()
 
@@ -74,6 +82,7 @@ class PedagogicalJudgeResult:
     passed: bool
     critique: str = ""
     issues: tuple[str, ...] = ()
+    scientific_status: ScientificStatus | None = None
 
 
 class MentorCoursewareRepository(Protocol):
@@ -155,6 +164,8 @@ class PedagogicalJudgePort(Protocol):
         baseline: VerificationBaseline,
         draft: DirectorDraftResult,
         screenshot_data_url: str | None = None,
+        storyboard_data_url: str | None = None,
+        frame_labels: tuple[str, ...] = (),
         revision_instruction: str | None = None,
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),

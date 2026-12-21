@@ -179,6 +179,14 @@ def produce(
             state["baseline_attached"] = True
         state["baseline"] = baseline
         state["original_baseline"] = baseline
+        state["teaching_mode"] = (
+            "concept_exploration"
+            if exploration or (state["revision"] and baseline.subject == "principle_demo")
+            else "problem_walkthrough"
+            if state["revision"] or bool(courseware.attachment_keys)
+            else None
+        )
+        state["extension_intent"] = None
         if exploration:
             state["source_image_urls"] = courseware.images
             return {}
@@ -222,10 +230,21 @@ def produce(
                 state["complexity"] = planned.complexity
                 if exploration:
                     state["grounding_mode"] = "principle_demo"
+                    state["teaching_mode"] = "concept_exploration"
                 elif has_attachments:
                     state["grounding_mode"] = "problem_solving"
+                    state["teaching_mode"] = planned.teaching_mode or "problem_walkthrough"
                 else:
                     state["grounding_mode"] = planned.grounding_mode
+                    state["teaching_mode"] = (
+                        planned.teaching_mode
+                        or (
+                            "concept_exploration"
+                            if planned.grounding_mode == "principle_demo"
+                            else "problem_walkthrough"
+                        )
+                    )
+                state["extension_intent"] = planned.extension if state["teaching_mode"] == "problem_walkthrough" else None
             elif (
                 isinstance(planned, tuple)
                 and len(planned) in {2, 3}
@@ -240,6 +259,7 @@ def produce(
             "recommended_primitives": list(state["recommended_primitives"]),
             "complexity": state["complexity"],
             "grounding_mode": state["grounding_mode"],
+            "teaching_mode": state.get("teaching_mode"),
             "learning_actions": list(state["learning_actions"]),
             **interaction_context(),
         }
@@ -295,10 +315,22 @@ def produce(
         if fast_path:
             kwargs["fast_path"] = True
         source_imgs = state.get("source_image_urls") or ()
+        extra: dict = {}
         if source_imgs:
+            extra["source_image_urls"] = source_imgs
+        if state.get("teaching_mode"):
+            extra["teaching_mode"] = state["teaching_mode"]
+        if state.get("extension_intent"):
+            extra["extension_intent"] = state["extension_intent"]
+        if extra:
             try:
-                return owner._director.draft_initial(**kwargs, source_image_urls=source_imgs)
+                return owner._director.draft_initial(**kwargs, **extra)
             except TypeError:
+                if source_imgs:
+                    try:
+                        return owner._director.draft_initial(**kwargs, source_image_urls=source_imgs)
+                    except TypeError:
+                        return owner._director.draft_initial(**kwargs)
                 return owner._director.draft_initial(**kwargs)
         return owner._director.draft_initial(**kwargs)
 
@@ -435,10 +467,20 @@ def produce(
         stage("rendering", "正在离线沙箱预运行课件…")
         draft = state["draft"]
         if draft.html_document.strip():
-            check = owner._renderer.verify_html_stage(
-                draft.html_document, runtime_libs=draft.runtime_libs,
+            sb_kwargs = {
+                "runtime_libs": draft.runtime_libs,
                 **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
-            )
+            }
+            t_mode = state.get("teaching_mode")
+            if t_mode:
+                try:
+                    check = owner._renderer.verify_html_stage(
+                        draft.html_document, **sb_kwargs, teaching_mode=t_mode
+                    )
+                except TypeError:
+                    check = owner._renderer.verify_html_stage(draft.html_document, **sb_kwargs)
+            else:
+                check = owner._renderer.verify_html_stage(draft.html_document, **sb_kwargs)
         elif exploration or state["learning_actions"]:
             check = HtmlSandboxCheckResult(passed=False, errors=("缺少执行规划动作所需的 HTML 课件",))
         else:
@@ -479,32 +521,56 @@ def produce(
     def review(_):
         count_call()
         stage("judging", "正在独立审核完整课件…")
+        sb = state["sandbox"]
         review_kwargs = {
             **interaction_context(),
             "prompt_text": prompt_text,
             "baseline": state["baseline"],
             "draft": state["draft"],
-            "screenshot_data_url": state["sandbox"].screenshot_data_url,
-            **({"stage_checks": state["sandbox"].stage_checks} if state["sandbox"].stage_checks else {}),
+            "screenshot_data_url": sb.screenshot_data_url,
+            **({"stage_checks": sb.stage_checks} if sb.stage_checks else {}),
             "revision_instruction": instruction if state["revision"] else None,
             "previous_html": base_version.html_document if base_version else None,
             **({"learning_actions": state["learning_actions"]} if state["learning_actions"] else {}),
         }
+        optional_extra: dict = {}
+        if getattr(sb, "storyboard_data_url", None):
+            optional_extra["storyboard_data_url"] = sb.storyboard_data_url
+            optional_extra["frame_labels"] = getattr(sb, "frame_labels", ())
+        if state.get("teaching_mode"):
+            optional_extra["teaching_mode"] = state["teaching_mode"]
         source_imgs = state.get("source_image_urls") or ()
         if source_imgs:
+            optional_extra["source_image_urls"] = source_imgs
+        if optional_extra:
             try:
-                verdict = owner._judge.review(**review_kwargs, source_image_urls=source_imgs)
+                verdict = owner._judge.review(**review_kwargs, **optional_extra)
             except TypeError:
-                verdict = owner._judge.review(**review_kwargs)
+                # Backward-compatible fallback for test doubles accepting only legacy kwargs.
+                if source_imgs:
+                    try:
+                        verdict = owner._judge.review(**review_kwargs, source_image_urls=source_imgs)
+                    except TypeError:
+                        verdict = owner._judge.review(**review_kwargs)
+                else:
+                    verdict = owner._judge.review(**review_kwargs)
         else:
             verdict = owner._judge.review(**review_kwargs)
+        sci_status = getattr(verdict, "scientific_status", None)
+        effective_passed = bool(verdict.passed) and sci_status not in {"failed", "insufficient_evidence"}
+        if effective_passed != bool(verdict.passed):
+            verdict = replace(verdict, passed=False)
         state["review"] = verdict
-        if verdict.passed:
+        if effective_passed:
             state["review_hash"] = fingerprint(state["draft"], state["learning_actions"])
-        return GateDecision(
-            "allow" if verdict.passed else "deny",
-            "passed" if verdict.passed else "pedagogical_review_failed",
+        reason = (
+            "passed"
+            if effective_passed
+            else f"scientific_{sci_status}"
+            if sci_status in {"failed", "insufficient_evidence"}
+            else "pedagogical_review_failed"
         )
+        return GateDecision("allow" if effective_passed else "deny", reason)
 
     def _publish_version(
         *,
@@ -644,9 +710,33 @@ def produce(
             )
 
         verdict = state.get("review")
+        sci_status = getattr(verdict, "scientific_status", None) if verdict is not None else None
+        if sci_status == "failed":
+            # Hard scientific red line: never publish a broken animation, its screenshot, or its summary as fallback.
+            detail_parts = [
+                part.strip()
+                for part in (
+                    getattr(verdict, "critique", ""),
+                    *(str(i) for i in (getattr(verdict, "issues", ()) or ())[:3]),
+                )
+                if part and part.strip()
+            ]
+            detail = (
+                "科学核验未通过，已阻断错误互动动画交付：" + "；".join(detail_parts[:2])
+                if detail_parts
+                else "科学核验未通过，已阻断错误互动动画交付，请调整要求后重试。"
+            )
+            raise CoursewareInvariantViolationError("scientific_verification_failed", detail)
         warnings: list[str] = []
         notes: list[str] = []
-        if verdict is not None and {"judge_unavailable", "judge_invalid_output"}.intersection(
+        if sci_status == "insufficient_evidence":
+            if exploration:
+                raise CoursewareInvariantViolationError("unapproved_stage", "科学证据不足，互动作品未通过学生审核")
+            warnings.append("review_unavailable")
+            notes.append("科学核验证据不足（insufficient_evidence），当前仅作为成人待审草稿保留，严禁标记已验证。")
+            if verdict is not None and verdict.critique:
+                notes.append(verdict.critique)
+        elif verdict is not None and {"judge_unavailable", "judge_invalid_output"}.intersection(
             verdict.issues
         ):
             warnings.append("review_unavailable")

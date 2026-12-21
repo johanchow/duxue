@@ -121,61 +121,37 @@ def test_outputs_only_and_invalid_values():
             StageObservation(**base, observations={"x": value})
 
 
-def test_click_path_checks_stage_lock_reentry_reset_and_delivery():
+def test_native_buttons_verify_external_change_and_reject_dead_buttons():
     from app.presentation.artifact import render_stage
 
-    path = [{"blocked": "add"}] + [
-        {"click": key, "output": "reading", "expect": expected}
-        for key, expected in [
-            ("mark", "标记0"), ("add", "标记1"), ("other", "器材"),
-            ("back", "标记1"), ("retry", "标记0"), ("reset", "初始")
-        ]
-    ] + [{"blocked": "add"}]
-    html = """<!doctype html><body data-dx-path='PATH'>
+    working_html = """<!doctype html><body>
     <h2>标记水线后添加石头，切换模式再回看</h2><div id="reading">初始</div>
     <button id="mark" onclick="add.disabled=false;show()">标记</button>
     <button id="add" disabled onclick="n++;show()">添石</button>
-    <button id="other" onclick="reading.textContent='器材'">器材</button>
-    <button id="back" onclick="show()">返回</button>
-    <button id="retry" onclick="n=0;show()">重试</button>
     <button id="reset" onclick="n=0;add.disabled=true;reading.textContent='初始'">全部重置</button>
     <script>let n=0;function show(){reading.textContent='标记'+n}</script></body>"""
-    html = html.replace("PATH", json.dumps(path, ensure_ascii=False))
-    assert "data-dx-path" not in render_stage(html, (), guardian_view=True)
-    result = prerun_html_sandbox(html, require_direct_interaction=True)
+    assert "data-dx-path" not in render_stage(working_html, (), guardian_view=True)
+    result = prerun_html_sandbox(working_html, require_direct_interaction=True)
     assert result.passed, result.errors
-    assert len(result.stage_checks) == 6
-    broken = prerun_html_sandbox(html.replace(" disabled onclick", " onclick"))
-    assert not broken.passed and "前置条件" in str(broken.errors)
+    assert result.storyboard_data_url is not None
 
-
-def test_svg_group_click_uses_a_painted_child_not_the_gap():
-    html = """<!doctype html><body><h2>选择任意一个绿色区域观察器官名称</h2>
-    <svg width="300" height="100">
-      <rect width="300" height="100" fill="gray"/>
-      <g id="leaf" onclick="result.textContent='叶绿体'">
-        <circle cx="40" cy="50" r="20"/><circle cx="260" cy="50" r="20"/>
-      </g>
-    </svg><div id="result">未选择</div>
-    <div hidden data-dx-path='[{"click":"leaf","output":"result","expect":"叶绿体"}]'></div>
+    dead_btn_html = """<!doctype html><body>
+    <h2>按钮仅修改自身样式但舞台和读数无变化</h2><div id="reading">静态内容</div>
+    <button id="dead" onclick="this.textContent='已点击'">点我</button>
     </body>"""
-    result = prerun_html_sandbox(html, require_direct_interaction=True)
-    assert result.passed, result.errors
-    assert result.stage_checks[0]["after"] == "叶绿体"
+    dead = prerun_html_sandbox(dead_btn_html, require_direct_interaction=True)
+    assert not dead.passed
+    assert any("交互按钮未生效" in e for e in dead.errors), dead.errors
 
 
-def test_click_path_combines_with_numeric_checks_and_ignores_script_literals():
+def test_numeric_checks_work_cleanly_without_data_dx_path():
     html = HTML.replace("CHECKS", json.dumps(CHECKS[:1])).replace(
         "</body>", """<button id="pick" onclick="detail.textContent='等时'">比较</button>
-        <span id="detail">观察</span><script>const attr="data-dx-path";</script></body>"""
+        <span id="detail">观察</span></body>"""
     )
-    ordinary = prerun_html_sandbox(html)
-    assert ordinary.passed and len(ordinary.stage_checks) == 1
-    path = """<div hidden data-dx-path='[{"click":"pick","output":"detail"}]'></div>"""
-    combined = prerun_html_sandbox(html.replace("</body>", path + "</body>"))
-    assert combined.passed, combined.errors
-    assert combined.stage_checks[0]["after"] == "等时"
-    assert combined.stage_checks[1:] == ordinary.stage_checks
+    res = prerun_html_sandbox(html)
+    assert res.passed, res.errors
+    assert len(res.stage_checks) == 1
 
 
 def test_attribute_swallows_script_reports_source_before_browser():

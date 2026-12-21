@@ -66,6 +66,17 @@ class GroundingInteractionPlan(CoursewarePlan):
         return self
 
 
+class ExtensionIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool = False
+    mode: Literal["sandbox_lab", "direct_action", "hotspot_explorer"] = "sandbox_lab"
+
+
+class DualModeInteractionPlan(GroundingInteractionPlan):
+    teaching_mode: Literal["problem_walkthrough", "concept_exploration"] = "concept_exploration"
+    extension: ExtensionIntent | None = None
+
+
 class LearningAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     control_id: str = Field(min_length=1, max_length=80)
@@ -152,6 +163,10 @@ class ReviewResult(BaseModel):
     issues: list[str] = Field(default_factory=list)
 
 
+class ScientificReviewResult(ReviewResult):
+    scientific_status: Literal["passed", "failed", "insufficient_evidence", "not_applicable"] = "passed"
+
+
 MODELS = {
     PLAN: CoursewarePlan,
     AUTHOR: HtmlDraft,
@@ -196,7 +211,7 @@ def bindings_for(files) -> dict[str, set[str]]:
         wf = files.get(f"workflows/{FLOW}.json") or {}
         nodes = wf.get("nodes") or []
         plan = files.get(f"agents/{PLAN}.json") or {}
-        if plan.get("output_contract") == PLAN + ".output.v5" or any(
+        if plan.get("output_contract") in {PLAN + ".output.v5", PLAN + ".output.v6"} or any(
             isinstance(n, dict) and n.get("id") == f"{FLOW}.grounding" for n in nodes
         ):
             return GROUNDING_BINDINGS
@@ -217,6 +232,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
     result = {}
     for name, schema in MODELS.items():
         gate = name == REVIEW
+        dual_mode_plan = name == PLAN and files is not None and (
+            files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v6"
+        )
         grounding_plan = name == PLAN and files is not None and (
             files.get(f"agents/{PLAN}.json", {}).get("output_contract") == PLAN + ".output.v5"
         )
@@ -245,6 +263,9 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             and files.get(f"agents/{name}.json", {}).get("output_contract")
             == name + ".output.v2"
         )
+        scientific_review = gate and files is not None and (
+            files.get(f"gates/{REVIEW}.json", {}).get("output_contract") == REVIEW + ".output.v2"
+        )
         screenshot_review = (
             files is None
             or files.get(f"gates/{REVIEW}.json", {}).get("input_contract")
@@ -266,7 +287,11 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             + (".input.v2" if gate and screenshot_review else ".input.v1"),
             output_contract=name
             + (
-                ".output.v5"
+                ".output.v2"
+                if scientific_review
+                else ".output.v6"
+                if dual_mode_plan
+                else ".output.v5"
                 if grounding_plan
                 else ".output.v4"
                 if lightweight
@@ -286,7 +311,11 @@ def contracts(files=None, *, include_legacy_v3: bool = False):
             ),
         )
         output_model = (
-            GroundingInteractionPlan
+            ScientificReviewResult
+            if scientific_review
+            else DualModeInteractionPlan
+            if dual_mode_plan
+            else GroundingInteractionPlan
             if grounding_plan
             else InteractionPlan
             if lightweight

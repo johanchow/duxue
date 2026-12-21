@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import math
 import multiprocessing
 import os
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from html_sandbox_executor.stage_checks import verify_checks
+
+logger = logging.getLogger(__name__)
 
 MAX_WIRE_BYTES = 4_000_000
 MAX_REQUESTS_BEFORE_RECYCLE = 50
@@ -288,7 +291,64 @@ def _read_outcome(page: Any, element_id: str, *, optional: bool = False) -> str 
     return element.inner_text(timeout=800).strip()
 
 
-def _verify_click_path(page: Any) -> list[dict]:
+def _compose_storyboard(frames: list[tuple[str, bytes]]) -> str | None:
+    """Stitch 2-4 key state frames horizontally with readable captions for multimodal review."""
+    if len(frames) < 2:
+        return None
+    try:
+        from io import BytesIO
+
+        from PIL import Image, ImageDraw
+    except Exception:  # noqa: BLE001
+        return None
+    picked = frames[:4]
+    header_h = 34
+    target_w = 480
+    rendered: list[tuple[str, Any]] = []
+    max_h = 0
+    for label, raw in picked:
+        try:
+            img = Image.open(BytesIO(raw)).convert("RGB")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("storyboard frame decode skipped: %s", exc)
+            continue
+        w, h = img.size
+        if w <= 0 or h <= 0:
+            continue
+        scale = target_w / float(w)
+        new_h = max(120, min(680, round(h * scale)))
+        resized = img.resize((target_w, new_h), Image.Resampling.LANCZOS)
+        rendered.append((label, resized))
+        max_h = max(max_h, new_h)
+    if len(rendered) < 2:
+        return None
+    gap = 8
+    total_w = len(rendered) * target_w + (len(rendered) - 1) * gap
+    canvas = Image.new("RGB", (total_w, header_h + max_h), color=(241, 245, 249))
+    draw = ImageDraw.Draw(canvas)
+    for idx, (label, img) in enumerate(rendered):
+        x = idx * (target_w + gap)
+        draw.rectangle([x, 0, x + target_w, header_h], fill=(15, 23, 42))
+        safe_label = f"{idx + 1}. {label}"[:48]
+        ascii_label = safe_label.encode("ascii", errors="ignore").decode("ascii").strip() or f"Frame {idx + 1}"
+        draw.text((x + 10, 10), ascii_label, fill=(248, 250, 252))
+        canvas.paste(img, (x, header_h))
+    out = BytesIO()
+    canvas.save(out, format="JPEG", quality=74)
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def _capture_frame(page: Any, frames: list[tuple[str, bytes]] | None, label: str) -> None:
+    if frames is None or len(frames) >= 4:
+        return
+    try:
+        raw = page.screenshot(type="jpeg", quality=70, animations="disabled", full_page=False, timeout=900)
+        frames.append((label, raw))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("storyboard frame capture skipped for %s: %s", label, exc)
+
+
+def _verify_click_path(page: Any, *, frames: list[tuple[str, bytes]] | None = None) -> list[dict]:
     """Replay a bounded native path. Only the browser's visible readout is evidence."""
     bindings = page.locator("[data-dx-path]")
     if bindings.count() != 1:
@@ -297,8 +357,9 @@ def _verify_click_path(page: Any) -> list[dict]:
     if raw is None or len(raw) > 4096:
         raise ValueError("data-dx-path 缺失或过长")
     steps = json.loads(raw)
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 8:
-        raise ValueError("data-dx-path 须为 1–8 项数组")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 16:
+        actual_len = len(steps) if isinstance(steps, list) else 0
+        raise ValueError(f"data-dx-path 须为 1–16 项数组（当前 {actual_len} 项）")
 
     def element(key):
         if not isinstance(key, str) or not 1 <= len(key) <= 80:
@@ -347,16 +408,39 @@ def _verify_click_path(page: Any) -> list[dict]:
           return null;
         }""", timeout=800)
         target.click(position=position, timeout=800)
+        def _norm_expect(text: str) -> str:
+            return (
+                " ".join(text.split())
+                .replace("\u2212", "-")
+                .replace("\u2013", "-")
+                .replace("\u2080", "0")
+                .replace("\u2081", "1")
+                .replace("\u2082", "2")
+            )
+
+        expected = step.get("expect")
         for _ in range(12):
             page.wait_for_timeout(40)
             after = read(output, key)
-            if after and after != before and step.get("expect", after) == after:
+            if after and after != before and (
+                expected is None or _norm_expect(expected) == _norm_expect(after)
+            ):
                 break
         else:
             if not after:
                 raise ValueError(f"{key} 无法观测独立可见结果 {step['output']}")
-            raise ValueError(f"{key} 反馈未变化或不符预期: {before!r} → {after!r}")
+            if expected is not None and after != before:
+                raise ValueError(
+                    f"{key} 反馈与 data-dx-path.expect 不符: 实际 {before!r} → {after!r}，预期 {expected!r}"
+                )
+            raise ValueError(f"{key} 反馈未变化: {before!r} → {after!r}")
         evidence.append({"click": key, "output": step["output"], "before": before, "after": after})
+        if frames is not None and len(frames) < 4:
+            is_first = len(evidence) == 1
+            is_last = step is steps[-1]
+            is_mid = len(steps) >= 3 and len(evidence) == max(2, len(steps) // 2)
+            if is_first or is_mid or is_last:
+                _capture_frame(page, frames, f"click #{key} -> {after[:24]}")
     if not evidence:
         raise ValueError("路径至少需要一个有效点击")
     return evidence
@@ -373,8 +457,103 @@ def _position_native_slider(slider: Any) -> None:
         slider.evaluate(scroll, timeout=400)
 
 
+def _snapshot_outside_control(page: Any, ctrl: Any) -> tuple[str, str]:
+    """Capture page text and SVG/Canvas markup outside a control's own wrapper to verify real stage/readout change."""
+    return tuple(
+        ctrl.evaluate(
+            """el => {
+              const own = el.tagName === 'BUTTON'
+                ? el
+                : (el.closest('.dx-shell-ctrl, .dx-row, .ms-slider-wrap, label') || el);
+              const texts = [];
+              const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = walker.nextNode())) {
+                const parent = node.parentElement;
+                if (!parent) continue;
+                if (own && own.contains(parent)) continue;
+                const tag = (parent.tagName || '').toUpperCase();
+                if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+                const t = (node.nodeValue || '').trim();
+                if (t) texts.push(t);
+              }
+              const svgSnap = Array.from(document.querySelectorAll('svg'))
+                .map(s => s.innerHTML)
+                .join('|');
+              const canvasSnap = Array.from(document.querySelectorAll('canvas'))
+                .map(c => {
+                  try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                })
+                .join('|');
+              return [texts.join(' '), svgSnap + '||' + canvasSnap];
+            }"""
+        )
+    )
+
+
+def _verify_timeline(
+    page: Any,
+    errors: list[str],
+    frames: list[tuple[str, bytes]] | None = None,
+) -> int:
+    """Zero-wait seek sampling for StageKit.timeline + short real playback smoke test."""
+    has_tl = bool(
+        page.evaluate(
+            "() => !!(window.__MATHSTAGE_TIMELINE__ && typeof window.__MATHSTAGE_TIMELINE__.seek === 'function')"
+        )
+    )
+    if not has_tl:
+        return 0
+    events = page.evaluate(
+        "() => typeof window.__MATHSTAGE_TIMELINE__.getEvents === 'function' ? window.__MATHSTAGE_TIMELINE__.getEvents() : []"
+    ) or []
+    sample_points: list[tuple[float, str]] = [(0.0, "t=0.00 (start)")]
+    if events:
+        first_at = max(0.05, min(0.95, float(events[0].get("at", 0.5))))
+        mid_before = round(first_at * 0.5, 2)
+        if mid_before >= 0.1:
+            sample_points.append((mid_before, f"t={mid_before:.2f} (moving)"))
+        ev_label = str(events[0].get("label") or "event")[:18]
+        sample_points.append((first_at, f"t={first_at:.2f} ({ev_label})"))
+    else:
+        sample_points.append((0.45, "t=0.45 (moving)"))
+    sample_points.append((1.0, "t=1.00 (end)"))
+
+    visual_snaps: list[str] = []
+    for p, label in sample_points[:4]:
+        page.evaluate("p => window.__MATHSTAGE_TIMELINE__.seek(p)", p)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        snap = page.evaluate(
+            """() => Array.from(document.querySelectorAll('svg')).map(s => s.innerHTML).join('|')
+               + '||' + Array.from(document.querySelectorAll('canvas')).map(c => {
+                 try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+               }).join('|')"""
+        )
+        visual_snaps.append(str(snap or ""))
+        if frames is not None and len(frames) < 4 and p > 0.0:
+            _capture_frame(page, frames, label)
+
+    if len(set(visual_snaps)) < 2:
+        errors.append("过程动画未呈现连续中间态: timeline.seek 在起点、过程与终点间画布无变化")
+        return 1
+
+    # Short real playback smoke test (~180ms) to confirm time advances on play().
+    page.evaluate("() => { window.__MATHSTAGE_TIMELINE__.seek(0); window.__MATHSTAGE_TIMELINE__.play(); }")
+    page.wait_for_timeout(180)
+    prog = float(page.evaluate("() => Number(window.__MATHSTAGE_TIMELINE__.getProgress() || 0)"))
+    page.evaluate("() => window.__MATHSTAGE_TIMELINE__.pause()")
+    if prog <= 0.0:
+        errors.append("过程动画播放未推进: 点击播放后 timeline 进度停留在 0")
+    return len(sample_points)
+
+
 def _exercise_native_controls(
-    page: Any, errors: list[str], *, require_direct_interaction: bool = False
+    page: Any,
+    errors: list[str],
+    *,
+    require_direct_interaction: bool = False,
+    teaching_mode: str | None = None,
+    frames: list[tuple[str, bytes]] | None = None,
 ) -> int:
     """Smoke-test standard native HTML/SVG/Canvas controls when no private control registry is used."""
     from playwright.sync_api import Error as PlaywrightError
@@ -395,6 +574,7 @@ def _exercise_native_controls(
             page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
             before_val = sl.input_value(timeout=800)
             before_text = page.evaluate("() => (document.body.innerText || '').trim()")
+            before_outside_text, before_outside_visual = _snapshot_outside_control(page, sl)
             before_shot = page.screenshot(mask=mask, animations="disabled", timeout=900)
             direction = sl.evaluate(
                 "el => Number(el.value) < (Number(el.max || 100) + Number(el.min || 0)) / 2"
@@ -406,15 +586,42 @@ def _exercise_native_controls(
             page.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
             after_val = sl.input_value(timeout=800)
             after_text = page.evaluate("() => (document.body.innerText || '').trim()")
+            after_outside_text, after_outside_visual = _snapshot_outside_control(page, sl)
             after_shot = page.screenshot(mask=mask, animations="disabled", timeout=900)
+            label = sl.get_attribute("aria-label") or sl.get_attribute("id") or f"slider#{i + 1}"
             if after_val == before_val or (
                 after_text == before_text and after_shot == before_shot
             ):
-                label = sl.get_attribute("aria-label") or sl.get_attribute("id") or f"slider#{i + 1}"
                 errors.append(f"交互控件未生效: {label} (native slider): 操作后未观察到变化")
+                return tested
+            # Ghost slider detection: slider updated only its own numeric label while stage/readouts did not change.
+            if (
+                after_outside_text == before_outside_text
+                and after_outside_visual == before_outside_visual
+            ):
+                errors.append(
+                    f"假滑块拦截: 可见参数控件 {label} 改动后（{before_val}→{after_val}）仅改变了自身数值标签，未实际作用于舞台或科学读数"
+                )
                 return tested
             tested += 1
             direct_tested += 1
+            if i == 0 and frames is not None and len(frames) < 4:
+                edge_lbl = "max" if direction else "min"
+                _capture_frame(page, frames, f"slider #{sl.get_attribute('id') or '1'}={after_val} ({edge_lbl})")
+                if len(frames) < 4:
+                    try:
+                        sl.press("Home" if direction else "End", timeout=800)
+                        page.evaluate(
+                            "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                        )
+                        rev_val = sl.input_value(timeout=800)
+                        if rev_val != after_val:
+                            rev_lbl = "min" if direction else "max"
+                            _capture_frame(
+                                page, frames, f"slider #{sl.get_attribute('id') or '1'}={rev_val} ({rev_lbl})"
+                            )
+                    except PlaywrightError:
+                        pass
         except PlaywrightError as exc:
             errors.append(f"滑块操作未能完成: slider#{i + 1}: {exc}")
             return tested
@@ -442,6 +649,8 @@ def _exercise_native_controls(
             )
             tested += 1
             direct_tested += 1
+            if i == 0 and frames is not None and len(frames) < 4:
+                _capture_frame(page, frames, f"drag #{el.get_attribute('id') or '1'}")
         except PlaywrightError as exc:
             errors.append(f"交互控件未生效: draggable#{i + 1}: {exc}")
             return tested
@@ -480,27 +689,41 @@ def _exercise_native_controls(
         except PlaywrightError:
             continue
 
-    # 4. Native step/preset buttons (up to 3) + reset button (1)
+    # 4. Native step/action/preset buttons (up to 5) + reset button (1) with external-change verification & storyboard capture.
+    is_stage_shell = page.locator("[data-dx-shell-root]").count() > 0
+    is_continuous_shell = (
+        page.locator('[data-dx-shell-root][data-dx-composition="continuous_scene"]').count() > 0
+    )
     buttons = page.locator("button:enabled")
     reset_btn = None
     clicked_btns = 0
-    for i in range(min(buttons.count(), 12)):
+    effective_btns = 0
+    for i in range(min(buttons.count(), 16)):
         btn = buttons.nth(i)
         try:
-            if not btn.is_visible():
+            if not btn.is_visible() or not btn.is_enabled():
                 continue
             txt = (btn.inner_text(timeout=400) or "").strip()
-            if any(k in txt for k in ("重置", "复位", "重播", "Reset", "reset")):
+            if any(k in txt for k in ("重置", "复位", "重播", "重讲", "Reset", "reset")):
                 if reset_btn is None:
                     reset_btn = btn
                 continue
-            if clicked_btns < 3:
+            if clicked_btns < 5:
+                before_ext_text, before_ext_vis = _snapshot_outside_control(page, btn)
                 btn.click(timeout=800)
                 page.evaluate(
                     "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
                 )
+                after_ext_text, after_ext_vis = _snapshot_outside_control(page, btn)
                 clicked_btns += 1
                 tested += 1
+                if after_ext_text != before_ext_text or after_ext_vis != before_ext_vis:
+                    effective_btns += 1
+                    if is_continuous_shell:
+                        direct_tested += 1
+                    if frames is not None and len(frames) < 4:
+                        lbl = (btn.get_attribute("id") or txt or f"btn#{clicked_btns}")[:24]
+                        _capture_frame(page, frames, f"click {lbl}")
         except PlaywrightError:
             continue
 
@@ -515,11 +738,19 @@ def _exercise_native_controls(
         except PlaywrightError:
             pass
 
+    if clicked_btns > 0 and effective_btns == 0 and direct_tested == 0 and not is_stage_shell and not errors:
+        errors.append("交互按钮未生效: 点击页面可见按钮后，控件外部的舞台与教学读数均未发生变化")
+
     if require_direct_interaction and direct_tested == 0 and not errors:
-        errors.append(
-            "缺少直接操纵交互控件: 页面仅含静态内容或翻页按钮，请至少提供 1 个可实时联动画面的"
-            "滑块（input[type=range]）、拖拽点（data-draggable）、开关（checkbox）或下拉选择（select）"
-        )
+        if teaching_mode == "concept_exploration":
+            errors.append(
+                "互动探索不可退化为纯翻页静态课件: 请至少提供 1 个直接操纵或科学变量控件（滑块/拖拽点/开关/步进操作）并真实联动模型"
+            )
+        elif effective_btns == 0:
+            errors.append(
+                "缺少直接操纵交互控件: 页面仅含静态内容或无效按钮，请至少提供 1 个可实时联动画面的"
+                "滑块（input[type=range]）、拖拽点（data-draggable）、开关（checkbox）、下拉选择（select）或有效互动按钮"
+            )
 
     return tested
 
@@ -530,6 +761,8 @@ def _exercise_controls(
     learning_actions: list[dict],
     *,
     require_direct_interaction: bool = False,
+    teaching_mode: str | None = None,
+    frames: list[tuple[str, bytes]] | None = None,
 ) -> int:
     from playwright.sync_api import Error as PlaywrightError
 
@@ -565,7 +798,11 @@ def _exercise_controls(
         return 0
     if not controls and not planned:
         return _exercise_native_controls(
-            page, errors, require_direct_interaction=require_direct_interaction
+            page,
+            errors,
+            require_direct_interaction=require_direct_interaction,
+            teaching_mode=teaching_mode,
+            frames=frames,
         )
     additional = [
         c for c in controls if c["id"] not in planned and c["kind"] != "reset_all"
@@ -884,30 +1121,36 @@ class WarmChromiumWorker:
             if not errors and 'data-dx-orbit-check' in assembled_html:
                 errors.extend(_verify_orbit(page))
 
+            storyboard_frames: list[tuple[str, bytes]] | None = [] if capture_screenshot else None
             if not errors and capture_screenshot:
                 raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)
                 screenshot_url = "data:image/jpeg;base64," + base64.b64encode(
                     raw_jpg
                 ).decode("ascii")
+                if storyboard_frames is not None:
+                    storyboard_frames.append(("initial", raw_jpg))
+            resolved_teaching_mode = req.get("teaching_mode") or page.evaluate(
+                "() => document.querySelector('[data-dx-teaching-mode]')?.getAttribute('data-dx-teaching-mode') || null"
+            )
             interactions_tested = 0
             evidence = []
-            if not errors and page.locator("[data-dx-path]").count():
-                from playwright.sync_api import Error as PlaywrightError
-
-                try:
-                    evidence = _verify_click_path(page)
-                except (ValueError, TypeError, PlaywrightError) as exc:
-                    errors.append(f"data-dx-path 核验失败: {str(exc)[:600]}")
-                if not errors:
-                    page.goto("about:blank", timeout=timeout_ms)
-                    page.set_content(assembled_html, wait_until="load", timeout=timeout_ms)
-                    page.wait_for_timeout(320)
             if not errors:
-                interactions_tested = len(evidence) + _exercise_controls(
+                interactions_tested += _verify_timeline(page, errors, frames=storyboard_frames)
+            if not errors:
+                req_direct = bool(req.get("require_direct_interaction", False))
+                # Symmetric teaching_mode rule: walkthrough does not fail for lacking a parameter slider.
+                effective_require_direct = (
+                    False
+                    if resolved_teaching_mode == "problem_walkthrough"
+                    else req_direct
+                )
+                interactions_tested += _exercise_controls(
                     page,
                     errors,
                     req.get("learning_actions", []),
-                    require_direct_interaction=not evidence and bool(req.get("require_direct_interaction", False)),
+                    require_direct_interaction=effective_require_direct,
+                    teaching_mode=resolved_teaching_mode,
+                    frames=storyboard_frames,
                 )
             if not errors and "data-dx-checks" in assembled_html.lower():
                 # Smoke tests may have changed unrelated sliders or flipped a pole.
@@ -917,6 +1160,27 @@ class WarmChromiumWorker:
                 check_errors, samples = verify_checks(page, assembled_html)
                 evidence.extend(samples)
                 errors.extend(check_errors)
+            if not errors:
+                v4_checks = page.evaluate(
+                    """() => {
+                      const errs = [];
+                      if (typeof window.__MATHSTAGE_SHELL_INTACT__ === 'function') {
+                        const res = window.__MATHSTAGE_SHELL_INTACT__();
+                        if (res === false) errs.push('StageShell 外壳结构被篡改或破坏');
+                        else if (res && res.ok === false) errs.push('StageShell 外壳结构被篡改或破坏: ' + (res.reason || ''));
+                      }
+                      if (Array.isArray(window.__MATHSTAGE_KIT_FAULTS__) && window.__MATHSTAGE_KIT_FAULTS__.length) {
+                        for (const f of window.__MATHSTAGE_KIT_FAULTS__.slice(0, 3)) {
+                          errs.push('StageKit 数值计算故障: ' + String(f));
+                        }
+                      }
+                      return errs;
+                    }"""
+                )
+                if isinstance(v4_checks, list) and v4_checks:
+                    errors.extend(str(e) for e in v4_checks)
+            storyboard_url = _compose_storyboard(storyboard_frames) if (not errors and storyboard_frames) else None
+            frame_labels = [lbl for lbl, _ in (storyboard_frames or ())] if storyboard_url else []
         finally:
             context.close()
 
@@ -925,6 +1189,8 @@ class WarmChromiumWorker:
                 "passed": False,
                 "errors": errors[:8],
                 "screenshot_data_url": None,
+                "storyboard_data_url": None,
+                "frame_labels": [],
                 "text_preview": text_preview,
                 "stage": "browser_prerun",
                 "interactions_tested": interactions_tested,
@@ -933,6 +1199,8 @@ class WarmChromiumWorker:
             "passed": True,
             "errors": [],
             "screenshot_data_url": screenshot_url,
+            "storyboard_data_url": storyboard_url,
+            "frame_labels": frame_labels,
             "text_preview": text_preview,
             "stage": "ok",
             "stage_checks": evidence,

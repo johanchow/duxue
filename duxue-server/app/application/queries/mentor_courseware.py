@@ -16,6 +16,52 @@ from app.application.ports.mentor_courseware import (
 from app.infrastructure.media.html_sandbox import assemble_sandbox_html
 
 
+def _derive_teaching_mode(cw, baseline) -> str:
+    if baseline is not None and baseline.subject == "principle_demo" and not cw.attachment_keys:
+        return "concept_exploration"
+    return "problem_walkthrough"
+
+
+def _build_problem_source(cw, baseline) -> dict[str, Any] | None:
+    """Build clean host problem card data without leaking raw prompt_text creation instructions."""
+    photo_count = len(cw.attachment_keys)
+    is_problem = baseline is not None and baseline.subject != "principle_demo"
+    stem = (baseline.stem_text or "").strip() if is_problem else ""
+    subquestions: list[dict[str, str]] = []
+    if is_problem:
+        # Extract structured subquestion items from solver final_answers or first approach milestones
+        # without invoking any extra LLM or regex-parsing raw prompt_text.
+        if baseline.final_answers and len(baseline.final_answers) > 1:
+            for idx, _ans in enumerate(baseline.final_answers, start=1):
+                subquestions.append({"id": f"q{idx}", "label": f"第 ({idx}) 问"})
+        elif baseline.approaches:
+            first_app = baseline.approaches[0] if isinstance(baseline.approaches[0], dict) else {}
+            milestones = first_app.get("milestones") if isinstance(first_app, dict) else None
+            if isinstance(milestones, list) and len(milestones) > 1:
+                for idx, m in enumerate(milestones[:6], start=1):
+                    if isinstance(m, dict) and m.get("goal"):
+                        subquestions.append(
+                            {
+                                "id": str(m.get("id") or f"q{idx}"),
+                                "label": f"第 ({idx}) 问",
+                                "goal": str(m["goal"]).strip(),
+                            }
+                        )
+    if not stem and photo_count == 0 and not subquestions:
+        return None
+    has_verified_solution = bool(
+        is_problem
+        and baseline.confidence in {"high", "medium"}
+        and (baseline.summary_answer or baseline.final_answers or baseline.approaches)
+    )
+    return {
+        "stem_text": stem,
+        "photo_count": photo_count,
+        "subquestions": subquestions,
+        "has_verified_solution": has_verified_solution,
+    }
+
+
 class MentorCoursewareQueryService:
     """Read-only projection service; never mutates aggregate state."""
 
@@ -107,9 +153,14 @@ class MentorCoursewareQueryService:
             else None
         )
 
+        teaching_mode = _derive_teaching_mode(cw, baseline)
+        problem_source = _build_problem_source(cw, baseline)
+
         return {
             "courseware_id": str(cw.courseware_id),
             "status": cw.status,
+            "teaching_mode": teaching_mode,
+            "problem_source": problem_source,
             "title": cw.display_title,
             "prompt_text": cw.prompt_text,
             **({"material_refs": list(cw.material_refs)} if cw.material_refs else {}),

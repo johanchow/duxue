@@ -19,6 +19,7 @@ import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
 import {
   artifactReferences,
+  defaultEditingOnArtifactOpen,
   getArtifactLabels,
   getCoursewareFailureMessages,
   getDeliveryLabels,
@@ -190,7 +191,7 @@ export default function Workspace({
     [pendingLogs, setPendingLogs] = useState<Record<string, string[]>>({}),
     [creating, setCreating] = useState(false),
     [error, setError] = useState(''),
-    [editing, setEditing] = useState(true),
+    [editing, setEditing] = useState(false),
     [artifactEpoch, setArtifactEpoch] = useState(0),
     [wideArtifact, setWideArtifact] = useState(false),
     [mobilePaper, setMobilePaper] = useState(false),
@@ -231,7 +232,7 @@ export default function Workspace({
     setResource(next);
     if (next?.artifact_id !== resource?.artifact_id || next?.version !== resource?.version)
       setArtifactData(undefined);
-    setEditing(next?.artifact_type !== 'creative_work');
+    setEditing(defaultEditingOnArtifactOpen(next?.artifact_type));
     setWideArtifact(false);
     setMobilePaper(!!next);
     if (next) setMobileHistoryOpen(false);

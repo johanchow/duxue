@@ -484,8 +484,121 @@ def upgrade_grounding(record):
     }
 
 
+_V4_REVIEW_GUIDANCE = """多态对照连环图与四态科学裁决（MathStage v4）：
+- 当附带第二张图片（多态对照连环图，帧序见 `storyboard_frames`）时，必须横向对照「初态 → 关键操作 → 反向/边界 → 终态」中核心物体的移动方向、比例与读数变化，重点核查是否存在 SVG y 轴反向（如加重反而上浮）、方向写反、边界处伪造有限数值等科学硬伤。
+- 必须在 JSON 中输出 `scientific_status`（四选一）：
+  * `"passed"`：可观测证据与源码一致证实科学规律、方向与边界均正确；
+  * `"failed"`：存在明确科学/物理/数学方向、守恒或边界错误（此时 `passed` 必须为 `false`，不得放行）；
+  * `"insufficient_evidence"`：关键对象不可观测或缺少多态证据，无法确认科学正确性（此时 `passed` 必须为 `false`）；
+  * `"not_applicable"`：纯文字/静态呈现且无科学规律演化关系。
+严格返回 JSON：{"passed": true|false, "scientific_status": "passed|failed|insufficient_evidence|not_applicable", "critique": "若不通过给出具体修改建议", "issues": ["..."]}"""
+
+
+def upgrade_v4_review(record):
+    """Incrementally upgrade gates/courseware.review.json to courseware.review.output.v2 (multimodal storyboard + 4-state scientific status)."""
+    if record["environment"] != "test" or record["kind"] != "draft":
+        raise ValueError("仅升级测试工作草稿")
+    bundle = deepcopy(record["bundle"])
+    compile_bundle(bundle)
+    files = bundle["files"]
+    review_path = f"gates/{REVIEW}.json"
+    review = files[review_path]
+    review["output_contract"] = REVIEW + ".output.v2"
+    review["provider_output_schema"] = contracts(files)[review_path]["provider_output_schema"]
+    template = review["prompt"]["template"]
+    if _V4_REVIEW_GUIDANCE not in template:
+        review["prompt"]["template"] = template.rstrip() + "\n\n" + _V4_REVIEW_GUIDANCE
+    bundle["compatibility"] = contract_compatibility(files)
+    return {
+        **record,
+        "kind": "draft",
+        "bundle": bundle,
+        "digest": compile_bundle(bundle).digest,
+        "migration_source": {k: record[k] for k in ("id", "kind", "revision", "digest")},
+    }
+
+
+_PHASE3_PLAN_GUIDANCE = """同时输出主教学形态 `teaching_mode`（正交于 `grounding_mode` 与 L1 组织策略）：
+- `"problem_walkthrough"`（动态讲题）：用户给出具体习题、小问或附带原题图，需要逐步讲清推导与结论时选择；仅当用户明确要求变参探究时附带 `"extension": {"enabled": true, "mode": "sandbox_lab"}`，默认关闭拓展。
+- `"concept_exploration"`（互动探索）：概念/原理实验与规律发现任务时选择，直接进入可操纵实验室。
+仅返回严格 JSON 对象，示例：{"recommended_primitives":["katex"],"complexity":"complex","grounding_mode":"problem_solving","teaching_mode":"problem_walkthrough","composition":"guided_sequence","stages":[{"mode":"guided_derivation","goal":"按小问逐步推导演示"}]}"""
+
+_PHASE3_AUTHOR_DUAL_MODE = """【双形态分流规范（MathStage v4 Phase 3，按输入 `teaching_mode` 执行对应区块）】
+- 公共底线：2D 优先原生 SVG/Canvas + 原生控件 + Pointer Events；数学公式统一 KaTeX；所有可见科学参数必须真实作用于当前模型与图表（严禁假滑块）；过程演化严禁每步清空重建 DOM 导致瞬移；外层已有标题栏，禁止重复大横幅 `<header>`/`<h1>`；无需手写 `data-dx-path` 等自定义测试路径属性，平台自动探测并结合多态连环图核验。
+- 当 `teaching_mode="problem_walkthrough"`（动态讲题）：
+  1) 宿主持有原图与完整题干；课件按小问组织，主线锁定原题已知量（一般符号标明示意取值），严禁把改参滑块混进原题底部；
+  2) 推导区采用自上而下增量累积：首次推进在下方追加并高亮当前步，保留前序已揭示步骤可读，回看与切问保留进度且同步舞台；分步演示初始不提前剧透答案，完整解析仅在授权时于独立视图查看；
+  3) 运动/碰撞/形变/割补须呈现接近、接触、分离等连续中间过程与关键事件原位标注；
+  4) 仅当要求变参探究时在右上角提供独立次级入口「拓展探究」（独立状态、返回原题完整恢复）。
+- 当 `teaching_mode="concept_exploration"`（互动探索）：
+  1) 直接进入纯净可操作舞台与明确探索目标，不强加原题导航，严禁做成只有“下一步”的纯翻页 PPT；
+  2) 开放真实有效的直接操作与变量调节，正反向可逆、临界/零点边界显式标注「未定义」（严禁造假数或静音 NaN）、一键复位。"""
+
+_PHASE3_CONFLICT_FRAGMENTS = (
+    "guided_sequence 只用一组跨阶段导航，局部推导只展开当前内容。",
+    "局部推导只展开当前内容。",
+    "以点击为核心的原生按钮或 SVG 热点，先实现控件和结果区，最后在 body 末尾放一个空的 <div hidden data-dx-path='...'></div>，用单引号属性声明代表性点击路径。逐字复用上文真实元素 ID，不加 #，不另编 ID。最多 8 项 JSON 数组，例如 [{\"blocked\":\"compare\"},{\"click\":\"pick\",\"output\":\"detail\",\"expect\":\"细胞核\"}]。blocked 表示此刻该 ID 不存在、隐藏或禁用。click 是可点击元素 ID，output 是独立可见的纯文本教学结果元素 ID，点击后必须变化，不能用按钮本身或进度充数。expect 可选，填变化后精确文本。按需覆盖回退、重置或切换。绑定由作者完成，修订同步更新。",
+    "【具体习题双区展示与内置过程交互】当为具体习题解答课件（有固定题干与小题设问）时：必须采用「动态演示舞台区 + 默认可见的分问完整解析与答案区」布局——按 (1)(2)(3)... 清晰列出每问的「核心思路 → 关键公式推导（KaTeX）→ 最终答案高亮」，严禁将各问解析藏在多层翻页后导致首屏看不清；点击小问时舞台同步切换对应轨迹、受力与临界边界；按教学需要可选用过程时间轴滑块（input[type=range]）与图层/辅助线开关（input[type=checkbox]），且严禁修改原题已知数值。",
+)
+
+
+def upgrade_v4_phase3(record):
+    """Upgrade test draft to Phase 3: teaching_mode v6 plan, cleaned dual-mode author prompts, and v2 scientific review."""
+    if record["environment"] != "test" or record["kind"] != "draft":
+        raise ValueError("仅升级测试工作草稿")
+    # Ensure grounding workflow topology + v2 scientific review first (skip grounding rewrite if already v6).
+    plan_doc = record["bundle"]["files"].get(f"agents/{PLAN}.json", {})
+    base_record = record if plan_doc.get("output_contract") == PLAN + ".output.v6" else upgrade_grounding(record)
+    upgraded = upgrade_v4_review(base_record)
+    bundle = deepcopy(upgraded["bundle"])
+    files = bundle["files"]
+
+    plan_path = f"agents/{PLAN}.json"
+    plan = files[plan_path]
+    plan["output_contract"] = PLAN + ".output.v6"
+    plan["output_schema"] = contracts(files)[plan_path]["output_schema"]
+    if _PHASE3_PLAN_GUIDANCE not in plan["prompt"]["template"]:
+        plan["prompt"]["template"] = plan["prompt"]["template"].rstrip() + "\n\n" + _PHASE3_PLAN_GUIDANCE
+
+    for unit in (AUTHOR, AUTHOR_FAST, REVISE):
+        path = f"agents/{unit}.json"
+        if path not in files:
+            continue
+        tmpl = files[path]["prompt"]["template"]
+        for stale in _PHASE3_CONFLICT_FRAGMENTS:
+            tmpl = tmpl.replace(stale, "")
+        tmpl = tmpl.replace("\n\n\n", "\n\n").rstrip()
+        if _PHASE3_AUTHOR_DUAL_MODE not in tmpl:
+            tmpl = tmpl + "\n\n" + _PHASE3_AUTHOR_DUAL_MODE
+        files[path]["prompt"]["template"] = tmpl
+
+    review_path = f"gates/{REVIEW}.json"
+    rev_tmpl = files[review_path]["prompt"]["template"]
+    sym_rule = (
+        "双形态对称验收：动态讲题（problem_walkthrough）重点核对小问完整、连续过程非瞬移、累积推导与主线无假滑块（不因缺改参滑块拒绝）；"
+        "互动探索（concept_exploration）严拒纯翻页伪探索与假滑块，核对核心变量真联动与边界。"
+    )
+    if sym_rule not in rev_tmpl:
+        files[review_path]["prompt"]["template"] = rev_tmpl.rstrip() + "\n" + sym_rule
+
+    bundle["compatibility"] = contract_compatibility(files)
+    return {
+        **record,
+        "kind": "draft",
+        "bundle": bundle,
+        "digest": compile_bundle(bundle).digest,
+        "migration_source": {k: record[k] for k in ("id", "kind", "revision", "digest")},
+    }
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--grounding"]:
+    if sys.argv[1:2] == ["--v4-phase3"]:
+        _, _, destination = sys.argv
+        record = upgrade_v4_phase3(_fetch_raw_working_draft())
+    elif sys.argv[1:2] == ["--v4-review"]:
+        _, _, destination = sys.argv
+        record = upgrade_v4_review(_fetch_raw_working_draft())
+    elif sys.argv[1:2] == ["--grounding"]:
         _, _, destination = sys.argv
         record = upgrade_grounding(_fetch_raw_working_draft())
     elif sys.argv[1:2] == ["--interactions"]:

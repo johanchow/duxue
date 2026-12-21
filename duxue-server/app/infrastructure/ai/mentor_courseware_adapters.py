@@ -100,6 +100,7 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
         *,
         runtime_libs: tuple[str, ...] = (),
         learning_actions: tuple[dict, ...] = (),
+        teaching_mode: str | None = None,
     ) -> HtmlSandboxCheckResult:
         is_arith_only = "arith" in runtime_libs and set(runtime_libs) <= {"arith", "katex"}
         res = prerun_html_sandbox(
@@ -111,11 +112,14 @@ class ComponentSceneMediaRenderer(CoursewareMediaRenderPort):
             timeout_ms=8000,
             capture_screenshot=True,
             require_direct_interaction=not is_arith_only,
+            teaching_mode=teaching_mode,
         )
         return HtmlSandboxCheckResult(
             passed=res.passed,
             errors=res.errors,
             screenshot_data_url=res.screenshot_data_url,
+            storyboard_data_url=res.storyboard_data_url,
+            frame_labels=res.frame_labels,
             text_preview=res.text_preview,
             stage_checks=res.stage_checks,
         )
@@ -319,12 +323,14 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
 
         lightweight = False
         grounding_plan = False
+        dual_mode_plan = False
         try:
             with pin_release():
                 plan = load_definitions().units.get("courseware.plan")
                 if plan is None:
                     return (), "complex"
-            grounding_plan = plan.output_contract == "courseware.plan.output.v5"
+            dual_mode_plan = plan.output_contract == "courseware.plan.output.v6"
+            grounding_plan = dual_mode_plan or plan.output_contract == "courseware.plan.output.v5"
             lightweight = grounding_plan or plan.output_contract == "courseware.plan.output.v4"
             action_plan = plan.output_contract == "courseware.plan.output.v3"
             allowed = plan.output_schema["properties"]["recommended_primitives"]["items"]["enum"]
@@ -367,13 +373,27 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 )
                 if intent and intent["composition"] != "single_stage":
                     complexity = "complex"
-                raw_grounding = data.get("grounding_mode") if grounding_plan else "problem_solving"
+                raw_grounding = data.get("grounding_mode") if (grounding_plan or dual_mode_plan) else "problem_solving"
                 grounding_mode = (
                     raw_grounding
                     if raw_grounding in {"problem_solving", "principle_demo"}
                     else "problem_solving"
                 )
-                return CoursewareIntent(primitives, complexity, intent, grounding_mode)
+                raw_tmode = data.get("teaching_mode") if dual_mode_plan else None
+                teaching_mode = (
+                    raw_tmode
+                    if raw_tmode in {"problem_walkthrough", "concept_exploration"}
+                    else None
+                )
+                raw_ext = data.get("extension") if dual_mode_plan and isinstance(data.get("extension"), dict) else None
+                return CoursewareIntent(
+                    primitives,
+                    complexity,
+                    intent,
+                    grounding_mode,
+                    teaching_mode=teaching_mode,
+                    extension=raw_ext,
+                )
             return primitives, complexity
         except Exception as exc:  # noqa: BLE001 - safe fallback to complex path without primitives
             from app.infrastructure.observability.telemetry import (
@@ -402,44 +422,42 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
         learning_actions: tuple[dict, ...] = (),
         source_image_urls: tuple[str, ...] = (),
         interaction_plan: dict | None = None,
+        teaching_mode: str | None = None,
+        extension_intent: dict[str, Any] | None = None,
     ) -> DirectorDraftResult:
+        resolved_mode = (
+            teaching_mode
+            if teaching_mode in {"problem_walkthrough", "concept_exploration"}
+            else ("concept_exploration" if baseline.subject == "principle_demo" else "problem_walkthrough")
+        )
+        mode_guidelines = (
+            "【动态讲题专项规范（problem_walkthrough）】\n"
+            "1. 宿主持有原题图与完整题干；课件按小问组织，主线锁定原题已知量（一般符号标明示意取值，严禁把改参滑块塞进原题主线底部）。\n"
+            "2. 推导区采用自上而下增量累积：首次推进在下方追加并高亮当前步，保留第 1..k-1 步可读；上一步或点击历史步回看时保留已揭示步骤并同步舞台，切问保存进度；初始演示不提前剧透答案，完整解析独立视图按权限查看。\n"
+            "3. 涉及运动/碰撞/形变/割补时，禁止每步清空重建 DOM 瞬移，须呈现接近/接触/分离连续过程与关键事件原位标注。\n"
+            "4. 仅当 extension_intent.enabled=true 或用户明确要求变参探究时，在右上角提供独立次级入口「拓展探究」（与原题隔离状态、所有可见控件必须真实作用于模型，返回原题恢复原状态）。"
+            if resolved_mode == "problem_walkthrough"
+            else (
+                "【互动探索专项规范（concept_exploration）】\n"
+                "1. 直接进入纯净可操作舞台与明确探索目标，不强加原题导航或静态翻页 PPT 壳。\n"
+                "2. 围绕核心规律的「变与不变」开放真实有效的直接操作（拖动/滑块/步进/热点），所有可见参数必须真实驱动画面与读数变化（杜绝假滑块），支持正反向操作可逆、边界/零点显式表达（未定义不造假数）与一键复位。"
+            )
+        )
         payload: dict[str, Any] = {
             "task": "draft_initial_html_courseware",
+            "teaching_mode": resolved_mode,
             "prompt_text": prompt_text,
             "target_grade_hint": target_grade_hint,
             "verification_baseline": baseline.to_dict(),
             "interaction_guidelines": (
-                "【必做 · 真正可交互（严禁做成只有翻页的静态 PPT）】\n"
-                "1. 2D 动态几何/函数/理化交互直接使用标准原生 SVG 或 Canvas 2D + 原生 HTML 控件"
-                "（<input type='range'>、<input type='checkbox'>、<button>）+ Pointer Events"
-                "（pointerdown/pointermove/pointerup + setPointerCapture + touch-action:none），"
-                "不要引入未声明的外部库或 JSXGraph。\n"
-                "2. 请根据本课学科与知识点特点，从以下 11 类标准 K12 交互枚举中选用恰当组合，优先围绕核心教学规律的「变与不变」设计直接交互（如拖动改变几何形状/物体位置、调节核心自变量实时观察因变量），避免用网格线显隐等与核心规律无关的纯装饰开关凑数，确保操作后图形、几何/物理关系与公式读数立刻同步实时生效（类 GeoGebra 体验）：\n"
-                "   - slider（连续/离散参数滑块，<input type='range'>）\n"
-                "   - toggle（辅助线/图层开关，<input type='checkbox'>）\n"
-                "   - stepper（真分步演播，第 0 步不剧透）\n"
-                "   - playback（过程动画播放/暂停/重播）\n"
-                "   - drag_point（画布自由拖点，标 data-draggable='true'）\n"
-                "   - drag_on_path（沿线段/平行线/曲线滑动的约束动点，标 data-draggable='true'）\n"
-                "   - drag_handle（1D 滑片/物体/倾角拖动，标 data-draggable='true'）\n"
-                "   - hotspot_select（分层结构点击高亮与说明）\n"
-                "   - predict_verify（先猜后验微交互）\n"
-                "   - preset_state（典型临界关键帧一键预设）\n"
-                "   - reset_all（一键状态重置，标配）\n"
-                "   - **标题与去重规范**：外层工作台顶栏已展示标题与版本，**课件 HTML 内部严禁生成重复的顶部大标题栏（`<header>` / `<h1>` 总结横幅）**，直接从顶栏视图切换条与核心主体开始，把首屏空间留给画布与推导。请在 `change_summary` 字段输出 12–20 字的精炼概括标题（如「第16题 · 递推化等差与错位相减」），不要照抄整段 OCR 题干。\n"
-                "   - **全页统一标准数学排版（硬性要求）**：动画演示与完整解析中的**所有数学公式与符号均须由 KaTeX 渲染**（标准教科书/手写体分式、上下标、斜体变量），**严禁在 SVG `<text>` 或 Canvas `fillText` 中直接拼接纯文本公式**（如 `a_{n+1}/n`、`b_n`）。代数/数列/微积分等推导动画请直接采用 **HTML DOM 舞台 + KaTeX + CSS 动效**（`transform`/`opacity`/高亮框）；几何/物理画图动画用 SVG/Canvas 画图形，公式标注用**覆盖在画布上的 HTML KaTeX 浮层**同步定位，并在每次步骤切换或动态更新 DOM 后重新调用 `katex.render` / `renderMathInElement`。\n"
+                mode_guidelines
+                + "\n【公共舞台规范】2D 优先原生 SVG/Canvas + 原生控件 + Pointer Events；数学公式统一用 KaTeX 渲染；外层已有标题栏，严禁内部重复大横幅 `<header>`/`<h1>`；`change_summary` 输出 12–20 字精炼标题。"
             ),
         }
+        if extension_intent:
+            payload["extension_intent"] = extension_intent
         if interaction_plan is not None:
             payload["interaction_plan"] = interaction_plan
-        else:
-            payload["interaction_guidelines"] += (
-                "   - 根据教学目标选择主操作。分步推导时同步展示当前依据和公式，连续情境可直接操作对象并观察反馈。\n"
-                "   - 若为「具体习题解答课件」（有固定题干、已知条件与小题设问）：\n"
-                "     (a) **原题的题干、解答与核验记录保持固定**，顶部居左提供清晰互斥的一级**视图切换条（Segmented Control，仅 3 项，严禁提供「分屏对照」模式）**：① **「原题」**：完整展示原题题干（KaTeX）与原题已知条件/原图，不挤占演示首屏；② **「动画演示」（默认）**：若题目有多个小问，在主舞台上方左侧提供简洁的 `(1)(2)(3)...` 小问切换胶囊，点击切换对应小问的单一主舞台演播；③ **「完整解析」**：全宽直接铺开各小问的「思路 → 关键公式推导（KaTeX）→ 最终答案高亮」。\n"
-                "     (b) **演示舞台允许临时改变一个已知条件**，直接嵌在原题讲解的关键一步里；是否加改参滑块取决于改变该量能否揭示本题的关键关系。若提供临时改参交互，必须同时满足：① 有明确观察目标（如“底边每减少 2 cm，每条腰增加多少？”）；② 改动有边界（清楚标明改了哪个条件、固定了哪些条件，题设不成立时说明原因）；③ 相关结果更新正确（只更新依赖量，固定量与不变量保持不变）；④ 原题与演示状态清楚可辨（标出当前演示条件，原题解析始终对应原题数据，并可一键复位回原题状态）。\n"
-                "   - 若为「概念/理论原理讲解课件」（如面积公式、函数图像、成像规律）：围绕核心现象提供直接操作，按需选择点击、拖拽或改参，实时呈现结果变化。"
-            )
         if baseline.subject == "principle_demo":
             payload["scope"] = "principle_demo"
         elif baseline.confidence == "low" and not baseline.approaches and not baseline.final_answers:
@@ -953,12 +971,15 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
         baseline: VerificationBaseline,
         draft: DirectorDraftResult,
         screenshot_data_url: str | None = None,
+        storyboard_data_url: str | None = None,
+        frame_labels: tuple[str, ...] = (),
         revision_instruction: str | None = None,
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
         source_image_urls: tuple[str, ...] = (),
         stage_checks: tuple[dict, ...] = (),
         interaction_plan: dict | None = None,
+        teaching_mode: str | None = None,
     ) -> PedagogicalJudgeResult:
         try:
             payload: dict[str, Any] = {
@@ -969,6 +990,13 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 "fallback_summary": draft.fallback_summary,
                 "injected_runtime_libs": list(draft.runtime_libs),
             }
+            if teaching_mode:
+                payload["teaching_mode"] = teaching_mode
+                payload["teaching_mode_review_focus"] = (
+                    "动态讲题验收：核对是否回答全部小问、过程是否连续可见（非静态瞬移）、推导是否自上而下累积、主线是否无假滑块且不提前剧透答案；不因缺少改参滑块拒绝。"
+                    if teaching_mode == "problem_walkthrough"
+                    else "互动探索验收：核对主操作是否真实驱动模型与读数（拒绝仅翻页伪探索或假滑块）、正反向是否可逆、边界/零点是否准确。"
+                )
             if interaction_plan:
                 payload["interaction_plan"] = interaction_plan
             if learning_actions:
@@ -984,12 +1012,13 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
             if revision_instruction:
                 payload["revision_instruction"] = revision_instruction
                 payload["previous_html"] = previous_html
-            if source_image_urls and screenshot_data_url:
-                payload["attached_images_note"] = (
-                    f"共附带 {len(source_image_urls) + 1} 张图：前 {len(source_image_urls)} 张为原题图片"
-                    "（几何拓扑、角度与波形唯一参考），最后 1 张为课件沙箱渲染截图。"
+            if storyboard_data_url and frame_labels:
+                payload["storyboard_frames"] = list(frame_labels)
+                payload["storyboard_note"] = (
+                    "附带沙箱多态对照连环图（从左到右依次为："
+                    + " → ".join(frame_labels)
+                    + "）。请重点对比操作前后的实际视觉方向、尺度、相对位移与文字读数是否符合科学规律。"
                 )
-            user_msg: str | list[dict[str, Any]] = json.dumps(payload, ensure_ascii=False)
             image_parts = [
                 {"type": "image_url", "image_url": {"url": url}}
                 for url in source_image_urls
@@ -997,6 +1026,15 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
             ]
             if screenshot_data_url:
                 image_parts.append({"type": "image_url", "image_url": {"url": screenshot_data_url}})
+            if storyboard_data_url:
+                image_parts.append({"type": "image_url", "image_url": {"url": storyboard_data_url}})
+            if source_image_urls and (screenshot_data_url or storyboard_data_url):
+                extra_desc = "首屏截图与多态对照连环图" if storyboard_data_url else "课件沙箱渲染截图"
+                payload["attached_images_note"] = (
+                    f"共附带 {len(image_parts)} 张图：前 {len(source_image_urls)} 张为原题图片"
+                    f"（几何拓扑、角度与波形唯一参考），后接{extra_desc}。"
+                )
+            user_msg: str | list[dict[str, Any]] = json.dumps(payload, ensure_ascii=False)
             if image_parts:
                 user_msg = [{"type": "text", "text": user_msg}, *image_parts]
             data = _call_chat_json(
@@ -1007,10 +1045,15 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
             return _interpret_judge_response(data)
         except Exception as exc:  # noqa: BLE001 - preserve the documented adapter fallback
             logger.warning("PedagogicalJudge unavailable, rejecting candidate: %s", exc)
-            return PedagogicalJudgeResult(passed=False, issues=("judge_unavailable",))
+            return PedagogicalJudgeResult(
+                passed=False,
+                issues=("judge_unavailable",),
+                scientific_status="insufficient_evidence",
+            )
 
 
 _VALID_SEVERITIES = frozenset({"P0", "P1", "P2"})
+_VALID_SCIENTIFIC_STATUSES = frozenset({"passed", "failed", "insufficient_evidence", "not_applicable"})
 
 
 def _valid_finding(item: Any) -> bool:
@@ -1028,7 +1071,14 @@ def _valid_finding(item: Any) -> bool:
 def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
     """Separate publication verdict from repair focus: validate all findings, keep all P0s, pass top 2 to repair."""
     if type(data.get("passed")) is not bool:
-        return PedagogicalJudgeResult(passed=False, issues=("judge_invalid_output",))
+        return PedagogicalJudgeResult(
+            passed=False,
+            issues=("judge_invalid_output",),
+            scientific_status="insufficient_evidence",
+        )
+    raw_sci = data.get("scientific_status")
+    sci_status = raw_sci if isinstance(raw_sci, str) and raw_sci in _VALID_SCIENTIFIC_STATUSES else None
+    sci_blocks = sci_status in {"failed", "insufficient_evidence"}
     raw_findings = data.get("findings")
     if isinstance(raw_findings, list) and raw_findings:
         if not all(_valid_finding(f) for f in raw_findings):
@@ -1037,14 +1087,22 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
                 passed=False,
                 critique=str(data.get("critique") or ""),
                 issues=("judge_invalid_findings",),
+                scientific_status=sci_status or "insufficient_evidence",
             )
         p0 = [f for f in raw_findings if str(f["severity"]).upper() == "P0"]
-        if not p0:
+        if not p0 and not sci_blocks:
             notes = tuple(
                 f"[{str(f['severity']).upper()}][{f['location'].strip()}] {f['observed'].strip()[:120]}"
                 for f in raw_findings
             )
-            return PedagogicalJudgeResult(passed=True, critique="", issues=notes)
+            return PedagogicalJudgeResult(passed=True, critique="", issues=notes, scientific_status=sci_status)
+        if not p0 and sci_blocks:
+            return PedagogicalJudgeResult(
+                passed=False,
+                critique=str(data.get("critique") or ""),
+                issues=tuple(str(i) for i in (data.get("issues") or ())) or (f"scientific_{sci_status}",),
+                scientific_status=sci_status,
+            )
         all_p0_issues = tuple(
             f"[P0][{f['location'].strip()}] {f['observed'].strip()[:160]}"
             for f in p0
@@ -1070,9 +1128,15 @@ def _interpret_judge_response(data: dict[str, Any]) -> PedagogicalJudgeResult:
             passed=False,
             critique="\n".join(lines),
             issues=all_p0_issues,
+            scientific_status=sci_status,
         )
+    passed = bool(data["passed"]) and not sci_blocks
+    issues = tuple(str(i) for i in (data.get("issues") or ()))
+    if sci_blocks and not issues:
+        issues = (f"scientific_{sci_status}",)
     return PedagogicalJudgeResult(
-        passed=data["passed"],
+        passed=passed,
         critique=str(data.get("critique") or ""),
-        issues=tuple(str(i) for i in (data.get("issues") or ())),
+        issues=issues,
+        scientific_status=sci_status,
     )

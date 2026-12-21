@@ -697,7 +697,7 @@ try {
   await frame.locator('#ask').waitFor({ state: 'attached' });
   assert.equal(await frame.locator('#ask').isVisible(), false);
   assert.equal(await frame.locator('#add-question').isVisible(), false);
-  await page.getByRole('button', { name: '普通对话', exact: true }).click();
+  // Opening any artifact (not just creative_work) must default composer to 普通对话 so users can switch skills or ask freely.
   assert.equal(await page.getByRole('button', { name: '普通对话', exact: true }).getAttribute('aria-pressed'), 'true');
   assert(await page.getByRole('button', { name: '发送消息', exact: true }).isEnabled());
   assert.equal(await composer.inputValue(), '保留此草稿');

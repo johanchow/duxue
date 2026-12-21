@@ -14,7 +14,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
-    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem"}
+    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem", "kit", "shell"}
 )
 PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -156,6 +156,13 @@ _STATIC_VIOLATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "禁止访问宿主窗口或跨框架通信 (window.parent / top / opener)",
         re.compile(r"\b(?:window\.(?:parent|top|opener)|parent\.postMessage|top\.postMessage)\b"),
+    ),
+    (
+        "禁止篡改平台 StageShell 外壳或 StageKit 故障审计钩子",
+        re.compile(
+            r"\b(?:__MATHSTAGE_SHELL_INTACT__|__MATHSTAGE_KIT_FAULTS__|__MATHSTAGE_TIMELINE__)\s*=|data-dx-shell-(?:root|progress|stage|controls|reset)",
+            re.IGNORECASE,
+        ),
     ),
     (
         "禁止访问 Cookie 或浏览器持久化存储 (document.cookie / localStorage / sessionStorage / indexedDB)",
@@ -529,6 +536,8 @@ class SandboxPrerunResult:
     passed: bool
     errors: tuple[str, ...] = ()
     screenshot_data_url: str | None = None
+    storyboard_data_url: str | None = None
+    frame_labels: tuple[str, ...] = ()
     text_preview: str = ""
     stage: str = "ok"
     interactions_tested: int = 0
@@ -880,7 +889,7 @@ def assemble_sandbox_html(
     if uses_board:
         head_parts.append(_offline_jsxgraph_head_block())
         head_parts.append(_offline_primitive_head_block("board-v1"))
-    for primitive in ("arith", "geom", "physics", "chem"):
+    for primitive in ("kit", "shell", "arith", "geom", "physics", "chem"):
         if primitive in libs:
             head_parts.append(_offline_primitive_head_block(primitive))
     injection = "\n".join(head_parts) + "\n"
@@ -1086,6 +1095,7 @@ def _prerun_via_socket(
     capture_screenshot: bool,
     learning_actions: Sequence[dict] = (),
     require_direct_interaction: bool = False,
+    teaching_mode: str | None = None,
 ) -> SandboxPrerunResult:
     """Dispatch prerun to the dedicated offline warm-Chromium container over Unix Domain Socket."""
     payload = (
@@ -1096,6 +1106,7 @@ def _prerun_via_socket(
                 "timeout_ms": timeout_ms,
                 "capture_screenshot": capture_screenshot,
                 "require_direct_interaction": require_direct_interaction,
+                **({"teaching_mode": teaching_mode} if teaching_mode else {}),
             },
             ensure_ascii=False,
         ).encode("utf-8")
@@ -1119,8 +1130,6 @@ def _prerun_via_socket(
         data = json.loads(raw.decode("utf-8"))
         if "data-dx-checks" in assembled_html.lower() and data.get("passed") and "stage_checks" not in data:
             return SandboxPrerunResult(passed=False, errors=("执行器不支持画面对照检查",), stage="sandbox_transport")
-        if "data-dx-path" in assembled_html.lower() and data.get("passed") and data.get("click_path_supported") is not True:
-            return SandboxPrerunResult(passed=False, errors=("执行器未确认交互路径",), stage="sandbox_transport")
         if learning_actions and data.get("passed") and data.get("verified_action_ids") != [
             a["control_id"] for a in learning_actions
         ]:
@@ -1129,6 +1138,8 @@ def _prerun_via_socket(
             passed=data.get("passed") is True,
             errors=tuple(str(e) for e in (data.get("errors") or ())),
             screenshot_data_url=data.get("screenshot_data_url"),
+            storyboard_data_url=data.get("storyboard_data_url"),
+            frame_labels=tuple(str(x) for x in (data.get("frame_labels") or ())),
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
             stage_checks=tuple(data.get("stage_checks") or ()),
@@ -1153,6 +1164,7 @@ def prerun_html_sandbox(
     socket_path: str | None = None,
     require_direct_interaction: bool = False,
     stylesheet: str = "",
+    teaching_mode: str | None = None,
 ) -> SandboxPrerunResult:
     """Run static safety checks and offline headless Chromium verification (UDS container or local)."""
     violations = check_html_static_safety(html_document)
@@ -1196,6 +1208,7 @@ def prerun_html_sandbox(
             timeout_ms=timeout_ms,
             capture_screenshot=capture_screenshot,
             require_direct_interaction=require_direct_interaction,
+            teaching_mode=teaching_mode,
         )
 
     # Local development uses the same process watchdog as the dedicated UDS container.
@@ -1209,11 +1222,14 @@ def prerun_html_sandbox(
             "timeout_ms": timeout_ms,
             "capture_screenshot": capture_screenshot,
             "require_direct_interaction": require_direct_interaction,
+            **({"teaching_mode": teaching_mode} if teaching_mode else {}),
         }, timeout_seconds=max(timeout_ms / 1000.0 + 2.0, 3.0))
         return SandboxPrerunResult(
             passed=result.get("passed") is True,
             errors=tuple(result.get("errors") or ()),
             screenshot_data_url=result.get("screenshot_data_url"),
+            storyboard_data_url=result.get("storyboard_data_url"),
+            frame_labels=tuple(str(x) for x in (result.get("frame_labels") or ())),
             text_preview=result.get("text_preview", ""),
             stage=result.get("stage", "browser_prerun"),
             stage_checks=tuple(result.get("stage_checks") or ()),

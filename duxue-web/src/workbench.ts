@@ -123,3 +123,13 @@ const artifactLabelsEn: Record<string, string> = {
 export function getArtifactLabels(locale: SupportedLocale): Record<string, string> {
   return locale === 'en-US' ? artifactLabelsEn : artifactLabels;
 }
+
+/**
+ * Opening any artifact in the side stage keeps the main composer in normal chat
+ * by default so users can follow up freely or switch to another skill (e.g.
+ * lesson_pack -> interactive_courseware). Users enter revision mode explicitly
+ * via the toggle or by selecting a specific block/element to revise.
+ */
+export function defaultEditingOnArtifactOpen(_artifactType?: string): boolean {
+  return false;
+}

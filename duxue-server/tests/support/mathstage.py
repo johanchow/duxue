@@ -15,6 +15,9 @@ _MODULES = {
     "test_mentor_courseware_orchestrator.py",
     "test_guardian_courseware_api.py",
     "test_mathstage_workflow.py",
+    "test_mathstage_v4_verification.py",
+    "test_mathstage_v4_shell_kit.py",
+    "test_mathstage_v4_phase3_walkthrough.py",
     "test_saved_courseware_postgres.py",
 }
 

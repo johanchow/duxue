@@ -70,7 +70,11 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         else:
             IDS[unit_id].model_validate(payload)
     elif unit_id in MATHSTAGE_UNITS:
-        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v5":
+        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v6":
+            from app.agent_specs.mathstage import DualModeInteractionPlan
+
+            DualModeInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v5":
             from app.agent_specs.mathstage import GroundingInteractionPlan
 
             GroundingInteractionPlan.model_validate(payload)
@@ -90,6 +94,10 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             from app.agent_specs.mathstage import SceneHtmlRevision
 
             SceneHtmlRevision.model_validate(payload)
+        elif unit_id == "courseware.review" and unit.output_contract == "courseware.review.output.v2":
+            from app.agent_specs.mathstage import ScientificReviewResult
+
+            ScientificReviewResult.model_validate(payload)
         else:
             MATHSTAGE_UNITS[unit_id].model_validate(payload)
     elif unit_id in WORKSPACE_UNITS:

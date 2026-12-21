@@ -1,4 +1,6 @@
 import { MaterialPicker } from './features/chat/MaterialPicker';
+import { CoursewareProblemCard } from './features/artifact/components/CoursewareProblemCard';
+import { buildProblemCardModel, teachingModeLabel } from './features/artifact/problemCardModel';
 import type { Data, Resource } from './api/resources';
 import { useArtifactWorkbench } from './features/artifact/hooks/useArtifactWorkbench';
 import { BlockRenderer } from './renderers/blocks/BlockRenderer';
@@ -177,6 +179,8 @@ export function Artifact({
     ? (controls?.version_summaries || []).map((item: Data) => item.version_no)
     : controls?.versions || [];
   const saved = data?.saved || data?.retention_status === 'saved';
+  const problemCard = cw ? buildProblemCardModel(data) : null;
+  const coursewareModeBadge = cw ? teachingModeLabel(data?.teaching_mode, locale) : null;
   const review = () => {
     if (cw) void document.documentElement.requestFullscreen?.().catch(() => {});
     openDelivery({ id: resource.artifact_id, version, ...(cw ? { directPresent: true } : {}) });
@@ -190,7 +194,7 @@ export function Artifact({
       <div className="paperhead">
         <div className="paper-heading">
           <div className="paper-identity">
-            <small>{artifactLabels[resource.artifact_type] || pick('教学资源', 'Resource')}</small>
+            <small>{coursewareModeBadge || artifactLabels[resource.artifact_type] || pick('教学资源', 'Resource')}</small>
             <h2>{data?.title || resource.title || pick('教学资源', 'Resource')}</h2>
             <div className="paper-meta">
               {version && <span>v{version}</span>}
@@ -336,6 +340,13 @@ export function Artifact({
           {cw ? (
             hasCourseware ? (
               <div className="mathstage-wrap">
+                {problemCard && (
+                  <CoursewareProblemCard
+                    coursewareId={resource.artifact_id}
+                    model={problemCard}
+                    isDrafting={Boolean(data.active_revision_pending)}
+                  />
+                )}
                 {!data.active_revision_pending &&
                   data.production_status?.stage === 'failed' &&
                   dismissedRevErr !== (data.production_status?.updated_at || 'failed') && (
@@ -585,6 +596,14 @@ export function Artifact({
                     <p>{data.degraded_text}</p>
                   </details>
                 )}
+              </div>
+            ) : problemCard ? (
+              <div className="mathstage-wrap">
+                <CoursewareProblemCard
+                  coursewareId={resource.artifact_id}
+                  model={problemCard}
+                  isDrafting={true}
+                />
               </div>
             ) : null
           ) : (
