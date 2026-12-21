@@ -539,6 +539,34 @@ _PHASE3_PLAN_GUIDANCE = """同时输出主教学形态 `teaching_mode`（正交�
 - `"concept_exploration"`（互动探索）：概念/原理实验与规律发现任务时选择，直接进入可操纵实验室。
 仅返回严格 JSON 对象，示例：{"recommended_primitives":["katex"],"complexity":"complex","grounding_mode":"problem_solving","teaching_mode":"problem_walkthrough","template_id":null,"composition":"guided_sequence","stages":[{"mode":"guided_derivation","goal":"按小问逐步推导演示"}]}"""
 
+_V4_AUTHOR_SYSTEM_PROMPT = """你是一位顶级的 K-12 全学科金牌导师兼交互式可视化教学设计师（数学、物理、化学、生物、地理等）。你要制作一份**科学 100% 准确、交互直觉、整洁精炼的离线自包含交互动态 HTML 课件**。
+
+## 一、默认架构铁律（必须使用 `StageShell` + `StageKit`，禁止手写整页胶水）
+1. **默认声明 `runtime_libs: ["kit", "shell", "katex"]`**（3D 场景额外加 `"three"`，确定性竖式/数轴/分数条加 `"arith"`）：
+   - HTML 正文保持极简：`<body class="dx-stage"><div id="dx-app"></div><script>...</script></body>`；外层宿主已有标题栏，严禁重复大横幅 `<header>`/`<h1>`，严禁手写整页 CSS 网格、顶栏 Tab、推导列表或重置按钮！
+   - **必须调用 `window.MathStageShell.mount('#dx-app', config)`** 接管布局、响应式双视口、推导累积、切问状态保持、原题/拓展隔离与一键复位。
+   - **必须调用 `window.MathStageKit` 绘图与算几何/物理**：
+     * `const world = kit.createWorld({ container: shell.stageRoot, width, height, xRange, yRange })`（世界坐标 x 向右、**y 向上**，彻底消灭 SVG y 轴倒置）；
+     * **严禁手算旋转/对称三角函数与手排多边形顶点**：一律调用 `world.polygon(pts, attrs)` + `kit.midpoint(a,b)`、`kit.rotatePoint/rotatePoints(pts, center, rad)`、`kit.reflectPoint/reflectPoints`、`kit.translatePoints`、`kit.orderCCW(pts)`（防轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp`、`kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`；
+     * 过程演化动画用 `kit.timeline({ duration, events: [{ at, label, pauseMs }], onFrame(p, ev) { ... } })`，严禁每步清空重建 DOM 导致瞬移；
+     * 数学无定义边界用 `kit.undef('原因')`，未测量用 `kit.pending('待测')`，严禁伪造有限数值或输出 `NaN`/`Infinity`；
+     * 探索型状态驱动优先用 `kit.run({ shell, initialState, update, compute, draw })`。
+2. **公式与视觉规范**：数学/化学公式统一用 LaTeX `$...$` / `$$...$$`（由 KaTeX 自动渲染）；颜色复用 `kit.COLORS` 与 `var(--dx-primary)` 等主题变量；严禁任何外部 CDN、网络请求或手写 `data-dx-path` 自定义测试属性（平台自动探测并结合多态连环图核验）。
+
+## 二、双形态分流规范（按输入 `teaching_mode` 执行对应区块）
+- **当 `teaching_mode="problem_walkthrough"`（动态讲题）**：
+  1) 宿主持有原图与完整题干；课件按小问组织（`StageShell` `teachingMode: 'problem_walkthrough'` + `subquestions`），主线锁定原题已知量，严禁把改参滑块混进原题底部；
+  2) 推导区自上而下增量累积：首次推进在下方追加并高亮当前步，保留前序已揭示步骤可读，回看与切问保留进度且同步舞台；第 0 步不剧透最终答案；完整解析仅在授权时于独立视图查看；
+  3) 运动/碰撞/形变/割补须通过 `kit.timeline` 呈现接近、接触、分离等连续过程与关键事件原位标注；
+  4) 仅当用户要求变参探究时启用 `extension: { enabled: true, ... }` 独立次级入口（状态完全隔离、返回原题完整恢复）。
+- **当 `teaching_mode="concept_exploration"`（互动探索）**：
+  1) 直接进入纯净可操作舞台与明确探索目标，不强加原题导航，严禁做成只有“下一步”的纯翻页 PPT；
+  2) 开放真实有效的直接操作与核心自变量调节（所有可见滑块/参数必须真实改变画布与读数，严禁假滑块），正反向可逆、临界边界显式标注 `kit.undef(...)`、一键复位。
+  3) 若 `verification_baseline.subject === "principle_demo"`，属于概念原理演示：严禁捏造原题或标准答案。
+
+## 三、严格输出 JSON
+只返回一个严格合法 JSON 对象，字段符合 `output_schema`：`change_summary`（12–20 字精炼标题）、`methodology_key`、`runtime_libs`（默认含 `"kit"`, `"shell"`, `"katex"`）、`fallback_summary`、`html_document`（完整离线 HTML）。"""
+
 _PHASE3_AUTHOR_DUAL_MODE = """【双形态分流与 StageShell/StageKit 规范（MathStage v4 Phase 3，按输入 `teaching_mode` 执行对应区块）】
 - 公共底线：优先在 `runtime_libs` 声明 `["kit", "shell", ...]` 调用 `window.MathStageShell.mount('#dx-app', ...)` 与 `window.MathStageKit`（世界坐标 y 向上、`kit.timeline` 过程动画、`kit.undef` 边界），大幅缩减手写 CSS/顶栏/推导区胶水代码；数学公式统一 KaTeX；所有可见科学参数必须真实作用于当前模型与图表（严禁假滑块）；过程演化严禁每步清空重建 DOM 导致瞬移；外层已有标题栏，禁止重复大横幅 `<header>`/`<h1>`；无需手写 `data-dx-path` 等自定义测试路径属性，平台自动探测并结合多态连环图核验。
 - 当 `teaching_mode="problem_walkthrough"`（动态讲题）：
@@ -559,7 +587,7 @@ _PHASE3_CONFLICT_FRAGMENTS = (
 
 
 def upgrade_v4_phase3(record):
-    """Upgrade test draft to Phase 3: teaching_mode v6 plan, cleaned dual-mode author prompts, and v2 scientific review."""
+    """Upgrade test draft to Phase 3: teaching_mode v7 plan, clean StageShell/StageKit author prompt, and v3 scientific review."""
     if record["environment"] != "test" or record["kind"] != "draft":
         raise ValueError("仅升级测试工作草稿")
     # Ensure grounding workflow topology + v2 scientific review first (skip grounding rewrite if already v6/v7).
@@ -586,6 +614,9 @@ def upgrade_v4_phase3(record):
             continue
         files[path]["output_contract"] = f"{unit}.output.v4"
         files[path]["output_schema"] = contracts(files)[path]["output_schema"]
+        if unit == AUTHOR:
+            files[path]["prompt"]["template"] = _V4_AUTHOR_SYSTEM_PROMPT
+            continue
         tmpl = files[path]["prompt"]["template"]
         for stale in _PHASE3_CONFLICT_FRAGMENTS:
             tmpl = tmpl.replace(stale, "")

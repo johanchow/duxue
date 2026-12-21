@@ -565,7 +565,8 @@ def test_upgrade_v4_phase3_cleans_conflicting_prompts_and_is_idempotent():
     assert "template_id" in files["agents/courseware.plan.json"]["output_schema"]["properties"]
     assert "局部推导只展开当前内容" not in author_tmpl
     assert "以点击为核心的原生按钮或 SVG 热点" not in author_tmpl
-    assert "无需手写 `data-dx-path`" in author_tmpl
+    assert "MathStageShell.mount" in author_tmpl and "MathStageKit" in author_tmpl
+    assert "手写 `data-dx-path`" in author_tmpl
     assert "problem_walkthrough" in author_tmpl and "concept_exploration" in author_tmpl
     assert "局部补丁优先" in files["agents/courseware.revise.json"]["prompt"]["template"]
     assert files["gates/courseware.review.json"]["output_contract"] == "courseware.review.output.v3"
