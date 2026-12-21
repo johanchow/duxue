@@ -67,3 +67,5 @@
 行为变更带测试，用 `duxue-server/.venv` 里的 Python 和 pytest 跑相关用例。持久化结构还要按 [数据库与联调验收](README.md#数据库与联调验收) 核对 `.env` 指向的 PostgreSQL；SQLite 或一次性测试库通过，不能当作联调库已迁移。
 
 Agent 配置变更的验收是 Admin 回读，加上实例加载回执里的 draft 或 release ID、revision 和 digest。需要新夹具时，先在 Admin 保存并校验，再按该版本导出到 `tests/fixtures/`。部署前跑 `python -m app.agent_specs preflight`。
+
+凡涉及 Admin 配置驱动的新架构（新契约、新路由、新 Prompt），**单测全绿不算完成**：验收必须核对当前测试环境 Active Release 零 `contract_drift`（`detect_contract_drift` 返回空），并在真实入口跑通 1 条样本，确认 Trace 属性（如 `courseware.template_hit`、`courseware.used_shell_kit` 与生效契约版本）真实命中新路径。

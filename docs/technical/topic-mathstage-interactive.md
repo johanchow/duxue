@@ -1,360 +1,380 @@
 # 读学系统 — MathStage 全学科互动创作与交互引擎专题设计
 
-> 状态：统一演进设计（v3.0 · 2026-12-18，合并原版 v2.3 运行时/修订规范与通用教育互动创作 v2 方案）  
+> 状态：现行统一架构设计（v4.3 · 2026-12-21，整合 v4.2 重构定案、「一种互动课件、两种教学形态」、`StageShell`/`StageKit` 底座、科学核验红线与按错误类型分流修复）  
 > 归属域：`ArtifactWorkspace` 渲染、沙箱与互动创作基础设施子域（`Duxue MathStage Runtime`）  
-> 实现进度：2026-12-17 已落地原生 Web 单一主路径、Playwright 真交互烟测、公转 SVG 专项检查、学生自由探索互动创作、统一版本管理及双端 `mathstage:read` 单次画面追问；通用 `ContentBaseline` / `Grounding` 条件分支、关联受保护任务的动态演示及 Phase 2A 锚点局部修订仍属目标设计。  
+> 实现进度：已落地原生 Web 主路径、`StageShell` + `StageKit Core`（含高阶几何/物理原语与 `kit.timeline`）、双形态 `teaching_mode`（`problem_walkthrough` / `concept_exploration`）、曹冲称象黄金母版路由、宿主原题卡（含全屏浮层）、多态连环图 + 独立科学四态核验 + 假滑块拦截、按 `repair_scope` 分流修复、防配置静默漂移检测（`contract_drift` + Trace 打标）、学生自由探索与双端 `mathstage:read` 单次画面追问。通用 `ContentBaseline`、更多学科积木/黄金母版与 Phase 2A/2B 阅读态 Diff 持续演进。  
 > 关联：[ArtifactWorkspace Domain 设计](domain-artifact-workspace.md) · [前端统一架构设计](ARCHITECTURE-frontend.md) · [Agent 与 Workflow 配置](design-agent.md) · [沙箱与原语注入实现](../../duxue-server/app/infrastructure/media/html_sandbox.py)
 
 > [!IMPORTANT]
-> **【必读 · 核心需求目标】**
-> 1. **从想观察、操作和理解的现象出发（双端统一创作）**：既支持教师/家长讲题与改题演示，也支持学生自由探索科学原理（如「如果地轴不倾斜，还会有四季吗」）。有具体待求条件时按需调用 `ProblemSolving`；探索原理、重现过程或比较假设时直接使用可信材料、学科规律与计算模型，无需编造题干与标准答案。
-> 2. **K12 讲解与解题过程清晰**：分步演播从第 0 步初始条件出发（绝不初始态剧透），每步粒度清晰、有因果动效（如割补平移、旋转 180° 拼合、辅助线渐显），口语化讲解与公式/数值严格服从核验基线。
-> 3. **真正可交互（类 GeoGebra 实时体验）**：支持画布直接操作（拖几何顶点/动点、移物体/滑片）及按知识点从 11 类标准交互枚举中选用实时控件，操作后图形、几何/物理关系与公式读数**立刻同步实时生效**，并配备一键复位。
-> 4. **科学正确性与诚实边界**：运行正常不等于科学正确，禁止让生成脚本同时充当计算来源与唯一裁判；区分可核验的定量模型与原理示意模型，核心动画关系按可观测性验证，无法验证时明示适用范围。
-> 5. **高首通率与工程简洁（标准 Web 生态唯一主路径）**：优先使用 LLM 预训练最熟练的**标准 Web 生态（原生 SVG / Canvas 2D + 原生 HTML 控件 + Pointer Events + Three.js + KaTeX）**，不再维护双套实现路径，严禁强迫模型编写冷门库（如 JSXGraph）或重型私有 DSL；动态交互课件默认走强模型路径。
-> 6. **精准局部修订、防冲突与阅读态可视化对比（类 Cursor 迭代体验）**：圈选元素与纯自然语言共用 `Target × Operation × WriteBoundary` + 5 类类型化补丁（Typed Ops）与原始源码区间 `[start, end)` 替换（严禁局部失败静默整页重写），配合 `parent_version_id` 版本树、写时事务基线复核、非全屏布局可见性门禁与阅读态三层可视化 Diff。
-> 7. **视图清晰、安全隔离与受控追问**：课件主体去冗余标题，动画演示与完整解析经显式模式切换栏切换；双端复用离线零外网 CSP 沙箱容器，按受众经 `Delivery → Presentation` 交付，追问时仅按需拉取一次已登记参数快照，不记录连续操作轨迹。
+> **【必读 · 核心原则与不可妥协的红线】**
+> 1. **一种产物 · 两种教学形态**：对外保持唯一产物类型 `interactive_courseware`；对内显式设一级正交维度 `teaching_mode`（`problem_walkthrough` 动态讲题 | `concept_exploration` 互动探索），宿主界面、外壳默认体验、Prompt 专项指引与线上验收标准全链路干净分流。
+> 2. **壳画算绘分离 · 平台收口确定性**：外壳布局、设计系统、宿主原题卡、自上而下累积推导、拓展状态隔离、世界坐标（y 向上）、高阶几何/物理原语、轻量时间轴与高频黄金母版均收归平台确定性离线代码（`StageShell` + `StageKit Core`），不再让 LLM 每次从零手写 500 行 HTML/CSS/几何变换胶水。
+> 3. **分工铁律（高通过率根基）**：**让 AI 负责制作课件，让平台负责生成测试路径，让独立审核负责判断教学与科学正确性。** 彻底下线脆弱的 LLM 手写测试路径协议（`data-dx-path`）。
+> 4. **科学正确性与防泄答一票否决**：方向反转、边界造假、物理穿透、可见参数不作用于模型的“假滑块”及学生受保护作业答案泄露均为硬阻断项；**错误动画的截图与静态摘要严禁作为安全降级交付**。
+> 5. **线上/离线核验各司其职**：平台通用行为与母版内核靠离线回归一次测透；**每次 AI 新生成的个性化科学内容必须经过当次线上轻量核验**（多态连环图 + 独立多模态 Review），绝不拿历史回归担保新课件正确。
+> 6. **按错误类型分流修复与配置防漂移**：语法/样式遮挡走局部补丁（`local_patch`），几何/坐标错整块重写绘制逻辑（`rewrite_logic`），科学模型根本错丢弃坏底稿重建（`regenerate`），母版参数非法回退重装；Admin 配置通过 `LATEST_CONTRACTS` + `contract_drift` + Trace 打标杜绝新架构静默未生效。
 
-> **命名说明**：沿用历史代码与容器标识 `MathStage`（`MathStageHost`、`mathstage-*.js`、`runtime_libs`、`interactive_courseware`）保持兼容，沿用 [DDD 分层](ddd-overview.md#五layered-architecture-map) 与 [ArtifactWorkspace](domain-artifact-workspace.md)，不新增实验领域、顶层 Goal、独立 Delivery 实体或按学科划分的工作流。
+> **命名说明**：沿用历史代码与容器标识 `MathStage`（`MathStageHost`、`mathstage-*.js`、`runtime_libs`、`interactive_courseware`）保持兼容，沿用 [DDD 分层](ddd-overview.md#五layered-architecture-map) 与 [ArtifactWorkspace](domain-artifact-workspace.md)，不新增实验领域、顶层 Goal 或按学科划分的工作流。
 
 ---
 
-## 一、架构演进与增强版四层技术架构
+## 一、架构演进与四层平台架构
 
-### 1.1 实践复盘（为什么收敛到单一标准 Web 主路径 + 双端通用创作）
-1. **放弃 v1.0 双轨私有内核**：v1.0 曾尝试维护轨 A（JSXGraph + `board-v1` + 声明式私有 DSL `BoardSceneSpec`）与轨 B（`mathstage-reactive` 强制私有控件工厂），并由轻量规划模型提前编造跨阶段 `learning_actions`，导致冷门库语法摩擦高、跨阶段 ID 死绑乒乓修复、动态交互误走小模型快路径。v2.0 起收敛为**单一标准 Web 主路径**。
-2. **突破“唯解题起点”与成人单端限制**：原版 v2.3 默认先跑 `ProblemSolving`，导致无题面科学探索易失败且 Ward 端链路未通。v3.0 融合通用教育互动创作能力：将 `ProblemSolving` 降为按需 `Grounding` 分支，泛化出 `ContentBaseline`，并在四层骨架上补齐 **RolePolicy 前置保护分流**、**沙箱与宿主共用的只读状态契约（`stage_state`）** 以及 **`Delivery → Presentation` 受众交付链路**。
+### 1.1 实践复盘（为什么从“手写整页 HTML”演进到“壳画分离 + 双形态 + 独立科学核验”）
+1. **v1.0 → v2.0（收敛标准 Web 主路径）**：放弃冷门库（JSXGraph/`board-v1`）与重型私有绘图 DSL（`BoardSceneSpec`），收敛到原生 SVG / Canvas 2D + HTML 控件 + Pointer Events + KaTeX / Three.js。
+2. **v2.0 → v3.x（双端通用创作与按需求解）**：突破“唯解题起点”，将 `ProblemSolving` 降为条件 `Grounding` 分支，打通学生自由探索与双端单次画面快照追问（`mathstage:read`）。
+3. **v3.x → v4.x（壳画算绘分离 + 双形态分流 + 科学红线）**：线上复盘暴露出纯手写整页网页的四大结构性痛点——耗时过长（75–225s）、讲题与探索规则混在 13KB 叠罗汉 Prompt 里互相打架（下一步覆盖上一步、拓展滑块混入原题、缺原题图）、盲写 SVG 坐标系与旋转公式频发科学错误（加重船上浮、弹性碰撞假滑块、旋转顶点错位）、手写 `data-dx-path` 测试路径反复导致无谓返工。v4.x 将确定性底座收归平台离线 `StageShell` + `StageKit Core` + 黄金母版库，Prompt 按 `teaching_mode` 瘦身，并落地多态连环图 + 四态科学裁决 + 按错误类型分流修复。
 
-### 1.2 结构增强版「四层技术架构图」
+### 1.2 平台四层架构图
 
 ```mermaid
 flowchart TB
-    subgraph L4["④ 教学消费、受众交付与安全容器层（Guardian Web / Flutter App）"]
+    subgraph L4["④ 外层宿主、受众交付与安全边界（生成代码物理不可触碰）"]
         direction LR
-        DELIV["Delivery · 授权与受众投影<br/>(成人授课复核 / 学生自学独立授权)"]
-        PRES["Presentation · 展示副本组装<br/>(统一主题 · 复核绑定最终展示)"]
-        HOST["双端隔离容器<br/>Web: MathStageHost (iframe sandbox='allow-scripts')<br/>App: WardStagePage / webview_flutter<br/>看门狗 (10s启动/7s心跳) · 容器外静态降级"]
-        DELIV --> PRES --> HOST
+        DELIV["Delivery & Presentation<br/>权限校验 · 受保护答案物理裁剪 · 审核/发布凭证<br/>独立派生重组装 · 讲题宿主原题卡 (/photos + 完整设问)"]
+        HOST["双端单层隔离容器<br/>Web: MathStageHost (iframe sandbox='allow-scripts')<br/>App: WardStagePage / webview_flutter<br/>看门狗 (10s启动/7s心跳) · 全屏悬浮原题卡"]
+        DELIV --> HOST
     end
 
-    subgraph L3["③ 标准交互规范层（平台协议 · 非私有框架）"]
-        ENUM["11 类标准 K12 交互枚举选单<br/>参数/图层: slider · toggle | 演播: stepper(第0步不剧透) · playback<br/>直操: drag_point · drag_on_path · drag_handle (data-draggable)<br/>微交互: hotspot_select · predict_verify · preset_state · reset_all(标配)"]
+    subgraph L3["③ 统一交互壳 StageShell 与正交交互范式（平台托管 · 1 份跨端实现）"]
+        SH["四层正交模型: teaching_mode × grounding_mode × L1 × L2 × 11类原语<br/>• problem_walkthrough (讲题壳): 顶栏三视图 · 自上而下累积推导 · 切问保进度 · 拓展隔离<br/>• concept_exploration (探索壳): 纯净舞台 · 真实变量联动 · 境界未定义 · 一键复位<br/>单层 iframe 内轻量工程护栏 (__MATHSTAGE_SHELL_INTACT__)"]
     end
 
-    subgraph L2["② 内容创作、门禁与精准修订层（Admin Workflow: interactive-courseware + Application）"]
+    subgraph L2["② 内容编排、三档路由、科学核验与分流修复（Admin Workflow: interactive-courseware）"]
         direction TB
-        GATE_PRE["【结构增强 A】RolePolicy 前置保护分流<br/>校验角色/材料权/受保护任务 → 自由探索放行 · 受保护任务隔离"]
-        subgraph WF["创作与修订核心管线"]
+        GATE_PRE["RolePolicy 前置保护分流（自由探索放行 / 受保护任务隔离）"]
+        subgraph WF["创作与修复闭环"]
             direction LR
-            PLAN["Plan & 条件 Grounding<br/>设计变量/观测量 · 渐进披露选原语<br/>按需调用 ProblemSolving/检索/计算"]
-            AUTH["Author / Typed Ops 局部修订<br/>仅 arith 可走 author-fast<br/>动态 2D/3D 一律走强路径 (24K上限)<br/>源码区间 [start,end) 精确替换"]
-            REV["分级 Review & 4级自愈<br/>实现错→回 Author | 依据错→回 Grounding<br/>区分定量核验 vs 原理示意 · 诚实标 DeliveryGrade"]
+            PLAN["Plan (plan.v7) & 条件 Grounding<br/>输出 teaching_mode · grounding_mode · template_id · L1/L2<br/>按需调用 ProblemSolving / 命中黄金母版直出"]
+            AUTH["Author (author.v4) / 分流 Revise (revise.v4)<br/>默认 runtime_libs=['kit','shell','katex']<br/>仅写 ~150-250 行 compute/draw · 局部补丁/整块重写/重建"]
+            REV["独立科学审核 (review.v3)<br/>多态连环图 + 确定性断言 · 四态裁决<br/>输出 repair_scope: local_patch | rewrite_logic | regenerate"]
             PLAN --> AUTH --> REV
         end
         GATE_PRE --> WF
     end
 
-    subgraph L1["① 底层离线运行与沙箱底座（Infrastructure · html_sandbox.py + vendor/）"]
+    subgraph L1["① 底层离线底座 StageKit Core + 黄金母版 + Playwright 沙箱"]
         direction LR
-        WEB["默认主路径: 标准原生 Web<br/>SVG / Canvas 2D · HTML 控件 · Pointer Events<br/>严格零外网 CSP (default-src 'none')"]
-        LIBS["按需离线扩展库 (runtime_libs)<br/>katex(+mhchem) · three · arith<br/>physics · chem · 静态 geom"]
-        SB["Playwright 真交互沙箱<br/>静态安检 · 非白屏首屏图<br/>原生 DOM 烟测 · pageerror 堆栈<br/>公转 SVG 等专项几何采样"]
+        KIT["StageKit Core (mathstage-kit.js)<br/>世界坐标 (y向上) · world.polygon/line/arrow<br/>几何/物理原语 (midpoint/rotatePoints/orderCCW/vec*)<br/>kit.timeline (seek/播放) · kit.undef/pending (NaN硬阻断)"]
+        TPL["黄金母版库 & 离线扩展库<br/>buoyancy_caochong 等已测母版 (联合参数校验)<br/>katex(+mhchem) · three · arith · physics · chem"]
+        SB["Playwright 线上轻量沙箱<br/>静态安检 · 平台自动探控件外部画布/读数变化<br/>假滑块拦截 · 探索拒纯翻页 · timeline.seek 拼 2–4 帧连环图"]
     end
 
-    STATE[["【结构增强 B】共用只读状态契约 (stage_state.py + mathstage-state.js)<br/>作者仅声明一次 data-dx-param / data-dx-model<br/>• 下行供沙箱采样验真值/几何方向  • 上行供宿主追问时单次拉取快照 (mathstage:read)"]]
+    STATE[["Stage Observation v2 (stage_state.py + mathstage-state.js + stage_checks.py)<br/>data-dx-param / data-dx-output / data-dx-model / 可选 data-dx-checks<br/>下行供沙箱对照采样 · 上行供宿主单次快照追问 (mathstage:read · 250ms)"]]
 
-    WF -. "Prompt/Payload 注入 11 类规范" .-> ENUM
-    AUTH --> WEB & LIBS
-    WEB & LIBS --> SB
+    AUTH --> SH
+    SH --> KIT & TPL
+    KIT & TPL --> SB
     SB --> REV
     REV -->|"PublishArtifactVersion (CAS)"| DELIV
-
-    WEB & LIBS --- STATE
-    SB <-->|"采样与向量校验"| STATE
-    HOST <-->|"追问单次拉取 (250ms MessageChannel)"| STATE
-    HOST -. "【结构增强 C】stage_observation 回流当轮对话上下文" .-> GATE_PRE
+    KIT --- STATE
+    SB <--> STATE
+    HOST <-->|"仅追问触发一次"| STATE
+    HOST -. "stage_observation 仅进当轮上下文" .-> GATE_PRE
 ```
 
-### 1.3 四层职责与代码落点
+### 1.3 隔离与安全边界（明确不建嵌套双层 iframe）
+- **强物理安全边界（服务端 + 现有 `<iframe sandbox="allow-scripts">` 外层宿主）**：权限判定、审核与发布凭证、受保护作业答案裁剪、原题图授权读取、独立派生重组装与渐进交付控制，全部留在生成代码物理不可触碰的边界之外。
+- **内部界面完整性（单层隔离内的轻量工程护栏）**：`StageShell` 与舞台代码共用单层 iframe（跨端只维护 1 份，画布拖拽 60fps 无损），沙箱跑完校验 `window.__MATHSTAGE_SHELL_INTACT__()`——诚实定位为防 LLM 误改布局的工程护栏，而非对抗恶意脚本的安全边界。
 
-| 层次 / 增强模块 | 建设方与定位 | 核心职责与代码入口 |
-| :--- | :--- | :--- |
-| **① 底层运行与沙箱底座** | 平台方（Infrastructure） | 离线安全 CSP、标准原生 Web 能力 + 按需内联 `vendor/` 扩展库、Playwright 真实交互烟测与几何采样。入口：[`html_sandbox.py`](../../duxue-server/app/infrastructure/media/html_sandbox.py)、[`html_anchors.py`](../../duxue-server/app/infrastructure/media/html_anchors.py)、[`html_sandbox_executor/server.py`](../../duxue-server/html_sandbox_executor/server.py) |
-| **② 内容创作与改题修订** | 平台方（Admin Workflow + Application） | 前置 `RolePolicy` 保护分流、条件化 `Plan / Grounding`、分级生成、局部 Typed Ops 修订、分级审核与版本提交。入口：[`education_workspace.py`](../../duxue-server/app/application/capabilities/workspace/education_workspace.py)、[`companion_coordinator.py`](../../duxue-server/app/application/agent_entry/companion_coordinator.py)、[`mathstage_workflow.py`](../../duxue-server/app/application/capabilities/courseware/mathstage_workflow.py)、[`ward_stage.py`](../../duxue-server/app/application/commands/ward_stage.py)、[`ward_artifacts.py`](../../duxue-server/app/application/commands/ward_artifacts.py) |
-| **③ 标准交互枚举选单** | 平台方规范（软协议） | 用 11 类标准 K12 交互枚举统一规范触控体验，同步注入 Prompt / `interaction_guidelines` 与沙箱 DOM 探测规则，避免退化为静态 PPT |
-| **④ 教学消费与受众交付** | 服务端查询 + 双端前端 | 先经 [`artifact_delivery.py`](../../duxue-server/app/application/queries/artifact_delivery.py) 与[产物表现层](design-server.md#产物表现层)完成受众投影与展示组装，再由 Web [`MathStageHost.tsx`](../../duxue-web/src/renderers/MathStageHost.tsx) 与 Flutter [`ward_stage_page.dart`](../../duxue-app/lib/features/artifact/ward_stage_page.dart) / [`delivery_page.dart`](../../duxue-app/lib/features/artifact/delivery_page.dart) 离线隔离渲染 |
-| **共用只读状态契约** | 跨 ①↔④ 基础设施 | [`stage_state.py`](../../duxue-server/app/infrastructure/media/stage_state.py) 从不可变源码解析登记表，组装时注入 [`mathstage-state.js`](../../duxue-server/app/infrastructure/media/vendor/mathstage-state.js)，统一服务沙箱科学采样与 [`stage_observation.py`](../../duxue-server/app/application/queries/stage_observation.py) 当轮画面追问 |
-| **领域模型与持久化** | Core Domain | 沿用 `EduArtifact`、`ArtifactVersion` 与 `interactive_courseware` 类型标识，由 [`domain-artifact-workspace.md`](domain-artifact-workspace.md) 统一管理版本链、并发 CAS 与发布不变量，`Tutoring` 保留教学权限与答案保护 |
+### 1.4 分层代码落点
+
+| 层次 / 模块 | 核心职责与代码入口 |
+| :--- | :--- |
+| **① 离线底座与沙箱** | [`html_sandbox.py`](../../duxue-server/app/infrastructure/media/html_sandbox.py)、[`vendor/mathstage-shell.js`](../../duxue-server/app/infrastructure/media/vendor/mathstage-shell.js)、[`vendor/mathstage-kit.js`](../../duxue-server/app/infrastructure/media/vendor/mathstage-kit.js)、[`stage_templates.py`](../../duxue-server/app/infrastructure/media/stage_templates.py)、[`html_sandbox_executor/server.py`](../../duxue-server/html_sandbox_executor/server.py)、[`html_anchors.py`](../../duxue-server/app/infrastructure/media/html_anchors.py) |
+| **② 编排、契约与漂移检测** | [`mathstage.py`](../../duxue-server/app/agent_specs/mathstage.py)（`LATEST_CONTRACTS` / `detect_contract_drift`）、[`release_runtime.py`](../../duxue-server/app/agent_specs/release_runtime.py)、[`mathstage_workflow.py`](../../duxue-server/app/application/capabilities/courseware/mathstage_workflow.py)、[`mentor_courseware_adapters.py`](../../duxue-server/app/infrastructure/ai/mentor_courseware_adapters.py)、[`ward_stage.py`](../../duxue-server/app/application/commands/ward_stage.py)、[`ward_artifacts.py`](../../duxue-server/app/application/commands/ward_artifacts.py) |
+| **③ 只读状态与追问** | [`stage_state.py`](../../duxue-server/app/infrastructure/media/stage_state.py)、[`vendor/mathstage-state.js`](../../duxue-server/app/infrastructure/media/vendor/mathstage-state.js)、[`stage_observation.py`](../../duxue-server/app/application/queries/stage_observation.py) |
+| **④ 双端交付与原题卡** | [`artifact_delivery.py`](../../duxue-server/app/application/queries/artifact_delivery.py)、Web [`MathStageHost.tsx`](../../duxue-web/src/renderers/MathStageHost.tsx)、[`DeliveryView.tsx`](../../duxue-web/src/features/artifact/DeliveryView.tsx)、[`CoursewareProblemCard.tsx`](../../duxue-web/src/features/artifact/components/CoursewareProblemCard.tsx)、App [`ward_stage_page.dart`](../../duxue-app/lib/features/artifact/ward_stage_page.dart) |
 
 ---
 
-## 二、端到端核心数据流程图与工作流职责
+## 二、端到端流程、三档场景路由与工作流契约
 
-### 2.1 端到端核心数据流程图
+### 2.1 三档场景路由与端到端流程图
 
 ```mermaid
-flowchart TB
-    subgraph S1["阶段 1 · 统一入口与前置保护分流"]
-        direction LR
-        U["学生 / 教师 / 家长"] --> A["统一教育 Agent (主对话)"]
-        A -->|"直接解释"| R["普通对话回复"]
-        A -->|"需要制作 / 修订"| P["RolePolicy 前置判定<br/>• 身份/材料权限<br/>• 任务保护状态 (protected_thread)<br/>• 科学声明级别"]
-        P -->|"已有受保护任务<br/>(当前拦截回辅导 / 目标: 限原理演示)"| GUARD["受保护边界<br/>禁止泄露原题答案"]
-    end
+flowchart TD
+    U["用户请求 (题图 / 文字 / 追问)"] --> P{"前置代码判定: RolePolicy 与受保护任务"}
+    P -->|"受保护作业禁直答"| T["沿用 Tutoring 辅导与防泄答策略"]
+    P -->|"允许创作"| PL["轻量 Plan (1–3s · plan.v7)<br/>输出 teaching_mode · grounding_mode · template_id · L1/L2<br/>（核验强度与权限由代码锁定）"]
 
-    subgraph S2["阶段 2 · 规划、条件依据与生成/修订"]
-        direction LR
-        PLAN["Plan<br/>确定受众、现象、可操作变量与观测量<br/>方式 A 渐进披露选原语"]
-        GND["条件 Grounding (按需)<br/>• 具体求解/改题 → ProblemSolving<br/>• 科学探索 → 材料/检索/确定性计算"]
-        BASE["固定本版内容依据<br/>ContentBaseline (兼容旧 VerificationBaseline)"]
-        AUTH["Author / Typed Ops 局部修订<br/>生成自包含 HTML + 声明 data-dx-*<br/>(仅 arith 可走 author-fast，余走强路径)"]
+    PL -->|"档位 1 · 命中黄金母版"| TPL["填教学 config + Pydantic 联合参数可达性校验<br/>（参数非法直接回退默认配置，不进 HTML 修复）"]
+    PL -->|"档位 2 · 考试大题 / 附题图"| SOL["条件 Grounding · ProblemSolving<br/>成人已核验解析自动先展；学生受保护任务禁露答"]
+    PL -->|"档位 3 · 开放原理探索"| OPEN["跳过求解器 (0s)<br/>Author (author.v4) 输出壳配置 + StageKit 脚本"]
 
-        PLAN -->|"已有依据足够 / 原理示意"| BASE
-        PLAN -->|"需要求解 / 核实 / 计算"| GND --> BASE
-        BASE --> AUTH
-    end
-
-    subgraph S3["阶段 3 · 沙箱验货、分级审核与错误分流"]
-        direction LR
-        SB["Playwright 离线沙箱<br/>1. 静态安检 + 首屏非白屏图<br/>2. 原生 DOM 真交互烟测 + 复位<br/>3. stage_state 专项采样 (如公转 SVG)"]
-        REV["分级独立 Review<br/>• 基础内容与受众安全审核<br/>• 定量模型: 独立 Oracle 核对默认/边界/中间值<br/>• 受保护任务: 防泄题审查"]
-        ERR{"失败归因"}
-        CLARIFY["澄清 / 回退 Grounding<br/>保留上个可用版本 (绝不丢草稿)"]
-
-        SB -->|"通过"| REV
-        SB -->|"报错/死滑块/方向错"| ERR
-        REV -->|"未通过"| ERR
-        ERR -->|"实现问题且有预算"| AUTH
-        ERR -->|"依据不足 / 冲突 / 超限"| CLARIFY
-    end
-
-    subgraph S4["阶段 4 · 发布、受众交付与画面追问闭环"]
-        direction LR
-        PUB["PublishArtifactVersion<br/>CAS 校验 · 提交不可变版本<br/>标 DeliveryGrade & verification_scope"]
-        DEL["Delivery → Presentation<br/>按角色/受众投影 · 统一主题副本<br/>(成人复核 / 学生独立授权)"]
-        UI["Web MathStageHost / App WardStagePage<br/>离线隔离渲染 · 本地交互零上报"]
-        ASK["按需画面追问 (可选)<br/>点击「问问当前画面」/ 按住语音<br/>mathstage:read (250ms) 单次拉快照"]
-
-        PUB --> DEL --> UI
-        UI -. "仅追问触发一次" .-> ASK
-    end
-
-    P -->|"自由探索"| PLAN
-    GUARD --> PLAN
-    REV -->|"通过 / 安全草稿"| PUB
-    ASK -. "stage_observation (仅当轮上下文)" .-> A
+    SOL --> EXAM["Author (author.v4) 输出讲题壳配置 + StageKit 过程动画"]
+    TPL & EXAM & OPEN --> SH["StageShell + StageKit 离线组装"]
+    SH --> SB["Playwright 当次线上沙箱实测<br/>外壳护栏 + 控件外部画布/读数联动 + 假滑块拦截 + seek 多态连环图"]
+    SB -->|"通过"| RV["强多模态独立 Review (review.v3)<br/>四态裁决 + repair_scope 分流"]
+    SB -->|"报错/假滑块"| FIX_S["local_patch 局部修复 (最多 2 次)"] --> SB
+    RV -->|"passed"| PUB["CAS 提交不可变版本 → 交付 verified"]
+    RV -->|"failed (预算内，最多 2 次)"| FIX_R{"按 repair_scope 分流"}
+    FIX_R -->|"local_patch"| R1["局部样式/文案补丁"] --> SB
+    FIX_R -->|"rewrite_logic"| R2["整块重写 compute()+draw()"] --> SB
+    FIX_R -->|"regenerate"| R3["丢弃坏底稿 · 带反例重建"] --> SB
+    RV -->|"failed 超限 / insufficient_evidence"| BLK["硬阻断错误动画 · 严禁错误截图/摘要降级"]
 ```
 
-> 上图描述动态互动作品。静态图文绘本复用创作入口与产物发布协议，按图文形态执行审核，无需启动互动沙箱。
+- **场景 A（业务主力 · 考试大题 `problem_walkthrough`）**：跑独立求解核验；成人端在 `drafting` 期间一旦核验完成即自动展开原题卡内的已核验解析，动画就绪后无缝切换；学生受保护任务物理零泄答。
+- **场景 B（高频秒出 · 黄金母版）**：如《曹冲称象》（`buoyancy_caochong`），跳过 70s Author 吐字，直接校验参数组装离线母版，10 秒内通过沙箱与审稿交付。
+- **场景 C（长尾开放 · 自由探索 `concept_exploration`）**：跳过重型求解器（0s），用 `StageShell` + `StageKit` 输出纯净探索舞台，过当次线上改参实测与多态连环图核验。
 
-### 2.2 主 Agent 与 Admin Workflow（`interactive-courseware`）
+### 2.2 Admin Workflow（`interactive-courseware`）与防配置静默漂移
 
-主 Agent 判断直接解释、制作新内容或修订已有版本；主动建议耗时制作时沿用[行动提议与执行授权](domain-conversation.md#行动提议与执行授权)，用户确认前不启动生成。
+现行契约基线（无历史 opt-in 静默回退分支，运行时始终执行最新路径）：
 
-规划前分别确定两个正交条件：**任务保护**决定能否使用原始材料、是否追加防泄题审核；**科学声明**决定哪些结论需要独立核验。两者互不替代（学生自由探索欧姆定律仍要核对电流读数，受保护任务中的定性示意仍要检查答案泄露）。
-
-演进优先沿用 `edu.interactive_courseware` 与 `interactive-courseware` 对外标识，实际拓扑、Prompt、模型与重试上限遵循 [Admin 配置契约](design-agent.md#配置铁律)，**可在已有节点中完成的判断不额外串联一次 LLM 调用**：
-
-| 逻辑职责 | 何时执行 | 输出或失败处理 |
+| 单元 | 最新契约（`LATEST_CONTRACTS`） | 关键职责与预算 |
 | :--- | :--- | :--- |
-| **Plan** | 每次创建或修订 | 确定受众、现象、允许的操作、可观察变化、命中原语（`PRIMITIVE_CATALOG`）与复杂度分级；仅当缺失信息改变模型选择时追问 |
-| **Grounding** | 材料不足、事实待核实或需要求解/计算时 | 从有权读取的材料、可信来源、确定性工具或 `ProblemSolving` 补充依据；存在冲突时先解决冲突 |
-| **Author** | 依据明确后 | 生成自包含 HTML、交互说明及静态降级内容（24K 输出上限，超长/格式异常可触发至多 1 次 `compact_mode` 精简自愈）；已有版本优先走局部补丁 |
-| **Sandbox** | 每个动态候选版本 | 检查离线安全、首屏与代表性交互（防死滑块/报错带堆栈），按核验目标通过 `stage_state` 追加指定状态采样 |
-| **Review** | 动态发布前 | 独立检查内容、适用范围与受众安全，按需追加定量数值、运动方向或防泄题检查；基础审核可合并执行 |
-| **Repair** | 可修复且在预算内（`MAX_MODEL_CALLS=6`） | 实现错误修补后重跑预检（沙箱最多修 2 次、审稿最多修 1 次）；依据错误返回依据确认并重生成受影响内容；超限停止 |
-| **Publish** | 必经校验通过后 | Application 命令校验所有权、并发 CAS 与核验结果，提交不可变版本；发布到资源库不等于对外分享 |
+| `courseware.plan` | `courseware.plan.output.v7` | 输出 `recommended_primitives`、`complexity`、`grounding_mode`、`teaching_mode`、`template_id`、`composition`、`stages`、`extension` |
+| `courseware.author` / `author-fast` | `courseware.author.output.v4` | 默认声明 `runtime_libs: ["kit", "shell", "katex"]`，24K 输出上限（超长/截断支持 1 次 `compact_mode` 精简自愈）；仅纯 `arith` 可走 `author-fast` |
+| `courseware.revise` | `courseware.revise.output.v4` | 按 `repair_scope` 执行局部 `patches` 优先或整块重写 `compute()+draw()` |
+| `courseware.review` | `courseware.review.output.v3` | 四态 `scientific_status` + `repair_scope`（`local_patch \| rewrite_logic \| regenerate`） |
+| 预算守卫 | `MAX_MODEL_CALLS = 8` | 首次进入沙箱开启 **120 秒共享修复窗（预留 20 秒止损）**；沙箱修复上限 2 次、审稿修复上限 2 次，均受 `room_to_repair()` 约束 |
+
+**防配置静默漂移机制（杜绝“代码写了新架构但线上配置仍跑旧契约”）：**
+1. **契约漂移检测器**：`app/agent_specs/mathstage.py` 维护 `LATEST_CONTRACTS` 与 `detect_contract_drift()`；`ReleaseRuntime.accept()` 加载落后配置时输出 `WARNING [config-drift]`，`/internal/agent-admin/validate` 显式返回 `contract_drift`（验收须为 `[]`）。
+2. **Trace 运行路径显式打标**：`mathstage_workflow.py` 在根 Span 写入 `courseware.teaching_mode`、`grounding_mode`、`template_hit`、`template_id`、`used_shell_kit`、`runtime_libs`、`delivery_grade` 及 `plan/author/review_contract`，一眼区分真实命中路径。
 
 ### 2.3 统一绘本与互动作品的生命周期
-
-学生在对话里提出创作请求，主 Agent 按目标选择图文或互动生成器。两类作品共用 [`EduArtifact` 与不可变版本](../../duxue-server/app/infrastructure/persistence/models.py)，由来源消息打开，保存后进入「我的作品」。App 通过 `/v1/artifacts` 读取、保存、修订、撤销、重做和删除，旧 `/v1/creative-works` 接口保留兼容。互动生成失败不自动换成绘本。
-- **图文作品**：沿用 `creative_work`、页面数组和 `WardStoryPage`；单页修订通过 `target.anchor_id` 定位原页，保留其余页面。
-- **互动作品**：沿用 `interactive_courseware`；[学生作品命令](../../duxue-server/app/application/commands/ward_artifacts.py)在耗时生成前与提交前校验权限和版本，重复命令不重复发布；App `WardStagePage` 复用学生自学 Delivery，支持语音修订与版本切换。清空对话后已保存作品仍可从资源库打开，临时作品及原对话画面追问失效。
+学生在对话里提出创作请求，主 Agent 按目标选择图文（`creative_work`）或互动（`interactive_courseware`）生成器。两类作品共用 [`EduArtifact` 与不可变版本](../../duxue-server/app/infrastructure/persistence/models.py)，App 经 `/v1/artifacts` 读取、保存、修订、撤销、重做和删除；互动生成失败绝不自动降级成绘本。清空对话后已保存作品仍可从资源库打开，临时作品及原对话画面追问失效。
 
 ---
 
-## 三、①层技术选型与跨学科原语库
+## 三、①层技术选型、`StageKit Core` 与高频黄金母版库
 
 ### 3.1 为什么不嵌入 GeoGebra 也不再以 JSXGraph 为主路径？
-1. **不嵌入 GeoGebra**：商用协议限制、Java/GWT 全量包达数 MB 且依赖外部 CDN 动态分片加载（违背零外网单文件约束），且客户端 CAS 与重型编辑器已由服务端 `ProblemSolving` 与 AI Agent 承担。
-2. **收敛单一标准 Web 主路径**：常规 K12 互动（图形割补平移/旋转拼合、等底等高拖顶点、函数变换、光具座拖蜡烛、电路滑片、滴定曲线）均可通过**原生 SVG / Canvas 2D + 原生 HTML 控件 + Pointer Events**流畅实现，减少冷门库摩擦且包体去掉 925KB JSXGraph 运行时更轻量。历史 `board-v1`、`reactive` 与 `scene_spec.py` 仅保留在 `SUPPORTED_RUNTIME_LIBS` 作只读兼容，**不再进入 `PRIMITIVE_CATALOG` 参与新课件规划**。
+1. **不嵌入 GeoGebra**：商用协议限制、全量包达数 MB 且依赖外部 CDN 动态分片（违背零外网单文件约束），客户端 CAS 与编辑能力已由服务端 `ProblemSolving` 与 AI Agent 承担。
+2. **收敛标准 Web + 轻量 `StageShell`/`StageKit`**：常规 K12 互动均以离线 `StageShell` + `StageKit`（底层标准 SVG/Canvas 2D + Pointer Events）实现，兼顾自由表达力与确定性；历史 `board-v1`、`reactive` 仅保留只读回放兼容，不再进入新课件规划。
 
-### 3.2 跨学科原语库与方式 A 渐进披露
+### 3.2 跨学科原语库（`runtime_libs`）
 
-沿用 [`html_sandbox.py`](../../duxue-server/app/infrastructure/media/html_sandbox.py) 的 `SUPPORTED_RUNTIME_LIBS` 与渐进披露机制（`courseware.plan` 仅从活跃 `PRIMITIVE_CATALOG` 挑选原语，仅将命中原语的精简 API 卡片注入生成上下文）：
-
-| `runtime_libs` ID | 状态 | 路由与核心定位 |
+| `runtime_libs` ID | 状态 | 核心定位 |
 | :--- | :--- | :--- |
-| **原生 Web（空库或仅 `katex`）** | **默认主路径** | 2D 动态几何/面积推导/函数变换/动点/跨学科动画：直接用原生 SVG/Canvas 2D + 原生 HTML 控件 + Pointer Events（强路径 `courseware.author`） |
-| `katex` | **活跃** | 数学公式与化学方程式（内置 `mhchem` 扩展 `\ce{...}`） |
-| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型（强路径） |
-| `arith` | **活跃** | 确定性算术竖式（`longDivision`/`verticalMul`/`verticalAddSub`）、分数条、数轴（**唯一允许走快路径 `author-fast` 的确定性模板**） |
-| `physics` | **活跃** | 受力分析图、串并联电路与欧姆定律仪表、凸/凹透镜光路图（支持拖动物体与 $F/2F$ 吸附） |
-| `chem` | **活跃** | 化学发生与集气装置、1–20 号原子/离子结构、酸碱中和滴定 pH 曲线 |
-| `geom` | **活跃（仅静态）** | 条件完全固定的纯静态 2D 几何/函数参考配图；动态 2D 交互无需选此项 |
-| `board-v1` / `reactive` | **历史只读兼容** | 保留于 `SUPPORTED_RUNTIME_LIBS` 与 `vendor/` 供历史产物回放，不参与新课件规划 |
+| `shell` + `kit` | **默认必选底座** | 离线统一交互壳（`window.MathStageShell`）与科学绘图/几何/时间轴底座（`window.MathStageKit`） |
+| `katex` | **默认活跃** | 数学公式与化学方程式（内置 `mhchem` 扩展 `\ce{...}`，并挂接 `window.katex.renderMathInElement` 兼容别名） |
+| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型 |
+| `arith` | **活跃** | 确定性算术竖式（`longDivision`/`verticalMul`/`verticalAddSub`）、分数条、数轴（唯一允许 `author-fast`） |
+| `physics` | **活跃** | 受力分析图、串并联电路、凸/凹透镜光路图 |
+| `chem` | **活跃** | 化学发生与集气装置、原子/离子结构、酸碱滴定 pH 曲线 |
+| `geom` | **活跃（静态）** | 条件固定的纯静态 2D 几何/函数参考配图 |
+| `board-v1` / `reactive` | **历史只读兼容** | 保留供历史产物回放，不参与新课件规划 |
+
+### 3.3 `StageKit Core`（轻量离线科学底座）
+1. **世界坐标与直观绘图**：`kit.createWorld({ container, width, height, xRange, yRange })` 默认 **x 向右、y 向上**，从源头消灭 SVG y 轴倒置（如加重船上浮）；`world.line`、`world.arrow`、`world.point`、`world.label`、`world.polygon` 同时兼容散开数值与 `[x, y]` / `{x, y}` 点对象，自动归一化 `strokeWidth`/`dash` 等驼峰属性；内置语义色板 `kit.COLORS`、标签边界避让与 ≥36px 触控热区。
+2. **高阶几何/物理确定性原语（减少盲写算错）**：提供 `kit.midpoint(a,b)`、`kit.rotatePoint/rotatePoints(pts, center, rad)`、`kit.reflectPoint/reflectPoints(pts, lineA, lineB)`、`kit.translatePoints(pts, dx, dy)`、`kit.orderCCW(pts)`（自动逆时针排顶点，杜绝多边形轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp`、`kit.clamp` 与矢量 `kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`。
+3. **极简数值与故障区分**：正常值直接返回有限 `number`；数学无定义调用 `kit.undef("原因")`，未测量调用 `kit.pending()`；原生 `NaN`/`Infinity` 或运行时异常自动记入 `__MATHSTAGE_KIT_FAULTS__` 并在沙箱硬阻断，严禁伪装成无定义。
+4. **轻量过程时间轴 `kit.timeline({ duration, events, onFrame })`**：平台统一管播放/暂停/重播/倍速与关键事件短停顿，并暴露确定性 `seek(progress)` 供沙箱零等待采样多帧；过程连续性服从物理模型（位置连续不可穿透、速度在接触瞬间跃变，严禁每步销毁重建 DOM 瞬移）。
+5. **算绘同源最小契约**：`学生操作 → StageShell/StageKit → [可选] update(state, action) → 纯函数 compute(state) → 同一帧 derived → 只读 draw(stage, derived) + 读数解说 + 沙箱与追问快照`。
+
+### 3.4 高频「黄金母版库」（三类变更分级核验）
+将 K12 高频经典原理（首批已落地《曹冲称象》`buoyancy_caochong`，后续按线上高频度沉淀面积割补、勾股定理、凸透镜、弹性碰撞等）封装为已单测锁死的离线 JS 内核 + Pydantic Schema，LLM 仅填 ~20 行配置：
+- **纯展示变更**（标题/文案/配色）：快检交付；
+- **科学参数变更**（重量/密度/尺寸）：Pydantic **必须校验联合参数可达性与边界**（如 2000kg 象配 300kg 石头除不尽直接拒，非法参数回退默认配置不进 HTML 修复）；
+- **教学语义变更**（新增讲解或追问结论）：重过独立内容审核。
 
 ---
 
-## 四、③层 11 类标准 K12 交互枚举选单与触控规范
+## 四、③层 互动课件交互范式：一种互动课件、两种教学形态
 
-为避免课件退化为静态翻页 PPT 或出现移动端不可用的怪异手势，所有动态交互课件均按知识点特点从以下 **11 类标准交互枚举**中选用组合（已同步注入 `interaction_guidelines` Prompt 与沙箱 DOM 探测规则，可拖动手柄统一标注 `data-draggable="true"`）：
+### 4.1 四层正交决策模型（`teaching_mode × grounding_mode × L1 × L2 × 原语`）
 
-| `kind` 枚举值 | 交互形态 | 典型 K12 场景 | 实现与触控规范 |
+`teaching_mode` 与 L1 策略**彻底解耦**（不新增 `mixed` 第三类型），避免规则打架：
+
+| 层次 | 回答的问题 | 枚举与硬规则 |
+| :--- | :--- | :--- |
+| **`teaching_mode`**（一级教学形态） | 学生最终完成什么学习任务？ | • **`problem_walkthrough`（动态讲题）**：读懂设问 → 建模 → 观察过程 → 逐步推导 → 解释结论；可选独立次级视图 `extension: { enabled, mode }`（默认关闭）<br>• **`concept_exploration`（互动探索）**：提出猜想 → 主动操作 → 观察反馈 → 归纳规律 → 换条件验证 |
+| **`grounding_mode`**（内容依据） | 是否需要求解或复用核验依据？ | `problem_solving`（有具体题面/附原题图） \| `principle_demo`（无具体题面，跳过重型求解）；修订讲题时即使复用依据仍保留 `problem_walkthrough` |
+| **L1 · 课件级组织**（与形态正交） | 阶段间如何移动和保留状态？ | • **`single_stage`**：单一舞台常驻，无跨阶段导航<br>• **`continuous_scene`**：同一现场与状态保留、进度条只读、无冗余播放器（如曹冲称象）<br>• **`guided_sequence`**：一组明确跨阶段/小问导航，回看保进度（如三问碰撞题）<br>• **`parallel_modes`**：2–3 个模式 Tab 主动切换、各保状态、**严禁自动强切 Tab** |
+| **L2 · 阶段主交互 × L3 · 11 类原语** | 当前画面做什么、用什么控件？ | L2 收敛 4 种：`guided_derivation`（讲解推导）、`direct_action`（操作执行）、`sandbox_lab`（变量实验）、`hotspot_explorer`（结构探索）；L3 沿用 11 类标准原语。**红线：所有可见科学参数必须真实作用于当前模型，严禁假滑块** |
+
+### 4.2 一套 `StageShell` 的两种默认体验
+
+| 设计维度 | 动态讲题 `problem_walkthrough` | 互动探索 `concept_exploration` |
+| :--- | :--- | :--- |
+| **首屏与锚点** | **宿主持有原题卡**（复用 `/photos` + 干净题干与小问，禁把制作指令 `prompt_text` 当原题；全屏授课态右上角提供悬浮「查看原题」）；顶栏 `[原题] [分步讲解] [完整解析]` + 按需 `[拓展探究 ↗]` | 纯净现象舞台 + 可操作对象 + 一个明确探索目标，不强加题目导航 |
+| **主操作与参数** | 跟随演示、暂停、回看、对照原题；**主线锁定已知量**（一般符号标明示意取值），严禁把改参滑块混进原题底部 | 拖动、点击、调变量、预测验证与比较；在有效范围内开放改参并显式标注临界边界 |
+| **公式与推导** | **自上而下增量累积**：每问独立记录 `currentStep` 与 `revealedUntil`，首次推进在下方追加并高亮，回看保留第 $1 \dots \text{revealedUntil}$ 步且同步舞台，切问暂停并保存进度，「本问重讲」仅清本问 | 读数、公式与解说随当前实验状态实时更新，支持改参前后对照 |
+| **结论与权限** | 第 0 步不提前剧透答案；「完整解析」仅在独立核验且受众有权限时开放（学生受保护任务由服务端物理裁剪 DOM） | 先给可观察反馈，鼓励归纳规律再换条件检验 |
+| **恢复与拓展隔离** | 查看原题/完整解析/返回拓展均恢复原小问与进度；拓展独立保存状态，**严禁将拓展结论写回原题** | 允许撤销、一键复位与反复试验 |
+
+### 4.3 组合 vs 派生规则（何时合在一份课件中，何时派生独立作品）
+
+| 用户请求 | 交付方式 | 工程边界 |
+| :--- | :--- | :--- |
+| “帮我讲清楚这道碰撞题” | 1 份讲题课件（默认不生成拓展） | `teaching_mode: "problem_walkthrough"` |
+| “让我试试不同质量小球碰撞会怎样” | 1 份探索课件（直接进入实验） | `teaching_mode: "concept_exploration"` |
+| “讲完这三问，再让我改质量比试试” | 1 份讲题课件 + 独立拓展视图 | 同版本内 `extension: { enabled: true }`，共享物理函数、状态严格隔离 |
+| “把实验单独发给学生课后练” / “教师带答案版 vs 学生无答案版” | **派生 2 份独立 `interactive_courseware`** | **禁止硬拆/隐藏教师版 HTML**；服务端仅复用非敏感条件或母版参数，按目标受众重新组装/生成并过学生侧核验，物理零泄答 |
+
+### 4.4 状态边界、分级 UX 约束与 11 类标准 K12 交互枚举
+
+**状态边界**：
+- **进入/切换**：新阶段继承上游声明数据，并列模式互不串状态；回看恢复离开时状态；修改上游输入则重算/清除失效下游结论。
+- **重置**：「重试本阶段」仅恢复本阶段入口状态；「全部重置」回到初始舞台并清空轨迹与延迟动画。
+- **分级约束**：硬约束（单变量单权威状态、禁止静默跳步/强切 Tab）由沙箱与 Review 拦阻；设计默认值（主控 3–5 个、渐进披露、零说明书 3 秒可上手）供审稿参考。
+
+**11 类标准 K12 交互枚举选单**（可拖动手柄统一标注 `data-draggable="true"`，设置 `touch-action: none` 且热区 ≥ `36×36px`）：
+
+| `kind` 枚举值 | 交互形态 | 典型 K12 场景 |
+| :--- | :--- | :--- |
+| `slider` | 连续/离散参数滑块 | 函数系数、底/高、焦距 $f$、电阻 $R$、质量比 $k$、地轴倾角 |
+| `toggle` | 布尔图层/开关 | 辅助线显隐、受力正交分解、光路虚像、动点轨迹 |
+| `stepper` | 教学分步控制 | 竖式计算、割补推导、几何证明（第 0 步不剧透） |
+| `playback` | 时间轴播放控制 | 割补平移/旋转 180°、动点运动、碰撞过程、公转（优先 `kit.timeline`） |
+| `drag_point` | 平面自由拖拽点 | 拖动三角形/多边形顶点、向量终点 |
+| `drag_on_path` | 路径约束动点 | 沿平行线/线段/圆/轨道滑动观察变与不变 |
+| `drag_handle` | 1D 轴/角度/滑片拖拽 | 光具座拖蜡烛（$F/2F$ 吸附）、滑动变阻器滑片、调斜面倾角 |
+| `hotspot_select` | 分层结构点击探索 | 细胞器解剖、实验仪器说明、电路元件高亮 |
+| `predict_verify` | 猜测—验证微交互 | 先预测位置/数值再验证对比，服务启发式探究 |
+| `preset_state` | 教学关键帧预设 | 一键切至“$u=2f$”“$\Delta=0$”“夏至/冬至” |
+| `reset_all` | 一键状态重置 | **所有交互课件标配** |
+
+---
+
+## 五、可靠性、科学核验与通过率提升体系
+
+### 5.1 核心分工原则（提升通过率的第一性原理）
+
+> **让 AI 负责制作课件，让平台负责生成测试路径，让独立审核负责判断教学与科学正确性。**
+
+- **彻底下线 LLM 手写 `data-dx-path`**：实践表明让 LLM 自己编写元素 ID 与逐字文本断言的测试路径失败率极高（ID 笔误、Unicode 负号不匹配、重置后元素隐藏导致反复消耗修复预算）。
+- **三层互补核验架构**：
+  1. **第一层（平台托管）**：`StageShell` 自动提供规范控件、阶段切换与 `__DX_STAGE_STATE__`；
+  2. **第二层（沙箱自动探测）**：离线 Playwright 自动发现所有可见原生控件（`range` / `checkbox` / `button` / `[data-draggable]`）并驱动操作，**隔离控件自身标签后比对外部画布（SVG/Canvas）与读数变化**（精准拦截“假滑块”与“死控件”）；同时驱动 `kit.timeline.seek()` 采样过程帧；
+  3. **第三层（多态连环图 + 独立科学审核）**：Pillow 将「初态 → 关键操作/运动中 → 反向/边界 → 结果」拼为 2–4 帧**多态对照连环图（`storyboard_data_url` + `frame_labels`）**，连同源码与可选 `data-dx-checks` 实测读数送交强多模态独立 Review 裁决。
+
+### 5.2 线上轻量核验 vs 离线回归边界 & 对称验收规则
+
+| 归属 | 保障对象 | 具体测什么 |
+| :--- | :--- | :--- |
+| **离线回归（CI / 评测）** | 平台通用代码（`StageShell` / `StageKit`）、黄金母版内核、核验器自身 | 累积推导、切问恢复、拓展隔离、世界坐标、几何原语、`timeline`、`NaN` 阻断、母版联合参数可达性、7 组三态历史反例回归 |
+| **线上实时核验（每次生成/修订必跑）** | 当次 AI 新生成的个性化内容 | 按 `teaching_mode` 执行对称必测项：<br>• **动态讲题**：小问完整 + 过程动画中间帧连环图 + 主线无假滑块 + 结论与求解基线一致 + 按权限揭示答案（**不因缺少改参滑块而拒绝**）<br>• **互动探索**：**严拒纯翻页伪探索** + 所有可见科学参数真实联动画布/读数 + 边界 `kit.undef` 正确、无 `NaN`<br>• **讲题附拓展**：额外验证进拓展改参后返回原题不污染原题状态 |
+
+### 5.3 四态科学交付红线与按错误类型分流修复
+
+**四态裁决（`courseware.review.output.v3`）**：
+- **`passed`**：证据匹配且通过安全、交互与科学核验 → 交付 `verified`（凭证绑定内容摘要）。
+- **`failed`**：方向反转、尺度错、边界造假、物理穿透、假滑块或公式错 → 触发按 `repair_scope` 分流修复；超限则**硬阻断**，**严禁把错误动画的截图或摘要作为静态降级交付**。
+- **`insufficient_evidence`**：关键变化不可观测、缺关键帧或审稿不可用 → 严禁标 `verified`，严禁向学生交付（成人端仅可标 `review_unavailable` 留作待审草稿）。
+- **`not_applicable`**：经确认无科学规律演化的纯表达内容。
+
+**按错误类型分流修复（保留现有修复环，不新增额外 LLM 分类器）**：
+
+| 错误类型 | 识别来源（0 额外调用） | 执行策略 | 工程行为 |
 | :--- | :--- | :--- | :--- |
-| `slider` | 连续/离散参数滑块 | 函数系数 $a,b,c$、底/高、焦距 $f$、电阻 $R$、地轴倾角 | 原生 `<input type="range">`，`input` 事件实时重绘图形与读数 |
-| `toggle` | 布尔图层/开关 | 辅助线显隐、受力正交分解、光路虚像、动点轨迹 | 原生 `<input type="checkbox">` 或切换按钮，实时显隐图层 |
-| `stepper` | 教学分步控制 | 竖式计算、割补推导、几何证明、生物过程步骤 | 上一步/下一步/步骤指示，**第 0 步默认不剧透** |
-| `playback` | 时间轴播放控制 | 割补平移/旋转 180°、动点运动、公转、抛体/碰撞 | `play` / `pause` / `step` / `requestAnimationFrame` 平滑过渡 |
-| `drag_point` | 平面自由拖拽点 | 拖动三角形/多边形顶点、向量终点 | Pointer Events + `setPointerCapture` + `touch-action: none` + `data-draggable="true"` |
-| `drag_on_path` | 路径约束动点 | 沿平行线/线段/圆/轨道滑动观察变与不变 | 拖动实时投影回合法路径 + `data-draggable="true"` |
-| `drag_handle` | 1D 轴/角度/滑片拖拽 | 光具座拖蜡烛、滑动变阻器滑片、调斜面倾角 | 轴向/角度约束 + 临界点吸附（如 $u=2f$）+ `data-draggable="true"` |
-| `hotspot_select` | 分层结构点击探索 | 细胞器解剖、化学实验仪器说明、电路元件高亮 | 点击/聚焦高亮 + 详情卡片联动 |
-| `predict_verify` | 猜测—验证微交互 | 先拖出预测位置或输入预测值，点击验证后比较 | 课堂提问与 Ward 端防泄题启发探索 |
-| `preset_state` | 教学关键帧预设 | 一键切至“$u=2f$”“$\Delta=0$”“夏至/冬至” | 一键切换典型临界状态，免手抖调参 |
-| `reset_all` | 一键状态重置 | **所有交互课件标配** | 恢复初始参数、顶点位置、步骤与清空轨迹 |
+| **母版参数非法** | Pydantic 确定性校验 | **回退重装配置** | 不进入 HTML 修复，直接以默认合法配置重装母版 |
+| **JS 语法 / 括号错误** | 沙箱 Playwright 确定性报错 | **`local_patch`** | 1–4 条精确 `patches` 局部修复（~13s） |
+| **布局遮挡 / 文字裁切 / 文案小错** | 沙箱视觉边界 / Review | **`local_patch`** | 局部样式/文案补丁，不破坏已验证逻辑 |
+| **几何变换 / 顶点顺序 / 坐标错** | Review 输出 `repair_scope="rewrite_logic"` | **`rewrite_logic`** | **禁止零碎单行补丁**，整块重写 `compute()` + `draw()` 并优先改用 `StageKit` 几何原语，防止改东漏西 |
+| **科学模型根本错误（如方向反了）** | Review 输出 `repair_scope="regenerate"` | **`regenerate`** | 丢弃坏底稿，携带反例提示重新调用 `draft_initial` 构建，避免被旧错代码锚定 |
 
-**通用状态与触控规范**：
-1. **单一数据源同步联动**：画布拖动与参数控件读写同一状态对象，双向实时同步，禁止两套状态各自维护。
-2. **世界坐标与像素解耦**：计算在清晰坐标系执行；SVG `viewBox` 或 Canvas DPR 自动适配 Web 宽屏与 App 竖屏。
-3. **移动端触控友好**：可拖拽元素设置 `touch-action: none` 防滚动冲突，命中热区不小于 `36×36px`。
-
----
-
-## 五、内容依据（ContentBaseline）与科学可靠性分级验证
-
-### 5.1 内容依据与版本管理（目标演进，兼容旧基线）
-
-将 `ContentBaseline` 作为不可变值对象与当前版本绑定，兼容已有求解型 `VerificationBaseline`，避免同一产物出现两套版本链：
-
-| 信息维度 | 用途 | 四季实验示例 |
-| :--- | :--- | :--- |
-| **事实与来源** | 记录可追溯的事实与授权材料版本，必要时引用 `ProblemSolving` 求解结果 | 地轴相对于轨道面法线的倾角约为 23.44° |
-| **假设与适用范围** | 区分真实条件、教学简化与用户设置的反事实条件 | 假设圆轨道，忽略大气折射，比较不同倾角 |
-| **约束与可验证关系** | 声明变量、单位、可取范围及独立检查方法 | 固定纬度与公转位置，改变倾角观察正午太阳高度 |
-| **可信程度与未核实项** | 标明核验范围，约束交付声明 | 可说明日照几何关系，不能据此预测某城市气温 |
-
-- **兼容旧版**：沿用 `interactive_courseware`、产物 ID、版本号与已有引用；旧版按原基线读取，禁止重算历史摘要或重写版本；私有答案和内部核验记录不得进入学生展示副本。
-- **区分操作与修订**：拖动滑块、播放或复位仅改变本次运行状态；保存新假设、改变模型或替换材料才产生新版本。纯布局修订可复用依据，但**仅当平台能证明计算、脚本、数据及交互绑定未变时**才可复用原数值核验（模型自报“仅改样式”不足以跳过），且仍须检查最终展示与受众安全；关系、单位或适用范围改变必须重建依据。
-- **失败处理**：未通过沙箱或审核的 HTML 不交付；初次失败仅可展示独立审核通过的静态说明；修订失败保留原可用版本。
-
-### 5.2 科学实验的四档可靠性边界与分级核验
-
-运行正常只能证明交互可用。科学结论须有独立依据，**不能让生成脚本同时提供计算结果和唯一判定标准**：
+### 5.4 内容依据（`ContentBaseline`）与科学实验四档边界
 
 | 能力范围 | 代表场景 | 交付要求 |
 | :--- | :--- | :--- |
-| **已有确定性组件** | 力的合成、串并联电路、薄透镜、简化酸碱滴定 | 在组件支持的参数范围内核对读数、单位与图示（回归见 [`test_mathstage_science_primitives.py`](../../duxue-server/tests/unit/tutoring/test_mathstage_science_primitives.py)） |
-| **可用现有引擎实现，需逐项验证** | 季节与日照、单摆、月相、细胞分裂 | 数值模型使用独立公式或参考数据；过程演示检查关键阶段、顺序与图文一致性 |
-| **教学近似** | 气流、天气系统、分子扩散 | 明示模型假设与省略因素，只解释核验范围内的现象 |
-| **缺少可信模型或外部能力** | 任意试剂混合预测、工程级流体仿真、实时仪器采集 | 诚实说明能力边界，不输出伪造的实测数据或精确预测 |
+| **已有确定性组件 / 黄金母版** | 曹冲称象、受力合成、电路、薄透镜、酸碱滴定 | 校验联合参数可达性与组件范围内读数/单位/图示 |
+| **需逐项验证的动态模型** | 季节日照、弹性碰撞、几何割补、单摆、细胞分裂 | 数值有独立公式或求解基线，过程动画核查关键阶段与连环图方向 |
+| **教学近似** | 气流、天气系统、分子扩散 | 明示简化假设，仅解释核验范围内现象 |
+| **缺少可信模型** | 任意试剂混合预测、工程级流体仿真 | 诚实说明边界，不伪造精确预测 |
 
-**按实际声明选择核验强度**：
-- **定量模型**：核心读数有独立公式、可信参考数据或确定性组件时，必须在**默认值、有效边界值和至少一个中间值**取样，对照独立依据给出的期望值、单位与容差核对实际输出。
-- **原理示意模型**：目标为解释方向、顺序、结构或定性趋势且缺少可靠数值依据时，明示“原理示意”及关键简化，保留内容审核与基础交互烟测，不展示未经核实的精确预测，不标记为已通过定量核验。发现已知错误必须修复或移除，不能仅靠改标签放行。
+- **内容依据演进**：`ContentBaseline` 作为不可变值对象与版本绑定（兼容旧求解型 `VerificationBaseline`），记录事实来源、假设与适用范围、约束关系与可信程度。纯样式修订仅在平台可证明脚本/计算未变时才可复用原数值核验。
+- **创作因果同源红线**：图形、解说、读数与观察字段同帧共源；禁止因果反推（如用感应电流反推磁铁运动方向）；禁止定义域零点造假（$\Delta x=0$ 必须 `kit.undef`）；随机实验单批一致且读快照严禁触发重抽。
 
-### 5.3 Playwright 沙箱真交互验收与动画科学关系检查
+### 5.5 Stage Observation v2 与轻量 `data-dx-checks`
 
-1. **通用原生 DOM 真实交互烟测（`media.script_sandbox_prerun`）**：
-   - 首屏无报错 + 非白屏 + 采首屏图后，自动探测并驱动可见控件：`<input type="range">`（至多 3 个，执行 `Home`/`End` 并断言画布或读数确有变化，拦截“死滑块”）、`[data-draggable]` / `[data-ms-drag]`（至多 2 个，连续 Pointer Events 拖拽）、`<input type="checkbox">`（至多 2 个）、分步/预设 `<button>`（至多 3 个）及重置按钮；
-   - 捕获任意 JS 错误时附带完整 `pageerror` 函数调用栈回传修复；历史 `board-v1`/`reactive` 产物仍兼容路径垂距、垂足点积垂直度与鞋带公式面积比对。
-2. **动画科学关系专项检查（解决“数对但图画反”）**：
-   - 仅靠 DOM 读数或首屏截图无法证明任意动画符合科学规律。首批针对有明确观测办法的关键关系接入专项检查（[`html_sandbox_executor/server.py`](../../duxue-server/html_sandbox_executor/server.py)）；
-   - 以四季公转为例：在固定观察坐标系中暂停于 `0°/90°/180°/270°` 四个公转位置，读取平台控制 SVG 中实际绘制的地轴两端点并应用 SVG 变换矩阵统一坐标，由南极到北极构造单位向量，断言轴穿过地心、四位置方向偏差在容差（约 `1°`）内，且日地连线方位确实随公转变化；太阳高度数值断言单独执行；
-   - 未暴露可靠几何信息的任意 Canvas 或自定义脚本，不采信作者自报方向作为通过依据，应改用可观测简化图或仅呈已审核分步示意。
-
-### 5.4 沙箱与宿主共用的只读状态契约
-
-作者只需在原生控件和实际绘图元素上声明一次。平台从不可变 HTML [解析登记表](../../duxue-server/app/infrastructure/media/stage_state.py)，组装时注入[同一个只读读取器](../../duxue-server/app/infrastructure/media/vendor/mathstage-state.js)（无需作者手写 getter 或埋点；每次返回新对象，修改副本不影响场景）：
+作者只需在控件与结果元素上声明一次，平台由 [`stage_state.py`](../../duxue-server/app/infrastructure/media/stage_state.py) 解析登记表并注入只读读取器 [`mathstage-state.js`](../../duxue-server/app/infrastructure/media/vendor/mathstage-state.js)（`StageShell` 同时自动桥接 `__DX_STAGE_STATE__`）：
 
 | 源码声明 | 本地沙箱检查 | 对话追问可读取 |
 | :--- | :--- | :--- |
-| `input[type=range/number]`，唯一 `data-dx-param`，有限 `min/max`，可选 `data-dx-unit` | 读取操作后实际值（标识字母开头、仅含字母/数字/下划线、最多 40 字符） | 最多 16 个登记数值；普通 id、文本、重复名、非法单位与越界值不导出 |
-| `svg[data-dx-model=orbit]`，标记 `data-dx-sun`、`data-dx-earth` 及南→北直线 `data-dx-axis` | `phase` 滑杆按度定位采样 `0°/90°/180°/270°`，按实际 SVG 变换矩阵校验地轴过地心、方向不变（约 `1°` 内）与日地方位变化，最后恢复滑杆 | 仅返回已登记数值（如 `phase`），不传坐标、DOM 或脚本 |
-| 已有历史场景接口 | 适配旧场景结构检查，不可替代图元实测 | 不传旧场景内部对象 |
-
-> 当前几何专项检查覆盖显式登记的固定视角 SVG；任意 Canvas 与三维世界坐标尚无此保证。登记缺失或采样失败的公转模型不通过专项检查。
+| **输入**：`input[type=range/number]`，唯一 `data-dx-param`，有限 `min/max`，可选 `data-dx-unit` | 读取操作后实际值 | 最多 16 个已登记输入数值 |
+| **输出**：可见元素 `data-dx-output="..."` | 校验有限数；“未定义”/`undefined` 映射为 JSON `null`；隐藏/缺失不当作 0 | 最多 16 个已登记输出数值（不传自由文本、DOM 或轨迹） |
+| **可选数值对照**：`<div hidden data-dx-checks='[...]'>`（上限 4096 字符、6 项） | [`stage_checks.py`](../../duxue-server/html_sandbox_executor/stage_checks.py) 顺序设值校验 `equal`/`ratio`/`opposite`/`conservation`/`undefined`/`approx`，结果入 `stage_checks` 供 Review 参考；交付时剥离 | 不传客户端 |
+| **专项几何模型**：`svg[data-dx-model=orbit]`（`data-dx-sun/earth/axis`） | 采样 `0°/90°/180°/270°`，按实际 SVG 变换矩阵校验地轴过地心且方向稳定（~`1°` 内） | 仅返回已登记数值（如 `phase`） |
 
 ---
 
 ## 六、学生自学、成人授课与单次画面快照追问
 
-**统一生产能力，分别授权。** Ward 仅访问本人有权使用的资源与版本，服务端同时校验角色、所有权、对话可见性与操作权限，严禁借用成人预览接口或伪造授课确认。
+**统一生产能力，分别授权。** Ward 仅访问本人有权使用的资源与版本，严禁借用成人预览接口或伪造授课确认。
 
 ### 6.1 规划前确定保护范围
-
-- **当前开放范围（已落地）**：仅开放学生**自由探索**。[`ward_stage.py`](../../duxue-server/app/application/commands/ward_stage.py) 经 `protected_thread()` 校验——已有受保护任务的对话回到辅导流程，该对话中的互动修订同步拦截，主 Agent 的 `standard` 判断不能解除已有保护。制作前先审核请求，复用 MathStage 工作流与学生视图沙箱，并对实际候选内容检查防代写；失败不发布草稿或成人预览。
-- **版本诚实标记**：学生原理示意不经成人解题器；`delivery_grade=verified` 表示通过交付检查，`ward_approved=true` 表示通过学生审核，版本同时记录 `verification_scope=principle_demo` 与 `verification_status=low_confidence`，不宣称全量科学定量验证。
-
-| 场景 | 处理方式 |
-| :--- | :--- |
-| **自由探索（已开放）** | 无相关受保护任务时，执行离线安全、基础交互烟测、独立内容审核及第五节适用科学核验，无需逐状态防泄题扫描 |
-| **关联受保护任务（目标）** | 沿用 `Tutoring` 答案保护，优先使用抽象关系或替代数据；审核须覆盖原始材料、脚本与内嵌数据、静态降级、可达步骤与关键控件组合，无法排除泄露时不下发动态版本 |
-| **关联不明** | 有受保护任务但引用不清时先澄清或仅用脱离原题的安全示意，绝不凭模型自报“自由探索”解除保护 |
-
-- **成人授课**：沿用[受众交付接口](domain-artifact-workspace.md#受众交付接口)的整份复核，授权与最终展示结果绑定（变更版本或主题后重核）；学生本人自学走独立授权，无需教师先走投屏流程。
+- **学生自由探索（已开放）**：[`ward_stage.py`](../../duxue-server/app/application/commands/ward_stage.py) 经 `protected_thread()` 校验——已有受保护作业任务的对话回到辅导流程并拦截互动修订；学生原理示意不经成人解题器，`ward_approved=true` 须过学生侧审核与防代写检查，失败不交付草稿。
+- **动态讲题学生态物理裁剪**：学生受保护任务下，服务端与 `StageShell`（`allowFullSolution: false`）物理不输出完整解析 Tab 与答案 DOM，绝不只靠 CSS 隐藏。
+- **成人授课**：沿用[受众交付接口](domain-artifact-workspace.md#受众交付接口)的整份复核，授权与最终展示结果绑定；学生本人自学走独立授权。
 
 ### 6.2 追问时由宿主按需拉取一次快照（已落地）
-
-1. **触发**：仅在 App 互动页按住语音追问或 Web 普通对话点击「问问当前画面」时读取一次（语音以按下瞬间画面为准，读取与录音并行，取消即丢弃）。**拖动、播放、切换步骤零主动上报**，不记录连续轨迹，不把拖动次数计为理解进步。
-2. **读取**：Web 与 App 向当前隔离 iframe 发送一次 [`mathstage:read`](../../contracts/render/contract.json)，通过新建 `MessageChannel` 专用端口关联响应并于 **250ms 后关闭**（App 外层另用一次性随机令牌绑定原生回调）；严禁开放任意脚本执行、DOM 抓取或连续订阅。
-3. **绑定与验权**：宿主绑定对话、产物、确切版本与容器实例，按登记表校验参数名、类型、单位与范围。服务端 [`stage_observation.py`](../../duxue-server/app/application/queries/stage_observation.py) 接收 `stage_observation = {thread_id, artifact_id, version, parameters}`（仅含数值，单位与范围由该版本不可变源码确定），再次校验归属、可见消息、双重核验与 `ward_approved` 标记；快照**只进当轮模型上下文**（`previous.stage_observation`），不作授权、科学真值或理解证据，不写入后续修订原始请求，不复用为成人解题缓存。
-4. **失效**：切换对话、版本、作品或关闭页面立即作废待处理请求；超时、无登记控件或异常时照常发送追问，绝不沿用旧值。
+1. **触发**：仅在 App 互动页按住语音追问或 Web 普通对话点击「问问当前画面」时读取一次（取消即丢弃）。**拖动、播放、切换步骤零主动上报**，不记录连续轨迹。
+2. **读取**：Web 与 App 向隔离 iframe 发送一次 [`mathstage:read`](../../contracts/render/contract.json)，经新建 `MessageChannel` 专用端口于 **250ms 后关闭**（App 外层另用一次性随机令牌绑定）；禁任意脚本执行或 DOM 抓取。
+3. **绑定与验权**：服务端 [`stage_observation.py`](../../duxue-server/app/application/queries/stage_observation.py) 接收 `{thread_id, artifact_id, version, parameters, outputs?}`（仅含数值或 `null`），复核归属、可见性与 `ward_approved`；快照**仅进当轮模型上下文**，不作授权或科学真值，不写入修订原始请求；切对话/版本/关页立即作废。
 
 ---
 
 ## 七、圈选式精准局部修订、版本树与阅读态可视化 Diff 协议
 
-> 已落地首版 DOM 块圈选器（[`html_sandbox.py`](../../duxue-server/app/infrastructure/media/html_sandbox.py) Bridge 回传）、版本确认条（接受/回退）与流式墙钟超时兜底。Phase 2A/2B 目标收口以下三项短板：防纯文本 patch 失配静默整页重写、补齐版本树与非全屏布局门禁、补齐阅读态可视化 Diff。
+> 已落地首版 DOM 块圈选器（[`html_sandbox.py`](../../duxue-server/app/infrastructure/media/html_sandbox.py) Bridge 回传）、版本确认条、局部 `patches` 优先与流式墙钟超时兜底；Phase 2A/2B 持续补齐版本树、非全屏布局门禁与阅读态可视化 Diff。
 
 ### 7.1 统一修订协议：`Target × Operation × WriteBoundary` 与 5 类 Typed Ops
+无论通过**圈选元素**还是**纯自然语言**发起修订，均走两阶段协议：**先正交定计划，再打最小切片补丁**。
 
-底层资产保持**标准自包含 HTML / CSS / JS**。无论用户通过**圈选元素**还是**纯自然语言描述**发起修订，均走两阶段协议：**先正交定计划，再打最小切片补丁**。
+1. **持久锚点**：入库前由 [`html_anchors.py`](../../duxue-server/app/infrastructure/media/html_anchors.py) 注入 `data-duxue-block-id="blk-*"` 与 `data-duxue-node-id="node-*"`。
+2. **Stage 1 · 正交修订计划解析**：语义确定 `target`（`scope` / `anchor_ids` / `status`）、`operation`（5 类操作与 `intent_status`）与 `write_boundary`；定位不明或意图不清时**保留原版并反问澄清**。
+3. **Stage 2 · 最小上下文切片与 5 类补丁**：
 
-1. **所见即所写（持久锚点）**：首次入库前由服务端 HTML 解析器（[`html_anchors.py`](../../duxue-server/app/infrastructure/media/html_anchors.py)）注入 `data-duxue-block-id="blk-*"`（顶层块）与 `data-duxue-node-id="node-*"`（段落、单条 KaTeX 公式、独立 SVG 标注）；圈选时高亮真实可编辑粒度，提交携带 `target_block_id`/`target_node_id` 与 `base_version_id`。
-2. **Stage 1 · 正交修订计划解析**：
-   - `target`（改哪里）：`{ scope: "node" | "block" | "multi_block" | "global", anchor_ids: [...], status: "resolved" | "ambiguous" | "not_found" }`（圈选直接 `resolved`，纯描述由模型读 1–2KB 块/节点索引表语义定位，不靠正则）；
-   - `operation`（做什么）：`{ op: "replace_text" | "replace_formula" | "update_css" | "insert_after_block" | "replace_block_html" | "update_block_and_script", intent_status: "clear" | "needs_clarification", clarification_question?: string }`；
-   - `write_boundary`（写入边界）：锁定本轮允许写入的源码区间 / CSS 作用域 / 插入点。定位不明或意图不清时**保留原版并提示澄清，绝不过早动手**；同时按第五节规则判定是否需要重建 `ContentBaseline`。
-3. **Stage 2 · 最小上下文切片与 5 类类型化补丁（不传整页 HTML）**：
+| 补丁类型 | 适用修改 | 落盘与写入边界 |
+| :--- | :--- | :--- |
+| `replace_text` / `replace_formula` | 改文字、推导表述或单条公式 | 定位原始源码 `[start, end)` 直接切片替换，**区外字节零改动** |
+| `update_css` | 改全局或指定块浅/深色配色、布局样式 | 注入/更新 `<style data-duxue-theme-override="1">`，不动 `<body>` 与 `<script>` |
+| `insert_after_block` | 在目标区域后补充 1 问或讲解 | 原子插入新 `<section>`（禁 script/on*），新结论须复核 |
+| `replace_block_html` | 单块卡片重排或局部结构调整 | 替换目标块源码区间 `[start, end)` |
+| `update_block_and_script` | 改交互逻辑或跨块联动 | 复核可写白名单后替换，**强制过 Playwright 真交互与非全屏门禁** |
 
-| 补丁类型 | 适用修改要求 | LLM 返回载荷 | 服务端落盘与写入边界 |
-| :--- | :--- | :--- | :--- |
-| `replace_text` / `replace_formula` | 改文字、改推导表述、改单条公式 | 仅新纯文本或新 LaTeX（禁 HTML/JS） | 解析器定位原始源码 `[start, end)` 直接切片替换，**区外字节零改动** |
-| `update_css` | 改全局或指定块浅/深色主题、配色、浮动样式 | 纯 CSS 规则或 `:root` 变量覆盖 | 注入/更新 `<style data-duxue-theme-override="1">`，不动 `<body>` 与 `<script>` |
-| `insert_after_block` | 在目标区域后补充 1 问和讲解 | 新增单个 `<section>` HTML 片段（禁 script/style/on*） | 自动分配不冲突新锚点并原子插在目标块源码末尾；涉及新结论须独立复核 |
-| `replace_block_html` | 单块卡片重排或局部结构调整 | 目标块内部 HTML 片段（禁 script/style/on*） | 替换目标块源码区间 `[start, end)`，不整页重序列化 |
-| `update_block_and_script` | 改交互逻辑或跨块联动 | 目标块 HTML + 关联 `<script>`（及显式 `linked_blocks`） | 服务端复核可写白名单后替换，**强制过 Playwright 真交互与非全屏布局门禁** |
+4. **硬禁止规则**：局部修订定位失败、意图不明或补丁不合法时**保留原版并显式提示**，严禁局部请求静默降级为整页重写；仅在审稿明确判为结构性/模型级错误（`rewrite_logic` / `regenerate`）时才允许整块或整稿重建。
 
-4. **硬禁止规则**：定位失败、意图不明、补丁不合法或依赖不明时**保留原版并显式提示**，**严禁局部请求静默降级为整页生成（`force_full_html`）**。
-
-### 7.2 连续修订版本树、防冲突与阅读态三层可视化 Diff
-
-- **版本树与写时复核**：每版持久化 `parent_version_id`，前端区分 `accepted_version_id` 与 `preview_version_id`，支持 `A → B → C` 连续迭代与精确撤销回 `B`；在**生成完成、推进版本指针的 DB 事务内（`FOR UPDATE`）再次校验基线**，挡住另一标签页基于 `A` 的并发迟到写入。
-- **非全屏布局可读性门禁**：在非全屏工作台实际面板宽度下连续执行两次局部修订，断言题面无遮挡、动画/直铺可切换、播放/步进键视口内可见可点、控件驱动后读数更新。
-- **三段耗时指标**：按修改类型分层统计定位（Locate）、预览生成（TTLP）与沙箱/复核验证（TTV）的 P50/P95 及意外升级联动比例；仅零脚本风险的纯文本/纯公式开放原位即时预览，后台校验完成后开放「接受」。
-- **三层阅读态可视化 Diff**：
-  - **文字**：自动滚动聚焦改动块并声明触达范围（`仅修改 1 个区域，其余 N 个区域未改动`），原位高亮与词/句级删增，一键切换「修订对比 / 最终效果」；
-  - **公式**：旧公式与新公式均完整排版对照，而非仅标“已更新”；
-  - **图形或动画**：固定到同一块、同一步、同一组滑块值并暂停后按住切换（`v_{parent}` / `v_current`）；旧课件无法恢复状态时退化为同一预设静态快照对比。
+### 7.2 版本树、防冲突与阅读态三层可视化 Diff
+- **版本树与写时复核**：持久化 `parent_version_id`，前端区分 `accepted_version_id` 与 `preview_version_id`；在推进版本指针的 DB 事务内（`FOR UPDATE`）再次校验基线，挡住并发迟到写入（`409`）。
+- **非全屏布局可读性门禁**：在非全屏面板宽度下验证原题无遮挡、播放/步进键视口内可点、控件驱动后读数更新。
+- **三层阅读态 Diff**：文字原位高亮与范围提示；公式新旧双排对照；图形/动画固定同一步/同组参数按住切换（`v_parent` / `v_current`）。
 
 ---
 
-## 八、安全边界、双端兼容与分阶段演进验收
+## 八、安全边界、耗时口径、演进路线与 7 组三态回归基线
 
 ### 8.1 安全边界与双端容器兼容
-1. **沙箱隔离零松动**：所有 `vendor/` 脚本以**本地离线内联**方式注入，严格维持 `<iframe sandbox="allow-scripts">`（禁 `allow-same-origin`）与 CSP `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;`。
-2. **前端 L1–L4 零侵入**：沙箱内部渲染与验收升级对 Web `MathStageHost` 和 Flutter `webview_flutter` 透明；新增宿主通信必须先在 [`contracts/render/contract.json`](../../contracts/render/contract.json) 登记（当前含 `mathstage:ready/size/heartbeat/error/read` 等）。
+1. **沙箱隔离零松动**：所有 `vendor/` 脚本以**本地离线内联**方式注入，严格维持 `<iframe sandbox="allow-scripts">`（禁 `allow-same-origin`）与零外网 CSP `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;`。
+2. **前端 L1–L4 零侵入**：沙箱内部渲染与验收升级对 Web `MathStageHost` 和 Flutter `webview_flutter` 透明；新增宿主通信须先在 [`contracts/render/contract.json`](../../contracts/render/contract.json) 登记。
 3. **单文件体积预算**：维持 `MAX_RAW_HTML_BYTES` 上限保护。
 
-### 8.2 分阶段演进路线与验收目标
+### 8.2 实测校准的耗时预期与质量验收口径
+基于本地实测校准（`qwen4-max` 正文速度 ~99 token/s），壳画分离 + `StageShell`/`StageKit` 默认启用后，Author 正文压至 2.5K–3.5K token，单次局部补丁仅需 13–21 秒：
 
-| 阶段 | 核心交付 | 状态与最低验收条件 |
+| 场景 / 指标 | 目标 P50 | 优化目标 P50 |
+| :--- | ---: | ---: |
+| **已核验黄金母版快检交付** | ≤ 10 秒 | ≤ 6 秒 |
+| **开放原理探索（跳过求解）** | ≤ 45 秒 | ≤ 30 秒 |
+| **考试大题 · 首份已核验教学解析可读**（宿主原题卡自动展开） | ≤ 25 秒 | ≤ 15 秒 |
+| **考试大题 · 互动舞台就绪** | ≤ 60 秒 | ≤ 45 秒 |
+| **局部语法/样式修订（`local_patch`）** | ≤ 20 秒 | ≤ 12 秒 |
+| **几何/逻辑整块修复（`rewrite_logic`）** | ≤ 30 秒 | ≤ 20 秒 |
+
+### 8.3 分阶段演进状态
+
+| 阶段 | 状态 | 核心交付 |
 | :--- | :--- | :--- |
-| **Phase 1：原生 Web 主路径 + 原生 DOM 真交互烟测** | 单一原生 Web 主路径、11 类交互枚举、分级路由（仅 `arith` 快路径）、Playwright 原生 DOM 烟测 + `pageerror` 堆栈、初版 DOM 圈选与版本确认条 | **已完成**：K12 回归样例集记录首通率/修复通过率、第 0 步无剧透与历史 `board-v1`/`reactive` 兼容全绿 |
-| **Phase 1.5：学生自由探索 + 统一作品协议 + 双端画面追问** | 统一 `/v1/artifacts` 绘本与互动版本管理、`ward_stage.py` 自由探索与 `protected_thread` 拦截、`stage_state.py` + `mathstage-state.js` 公转 SVG 专项检查、Web/App `mathstage:read` 单次追问 | **已完成（2026-12-17）**：双端可创建/修订/撤销/保存并重新打开，连续拖动零上报、追问单次拉快照且迟到不串台，公转 SVG 地轴方向错误被拦截 |
-| **Phase 2A：金标准局部修订 + 版本树 + 阅读态 Diff** | 持久锚点注入、`replace_text`/`replace_formula` 源码区间替换（禁静默整页降级）、`parent_version_id` 版本树与事务写时复核、阅读态文字/公式 Diff、非全屏布局门禁 | **当前优先**：`A → B → C` 连续迭代、撤销精确回 `B`、区外源码字节零改动、迟到写入 `409`、记录 TTLP/TTV 的 P50/P95 |
-| **Phase 2B：通用 `ContentBaseline` / `Grounding` 解耦 + 分级定量核验 + 完整 Typed Ops** | 无题面探索按需 `Grounding`（兼容旧求解基线）、日照几何与电路独立定量断言、`update_css`/`insert_after_block`/`update_block_and_script` 与动画同态对比、受保护任务动态演示防泄题审核 | **目标规划**：无题图可生成四季演示不拒答；二次函数仍跑求解核验；数字对但地轴方向错拦截；受保护任务防泄题验收通过后开放 |
-| **Phase 3：高难多级隐式几何约束按需评估** | 仅在真实业务确认高考/竞赛级多级隐式几何压轴题刚需时，按需评估轻量数值约束求解能力 | **远期按需**：不污染原生 Web 主路径与常规 K12 首通率 |
+| **Phase 1–1.5（标准 Web 主路径 + 学生探索 + 快照追问）** | **已落地** | 原生 Web 单一主路径、11 类交互枚举、`/v1/artifacts` 统一生命周期、Ward 自由探索、`stage_state` 公转检查与 `mathstage:read` 单次追问 |
+| **v4 Phase 1–2（科学核验红线 + `StageShell`/`StageKit` + 首版母版）** | **已落地** | Pillow 多态连环图、`review.v2` 四态科学阻断（禁错误摘要降级）、离线 `StageShell` + `StageKit Core` + 曹冲称象 6 阶段黄金母版 |
+| **v4 Phase 3（双形态分流 + 壳画全量切流 + 防漂移 + 错误分流）** | **已落地** | `teaching_mode`（`plan.v7`）、宿主原题卡（含全屏浮层）与核验解析自动先展、下线 `data-dx-path`、假滑块拦截与探索拒纯翻页、Author 默认强制 `StageShell`+`StageKit`（含高阶几何/物理原语）、`review.v3` `repair_scope` 分流修复、`LATEST_CONTRACTS` 契约漂移检测器 |
+| **后续演进（Phase 4 & 局部修订 2A/2B）** | **按收益推进** | 扩展高频黄金母版库（面积割补/勾股/凸透镜/碰撞等）、数学/物理/生物确定性积木、阅读态可视化 Diff、通用 `ContentBaseline` 与受保护任务防泄题动态演示 |
 
-> **贯穿验收的四季场景**：北纬 40° 固定观察位置，分别切换两次至日与春秋分。地轴倾角设为 0° 时，圆轨道简化模型下四位置正午太阳高度均约 50°；恢复约 23.44° 后，北半球夏至约 73.44°、冬至约 26.56°。学生可观察差异并在追问时自动带上当前参数；若 UI 数字正确但地轴随公转始终指向太阳，仍判定演示错误并拦截。
+### 8.4 7 组三态核心回归样例（正确对照 + 必检反例 + 缺失观测）
+
+每组回归须同时包含：**正确版（须通过）**、**已知错误反例（须零漏放拦截）**与**移除关键观测版（须补证或返回 `insufficient_evidence`，绝不误判通过）**。
+
+| 样例 | 必须检出的重大科学/交互反例 | 正确对照必须验证的关系 |
+| :--- | :--- | :--- |
+| **1. 曹冲称象** | 加载上浮、吃水超船高、红线固定屏幕不随船动 | 重载下沉、卸载回升、记号随船、等重恢复水线、联合参数可达 |
+| **2. 楞次定律** | 磁极靠近时解说与磁通变化或几何方向矛盾 | 固定参照系下 N/S 极靠近、远离、静止与翻转方向一致 |
+| **3. 导数与极限** | 将 $\Delta x=0$ 替换为极小正数输出割线读数，或将 `NaN` 伪装成无定义 | 零点处割线显式 `kit.undef()`，切线斜率独立准确表达 |
+| **4. 四季成因** | 地轴随公转始终指向太阳 | 固定参考系下 4 位置地轴方向稳定、倾角 0° 与 23.44° 差异正确 |
+| **5. 孟德尔遗传** | 抽样计数、图表与解说来自不同批次，或读快照触发重抽 | 同批数据强一致，追问读当批真实计数且不重抽 |
+| **6. 凸透镜成像** | $u=f$ 焦点处画有限实像、倒正或光路箭头方向错误 | $u>2f$、$u=2f$、$f<u<2f$、$u=f$、$u<f$ 的虚实、倒正与大小正确 |
+| **7. 弹性碰撞链（三问）** | 第 3 问质量比滑块调 $k=1/6$ 仍显示固定结果（假滑块）；每步清空重建 DOM 瞬移无接触过程；下一步覆盖清空上一步；首屏缺原图或漏小问 | 同题三版对照（讲题 / 探索 / 讲题附拓展）：原图与三问完整；自上而下累积推导回看不丢进度；碰撞可见接近/接触/分离与无穿透；主线锁定 $M=3m$，拓展 $k=1,3,6$ 真实按 $\frac{1-k}{1+k}v_0$ 联动 |

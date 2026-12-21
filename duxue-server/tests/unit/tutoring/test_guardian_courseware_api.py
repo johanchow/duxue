@@ -391,3 +391,94 @@ def test_temporary_courseware_photos_fallback_reads_attachment_keys(monkeypatch)
     photos = photos_res.json()["photos"]
     assert len(photos) == 1
     assert base64.b64decode(photos[0]) == raw_png
+
+
+def test_revise_courseware_from_turn_does_not_mutate_conversation_version(monkeypatch):
+    """Agent-turn revision must not bump thread.version or write a duplicate turn (avoids 409 self-conflict)."""
+    from uuid import UUID
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+
+    from app.infrastructure.persistence.artifact_tables import artifacts as coursewares
+    from app.infrastructure.persistence.artifact_tables import receipts, versions
+    from app.infrastructure.persistence.models import (
+        ConversationThread,
+        GuardianConversationTurn,
+    )
+    from app.infrastructure.persistence.pg_courseware import PgCoursewareRepository
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    coursewares.create(engine)
+    versions.create(engine)
+    receipts.create(engine)
+    ConversationThread.__table__.create(engine)
+    GuardianConversationTurn.__table__.create(engine)
+    repo = PgCoursewareRepository(engine)
+    cmds = MentorCoursewareCommandService(repo)
+    monkeypatch.setattr(gc_api, "_repo", repo)
+    monkeypatch.setattr(gc_api, "_commands", cmds)
+    monkeypatch.setattr(gc_api, "_queries", MentorCoursewareQueryService(repo, InMemoryProductionStatusStore()))
+
+    owner = uuid4()
+    thread_id = str(uuid4())
+    with Session(engine) as db:
+        db.add(ConversationThread(id=thread_id, guardian_id=str(owner), title="曹冲称象", version=2))
+        db.commit()
+
+    client = _make_client([owner], repo)
+    cid = client.post(
+        "/guardian/courseware",
+        json={"command_id": "init-turn-rev", "prompt_text": "曹冲称象"},
+    ).json()["courseware_id"]
+    v1 = client.get(f"/guardian/courseware/{cid}").json()
+
+    dispatched: list[dict] = []
+    monkeypatch.setattr(gc_api, "_dispatch_revision", lambda **kwargs: dispatched.append(kwargs))
+
+    result = gc_api.revise_courseware_from_turn(
+        guardian_id=owner,
+        courseware_id=UUID(cid),
+        command_id="turn-rev-cmd-1",
+        instruction="把操作步骤拆清晰",
+        base_version_no=1,
+        expected_state_revision=v1["state_revision"],
+        thread_id=thread_id,
+    )
+    assert result["courseware_id"] == cid
+    assert result["revision_id"]
+    assert len(dispatched) == 1
+    assert dispatched[0]["thread_id"] == thread_id
+
+    # ConversationThread.version must remain unchanged (2) and no duplicate turn inserted
+    with Session(engine) as db:
+        thread = db.get(ConversationThread, thread_id)
+        turns = db.query(GuardianConversationTurn).filter_by(thread_id=thread_id).all()
+        assert thread.version == 2
+        assert turns == []
+
+    # Standalone POST /revisions with explicit conversation_id still writes the receipt turn
+    cmds.fail_production(
+        courseware_id=UUID(cid),
+        revision_id=result["revision_id"],
+        reason_code="model_timeout",
+    )
+    after_fail = client.get(f"/guardian/courseware/{cid}").json()
+    standalone = client.post(
+        f"/guardian/courseware/{cid}/revisions",
+        json={
+            "command_id": "standalone-rev-1",
+            "instruction": "独立修订",
+            "base_version_no": 1,
+            "expected_state_revision": after_fail["state_revision"],
+            "conversation_id": thread_id,
+        },
+    )
+    assert standalone.status_code == 202
+    with Session(engine) as db:
+        thread = db.get(ConversationThread, thread_id)
+        turns = db.query(GuardianConversationTurn).filter_by(thread_id=thread_id).all()
+        assert thread.version == 3
+        assert len(turns) == 1
+        assert turns[0].content == "独立修订"

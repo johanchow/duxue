@@ -29,7 +29,7 @@
 
 ## 二、Domain Inventory
 
-全系统共 **10 个活跃 Domain**（原 `Planning` 已彻底退场；原 `Companion Orchestration` 收缩为极薄的 `Conversation` 对话载体，避免与 `Tutoring` 重叠）：
+全系统共 **10 个活跃 Domain**（原 `Planning` 已彻底退场；原 `Companion Orchestration` 收缩为管理线程与实时对谈生命周期的 `Conversation`，避免与 `Tutoring` 重叠）：
 
 | # | Domain | 类型 | 拥有的语言、模型与规则 / 非目标 | 上游 / 下游与集成 |
 |---|---|---|---|---|
@@ -42,7 +42,7 @@
 | 7 | Behavior Analysis | Supporting | ObservationWindow、ObservationDay、物理活动与被动学段；不判断主观感受、作业完成或掌握 | Device Query → 本域；`ObservationRevisionPublished.v1` + Query ACL → Study/Evaluation |
 | 8 | Evaluation | Core | 晚间客观汇总报告（有证据的学习活动、独立解题凭证、好奇心与创作足迹）；原 Ward `SelfReview` 自述已退场；不反写画像 | Behavior/Study/Tutoring/ArtifactWorkspace → 本域；授权报告 Query → Guardian/Coach 与成人工作台（只读） |
 | 9 | Memory & Understanding | Core | LearningEvidence、EpisodicMemory、`Interest Signal`（含自由创作足迹）与长期客观画像；不拥有 Runtime Working Memory；严禁成人工作台隐式写回 | 已确认客观事实与兴趣信号 → 本域；`MemoryBundle` Query ACL → Tutoring/Evaluation 及显式受权成人工作台（严格只读） |
-| 10 | Conversation（原 Companion） | Supporting | 极薄双端多对话载体：`ConversationThread`（按 `owner_id + owner_role` 支持 `1:N` 多对话，默认 1 个、按需新建/切换/删除）、`AgentRun`、`history_generation` 与关闭词汇表交互信封；Application 层由 `EduAgentOrchestrator` + `RolePolicy` 编排；不拥有 `EduArtifact`、`TutoringSession` 或业务教学规则 | Identity/Study/Memory/Evaluation 只读 ACL；委派 Tutoring / ArtifactWorkspace / ProblemSolving |
+| 10 | Conversation（原 Companion） | Supporting | 双端对话管理。`LiveTalkSession` 与 `ConversationThread` 是独立聚合根。线程（按 `owner_id + owner_role` 支持 `1:N` 多对话，默认 1 个、按需新建/切换/删除）、`AgentRun`、`history_generation` 与关闭词汇表交互信封；Application 层由 `EduAgentOrchestrator` + `RolePolicy` 编排；不拥有 `EduArtifact`、`TutoringSession` 或业务教学规则 | Identity/Study/Memory/Evaluation 只读 ACL；委派 Tutoring / ArtifactWorkspace / ProblemSolving |
 
 `EduAgentOrchestrator` 是 Application 的 Process Manager，不是额外 Domain 或 Aggregate Root。Working Memory 属于运行态上下文。`LearningFactRecorded.v1` 与 `CreationFootprintRecorded.v1` 是 Published Language。
 
@@ -150,5 +150,5 @@ API 负责协议接入，不操作 ORM。Domain 不调用模型、数据库或�
 | ArtifactWorkspace | [domain-artifact-workspace](domain-artifact-workspace.md) | `EduArtifact` 多形态产物（泛化既有 `MentorCourseware` 基线）、版本链、Patch 修订、保存与 `MathStage` 隔离渲染 |
 | Evaluation | [domain-evaluation](domain-evaluation.md) | `SelfReview` 退场；聚焦晚间分口径汇总报告、解题凭证与创作足迹 |
 | Memory & Understanding | [domain-memory](domain-memory.md) | 客观证据账本、Episode/Signal/Profile；新增自由创作 `Interest Signal` 与成人受权只读 |
-| Conversation（原 Companion） | [domain-conversation](domain-conversation.md) | `1:N` 多对话载体（`ConversationThread` / `AgentRun` / 交互信封）+ Application 层 `EduAgentOrchestrator` 与代码级 `RolePolicy` |
+| Conversation（原 Companion） | [domain-conversation](domain-conversation.md) | `1:N` 多对话与实时对谈（`ConversationThread` / `LiveTalkSession` / `AgentRun` / 交互信封）+ Application 层 `EduAgentOrchestrator` 与代码级 `RolePolicy` |
 | Identity & Relationship | [design-server](design-server.md) | 沿用既有身份/关系/授权，演进支持 `teacher` 角色独立使用工作台 |

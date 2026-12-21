@@ -10,10 +10,11 @@ import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
-    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem"}
+    {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem", "kit", "shell"}
 )
 PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -42,6 +43,21 @@ PRIMITIVE_CATALOG: tuple[dict[str, str], ...] = (
     },
 )
 PRIMITIVE_DOCS: dict[str, str] = {
+    "shell": (
+        "统一离线交互壳 `shell`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageShell`）：\n"
+        "严禁手写整页 CSS 布局、顶栏 Tab、推导列表或重置按钮！直接调用 `window.MathStageShell.mount('#dx-app', config)`：\n"
+        "- 互动探索模式：`{ composition: 'single_stage'|'continuous_scene', controlsTitle, stages: [{id,label}], readouts: [{key,label,unit,outputKey,digits}], controls: [{id,kind:'slider'|'stepper'|'action'|'presets', ...}] }`；\n"
+        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula}]}], allowFullSolution, fullSolution, extension?: {enabled,label,title,readouts,controls}, onChange, onExtensionAction }`。\n"
+        "自动接管响应式双视口布局、自上而下累积推导、切问进度保持、原题/拓展隔离与 `__DX_STAGE_STATE__`。"
+    ),
+    "kit": (
+        "科学绘图与时间调度底座 `kit`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageKit`）：\n"
+        "- 世界坐标（x 向右、y 向上，消灭 SVG y 轴倒置）：`const world = kit.createWorld({ container: shell.stageRoot, width, height, xRange, yRange })`，提供 `clear/axes/line/rect/polygon/arrow/curve/point/label/toPx/toWorld/bindDrag` 与 `kit.COLORS`；\n"
+        "- **高阶几何/物理确定性原语（严禁手算旋转/对称公式与手排多边形顶点）**：`kit.midpoint(a,b)`、`kit.rotatePoint(pt, center, rad)`、`kit.rotatePoints(pts, center, rad)`、`kit.reflectPoint(pt, lineA, lineB)`、`kit.reflectPoints(pts, lineA, lineB)`、`kit.translatePoints(pts, dx, dy)`、`kit.orderCCW(pts)`（防轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp(a,b,t)`、`kit.clamp(v,lo,hi)` 与矢量 `kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`；\n"
+        "- 极简数值与故障区分：正常值直接返回有限 `number`，数学无定义用 `kit.undef('原因')`，未测量用 `kit.pending('待测')`（原生 `NaN`/`Infinity` 自动判故障阻断）；\n"
+        "- 过程动画轻量时间轴：`const tl = kit.timeline({ duration, events: [{at:0.5, label:'碰撞接触', pauseMs:350}], onFrame(progress, ev) { ... } })`（自动支持播放/暂停/重播/倍速与沙箱 `seek` 中间帧采样）；\n"
+        "- 单源驱动：`kit.run({ shell, initialState, update, compute, draw })`。"
+    ),
     "reactive": (
         "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动登记至 `window.__MATHSTAGE_CONTROLS__` 供沙箱真实交互验收；严禁手写假 `store` 绕过）：\n"
         "- 状态读写：`const store = window.MathStageReactive.createStore({ a: 1, showAux: true, step: 0 })`；`store.get('a')`（单项）、`store.snapshot()`（全量快照）、`store.derived('delta', s => ...)`、`store.subscribe(snap => { ... })`、`store.set(k, v)` / `store.patch({...})` / `store.reset()`\n"
@@ -157,6 +173,13 @@ _STATIC_VIOLATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"\b(?:window\.(?:parent|top|opener)|parent\.postMessage|top\.postMessage)\b"),
     ),
     (
+        "禁止篡改平台 StageShell 外壳或 StageKit 故障审计钩子",
+        re.compile(
+            r"\b(?:__MATHSTAGE_SHELL_INTACT__|__MATHSTAGE_KIT_FAULTS__|__MATHSTAGE_TIMELINE__)\s*=|data-dx-shell-(?:root|progress|stage|controls|reset)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "禁止访问 Cookie 或浏览器持久化存储 (document.cookie / localStorage / sessionStorage / indexedDB)",
         re.compile(r"\b(?:document\.cookie|localStorage|sessionStorage|indexedDB)\b"),
     ),
@@ -169,6 +192,9 @@ _STATIC_VIOLATION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 _KATEX_FONT_URL_RE = re.compile(r"url\([^)]*fonts/[^)]*\)", re.IGNORECASE)
 _KATEX_AUTO_RENDER_INIT = """
 (function(){
+  if (window.katex && typeof window.renderMathInElement === 'function' && !window.katex.renderMathInElement) {
+    window.katex.renderMathInElement = window.renderMathInElement;
+  }
   function runKaTeX(){
     if (typeof window.renderMathInElement === 'function') {
       window.renderMathInElement(document.body, {
@@ -528,6 +554,8 @@ class SandboxPrerunResult:
     passed: bool
     errors: tuple[str, ...] = ()
     screenshot_data_url: str | None = None
+    storyboard_data_url: str | None = None
+    frame_labels: tuple[str, ...] = ()
     text_preview: str = ""
     stage: str = "ok"
     interactions_tested: int = 0
@@ -879,7 +907,7 @@ def assemble_sandbox_html(
     if uses_board:
         head_parts.append(_offline_jsxgraph_head_block())
         head_parts.append(_offline_primitive_head_block("board-v1"))
-    for primitive in ("arith", "geom", "physics", "chem"):
+    for primitive in ("kit", "shell", "arith", "geom", "physics", "chem"):
         if primitive in libs:
             head_parts.append(_offline_primitive_head_block(primitive))
     injection = "\n".join(head_parts) + "\n"
@@ -912,6 +940,49 @@ def check_html_static_safety(html_document: str) -> list[str]:
         if pattern.search(html_document):
             violations.append(message)
     return violations
+
+
+class _StageStructure(HTMLParser):
+    """Locate broken start tags before the browser silently recovers the markup."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.errors: list[str] = []
+        self.ids: dict[str, bool] = {}
+
+    def handle_starttag(self, tag, attrs):
+        line, column = self.getpos()
+        location = f"第 {line} 行第 {column + 1} 列 <{tag}>"
+        raw = self.get_starttag_text()
+        # An encoded script example, a script string and a real start tag differ.
+        # Only flag literal markup captured inside this element's own attribute.
+        if "<script" in raw[1:].lower():
+            for name, value in attrs:
+                if value and re.search(r"</" + re.escape(tag) + r"\s*>.*?<script(?=[\s>])", value, re.IGNORECASE | re.DOTALL):
+                    self.errors.append(
+                        f"{location} 属性 {name} 吞入结束标签和脚本，检查属性闭合引号；"
+                        "先恢复脚本执行，再核对事件绑定"
+                    )
+                    break
+        props = dict(attrs)
+        key = props.get("id")
+        if key:
+            control = tag in {"input", "select", "button", "output"} or any(
+                attr in props for attr in ("data-dx-output", "data-dx-param", "data-draggable")
+            )
+            if key in self.ids and (control or self.ids[key]):
+                self.errors.append(f"{location} 交互元素 ID 重复: {key[:80]}")
+            self.ids[key] = control
+
+
+def _structure_errors(source: str) -> list[str]:
+    parser = _StageStructure()
+    try:
+        parser.feed(source)
+        parser.close()
+    except (ValueError, AssertionError):
+        return ["HTML 结构解析失败，请检查标签和属性是否闭合"]
+    return parser.errors[:3]
 
 
 def _common_leading_spaces(lines: Sequence[str]) -> str:
@@ -1042,6 +1113,7 @@ def _prerun_via_socket(
     capture_screenshot: bool,
     learning_actions: Sequence[dict] = (),
     require_direct_interaction: bool = False,
+    teaching_mode: str | None = None,
 ) -> SandboxPrerunResult:
     """Dispatch prerun to the dedicated offline warm-Chromium container over Unix Domain Socket."""
     payload = (
@@ -1052,6 +1124,7 @@ def _prerun_via_socket(
                 "timeout_ms": timeout_ms,
                 "capture_screenshot": capture_screenshot,
                 "require_direct_interaction": require_direct_interaction,
+                **({"teaching_mode": teaching_mode} if teaching_mode else {}),
             },
             ensure_ascii=False,
         ).encode("utf-8")
@@ -1083,6 +1156,8 @@ def _prerun_via_socket(
             passed=data.get("passed") is True,
             errors=tuple(str(e) for e in (data.get("errors") or ())),
             screenshot_data_url=data.get("screenshot_data_url"),
+            storyboard_data_url=data.get("storyboard_data_url"),
+            frame_labels=tuple(str(x) for x in (data.get("frame_labels") or ())),
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
             stage_checks=tuple(data.get("stage_checks") or ()),
@@ -1107,11 +1182,16 @@ def prerun_html_sandbox(
     socket_path: str | None = None,
     require_direct_interaction: bool = False,
     stylesheet: str = "",
+    teaching_mode: str | None = None,
 ) -> SandboxPrerunResult:
     """Run static safety checks and offline headless Chromium verification (UDS container or local)."""
     violations = check_html_static_safety(html_document)
     if violations:
         return SandboxPrerunResult(passed=False, errors=tuple(violations), stage="static_safety")
+
+    structure_errors = _structure_errors(html_document)
+    if structure_errors:
+        return SandboxPrerunResult(passed=False, errors=tuple(structure_errors), stage="html_structure")
 
     from app.infrastructure.media.scene_spec import (
         extract_embedded_scene_spec,
@@ -1146,6 +1226,7 @@ def prerun_html_sandbox(
             timeout_ms=timeout_ms,
             capture_screenshot=capture_screenshot,
             require_direct_interaction=require_direct_interaction,
+            teaching_mode=teaching_mode,
         )
 
     # Local development uses the same process watchdog as the dedicated UDS container.
@@ -1159,11 +1240,14 @@ def prerun_html_sandbox(
             "timeout_ms": timeout_ms,
             "capture_screenshot": capture_screenshot,
             "require_direct_interaction": require_direct_interaction,
+            **({"teaching_mode": teaching_mode} if teaching_mode else {}),
         }, timeout_seconds=max(timeout_ms / 1000.0 + 2.0, 3.0))
         return SandboxPrerunResult(
             passed=result.get("passed") is True,
             errors=tuple(result.get("errors") or ()),
             screenshot_data_url=result.get("screenshot_data_url"),
+            storyboard_data_url=result.get("storyboard_data_url"),
+            frame_labels=tuple(str(x) for x in (result.get("frame_labels") or ())),
             text_preview=result.get("text_preview", ""),
             stage=result.get("stage", "browser_prerun"),
             stage_checks=tuple(result.get("stage_checks") or ()),

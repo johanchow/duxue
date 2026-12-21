@@ -392,26 +392,47 @@ def execute_turn(
                     if documents:
                         # The workbench opens the first artifact returned in a turn.
                         # Give a completed original-image annotation priority over its report.
-                        ordered_documents = sorted(
-                            documents,
-                            key=lambda doc: not (
-                                len(doc.blocks) == 1
-                                and doc.blocks[0].get("source_op") == "image_annotate"
-                                and doc.blocks[0].get("direct_image_export") is True
+                        doc_targets = (
+                            list(composite.document_targets)
+                            if composite is not None and len(composite.document_targets) == len(documents)
+                            else [None] * len(documents)
+                        )
+                        ordered_pairs = sorted(
+                            zip(documents, doc_targets, strict=True),
+                            key=lambda pair: not (
+                                len(pair[0].blocks) == 1
+                                and pair[0].blocks[0].get("source_op") == "image_annotate"
+                                and pair[0].blocks[0].get("direct_image_export") is True
                             ),
                         )
-                        created = [
-                            workspace_documents.create(
-                                writer,
-                                doc,
-                                principal.user_id,
-                                row,
-                                input_keys,
-                                role=role,
-                                material_refs=[ref.wire() for ref in body.material_refs],
+                        refs_wire = [ref.wire() for ref in body.material_refs]
+                        created = []
+                        for doc, target_id in ordered_pairs:
+                            if target_id:
+                                try:
+                                    created.append(
+                                        workspace_documents.revise_from_document(
+                                            writer,
+                                            doc,
+                                            principal.user_id,
+                                            target_id,
+                                            material_refs=refs_wire,
+                                        )
+                                    )
+                                    continue
+                                except HTTPException:
+                                    pass
+                            created.append(
+                                workspace_documents.create(
+                                    writer,
+                                    doc,
+                                    principal.user_id,
+                                    row,
+                                    input_keys,
+                                    role=role,
+                                    material_refs=refs_wire,
+                                )
                             )
-                            for doc in ordered_documents
-                        ]
                         artifacts = [
                             {
                                 "artifact_id": item["artifact_id"],
@@ -456,7 +477,7 @@ def execute_turn(
                                     answer["courseware_prompt"] = composite.courseware_prompt
                             if composite.partial_failure_note:
                                 answer["partial_failure"] = True
-                            if any((doc.context or {}).get("audio_delivery_failed") for doc in ordered_documents):
+                            if any((doc.context or {}).get("audio_delivery_failed") for doc, _ in ordered_pairs):
                                 from app.application.capabilities.creative.audio_tools import (
                                     AUDIO_UNAVAILABLE,
                                 )
@@ -563,4 +584,32 @@ def speech(
         raise HTTPException(503, {"code": "tts_error", "reason": error.code}) from error
     return Response(
         content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store"}
+    )
+
+
+class InlineSpeakRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=200)
+    locale: str = Field(default="en-US", min_length=2, max_length=16)
+    rate: float = 1.0
+
+
+@router.post("/speech/speak")
+def speak_inline(
+    body: InlineSpeakRequest,
+    _principal: Annotated[Principal, Depends(current_guardian)],
+):
+    rate = canonical_rate(body.rate)
+    if rate is None:
+        raise HTTPException(400, "unsupported speech rate")
+    try:
+        audio = AliyunSpeechSynthesizer().synthesize(
+            text=body.text, locale=body.locale, rate=rate
+        )
+    except SpeechSynthesisError as error:
+        raise HTTPException(503, {"code": "tts_error", "reason": error.code}) from error
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "private, max-age=3600"},
     )

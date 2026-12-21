@@ -40,6 +40,9 @@
 
 ## 注意
 
+- PR #153 的 MathStage 回归需用可交付的舞台夹具覆盖单课件全屏入口，并校验教师预览和学生授课请求的舞台 ID。静态材料的复核与分步揭示由打印和连讲测试覆盖。服务端规划按 `CoursewareIntent` 字段断言，审稿修复的观测测试需覆盖初稿和两次复检。参见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md)。
+- 连讲权限失败的浏览器断言限定在交付区内，避免匹配到 Next.js 的全局路由播报元素。
+
 - 2026-11-17 07:37:37–07:37:59（上海）画图请求诊断 trace `810cea0707c5190ef71890658fcf9616`：用户明确“帮我画图理解”，两次导师原始JSON均未含visual，visual_schema=absent、visual_dropped=null，最终服务端仅返回文字，非App丢图。首版直接给出82被final_answer拦截，修复轮去掉答案但仍只教用户自己画；未触发missing_visual_redraw。当前补图条件只覆盖正文出现特定二维TeX标记且无visual，未将显式画图意图纳入交付验收。后续应由模型/独立Judge判定视觉交付需求并受控补图，不能用关键词语义门禁；仅诊断记录，未改代码/配置或部署。
 
 - 2026-11-17 07:28:36–07:28:59（上海）复查 trace `5153c17bcbb93284addd8560f8a6fb58`：同生产实例 `70ec610a-81ad-47de-9697-eabc7452bfbf`，两次正常模型输出分别含 `(9-1)×4`、`9×4-4`，均在 candidate_schema 因 invalid_calculation_syntax 拒绝，审核 skipped。上一轮符号兼容修复仍在本地未提交/部署；本地两式均得32。重试还把 student_answer 从32改为34，属于待独立图片审核核实的转写漂移，不能将语法修复等同教学/视觉审核已通过。本轮只诊断，未部署。

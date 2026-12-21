@@ -409,3 +409,18 @@ def produce_courseware_revision(
         )
     finally:
         otel_context.detach(token)
+
+
+@celery_app.task(name="duxue.recover_live_talk")
+@_observed_task
+def recover_live_talk():
+    from app.application.capabilities.live_talk.service import recover
+    from app.bootstrap.live_talk import get_provider
+    if os.getenv("LIVE_TALK_UNRECORDED_AGENT_ID"):
+        with SessionLocal() as db:
+            recover(db, get_provider())
+
+
+celery_app.conf.beat_schedule["recover-live-talk"] = {
+    "task": "duxue.recover_live_talk", "schedule": 15.0,
+}

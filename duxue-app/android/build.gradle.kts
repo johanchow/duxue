@@ -1,5 +1,12 @@
 allprojects {
     repositories {
+        maven("https://maven.aliyun.com/repository/releases") {
+            content {
+                includeGroup("com.aliyun.auikits.android")
+                includeGroup("com.aliyun.aio")
+                includeGroup("com.aliyun.aio.keep")
+            }
+        }
         google()
         mavenCentral()
     }

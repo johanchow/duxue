@@ -31,33 +31,129 @@ from app.infrastructure.ai import components
 logger = logging.getLogger(__name__)
 
 
+def _run_talk_plan_search(search_args: dict[str, Any]) -> dict[str, Any]:
+    from app.infrastructure.ai.learning_search import LearningSearch
+
+    query = str(search_args.get("query") or "").strip()
+    purpose = str(search_args.get("learning_purpose") or "live talk preparation").strip()
+    if not query:
+        return {"query": "", "status": "empty", "results": []}
+    try:
+        raw = LearningSearch().search(
+            {"mode": "web", "query": query, "learning_purpose": purpose}
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("live_talk.web_search failed query=%r err=%s", query[:80], exc)
+        return {"query": query, "status": "unavailable", "results": []}
+    return {"query": query, "status": "ok", "data": raw}
+
+
 def proposal(unit, payload, images=None):
+    max_talk_searches = 2
+
     def invoke(state):
         spec = components.COMPONENTS.get(unit)
+        turn_payload = dict(payload)
+        if unit == "edu.talk-plan" and state is not None:
+            prior_searches = state.get("search_results") or []
+            if prior_searches:
+                turn_payload["search_results"] = prior_searches
+            turn_payload["remaining_search_budget"] = max(
+                0, max_talk_searches - len(prior_searches)
+            )
         try:
             raw = components.invoke_json_component(
-                spec=spec, user=build_context(unit, payload=payload, images=images)
+                spec=spec, user=build_context(unit, payload=turn_payload, images=images)
             )
-        except ModelGatewayError as error:
-            if str(error) != "invalid_model_candidate":
+            return UNITS[unit].model_validate(raw)
+        except (ModelGatewayError, ValueError) as error:
+            if isinstance(error, ModelGatewayError) and str(error) != "invalid_model_candidate":
                 raise
+            unit_def = load_definitions().units.get(unit)
+            schema_props = (
+                unit_def.output_schema.get("properties")
+                if unit_def and isinstance(unit_def.output_schema, dict)
+                else None
+            )
+            allowed_fields = (
+                list(schema_props)
+                if isinstance(schema_props, dict) and schema_props
+                else list(UNITS[unit].model_fields)
+            )
             corrected = {
-                **payload,
-                "required_output_fields": list(UNITS[unit].model_fields),
-                "validation_error": "上一次结构错误。仅输出当前步骤要求的 JSON 字段。",
+                **turn_payload,
+                "required_output_fields": allowed_fields,
+                "validation_error": (
+                    "上一次结构或字段不符合 Schema：仅允许输出顶层字段 "
+                    f"{allowed_fields}；联网检索须嵌套在 search 字段内 "
+                    '{"search":{"mode":"web","query":"...","learning_purpose":"..."}}，'
+                    "勿把 mode/query 放顶层；就绪态须同时提供 goal、method、material、"
+                    "language、role、preview、instructions、greeting（≤100字符）。"
+                ),
             }
             raw = components.invoke_json_component(
                 spec=spec, user=build_context(unit, payload=corrected, images=images)
             )
-        return UNITS[unit].model_validate(raw)
+            return UNITS[unit].model_validate(raw)
 
     name = unit.replace(".", "-")
     catalog = load_catalog()
     if name in catalog.specs:
-        run = execute_workflow(
-            catalog.spec(name), handlers={unit: invoke}, conditions={}
-        )
-        return UNITS[unit].model_validate(run["results"][name + ".run"].unwrap())
+        spec = catalog.spec(name)
+        handlers = {unit: invoke}
+        conditions = {}
+        if name == "edu-talk-plan" and len(spec.nodes) > 1:
+            def _do_search(state):
+                current = state["results"][name + ".run"].unwrap()
+                found = _run_talk_plan_search(current.get("search") or {})
+                state.setdefault("search_results", []).append(found)
+                return found
+
+            def _need_search(state):
+                current = state["results"][name + ".run"].unwrap()
+                return (
+                    bool(current.get("search"))
+                    and len(state.get("search_results") or []) < max_talk_searches
+                )
+
+            def _is_clarify(state):
+                if _need_search(state):
+                    return False
+                current = state["results"][name + ".run"].unwrap()
+                return bool(current.get("clarification")) or bool(current.get("search"))
+
+            def _is_ready(state):
+                return not _need_search(state) and not _is_clarify(state)
+
+            def _mark_clarify(state):
+                current = dict(state["results"][name + ".run"].unwrap())
+                if not current.get("clarification"):
+                    current["clarification"] = (
+                        "暂未查到足够可靠的参考原文或词表，你可以直接粘贴想考察的词句，"
+                        "或回复确认按常见内容自由练习。"
+                    )
+                    current["search"] = None
+                state["final_plan"] = current
+                return current
+
+            def _freeze_plan(state):
+                current = state["results"][name + ".run"].unwrap()
+                state["final_plan"] = current
+                return current
+
+            handlers.update(
+                {
+                    "talk_plan.mark_clarify": _mark_clarify,
+                    "talk_plan.freeze_plan": _freeze_plan,
+                }
+            )
+            conditions.update({"clarify": _is_clarify, "ready": _is_ready})
+            if any(node.id == name + ".search" for node in spec.nodes):
+                handlers["talk_plan.web_search"] = _do_search
+                conditions["need_search"] = _need_search
+        run = execute_workflow(spec, handlers=handlers, conditions=conditions)
+        final = run.get("final_plan") or run["results"][name + ".run"].unwrap()
+        return UNITS[unit].model_validate(final)
     return invoke({})
 
 

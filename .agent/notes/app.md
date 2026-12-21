@@ -27,6 +27,8 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 
 ## 注意
 
+- PR #153 的 iOS CI 在 CocoaPods 安装阶段拒绝动态插件依赖静态的 `ARTCAICallKit.framework`。在 [live_talk_ios.podspec](../../duxue-app/packages/live_talk_ios/ios/live_talk_ios.podspec) 声明插件的静态链接方式，构建验收使用现有 iOS CI。
+
 - 2026-12-14 PR #148 的 iOS CI 在 `macos-latest` arm64 队列等待约 15 分钟，GitHub 未分配 runner 即取消任务。无签名真机构建切到 `macos-26-intel`，继续使用 `.flutter-version` 指定的 SDK 和 `flutter build ios --no-codesign`。
 
 - 2026-11-28 用户授权通过 Chrome DevTools MCP 开通阿里云 PNVS，登录后免费开通并刷新“功能开启”页核实：号码认证、短信认证已开启，图形认证与融合认证未开启。短信概览展示预置签名“恒创联众”、登录/注册模板100001，测试手机号列表为空。服务端凭据配置与实际短信收发尚待实施。用户已明确手机号/邮箱同等地位、任选其一注册，手机号独立开户需调整现有非空邮箱及共管邀请依赖。开通说明见[官方指引](https://help.aliyun.com/zh/pnvs/getting-started/sms-authentication-service-novice-guide)，备案义务需独立核对。
@@ -197,3 +199,6 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 官网首屏按用户指定的产品定位与价值主张排版。桌面采用 B 版全宽山景，左侧晨雾淡化山脊以衬托文字，右侧保留山谷日出。手机保持上文下图。独立预览包 com.duxue.app.glasspreview 使用测试数据，和本机调试版分开安装。
 
 - 2026-12-18，官网学生区接入已确认的学生端 3D 四季实验第 2 版，来源与更新方法见[官网样例](../../duxue-web/README.md#官网样例)。原作品与本地预览的 iframe 内容逐字一致。弹窗焦点在隔离画面内时 Esc 不一定关闭，使用标题栏关闭按钮。24 项单测、生产构建和浏览器回归通过，未上线。
+- 2026-12-19　Android 真机执行 Flutter 集成测试时，默认的测试退出清理会卸载包，安装确认超时也会触发。Gradle 临时切换 applicationIdSuffix 并不能保证 Flutter 的清理目标一致。本次 Xiaomi 13 上原 com.duxue.app.debug 被清理。使用现有包名时指定 --no-uninstall，保留正常入口，安装失败不要走自动卸载重装。测试包只经 adb reverse 连接本机合成数据夹具。
+- 2026-12-19　[LiveTalk 真机验收](../specs/live-talk.md)使用 Xiaomi 13 / Android 14，原包名覆盖安装，测试入口应显式指定 initialRoute 并等 EditableText 渲染后再输入。正常包必须按 [USB 调试](../../duxue-app/README.md#本地调试与遥测)指定手机回环地址，默认 10.0.2.2 仅适用于模拟器。
+- 2026-12-19　[实时对谈布局](../../docs/technical/topic-live-talk.md#开场与音频状态)在通话期间独立铺满可用区域。Android 端从 RTC 回调读双方音量，手动模式的发言授权与实际说话高亮分开。窄屏键盘弹出时需保留输入框、发言和挂断操作。

@@ -104,8 +104,8 @@ def test_rejected_initial_publishes_draft_needs_review_never_verified(critique):
     assert view["production_status"]["stage"] == "ready"
     assert view["current_version"]["delivery_grade"] == "draft_needs_review"
     assert "pedagogical_review_failed" in view["current_version"]["review_warnings"]
-    assert director.draft_revision.call_count <= 1
-    assert judge.review.call_count <= 2
+    assert director.draft_revision.call_count <= 2
+    assert judge.review.call_count <= 3
 
 
 def test_repaired_candidate_is_reviewed_again_before_publication():

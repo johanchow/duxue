@@ -421,6 +421,7 @@ def test_string_ternary_readout_and_expr_initialized_drag_point_pass_sandbox():
 def test_board_v1_routes_to_complex_strong_path_and_reactive_docs_list_all_11_kinds(monkeypatch):
     from types import SimpleNamespace
 
+    from app.application.ports.mentor_courseware import CoursewareIntent
     from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
     from app.infrastructure.ai import mentor_courseware_adapters as adapters
     from app.infrastructure.media.html_sandbox import PRIMITIVE_DOCS
@@ -482,7 +483,9 @@ def test_board_v1_routes_to_complex_strong_path_and_reactive_docs_list_all_11_ki
     )
     # Even when a legacy Admin plan prompt emits board-v1/reactive, plan_primitives filters
     # them out so new generations default to native SVG/Canvas 2D on the strong author path.
-    assert planned == (("katex",), "complex")
+    assert isinstance(planned, CoursewareIntent)
+    assert planned.primitives == ("katex",)
+    assert planned.complexity == "complex"
 
 
 def test_native_svg_pointer_drag_and_slider_smoke_test_without_private_libs():

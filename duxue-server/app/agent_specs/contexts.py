@@ -144,6 +144,40 @@ def sprint_intake(*, request):
                        "previous": request.previous.model_dump() if request.previous else {}}, ensure_ascii=False)
 
 
+def talk_plan(*, payload, images=None, inspected_crops=None):
+    """Project only fields needed to plan a live talk; omit internal state."""
+    del images, inspected_crops
+    brief = payload.get("brief")
+    if not isinstance(brief, dict):
+        # Fallback for legacy callers passing {"objective": asdict(brief)}.
+        nested = payload.get("objective")
+        brief = nested if isinstance(nested, dict) else {}
+    projected: dict = {
+        "objective": brief.get("objective", ""),
+        "minutes": brief.get("minutes", 15),
+    }
+    if brief.get("background"):
+        projected["background"] = brief["background"]
+    if brief.get("context"):
+        projected["recent_user_context"] = list(brief["context"])
+    if brief.get("exchanges"):
+        projected["exchanges"] = [
+            {"assistant": q, "user": a} for q, a in brief["exchanges"]
+        ]
+    for key in (
+        "actor_role",
+        "review_requested",
+        "board_mode",
+        "search_results",
+        "remaining_search_budget",
+        "required_output_fields",
+        "validation_error",
+    ):
+        if key in payload and payload[key] is not None:
+            projected[key] = payload[key]
+    return json.dumps(projected, ensure_ascii=False)
+
+
 def eval_grade(*, payload, images=None, inspected_crops=None):
     body = json.dumps(payload, ensure_ascii=False)
     crops = [
@@ -176,7 +210,12 @@ BUILDERS = {
             "courseware.review",
         )
     },
-    **{name.replace("-", "_") + ".context": eval_grade for name in WORKSPACE_UNITS},
+    **{
+        name.replace("-", "_") + ".context": (
+            talk_plan if name == "edu.talk-plan" else eval_grade
+        )
+        for name in WORKSPACE_UNITS
+    },
     "ward.story_pages.context": eval_grade,
     "ward.anti_ghostwriting.context": eval_grade,
     "behavior.visible_activity.context": eval_grade,

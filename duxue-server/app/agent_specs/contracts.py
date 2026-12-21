@@ -70,10 +70,34 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         else:
             IDS[unit_id].model_validate(payload)
     elif unit_id in MATHSTAGE_UNITS:
-        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v3":
+        if unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v7":
+            from app.agent_specs.mathstage import TemplateDualModeInteractionPlan
+
+            TemplateDualModeInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v6":
+            from app.agent_specs.mathstage import DualModeInteractionPlan
+
+            DualModeInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v5":
+            from app.agent_specs.mathstage import GroundingInteractionPlan
+
+            GroundingInteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v4":
+            from app.agent_specs.mathstage import InteractionPlan
+
+            InteractionPlan.model_validate(payload)
+        elif unit_id == "courseware.plan" and unit.output_contract == "courseware.plan.output.v3":
             from app.agent_specs.mathstage import ActionCoursewarePlan
 
             ActionCoursewarePlan.model_validate(payload)
+        elif unit_id in {"courseware.author", "courseware.author-fast"} and unit.output_contract == f"{unit_id}.output.v4":
+            from app.agent_specs.mathstage import ShellHtmlDraft
+
+            ShellHtmlDraft.model_validate(payload)
+        elif unit_id == "courseware.revise" and unit.output_contract == f"{unit_id}.output.v4":
+            from app.agent_specs.mathstage import ShellHtmlRevision
+
+            ShellHtmlRevision.model_validate(payload)
         elif unit_id in {"courseware.author", "courseware.author-fast"} and unit.output_contract == f"{unit_id}.output.v3":
             from app.agent_specs.mathstage import SceneHtmlDraft
 
@@ -82,6 +106,14 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             from app.agent_specs.mathstage import SceneHtmlRevision
 
             SceneHtmlRevision.model_validate(payload)
+        elif unit_id == "courseware.review" and unit.output_contract == "courseware.review.output.v3":
+            from app.agent_specs.mathstage import ScientificReviewResultV3
+
+            ScientificReviewResultV3.model_validate(payload)
+        elif unit_id == "courseware.review" and unit.output_contract == "courseware.review.output.v2":
+            from app.agent_specs.mathstage import ScientificReviewResult
+
+            ScientificReviewResult.model_validate(payload)
         else:
             MATHSTAGE_UNITS[unit_id].model_validate(payload)
     elif unit_id in WORKSPACE_UNITS:
@@ -120,7 +152,9 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             if not isinstance(payload["tool"], str):
                 raise ValueError("invalid tool request")
         else:
-            from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
+            from app.application.capabilities.tutoring.tutor_turn import (
+                TutorTurnCandidate,
+            )
             TutorTurnCandidate.model_validate(payload)
     elif unit_id == "evaluation.review-aspects":
         if not all(isinstance(row, dict) for row in payload["aspects"]):

@@ -2395,6 +2395,45 @@ dialog::backdrop {
 .queue-review button[aria-current="step"] { background: #393a9e; color: white; }
 .delivery .mathstage-frame { width: 100%; min-height: 60vh; border: none; }
 .delivery-topbar { position: sticky; top: 0; z-index: 2; background: white; padding-block: 8px; }
+.delivery-direct { padding: 0; overflow: hidden; position: relative; }
+.delivery-direct .delivery-preview { margin: 0; max-width: none; height: 100dvh; }
+.delivery-direct .mathstage-stage,
+.delivery-direct .mathstage-frame { height: 100dvh; min-height: 100dvh; }
+.delivery-float-actions {
+  position: fixed; top: 12px; right: 16px; z-index: 12;
+  display: flex; align-items: center; gap: 8px;
+}
+.delivery-exit-float {
+  padding: 6px 12px !important; font-size: 13px;
+  background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px);
+  color: #365063; border: 1px solid #d5dde5 !important; border-radius: 999px !important;
+  cursor: pointer; opacity: 0.85; transition: opacity .15s ease;
+}
+.delivery-exit-float:hover { opacity: 1; }
+.delivery-problem-popover {
+  position: fixed; top: 52px; right: 16px; z-index: 11;
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 72px);
+  overflow-y: auto; border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+  background: rgba(255, 255, 255, 0.98);
+}
+.speak-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 7px; margin: 0 2px;
+  font: inherit; font-size: 0.94em; line-height: 1.45;
+  color: #1d4ed8; background: #eff6ff;
+  border: 1px solid #bfdbfe; border-radius: 999px;
+  cursor: pointer; vertical-align: baseline;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.speak-chip:hover { background: #dbeafe; border-color: #93c5fd; }
+.speak-chip-loading { opacity: 0.65; }
+.speak-chip-missing { color: #64748b; background: #f8fafc; border-color: #cbd5e1; border-style: dashed; }
+.speak-chip-icon { font-size: 0.85em; }
+@media print {
+  .speak-chip { border: none; background: transparent; color: inherit; padding: 0; margin: 0; }
+  .speak-chip-icon { display: none; }
+}
 
 .message-bubble .katex-display {
   overflow-x: auto;

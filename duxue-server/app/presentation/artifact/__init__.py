@@ -31,14 +31,14 @@ class _DeliveryMarkup(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag, attrs):
-        if "data-dx-checks" not in dict(attrs):
+        if not {"data-dx-checks", "data-dx-path"}.intersection(dict(attrs)):
             return
         line, col = self.getpos()
         start = self.offsets[line - 1] + col
         raw = self.get_starttag_text()
         clean = "".join(
             f" {name}" if value is None else f' {name}="{escape(value)}"'
-            for name, value in attrs if name != "data-dx-checks"
+            for name, value in attrs if name not in {"data-dx-checks", "data-dx-path"}
         )
         end = "/>" if raw.endswith("/>") else ">"
         self.edits.append((start, start + len(raw), f"<{tag}{clean}{end}"))
@@ -47,7 +47,7 @@ class _DeliveryMarkup(HTMLParser):
 def render_stage(
     source: str, runtime_libs: Sequence[str] | None, *, guardian_view: bool
 ) -> str:
-    if "data-dx-checks" in source.lower():
+    if "data-dx-checks" in source.lower() or "data-dx-path" in source.lower():
         for start, end, clean in reversed(_DeliveryMarkup(source).edits):
             source = source[:start] + clean + source[end:]
     return assemble_sandbox_html(

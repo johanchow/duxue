@@ -1,4 +1,4 @@
-export type Target = { id: string; version: number };
+export type Target = { id: string; version: number; directPresent?: boolean };
 export type Scope = {
   audience: 'teacher' | 'student';
   mode: 'prepare' | 'print' | 'study' | 'present';

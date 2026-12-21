@@ -212,6 +212,102 @@ def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkey
     assert outcome.documents[0].blocks[0]["kind"] == "diagram"
 
 
+def test_adult_composite_turn_records_sub_goal_and_deduplicates_same_title(monkeypatch):
+    from app.agent_specs.education_workspace import SkillChoice
+    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+
+    seen_completed = []
+    choices = iter(
+        [
+            SkillChoice(action="run_skill", skill="edu.creative_studio", sub_goal="精简音标册子版本一"),
+            SkillChoice(action="run_skill", skill="edu.creative_studio", sub_goal="精简音标册子版本二"),
+            SkillChoice(action="finish", skill="general", finish_reason="all_done", answer="已完成精简版音标册子。"),
+        ]
+    )
+
+    def fake_choose(**kwargs):
+        seen_completed.append(list(kwargs.get("completed_steps") or []))
+        return next(choices)
+
+    monkeypatch.setattr(
+        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        fake_choose,
+    )
+    monkeypatch.setattr(
+        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        lambda **_: {
+            "title": "英语国际音标48音·精简版",
+            "blocks": [
+                {"kind": "markdown", "heading": "元音", "text": "/iː/ see, tree"},
+            ],
+        },
+    )
+
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner=str(uuid4()),
+        thread_id=str(uuid4()),
+        message="去掉顶部使用说明，只保留全部音标部分",
+        attachments=[],
+        previous={},
+        invoke_domain=lambda: {"content": "unused"},
+    )
+    assert len(outcome.documents) == 1
+    assert seen_completed[1][0]["sub_goal"] == "精简音标册子版本一"
+
+
+@pytest.mark.parametrize(
+    "op,explicit_id,expected_target",
+    [
+        ("revise", "art-existing-1", "art-existing-1"),
+        ("revise", None, "art-active-1"),
+        ("create", None, None),
+    ],
+)
+def test_adult_composite_turn_respects_llm_create_vs_revise(
+    monkeypatch, op, explicit_id, expected_target
+):
+    from app.agent_specs.education_workspace import SkillChoice
+    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+
+    choices = iter(
+        [
+            SkillChoice(
+                action="run_skill",
+                skill="edu.creative_studio",
+                sub_goal="更新音标册子",
+                artifact_operation=op,
+                target_artifact_id=explicit_id,
+            ),
+            SkillChoice(action="finish", skill="general", finish_reason="all_done", answer="已完成。"),
+        ]
+    )
+    monkeypatch.setattr(
+        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        lambda **_: next(choices),
+    )
+    monkeypatch.setattr(
+        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        lambda **_: {
+            "title": "英语国际音标48音",
+            "blocks": [{"kind": "markdown", "heading": "元音", "text": "[/iː/](phoneme:ipa:i_long)"}],
+        },
+    )
+
+    outcome = run_adult_composite_turn(
+        role="guardian",
+        owner=str(uuid4()),
+        thread_id=str(uuid4()),
+        message="按要求处理册子",
+        attachments=[],
+        previous={},
+        active_artifact={"artifact_id": "art-active-1", "artifact_type": "creative_work"},
+        invoke_domain=lambda: {"content": "unused"},
+    )
+    assert len(outcome.documents) == 1
+    assert outcome.document_targets == (expected_target,)
+
+
 def test_illustration_caption_edit_keeps_original_media_and_reviews_actual_image(monkeypatch):
     source = {
         "block_id": "page-1",

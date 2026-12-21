@@ -65,7 +65,7 @@ def _bindings_for_files(files):
         if "gates/companion.scene-switch.json" not in files:
             result = {**result, "companion": {"conditions": set(), "handlers": {"decide"}}}
     if mathstage.FILES <= set(files):
-        result = {**result, mathstage.FLOW: mathstage.BINDINGS}
+        result = {**result, mathstage.FLOW: mathstage.bindings_for(files)}
     return result
 
 
@@ -337,6 +337,8 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
             doc["id"]: (
                 list(education_workspace.GENERAL_AGENT_ALLOWED_TOOLS)
                 if doc["id"] in {"edu.main-agent", "edu.general-agent"}
+                else ["tutoring.web_search"]
+                if doc["id"] == "edu.talk-plan"
                 else []
             )
             for doc in workspace.values()

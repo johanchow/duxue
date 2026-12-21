@@ -355,8 +355,12 @@ def revise_courseware_from_turn(
     target_step_id: str | None = None,
     thread_id: str | None = None,
 ) -> dict:
-    """Register and dispatch a courseware revision from `/v1/agent/turns` using the shared service."""
-    conv_id = UUID(thread_id) if thread_id else None
+    """Register and dispatch a courseware revision from `/v1/agent/turns` using the shared service.
+
+    Do not pass `conversation_id` here: `/v1/agent/turns` owns writing the turn row and
+    bumping `conversation_threads.version`; recording a revision receipt inside `pg_courseware`
+    would increment `thread.version` mid-turn and trigger a 409 self-conflict on turn commit.
+    """
     res = submit_and_dispatch_revision(
         commands=_commands,
         orchestrator=_orchestrator,
@@ -368,7 +372,7 @@ def revise_courseware_from_turn(
         expected_state_revision=expected_state_revision,
         target_step_id=target_step_id,
         allow_unverified_override=False,
-        conversation_id=conv_id,
+        conversation_id=None,
         trace_ctx=otel_context.get_current(),
         thread_id=thread_id,
         background_tasks=None,

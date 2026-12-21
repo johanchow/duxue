@@ -426,14 +426,21 @@ def test_ward_image_creation_checks_focus_and_passes_picture(
 def test_ward_image_must_reach_authorship_gate_before_author(monkeypatch):
     import json
     from pathlib import Path
-    from app.agent_specs.admin_bundle import compile_bundle
-    from app.agent_specs.creative_work import GATE
+
+    from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
+    from app.agent_specs.creative_work import AUTHOR, GATE
     from app.agent_specs.definitions import use_definitions
     from scripts.upgrade_agent_execution import upgrade
 
     record = json.loads((Path(__file__).parents[2] / "fixtures/mathstage-admin.json").read_text())
     record.update(kind="release", revision=1)
+    # The current Admin export already supports images. Recreate only the old
+    # author capability so this migration regression stays independent of its revision.
+    files = record["bundle"]["files"]
+    files[f"agents/{AUTHOR}.json"]["accepts_images"] = False
+    record["bundle"]["compatibility"] = contract_compatibility(files)
     legacy = compile_bundle(record["bundle"])
+    record["digest"] = legacy.digest
     upgraded = upgrade(record)
     assert upgraded["digest"] != legacy.digest
     assert upgrade(upgraded)["digest"] == upgraded["digest"]

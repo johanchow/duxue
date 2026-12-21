@@ -119,3 +119,97 @@ def test_outputs_only_and_invalid_values():
     for value in ["2", False, float("nan"), 1e13]:
         with pytest.raises(ValueError):
             StageObservation(**base, observations={"x": value})
+
+
+def test_native_buttons_verify_external_change_and_reject_dead_buttons():
+    from app.presentation.artifact import render_stage
+
+    working_html = """<!doctype html><body>
+    <h2>标记水线后添加石头，切换模式再回看</h2><div id="reading">初始</div>
+    <button id="mark" onclick="add.disabled=false;show()">标记</button>
+    <button id="add" disabled onclick="n++;show()">添石</button>
+    <button id="reset" onclick="n=0;add.disabled=true;reading.textContent='初始'">全部重置</button>
+    <script>let n=0;function show(){reading.textContent='标记'+n}</script></body>"""
+    assert "data-dx-path" not in render_stage(working_html, (), guardian_view=True)
+    result = prerun_html_sandbox(working_html, require_direct_interaction=True)
+    assert result.passed, result.errors
+    assert result.storyboard_data_url is not None
+
+    dead_btn_html = """<!doctype html><body>
+    <h2>按钮仅修改自身样式但舞台和读数无变化</h2><div id="reading">静态内容</div>
+    <button id="dead" onclick="this.textContent='已点击'">点我</button>
+    </body>"""
+    dead = prerun_html_sandbox(dead_btn_html, require_direct_interaction=True)
+    assert not dead.passed
+    assert any("交互按钮未生效" in e for e in dead.errors), dead.errors
+
+
+def test_numeric_checks_work_cleanly_without_data_dx_path():
+    html = HTML.replace("CHECKS", json.dumps(CHECKS[:1])).replace(
+        "</body>", """<button id="pick" onclick="detail.textContent='等时'">比较</button>
+        <span id="detail">观察</span></body>"""
+    )
+    res = prerun_html_sandbox(html)
+    assert res.passed, res.errors
+    assert len(res.stage_checks) == 1
+
+
+def test_attribute_swallows_script_reports_source_before_browser():
+    html = """<!doctype html><body>
+<span data-tex='g=10 N/kg></span>
+<script>document.querySelector('span').textContent='重力常量示意';</script></body>"""
+    result = prerun_html_sandbox(html)
+    assert result.stage == "html_structure"
+    assert "data-tex" in result.errors[0] and "第 2 行" in result.errors[0]
+
+
+def test_moving_slider_can_be_operated_but_dead_slider_still_fails():
+    html = """<!doctype html><body><style>@keyframes slide {to {transform:translateX(160px)}}
+    input {animation:slide 1s linear infinite alternate}</style>
+    <p>调整自变量并观察实验读数如何变化</p><div id="reading">0</div>
+    <input id="motion" type="range" value="0" oninput="reading.textContent=this.value"></body>"""
+    result = prerun_html_sandbox(html, require_direct_interaction=True)
+    assert result.passed, result.errors
+    dead = prerun_html_sandbox(html.replace("reading.textContent=this.value", ""))
+    assert not dead.passed and "未观察到变化" in str(dead.errors)
+
+
+def test_slider_position_retries_only_one_timeout():
+    from unittest.mock import Mock
+
+    import pytest
+    from playwright.sync_api import Error, TimeoutError
+
+    from html_sandbox_executor.server import _position_native_slider
+
+    slider = Mock()
+    slider.evaluate.side_effect = [TimeoutError("busy"), None]
+    _position_native_slider(slider)
+    assert slider.evaluate.call_count == 2
+    slider.evaluate.reset_mock()
+    slider.evaluate.side_effect = TimeoutError("busy")
+    with pytest.raises(TimeoutError):
+        _position_native_slider(slider)
+    assert slider.evaluate.call_count == 2
+    slider.evaluate.reset_mock()
+    slider.evaluate.side_effect = Error("invalid script")
+    with pytest.raises(Error):
+        _position_native_slider(slider)
+    assert slider.evaluate.call_count == 1
+
+
+def test_structural_guard_distinguishes_encoded_examples_and_duplicate_controls():
+    from app.infrastructure.media.html_sandbox import _structure_errors
+
+    assert not _structure_errors("""<span title="&lt;/span&gt;&lt;script&gt;">例</span>
+        <script>const example = "<button id='a'>";</script><button id="a">开始</button>""")
+    assert "ID 重复" in _structure_errors('<div id="a"></div><input id="a">')[0]
+
+
+def test_nested_repair_window_cannot_extend_outer_deadline(monkeypatch):
+    now = [0]
+    monkeypatch.setattr(client, "monotonic", lambda: now[0])
+    with client.repair_budget(30), client.repair_budget(120):
+        now[0] = 10
+        assert not client.can_start_repair()
+    assert client.can_start_repair()

@@ -1,0 +1,182 @@
+.dialog {
+  width: min(530px, 94vw);
+  max-height: 90dvh;
+  border: 0;
+  border-radius: 22px;
+  padding: 26px;
+  color: #192e30;
+  background: white;
+  box-shadow: 0 22px 80px #152b3730;
+}
+.dialog::backdrop {
+  background: #152b3766;
+  backdrop-filter: blur(4px);
+}
+.dialog header,
+.dialog footer,
+.dialog form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.dialog footer {
+  margin-top: 18px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.dialog h2 {
+  font-size: 22px;
+  margin: 20px 0;
+}
+.dialog p {
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: #496161;
+}
+.dialog section {
+  min-height: 150px;
+  max-height: 38vh;
+  overflow: auto;
+  background: #f2f7f6;
+  padding: 12px;
+  border-radius: 14px;
+  margin-bottom: 14px;
+}
+.dialog button {
+  padding: 10px 15px;
+  border-radius: 18px;
+  border: 0;
+  background: #edf3f2;
+  color: inherit;
+  cursor: pointer;
+}
+.dialog button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.dialog button.primary,
+.dialog button[aria-pressed='true'] {
+  background: #10645e;
+  color: white;
+}
+.dialog button.end {
+  background: #ae3c37;
+  color: white;
+}
+.dialog textarea,
+.dialog form input {
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid #c6d4d4;
+  box-sizing: border-box;
+}
+.dialog form button {
+  flex-shrink: 0;
+}
+.dialog p[role='alert'] {
+  color: #a02524;
+}
+.optionBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f4f8f7;
+}
+.reportCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #192e30;
+  cursor: pointer;
+}
+.reportCheck input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #10645e;
+  cursor: pointer;
+}
+.planCard,
+.reportCriteria {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f4f8f7;
+  font-size: 14px;
+}
+.planCard strong,
+.reportCriteria strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #192e30;
+}
+.planGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+.planGrid dt {
+  color: #496161;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.planGrid dd {
+  margin: 0;
+  color: #192e30;
+  overflow-wrap: anywhere;
+}
+.reportCriteria p {
+  margin: 0;
+}
+.dialog details {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f4f8f7;
+  font-size: 14px;
+}
+.dialog summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.dialog details label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+}
+.dialog select {
+  padding: 5px 10px;
+  border: 1px solid #c8d9d6;
+  border-radius: 8px;
+  background: white;
+}
+.fullscreen {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  overflow: hidden;
+  background: #101b28;
+}
+.fullscreen::backdrop {
+  background: #101b28;
+}

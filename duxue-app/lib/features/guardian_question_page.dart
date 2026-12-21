@@ -1,3 +1,5 @@
+import '../core/live_talk.dart';
+import 'live_talk_page.dart';
 import 'material_picker.dart';
 import 'artifact/controllers/delivery_poll.dart';
 import 'conversation_ward_context.dart';
@@ -725,6 +727,14 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                 onPressed: session.busy ? null : () async {
                   try { await showWardContext(context, ref.read(apiProvider), _threadId!); }
                   catch (_) { if (context.mounted) showMessage(context, '学生关联或学情读取失败，请重试'); }
+                }),
+            if (_threadId != null)
+              IconButton(tooltip: '实时对谈', icon: const Icon(Icons.graphic_eq),
+                onPressed: session.busy ? null : () async {
+                  final id = _threadId!;
+                  final api = LiveTalkApi(ref.read(apiProvider), id);
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => LiveTalkPage(api: api)));
+                  if (mounted && id == _threadId) await _openThread(id);
                 }),
             IconButton(tooltip: '历史对话', icon: const Icon(Icons.forum_outlined), onPressed: _pickThread),
             IconButton(tooltip:'我的资源库',icon:const Icon(Icons.folder_outlined),

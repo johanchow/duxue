@@ -186,6 +186,49 @@ def create(db, doc, owner, thread, keys, role="guardian", *, material_refs=()):
     }
 
 
+def revise_from_document(db, doc, owner, artifact_id, *, material_refs=()):
+    """Publish a new version (v2+) on an existing owned document artifact."""
+    require_review(doc, "write")
+    row = owned(db, owner, artifact_id, lock=True)
+    if row.artifact_type != doc.kind:
+        raise HTTPException(409, "修订目标与产物类型不一致")
+    current_view = artifact_workspace.view(db, row)
+    prev_version = current_view["version"]
+    snapshot = deepcopy(current_view["pages"])
+    metadata = retained_metadata(snapshot, doc.blocks)
+    refs = list(snapshot.get("material_refs", []))
+    for ref in material_refs:
+        if ref not in refs:
+            refs.append(ref)
+    blocks = {
+        **metadata,
+        "title": doc.title,
+        "blocks": doc.blocks,
+        "context": doc.context or {},
+        "change_summary": workspace.delivery_summary(doc),
+        **({"material_refs": refs} if refs else {}),
+    }
+    artifact_workspace.apply(db, row, "revise", blocks)
+    row.expires_at = None
+    artifact_media_async.queue_illustrations(
+        db, row, blocks, doc.instruction, row.payload.get("owner_role", "guardian")
+    )
+    result = view(db, row)
+    row.title = result["title"]
+    media = audio_items(row, doc.blocks, result["version"])
+    return {
+        **({"media": media} if media else {}),
+        "artifact_id": str(row.id),
+        "artifact_type": row.artifact_type,
+        "content": f"已从 v{prev_version} 修订至 v{result['version']}。{blocks['change_summary']}",
+        "title": result["title"],
+        "version": result["version"],
+        "verification_status": result["verification_status"],
+        "act": "artifact",
+        "mode": "guardian_explain",
+    }
+
+
 def owned(db, owner, artifact_id, lock=False):
     from sqlalchemy import or_
 

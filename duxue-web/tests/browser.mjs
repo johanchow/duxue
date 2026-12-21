@@ -57,6 +57,7 @@ try {
   let authenticated = false;
   const id = 'acc0ccbc-80e4-44c0-9667-722ecb315370';
   const reportId = 'acc0ccbc-80e4-44c0-9667-722ecb315371';
+  const deliveryStage = { id: 'd'.repeat(64), html: sampleHtml };
   let workbench = false;
   let deliveryDenied = false;
   let mediaRequests = 0;
@@ -116,13 +117,41 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (path === 'v1/agent/turns' && route.request().postDataJSON()?.skill_hint === 'edu.live_talk') {
+      const body = route.request().postDataJSON();
+      assert.equal(body.content, '我们模拟辩论');
+      assert.equal(body.review, true);
+      assert.equal(body.minutes, 15);
+      return reply({session_id:id, revision:0, voice_available:true,status:'clarify',preview:'你希望我扮演哪一方？'});
+    }
+    if (path.endsWith('/live-talk/reports')) {
+      return reply([{session_id:id,title:'对谈复盘 · 面试',feedback:'追问时给出了实例',saved:false}]);
+    }
+    if (path.endsWith('/live-talk/'+id+'/report/save')) {
+      assert.equal(route.request().method(),'POST');
+      return reply({saved:true});
+    }
+    if (path.endsWith('/live-talk/'+id+'/answers')) {
+      assert.deepEqual(route.request().postDataJSON(), {revision:0,answer:'反方'});
+      return reply({session_id:id, revision:1, voice_available:true, status:'ready', preview:'我会扮演反方，围绕你的论据追问。'});
+    }
+
     if (path.endsWith('/delivery')) {
       if (deliveryDenied) return reply({},403);
       const [, , artifact_id, , v] = path.split('/');
-      const {audience,mode,approved,reveal} = Object.fromEntries(new URL(route.request().url()).searchParams);
+      const {audience,mode,approved,reveal,stage} = Object.fromEntries(new URL(route.request().url()).searchParams);
       const candidates = sample.blocks[0].text.split('\n\n').map((text,i) => ({kind:'text',text,id:String(i).repeat(24)}));
       const common = {artifact_id,version:Number(v),audience,mode,policy:'delivery-1',warnings:[],
         delivery_grade:'static',title:'学习材料',allowed_actions:[],blocks:[]};
+      if (artifact_id === id && mode === 'prepare' && stage === 'preview') {
+        assert.equal(audience, 'teacher');
+        return reply({...common, delivery_grade:'ready', candidates:[], stage:deliveryStage});
+      }
+      if (artifact_id === id && mode === 'present') {
+        assert.equal(audience, 'student');
+        assert.equal(stage, deliveryStage.id);
+        return reply({...common, delivery_grade:'ready', stage:deliveryStage});
+      }
       if (mode === 'prepare') return reply({...common,candidates,blocks:candidates});
       assert.equal(approved,'0'.repeat(24));
       return reply({...common,blocks:[{kind:'text',text:'PublicInterview'},...(reveal ? [{kind:'text',text:'PublicStep'}] : [])],
@@ -483,23 +512,18 @@ try {
   await paper.getByRole('button', { name: '打印 / PDF' }).waitFor();
   await more.press('Escape');
   assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
-  async function present() {
+  async function presentCourseware() {
     await page.getByRole('button', { name: '全屏授课' }).click();
-    await page.getByLabel('PublicInterview').check();
-    await page.getByRole('button', {name:'开始授课'}).click();
-    await page.getByText('PublicInterview').waitFor();
-    assert.equal(await page.locator('.shell, iframe, audio, img').count(),0);
-    assert.equal(await page.getByText('PublicStep').count(),0);
-    await page.getByRole('button', {name:'展示下一步'}).click();
-    await page.getByText('PublicStep').waitFor();
-    await page.getByRole('button', {name:'返回复核'}).click();
-    await page.getByRole('button', {name:'进入复核'}).waitFor();
-    assert.equal(await page.locator('.delivery-review, .delivery-preview').count(), 0);
-    await page.getByRole('button', {name:'进入复核'}).click();
-    assert.equal(await page.getByLabel('PublicInterview').isChecked(), true);
-    await page.getByRole('button', {name:'返回编辑'}).click();
+    const fullscreen = page.locator('.delivery-direct');
+    const fullscreenFrame = fullscreen.frameLocator('iframe.mathstage-frame');
+    await fullscreenFrame.getByText('第 1 步：个位 4×23 = 92').waitFor();
+    assert.equal(await page.locator('.shell, .delivery-review').count(), 0);
+    await fullscreenFrame.getByRole('button', { name: '下一步演示' }).click();
+    await fullscreenFrame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+    await fullscreen.getByRole('button', { name: '退出全屏' }).click();
+    await paper.waitFor();
   }
-  await present();
+  await presentCourseware();
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('.shell').isVisible(),false);
   await page.emulateMedia({ media: 'screen' });
@@ -552,11 +576,24 @@ try {
   workbench = true;
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.reload();
+  await page.getByLabel('教学任务').fill('我们模拟辩论');
+  await page.getByRole('button',{name:'实时对谈'}).click();
+  const talk = page.getByRole('dialog',{name:'实时对谈'});
+  await talk.getByRole('checkbox',{name:'是否需要报告'}).check();
+  await talk.getByRole('button',{name:'预览安排'}).click();
+  await talk.getByPlaceholder('回答上面的问题').fill('反方');
+  await talk.getByRole('button',{name:'更新安排'}).click();
+  assert(await talk.getByRole('button',{name:'开始对谈'}).isEnabled());
+  await talk.getByPlaceholder('如需补充或修改本场安排，可在此重新输入').fill('换个角色');
+  assert(await talk.getByRole('button',{name:'更新安排'}).isVisible());
+  await talk.getByRole('button',{name:'关闭'}).click();
+  assert.equal(await page.getByLabel('教学任务').inputValue(), '我们模拟辩论');
   await page.getByLabel('教学任务').fill('批改这两页作业');
   await page.locator('input[type=file]').setInputFiles([
     { name: '第一页.png', mimeType: 'image/png', buffer: png },
     { name: '第二页.png', mimeType: 'image/png', buffer: png },
   ]);
+  await page.locator('.composer img').nth(1).waitFor();
   assert.equal(await page.locator('.composer img').count(), 2);
   await page.getByLabel('教学任务').press('Enter');
   await page.getByLabel('正在发送的消息').getByText('批改这两页作业').waitFor();
@@ -665,7 +702,7 @@ try {
   await frame.locator('#ask').waitFor({ state: 'attached' });
   assert.equal(await frame.locator('#ask').isVisible(), false);
   assert.equal(await frame.locator('#add-question').isVisible(), false);
-  await page.getByRole('button', { name: '普通对话', exact: true }).click();
+  // Opening any artifact (not just creative_work) must default composer to 普通对话 so users can switch skills or ask freely.
   assert.equal(await page.getByRole('button', { name: '普通对话', exact: true }).getAttribute('aria-pressed'), 'true');
   assert(await page.getByRole('button', { name: '发送消息', exact: true }).isEnabled());
   assert.equal(await composer.inputValue(), '保留此草稿');
@@ -697,7 +734,7 @@ try {
   await page.getByLabel('产物版本').selectOption('1');
   await page.getByLabel('更多产物操作').click();
   await page.getByLabel('产物版本').selectOption('');
-  await present();
+  await presentCourseware();
   assert.equal(await composer.inputValue(), '');
   assert.equal(commands, 1);
   await page.reload();

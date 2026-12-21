@@ -103,7 +103,8 @@ try {
   await page.getByText('本份内容尚未复核，请跳过。').waitFor();
   denied = true;
   await click('上一份');
-  await page.getByRole('alert').waitFor();
+  await page.locator('.delivery').getByRole('alert')
+    .filter({ hasText: '无法验证交付权限或版本，请返回重试' }).waitFor();
   assert.equal(await page.locator('iframe,.delivery-review').count(), 0);
   denied = false;
   await click('上一份');

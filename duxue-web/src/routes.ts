@@ -2,6 +2,8 @@
 const id = '[0-9a-fA-F-]{36}';
 const paths: Record<string, string[]> = {
   GET: [
+    `v1/conversations/${id}/live-talk/reports`,
+    `v1/conversations/${id}/live-talk/${id}`,
     'wards',
     'reports/daily',
     'evaluation/evening-reports',
@@ -22,6 +24,8 @@ const paths: Record<string, string[]> = {
     `guardian/courseware/${id}(/status|/photos)?`,
   ],
   POST: [
+    `v1/conversations/${id}/live-talk`,
+    `v1/conversations/${id}/live-talk/${id}/(answers|join|messages|end|review/retry|report/save)`,
     'auth/contact/bind',
     'wards',
     `wards/${id}/(devices/invite|login-invite|guardian-invites)`,
@@ -30,6 +34,7 @@ const paths: Record<string, string[]> = {
     'v1/agent/turns',
     'v1/artifacts/delivery-order',
     'guardian/courseware',
+    'guardian/experience/speech/speak',
     `guardian/courseware/${id}/(revisions|undo|redo|save|accept)`,
     `v1/artifacts/${id}/commands`,
   ],
