@@ -145,3 +145,5 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-19　[IMS 端到端语音试用与回退](../../docs/technical/topic-live-talk.md#74-ims-端到端语音试用)。分别验证语音应答、纯文字触发与会前指令遵循，不能从 RTC 接通推断三者都生效。
 - 2026-12-20　[IMS 无声通话排查](../../docs/technical/topic-live-talk.md#74-ims-端到端语音试用)。按实例从单通详情核对实际智能体和工作流，应用凭据调用 DescribeAIAgentInstance 返回 403 时可用控制台查询。
 - 2026-12-20　[Web 采集对照](../../docs/technical/topic-live-talk.md#web-采集对照)。开发环境的音频诊断入口直接显示在会前目标下方，默认关闭。真实会前配置配合合成英语可收到回复，SDK 音量峰值与下行累计能量要结合发言和静音时间一起看。
+
+- 2026-12-20　`/v1/agent/turns` 触发课件修订（`revise_courseware_from_turn`）禁止向 `submit_and_dispatch_revision` 透传 `conversation_id`：否则 `pg_courseware._record_revision_request` 会在回合内自增 `conversation_threads.version` 并写入重复回执消息，导致 `guardian_experience.py` 提交本轮回复时触发 `409 conversation changed during generation` 自冲突。仅独立 `POST /guardian/courseware/{id}/revisions` 入口走 `conversation_id` 回执写入，Agent 回合统一由 `guardian_experience.py` 提交消息。
