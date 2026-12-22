@@ -77,6 +77,7 @@ def owned(db, actor, tid, sid, lock=False):
 
 def reserve(db, actor, tid, body):
     parent = thread(db, actor, tid, True)
+    recording = bool(getattr(body, "recording", False))
     row = (
         db.query(LiveTalkSession)
         .filter_by(thread_id=parent.id, request_id=str(body.request_id))
@@ -91,6 +92,7 @@ def reserve(db, actor, tid, body):
             or brief.background != body.background
             or brief.include_context != body.include_context
             or brief.speech_rate != body.speech_rate
+            or brief.recording != recording
             or body.review != (row.review_status != "skipped")
         ):
             raise HTTPException(409, "请重新发起对谈")
@@ -108,12 +110,14 @@ def reserve(db, actor, tid, body):
                 context=recent_inputs(db, parent) if body.include_context else (),
                 include_context=body.include_context,
                 speech_rate=body.speech_rate,
+                recording=recording,
             )
         ),
         preview="",
         instructions="",
         status="preparing",
         review_status="pending" if body.review else "skipped",
+        recording_scope="full" if recording else "none",
     )
     db.add(row)
     db.commit()
@@ -152,7 +156,71 @@ def retry_review(db, row):
     return row
 
 
+def _parse_recording_object(
+    audio_url: str, allowed_bucket: str, allowed_endpoint: str
+) -> tuple[str, str]:
+    from urllib.parse import unquote, urlparse
+
+    if not allowed_bucket or not isinstance(audio_url, str) or not audio_url.strip():
+        raise HTTPException(422, "录音存储位置无效")
+    parsed = urlparse(audio_url.strip())
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    expected_bucket = allowed_bucket.lower()
+    expected_endpoint = (
+        urlparse(allowed_endpoint).hostname or allowed_endpoint
+        if "://" in allowed_endpoint
+        else allowed_endpoint
+    ).lower().strip("/")
+
+    if scheme == "oss":
+        if host != expected_bucket:
+            raise HTTPException(422, "录音存储位置无效")
+    elif scheme in ("http", "https"):
+        if expected_endpoint:
+            expected_host = f"{expected_bucket}.{expected_endpoint}"
+            if host != expected_host:
+                raise HTTPException(422, "录音存储位置无效")
+        elif not host.startswith(expected_bucket + "."):
+            raise HTTPException(422, "录音存储位置无效")
+    else:
+        raise HTTPException(422, "录音存储位置无效")
+
+    object_key = unquote(parsed.path.lstrip("/"))
+    if (
+        not object_key
+        or len(object_key) > 512
+        or object_key.startswith("/")
+        or ".." in object_key.split("/")
+    ):
+        raise HTTPException(422, "录音存储位置无效")
+    return allowed_bucket, object_key
+
+
+def _parse_recording_duration(data: dict) -> int | None:
+    raw_duration = data.get("duration")
+    if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool):
+        sec = int(raw_duration / 1000) if raw_duration > 3600 else int(raw_duration)
+        if 0 <= sec <= 7200:
+            return sec
+    start = data.get("start_timestamp") or data.get("startTimestamp")
+    end = data.get("end_timestamp") or data.get("endTimestamp")
+    if (
+        isinstance(start, (int, float))
+        and isinstance(end, (int, float))
+        and not isinstance(start, bool)
+        and not isinstance(end, bool)
+        and end >= start
+    ):
+        diff = end - start
+        sec = int(diff / 1000) if start > 10**11 else int(diff)
+        if 0 <= sec <= 7200:
+            return sec
+    return None
+
+
 def receive(db, instance_id, event, data):
+    import os
     from datetime import timedelta
 
     from app.application.commands.companion_history import history_is_visible
@@ -209,6 +277,25 @@ def receive(db, instance_id, event, data):
             if row.status == "ended" and row.review_status != "complete":
                 transition(row, lambda s: s.evidence_arrived())
                 row.deadline = now() + timedelta(seconds=30)
+    elif event == "full_audio_record":
+        if row.recording_scope != "full":
+            return
+        audio_url = (
+            data.get("audio_url")
+            or data.get("audioUrl")
+            or data.get("oss_url")
+            or data.get("url")
+        )
+        bucket, object_key = _parse_recording_object(
+            audio_url,
+            os.getenv("LIVE_TALK_OSS_BUCKET", "").strip(),
+            os.getenv("LIVE_TALK_OSS_ENDPOINT", "").strip(),
+        )
+        if row.audio_object_key != object_key or row.audio_bucket != bucket:
+            row.audio_bucket = bucket
+            row.audio_object_key = object_key
+            row.audio_duration_sec = _parse_recording_duration(data)
+            row.audio_recorded_at = now()
     db.commit()
 
 

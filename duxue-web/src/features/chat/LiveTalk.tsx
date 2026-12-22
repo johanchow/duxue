@@ -34,6 +34,8 @@ export function LiveTalk({
   const [speechRate, setSpeechRate] = useState(1.0);
   const [saved, setSaved] = useState<string[]>([]);
   const [review, setReview] = useState(true);
+  const [recording, setRecording] = useState(false);
+  const [audioUrl, setAudioUrl] = useState('');
   const [talk, setTalk] = useState<Talk>();
   const [notes, setNotes] = useState<Note[]>([]);
   const audio = useRef<ReturnType<typeof watchAudio> | null>(null);
@@ -104,12 +106,12 @@ export function LiveTalk({
     });
   }, []);
   useEffect(() => {
-    if (
-      !ended ||
-      !talk ||
-      !['pending', 'processing'].includes(talk.review_status)
-    )
-      return;
+    const waitingReview =
+      ended &&
+      talk &&
+      ['pending', 'processing'].includes(talk.review_status);
+    const waitingAudio = ended && talk && talk.recording && !talk.audio_ready;
+    if (!waitingReview && !waitingAudio) return;
     let cancelled = false;
     const timer = setInterval(() => {
       api
@@ -128,6 +130,20 @@ export function LiveTalk({
       clearInterval(timer);
     };
   }, [talk, ended]);
+
+  useEffect(() => {
+    if (!ended || !talk?.recording || !talk.audio_ready || audioUrl) return;
+    let cancelled = false;
+    api
+      .audio(talk.session_id)
+      .then((res) => {
+        if (!cancelled) setAudioUrl(res.url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [ended, talk?.session_id, talk?.recording, talk?.audio_ready, audioUrl]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -167,7 +183,7 @@ export function LiveTalk({
     if (!talk) lastGoal.current = text;
     const next = talk
       ? await api.answer(talk, text)
-      : await api.prepare(text, review);
+      : await api.prepare(text, review, 15, '', false, speechRate, recording);
     setTalk(next);
     setGoal('');
   }
@@ -442,6 +458,33 @@ export function LiveTalk({
                       'Review unavailable or insufficient evidence.',
                     ))}
           </p>
+          {talk.recording && (
+            <div className={styles.audioPlayer}>
+              <strong>{pick('整通原声回放', 'Full call recording')}</strong>
+              {audioUrl ? (
+                <audio controls src={audioUrl} />
+              ) : talk.audio_ready ? (
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const res = await api.audio(talk.session_id);
+                      setAudioUrl(res.url);
+                    })
+                  }
+                >
+                  {pick('加载原声录音', 'Load recording')}
+                </button>
+              ) : (
+                <p>
+                  {pick(
+                    '正在归档整通录音，稍后可在此回放…',
+                    'Archiving full call recording…',
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           {talk.review_status === 'complete' && saveButton(talk.session_id)}
           {talk.review_status === 'failed' && (
             <button
@@ -497,6 +540,25 @@ export function LiveTalk({
                 }}
               />
               <span>{pick('是否需要报告', 'Generate a report afterwards')}</span>
+            </label>
+            <label className={styles.reportCheck}>
+              <input
+                type="checkbox"
+                checked={recording}
+                disabled={busy || talk?.recording_available === false}
+                onChange={(e) => {
+                  setRecording(e.target.checked);
+                  if (talk) {
+                    if (!goal.trim() && lastGoal.current) {
+                      setGoal(lastGoal.current);
+                    }
+                    setTalk(undefined);
+                  }
+                }}
+              />
+              <span>
+                {pick('授权整通录音（会后回放）', 'Record full audio')}
+              </span>
             </label>
           </div>
           {talk?.status === 'clarify' && talk.preview && (

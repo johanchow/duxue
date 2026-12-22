@@ -972,3 +972,194 @@ def test_edu_talk_plan_multi_node_workflow_routes_clarify_and_ready():
     )
     assert "edu-talk-plan.clarify" in clarify_run["results"]
     assert "edu-talk-plan.ready" not in clarify_run["results"]
+
+
+def test_ims_dual_template_routing():
+    from unittest.mock import Mock
+
+    sdk = Mock()
+    sdk.generate_aiagent_call.return_value.body = SimpleNamespace(
+        instance_id="inst-1",
+        channel_id="ch-1",
+        user_id="u-1",
+        aiagent_user_id="a-1",
+        token="secret-token",
+    )
+    ims = IMS(sdk, "unrec-agent", recorded_agent_id="rec-agent", caption_board=True)
+
+    room_unrec = ims.start("s1", "hello", recording=False)
+    req_unrec = sdk.generate_aiagent_call.call_args.args[0].to_map()
+    assert req_unrec["AIAgentId"] == "unrec-agent"
+    assert room_unrec.agent_id == "unrec-agent"
+    assert room_unrec.board_protocol == "caption_v1"
+
+    room_rec = ims.start("s2", "hello", recording=True)
+    req_rec = sdk.generate_aiagent_call.call_args.args[0].to_map()
+    assert req_rec["AIAgentId"] == "rec-agent"
+    assert room_rec.agent_id == "rec-agent"
+    assert room_rec.board_protocol is None
+
+    ims_no_rec = IMS(sdk, "unrec-agent")
+    with pytest.raises(ProviderError):
+        ims_no_rec.start("s3", "hello", recording=True)
+
+
+def test_full_audio_recording_callback_and_playback(talk, db, monkeypatch):
+    from app.bootstrap.live_talk import get_recording_storage
+
+    client, path, calls = talk
+    monkeypatch.setenv("LIVE_TALK_REGION", "cn-shanghai")
+    monkeypatch.setenv("LIVE_TALK_UNRECORDED_AGENT_ID", "agent-unrec")
+    monkeypatch.setenv("LIVE_TALK_RECORDED_AGENT_ID", "agent-rec")
+    monkeypatch.setenv("LIVE_TALK_ACCESS_KEY_ID", "ak")
+    monkeypatch.setenv("LIVE_TALK_ACCESS_KEY_SECRET", "sk")
+    monkeypatch.setenv("LIVE_TALK_CALLBACK_TOKEN", "cb-token")
+    monkeypatch.setenv("LIVE_TALK_OSS_BUCKET", "johan-duxue-livetalk-sh")
+    monkeypatch.setenv("LIVE_TALK_OSS_ENDPOINT", "oss-cn-shanghai.aliyuncs.com")
+
+    signed_calls = []
+
+    class FakeRecordingStorage:
+        def download_url(self, key: str, expires_in: int = 300):
+            signed_calls.append((key, expires_in))
+            return f"https://signed.example/{key}?exp={expires_in}", 1999999999
+
+    app.dependency_overrides[get_recording_storage] = lambda: FakeRecordingStorage()
+    try:
+        # 1. Recording disabled when env is missing -> 409
+        monkeypatch.delenv("LIVE_TALK_RECORDED_AGENT_ID")
+        resp_unavail = client.post(
+            path,
+            json={
+                "request_id": str(uuid4()),
+                "objective": "口语录音练习",
+                "recording": True,
+            },
+        )
+        assert resp_unavail.status_code == 409
+        monkeypatch.setenv("LIVE_TALK_RECORDED_AGENT_ID", "agent-rec")
+
+        # 2. Prepare & join a recorded session
+        prep = client.post(
+            path,
+            json={
+                "request_id": str(uuid4()),
+                "objective": "口语录音练习",
+                "review": False,
+                "recording": True,
+            },
+        )
+        assert prep.status_code == 200, prep.text
+        data = prep.json()
+        assert data["recording"] is True
+        assert data["recording_available"] is True
+        assert data["audio_ready"] is False
+        sid = data["session_id"]
+        url = f"{path}/{sid}"
+
+        joined = client.post(url + "/join")
+        assert joined.status_code == 200
+        assert client.get(url + "/audio").status_code == 404
+
+        # 3. Reject unknown agent_id, non-allowlisted bucket, and path traversal
+        headers = {"Authorization": "cb-token"}
+        bad_agent = client.post(
+            "/v1/live-talk/ims",
+            headers=headers,
+            json={
+                "instanceId": "instance",
+                "aiAgentId": "unknown-agent",
+                "event": "full_audio_record",
+                "data": {"audio_url": "oss://johan-duxue-livetalk-sh/a.mp3"},
+            },
+        )
+        assert bad_agent.status_code == 401
+
+        for bad_url in (
+            "https://evil-bucket.oss-cn-shanghai.aliyuncs.com/rec/1.mp3",
+            "https://johan-duxue-livetalk-sh.evil.com/rec/1.mp3",
+            "oss://johan-duxue-livetalk-sh/../secret.mp3",
+        ):
+            bad_cb = client.post(
+                "/v1/live-talk/ims",
+                headers=headers,
+                json={
+                    "instanceId": "instance",
+                    "aiAgentId": "agent-rec",
+                    "event": "full_audio_record",
+                    "data": {"audio_url": bad_url},
+                },
+            )
+            assert bad_cb.status_code == 422
+
+        # 4. Accept valid full_audio_record callback (strips query signature) & idempotent
+        valid_cb_body = {
+            "instanceId": "instance",
+            "aiAgentId": "agent-rec",
+            "event": "full_audio_record",
+            "data": {
+                "audio_url": "https://johan-duxue-livetalk-sh.oss-cn-shanghai.aliyuncs.com/records/2026/inst-1.mp3?OSSAccessKeyId=x&Signature=y",
+                "start_timestamp": 1734840000000,
+                "end_timestamp": 1734840125000,
+            },
+        }
+        for _ in range(2):
+            ok_cb = client.post("/v1/live-talk/ims", headers=headers, json=valid_cb_body)
+            assert ok_cb.status_code == 200
+
+        state = client.get(url).json()
+        assert state["audio_ready"] is True
+        assert state["audio_duration_sec"] == 125
+
+        # 5. Authenticated playback URL with no-store header
+        audio_resp = client.get(url + "/audio")
+        assert audio_resp.status_code == 200
+        assert audio_resp.headers["cache-control"] == "no-store"
+        assert audio_resp.json() == {
+            "url": "https://signed.example/records/2026/inst-1.mp3?exp=300",
+            "expires_at": 1999999999,
+            "duration_sec": 125,
+        }
+        assert signed_calls == [("records/2026/inst-1.mp3", 300)]
+
+        # 6. Other user cannot access audio; cleared thread revokes playback
+        owner_override = app.dependency_overrides[current_guardian_or_ward]
+        app.dependency_overrides[current_guardian_or_ward] = lambda: Principal(
+            str(uuid4()), "guardian"
+        )
+        assert client.get(url + "/audio").status_code == 404
+        app.dependency_overrides[current_guardian_or_ward] = owner_override
+
+        db.query(ConversationThread).one().clear_version += 1
+        db.commit()
+        assert client.get(url + "/audio").status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_recording_storage, None)
+
+
+def test_unrecorded_session_ignores_full_audio_callback(talk, db, monkeypatch):
+    client, path, _calls = talk
+    monkeypatch.setenv("LIVE_TALK_UNRECORDED_AGENT_ID", "agent-unrec")
+    monkeypatch.setenv("LIVE_TALK_RECORDED_AGENT_ID", "agent-rec")
+    monkeypatch.setenv("LIVE_TALK_CALLBACK_TOKEN", "cb-token")
+    monkeypatch.setenv("LIVE_TALK_OSS_BUCKET", "johan-duxue-livetalk-sh")
+    monkeypatch.setenv("LIVE_TALK_OSS_ENDPOINT", "oss-cn-shanghai.aliyuncs.com")
+
+    url = start(talk)
+    cb = client.post(
+        "/v1/live-talk/ims",
+        headers={"Authorization": "cb-token"},
+        json={
+            "instanceId": "instance",
+            "aiAgentId": "agent-unrec",
+            "event": "full_audio_record",
+            "data": {
+                "audio_url": "oss://johan-duxue-livetalk-sh/records/should-ignore.mp3"
+            },
+        },
+    )
+    assert cb.status_code == 200
+    assert client.get(url).json()["audio_ready"] is False
+    row = db.query(LiveTalkSession).one()
+    assert row.audio_object_key is None
+

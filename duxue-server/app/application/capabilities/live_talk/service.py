@@ -216,16 +216,24 @@ def join(db, actor, tid, sid, provider, revision):
         .first()
     )
     session = cmd.transition(row, lambda s: s.start(bool(existing), revision))
-    board_protocol = "caption_v1" if getattr(provider, "caption_board", False) else None
+    recording = row.recording_scope == "full" or session.brief.recording
+    board_protocol = (
+        "caption_v1"
+        if getattr(provider, "caption_board", False) and not recording
+        else None
+    )
     instructions = assemble_realtime_system_prompt(
         session.brief, row.instructions, board_protocol=board_protocol
     )
     row.deadline = now() + timedelta(seconds=90)
     db.commit()
     try:
+        start_params = inspect.signature(provider.start).parameters
         start_kwargs = {"greeting": session.brief.greeting}
-        if "speech_rate" in inspect.signature(provider.start).parameters:
+        if "speech_rate" in start_params:
             start_kwargs["speech_rate"] = session.brief.speech_rate
+        if "recording" in start_params:
+            start_kwargs["recording"] = recording
         room = provider.start(session.id, instructions, **start_kwargs)
     except ProviderError:
         db.refresh(row, with_for_update=True)

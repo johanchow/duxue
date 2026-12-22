@@ -146,6 +146,12 @@ class OssStorage:
         url = self.public_bucket.sign_url("PUT", key, lifetime, headers=headers)
         return url, expires, headers
 
+    def download_url(self, key: str, expires_in: int | None = None) -> tuple[str, int]:
+        lifetime = min(expires_in or settings.oss_presign_expire_seconds, 300)
+        expires = int(time.time()) + lifetime
+        url = self.public_bucket.sign_url("GET", key, lifetime)
+        return url, expires
+
     def write_generated_png(self, key: str, data: bytes) -> None:
         self.internal_bucket.put_object(key, data, headers={"Content-Type": "image/png"})
 

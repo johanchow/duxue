@@ -1109,6 +1109,11 @@ class LiveTalkSession(Base):
     review: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(24), index=True)
     instance_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    recording_scope: Mapped[str] = mapped_column(String(24), default="none")
+    audio_bucket: Mapped[str | None] = mapped_column(String(128))
+    audio_object_key: Mapped[str | None] = mapped_column(String(512))
+    audio_duration_sec: Mapped[int | None] = mapped_column(Integer)
+    audio_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

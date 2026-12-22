@@ -11,7 +11,13 @@ from app.api.deps import Principal, current_guardian_or_ward, get_db
 from app.application.capabilities.live_talk import service
 from app.application.commands import live_talk as cmd
 from app.application.ports.live_talk import TalkProvider
-from app.bootstrap.live_talk import configured, get_provider
+from app.bootstrap.live_talk import (
+    allowed_agent_ids,
+    configured,
+    get_provider,
+    get_recording_storage,
+    recording_configured,
+)
 
 router = APIRouter(prefix="/v1/conversations/{tid}/live-talk", tags=["live-talk"])
 Actor = Annotated[Principal, Depends(current_guardian_or_ward)]
@@ -24,6 +30,7 @@ class Prepare(BaseModel):
     request_id: UUID
     objective: str = Field(min_length=1, max_length=4000)
     review: bool = False
+    recording: bool = False
     minutes: int = Field(default=15, ge=1, le=15, strict=True)
     background: str = Field(default="", max_length=8000)
     include_context: bool = False
@@ -68,13 +75,18 @@ def view(row):
         ),
         "review_status": row.review_status,
         "review": row.review,
-        "recording": False,
+        "recording": row.recording_scope == "full",
+        "recording_available": recording_configured(),
+        "audio_ready": bool(row.recording_scope == "full" and row.audio_object_key),
+        "audio_duration_sec": row.audio_duration_sec,
         "voice_available": configured(),
     }
 
 
 @router.post("")
 def prepare(tid: UUID, body: Prepare, actor: Actor, db: DB):
+    if body.recording and not recording_configured():
+        raise HTTPException(409, "当前未开启录音能力，请关闭录音后再试")
     return view(service.prepare(db, actor, tid, body))
 
 
@@ -96,6 +108,30 @@ def save_report(tid: UUID, sid: UUID, actor: Actor, db: DB):
 @router.get("/{sid}")
 def status(tid: UUID, sid: UUID, actor: Actor, db: DB):
     return view(cmd.owned(db, actor, tid, sid))
+
+
+@router.get("/{sid}/audio")
+def audio(
+    tid: UUID,
+    sid: UUID,
+    actor: Actor,
+    db: DB,
+    response: Response,
+    recording_storage=Depends(get_recording_storage),
+):
+    row = cmd.owned(db, actor, tid, sid)
+    if row.recording_scope != "full" or not row.audio_object_key or not row.audio_bucket:
+        raise HTTPException(404, "原声录音不可用")
+    expected_bucket = os.getenv("LIVE_TALK_OSS_BUCKET", "").strip()
+    if expected_bucket and row.audio_bucket != expected_bucket:
+        raise HTTPException(404, "原声录音不可用")
+    url, expires_at = recording_storage.download_url(row.audio_object_key, expires_in=300)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "url": url,
+        "expires_at": expires_at,
+        "duration_sec": row.audio_duration_sec,
+    }
 
 
 @router.post("/{sid}/join")
@@ -151,7 +187,7 @@ def callback(body: Callback, db: DB, authorization: Annotated[str, Header()] = "
             or hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode())
         )
         or not body.aiAgentId
-        or body.aiAgentId != os.getenv("LIVE_TALK_UNRECORDED_AGENT_ID")
+        or body.aiAgentId not in allowed_agent_ids()
     ):
         raise HTTPException(401, "回调鉴权失败")
     cmd.receive(db, body.instanceId, body.event, body.data or {})
