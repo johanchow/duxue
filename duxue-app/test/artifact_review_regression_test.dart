@@ -49,7 +49,7 @@ class _Docs extends ApiClient {
 
   @override
   Future<Map<String, dynamic>> listSavedCourseware(
-          [String? cursor, String? type]) async =>
+          [String? cursor, String? type, String? q]) async =>
       {
         'items': [
           if (!deleted)

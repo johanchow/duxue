@@ -22,6 +22,8 @@ class BlockRenderer extends StatelessWidget {
       required this.openPicture,
       this.onPage,
       this.onDerive,
+      this.openStage,
+      this.audio,
       required this.mediaMessage});
   final ArtifactBlock block;
   final Future<Uint8List?> Function(PictureBlock) loadPicture;
@@ -29,6 +31,16 @@ class BlockRenderer extends StatelessWidget {
   final String mediaMessage;
   final ValueChanged<int>? onPage;
   final void Function(QuestionBlock, bool)? onDerive;
+  final void Function(String id, int version)? openStage;
+  final ({
+    bool playing,
+    bool loading,
+    bool busy,
+    String? message,
+    VoidCallback play,
+    VoidCallback save,
+    VoidCallback share,
+  })? audio;
 
   @override
   Widget build(BuildContext context) {
@@ -72,9 +84,39 @@ class BlockRenderer extends StatelessWidget {
           load: loadPicture,
           open: openPicture,
           message: mediaMessage),
-      AudioBlock b => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      AudioBlock b =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(b.title.isEmpty ? '朗读音频' : b.title),
           if (b.caption.isNotEmpty) Text(b.caption),
+          if (audio case final controls?) ...[
+            Wrap(children: [
+              TextButton.icon(
+                  onPressed: controls.busy ? null : controls.play,
+                  icon: Icon(controls.playing ? Icons.stop : Icons.play_arrow),
+                  label: Text(controls.playing ? '停止' : '播放')),
+              TextButton(
+                  onPressed: controls.busy ? null : controls.save,
+                  child: const Text('保存 MP3')),
+              TextButton(
+                  onPressed: controls.busy ? null : controls.share,
+                  child: const Text('分享音频')),
+            ]),
+            if (controls.loading) const LinearProgressIndicator(),
+            if (controls.message case final text?) Text(text),
+          ] else
+            const Text('音频暂不可用'),
+        ]),
+      StageReferenceBlock b =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(b.title.isEmpty ? '内嵌互动舞台' : b.title),
+          if (b.target case final target? when openStage != null)
+            TextButton.icon(
+              onPressed: () => openStage!(target.id, target.version),
+              icon: const Icon(Icons.open_in_new),
+              label: Text('打开互动演示 · v${target.version}'),
+            )
+          else
+            const Text('关联的互动舞台暂不可用'),
         ]),
       UnknownBlock() => const Text('当前版本暂不支持此内容'),
     };

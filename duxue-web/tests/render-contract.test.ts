@@ -45,25 +45,28 @@ test('published SSE stages and grading statuses have user-facing labels', () => 
 test('all contract block kinds parse, with forward-compatible fallback', () => {
   assert.deepEqual(
     [...blockKinds].sort(),
-    [...contract.artifact_blocks].sort(),
+    [...contract.artifact_blocks, ...contract.reference_blocks].sort(),
   );
   assert.deepEqual([...containerKinds], [...contract.container_kinds]);
   assert.deepEqual([...docLayoutModes], [...contract.doc_layout_modes]);
   for (const kind of blockKinds) assert.equal(parseBlock({ kind }).kind, kind);
-  const stage = parseBlock({
-    kind: 'stage_ref',
-    stage_summary: {
-      artifact_id: 'stage-1',
-      version: 2,
-      title: '椭圆动态演示',
-      available: true,
-    },
-  });
+  const samples = contract.block_samples;
+  const audio = parseBlock(samples.audio);
+  assert.ok(audio.kind === 'audio_asset');
+  assert.equal(audio.data_url, samples.audio.data_url);
+  const stage = parseBlock(samples.stage);
   assert.equal(stage.kind, 'stage_ref');
   if (stage.kind === 'stage_ref') {
-    assert.equal(stage.artifact_id, 'stage-1');
+    assert.equal(stage.artifact_id, samples.stage.artifact_id);
     assert.equal(stage.version, 2);
     assert.equal(stage.available, true);
+  }
+  for (const raw of [samples.missing_stage, {...samples.stage, stage_summary: {}},
+    ...[0, -1, 2.5, '2'].map(version => ({ ...samples.stage,
+      stage_summary: {...samples.stage.stage_summary, version} }))]) {
+    const invalid = parseBlock(raw);
+    assert.ok(invalid.kind === 'stage_ref');
+    assert.equal(invalid.available, false);
   }
   assert.equal(parseBlock({ kind: 'future' }).kind, 'unknown');
 });
@@ -139,6 +142,7 @@ test('audio blocks accept MP3 and reject unsafe addresses', () => {
   for (const data_url of [
     'javascript:alert(1)', 'data:text/html;base64,YWJj', 'data:audio/mpeg;base64,<html>',
     'http://example.org/a.mp3', '//example.org/a.mp3', '/api/../outside', '/api/\\example.org',
+    '/api/v1/private', '/api/v1/artifacts/sample/audio/reading?version=0',
   ]) {
     const block = parseBlock({ kind: 'audio_asset', data_url });
     assert.ok(block.kind === 'audio_asset');

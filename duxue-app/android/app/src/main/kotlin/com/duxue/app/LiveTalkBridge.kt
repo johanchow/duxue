@@ -17,6 +17,11 @@ internal class LiveTalkBridge(private val activity: Activity, messenger: BinaryM
                 when (call.method) {
                     "join" -> join(call)
                     "end" -> close()
+                    "speechRate" -> {
+                        val rate = call.arguments as Double
+                        require(rate in 0.5..2.0)
+                        return@setMethodCallHandler result.success(engine?.updateTtsSpeechRate(rate) == true)
+                    }
                     "manual" -> check(engine?.enablePushToTalk(call.arguments as Boolean) == true)
                     "beginTurn" -> check(engine?.startPushToTalk() == true)
                     "finishTurn" -> check(engine?.finishPushToTalk() == true)
@@ -51,6 +56,7 @@ internal class LiveTalkBridge(private val activity: Activity, messenger: BinaryM
                 else if (uid.isNullOrEmpty() || uid == userId) emit("localVolume")
             }
             override fun onCallBegin() = emit("connected")
+            override fun onAgentDataChannelAvailable() = emit("dataReady")
             override fun onCallEnd() = emit("ended")
             override fun onErrorOccurs(code: ARTCAICallEngine.AICallErrorCode) = emit("error")
             override fun onReceivedAgentCustomMessage(data: String) = emit("message", data)

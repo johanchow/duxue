@@ -305,23 +305,40 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     document.body && document.body.appendChild(pickerBox);
     return pickerBox;
   }
+  function textTarget(el){
+    var text = el.closest('h1,h2,h3,h4,h5,h6,[role="heading"],p,figcaption,caption,svg text');
+    if (text) return text;
+    return !el.childElementCount && (el.textContent || '').trim() ? el : null;
+  }
   function classifyAnchor(el){
     var tag = (el.tagName || '').toLowerCase();
     var cls = typeof el.className === 'string' ? el.className : '';
     if (tag === 'canvas' || (tag === 'svg' && !el.closest('svg text'))) return 'stage';
     if (tag === 'text' && el.closest('svg')) return 'svg';
     if (el.hasAttribute('data-formula') || /formula|math|katex|equation|\\beq\\b/i.test(cls)) return 'formula';
-    if (el.getAttribute('data-duxue-node-id')) return 'text';
+    if (el.getAttribute('data-duxue-node-id') || textTarget(el) === el) return 'text';
     return 'block';
   }
   function anchorKindLabel(kind){
     if (kind === 'formula') return '公式';
-    if (kind === 'svg') return 'SVG标注';
-    if (kind === 'stage') return '互动舞台';
+    if (kind === 'svg') return '图中文字';
+    if (kind === 'stage') return '互动图';
     if (kind === 'text') return '文字';
     return '区块';
   }
   function pickTarget(el){
+    if (!el || !el.closest || el === document.body || el === document.documentElement ||
+        el.closest('[data-mathstage-picker-box]')) return null;
+    var text = textTarget(el);
+    // A container ID describes context, not permission to edit the whole stage.
+    // Keep an explicit target inside the heading or its own text node wrapper.
+    if (text) {
+      var anchored = el.closest('[data-duxue-node-id],[data-duxue-block-id]');
+      if (anchored && (text.contains(anchored) ||
+          (anchored.hasAttribute('data-duxue-node-id') &&
+           anchored.textContent.trim() === text.textContent.trim()))) return anchored;
+      return text;
+    }
     var cur = el;
     while (cur && cur !== document.body && cur !== document.documentElement) {
       if (cur.getAttribute && cur.getAttribute('data-mathstage-picker-box')) return null;
@@ -370,9 +387,7 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     box.style.width = r.width + 'px';
     box.style.height = r.height + 'px';
     if (pickerBadge) {
-      var aid = (t.getAttribute('data-duxue-node-id') || t.getAttribute('data-duxue-block-id') || '');
-      var kind = classifyAnchor(t);
-      pickerBadge.textContent = anchorKindLabel(kind) + (aid ? ' · ' + aid : '');
+      pickerBadge.textContent = anchorKindLabel(classifyAnchor(t));
     }
   }
   function onPickerClick(e){
@@ -380,8 +395,8 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
     e.preventDefault();
     e.stopPropagation();
     var t = pickTarget(e.target);
-    setPicker(false);
     if (!t) return;
+    setPicker(false);
     var text = (t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim();
     var html = (t.outerHTML || '').slice(0, 600);
     var anchorId = t.getAttribute('data-duxue-node-id') || t.getAttribute('data-duxue-block-id') || '';

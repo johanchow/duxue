@@ -510,6 +510,75 @@ def test_long_teaching_notes_start_on_title_page():
         assert "Observation 89" in doc[-1].get_text()
 
 
+def test_legacy_verified_stage_without_steps_never_projects_author_request(client, db):
+    from app.infrastructure.persistence.models import InteractiveCourseware
+
+    owner, headers = login(db)
+    baseline = {
+        "baseline_hash": "h",
+        "subject": "数学",
+        "stem_text": "PrivateRequest",
+        "summary_answer": "PrivateSummary",
+        "final_answers": [],
+        "approaches": [],
+    }
+    row = InteractiveCourseware(
+        owner_id=owner, title="Demo", branch=[1, 2], cursor=1, saved=True,
+        payload={"baselines": {"h": baseline}},
+    )
+    db.add(row)
+    db.flush()
+    source = {
+        "version_no": 2,
+        "parent_version_no": 1,
+        "baseline_hash": "h",
+        "verification_status": "verified",
+        "html_document": "<html><head></head><body><button>Play</button></body></html>",
+        "runtime_libs": [],
+        "fallback_screenshot": "PrivateScreenshot",
+        "fallback_summary": "PrivateFallback",
+        "steps": [],
+    }
+    aid = row.id
+    db.add(ArtifactVersion(artifact_id=aid, version_no=2, payload=source))
+    db.commit()
+
+    def get(mode, **params):
+        return client.get(
+            f"/v1/artifacts/{aid}/versions/2/delivery",
+            headers=headers,
+            params={"mode": mode, "audience": "teacher" if mode == "prepare" else "student", **params},
+        )
+
+    review = get("prepare").json()
+    assert review.get("stage_available") is True
+    assert review["candidates"] == [] and review["blocks"] == []
+    for view in (review, get("present").json(), get("print").json()):
+        assert view["delivery_grade"] == "blocked"
+        assert "Private" not in str(view)
+        assert any("静态步骤" in warning and "没有" in warning for warning in view["warnings"])
+    stage = get("prepare", stage="preview").json()["stage"]
+    assert "Play" in stage["html"]
+    assert get("present", stage=stage["id"]).json()["stage"] == stage
+    assert get("present", stage="0" * 64).status_code == 409
+    for patch in (
+        {"delivery_grade": "draft_needs_review"},
+        {"delivery_grade": "fallback_only"},
+        {"delivery_grade": None},
+        {"delivery_grade": "unknown"},
+        {"verification_status": "low_confidence"},
+        {"review_warnings": ["pending"]},
+        {"baseline_hash": "missing"},
+        {"version_no": 1},
+    ):
+        db.get(ArtifactVersion, (aid, 2)).payload = {**source, **patch}
+        db.commit()
+        unavailable = get("prepare", stage="preview")
+        assert unavailable.status_code == 409
+        assert "没有可展示的静态步骤" in unavailable.text
+        assert get("present", stage=stage["id"]).status_code == 409
+
+
 def test_stage_requires_exact_review_and_verified_version(client, db, monkeypatch):
     from app.infrastructure.persistence.models import InteractiveCourseware
     from app.presentation import artifact

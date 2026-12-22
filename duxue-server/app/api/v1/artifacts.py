@@ -32,6 +32,7 @@ def library(
     | None = None,
     container_kind: Literal["block_doc", "interactive_stage"] | None = None,
     cursor: str | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
     actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
 ):
@@ -42,6 +43,7 @@ def library(
         artifact_type=artifact_type,
         container_kind=container_kind,
         cursor=cursor,
+        q=q,
     )
 
 

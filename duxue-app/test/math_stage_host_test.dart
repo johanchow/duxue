@@ -87,7 +87,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('app forwards stage lifecycle events and excludes the web picker',
+  testWidgets('app forwards lifecycle events and gates picker by source and token',
       (tester) async {
     final contract = jsonDecode(
         File('../contracts/render/contract.json').readAsStringSync());
@@ -115,7 +115,11 @@ void main() {
     for (final type in lifecycleEvents) {
       expect(document, contains("'$type'"));
     }
-    expect(document, isNot(contains("'$webPickerEvent'")));
+    expect(document, contains("'$webPickerEvent'"));
+    expect(document, contains('e.source!==frame.contentWindow'));
+    expect(document, contains("e.origin!=='null'"));
+    expect(document, contains("type:'mathstage:picker',enabled:!!token"));
+    expect(document, contains('if(!pickerToken'));
     event(jsonEncode({'type': 'mathstage:size', 'height': 365}));
     await tester.pump();
     expect(tester.getSize(find.byKey(surface)).height, 365);

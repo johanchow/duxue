@@ -3,6 +3,35 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 import 'api_client.dart';
 
+const liveTalkRates = [0.75, 0.9, 1.0, 1.15, 1.3];
+
+class TalkPreview {
+  TalkPreview(Map<String, dynamic> data, {required bool review}) {
+    String text(String key) {
+      final value = data[key];
+      return value is String ? value.trim() : '';
+    }
+
+    if (data['status'] == 'ready') {
+      for (final entry in const {
+        'goal': '目标',
+        'method': '方式',
+        'material': '材料',
+        'language': '语言',
+        'role': '各自角色',
+      }.entries) {
+        final value = text(entry.key);
+        if (value.isNotEmpty) fields[entry.value] = value;
+      }
+      if (review) criteria = text('review_instructions');
+    }
+    if (fields.isEmpty) fallback = text('preview');
+  }
+
+  final fields = <String, String>{};
+  String fallback = '', criteria = '';
+}
+
 class LiveTalkApi {
   LiveTalkApi(this.client, String thread)
       : base = '/v1/conversations/$thread/live-talk';
@@ -15,6 +44,7 @@ class LiveTalkApi {
           (await client.dio.post('$base$path', data: data)).data as Map);
   Future<Map<String, dynamic>> prepare(String goal, bool review,
           {int minutes = 15,
+          double speechRate = 1.0,
           String background = '',
           bool includeContext = false}) =>
       _post('', {
@@ -22,6 +52,7 @@ class LiveTalkApi {
         'request_id': const Uuid().v4(),
         'review': review,
         'minutes': minutes,
+        'speech_rate': speechRate,
         'background': background,
         'include_context': includeContext
       });

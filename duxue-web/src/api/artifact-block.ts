@@ -11,6 +11,7 @@ export const blockKinds = [
   'illustration',
   'image_asset',
   'audio_asset',
+  'stage_ref',
 ] as const;
 export type BlockKind = (typeof blockKinds)[number];
 
@@ -69,7 +70,7 @@ export function audioSource(value?: string): string | undefined {
     const base = 'https://duxue.invalid';
     const url = new URL(value, base);
     if (value.startsWith('/api/')) {
-      if (url.origin === base && url.pathname.startsWith('/api/')) return value;
+      if (/^\/api\/v1\/artifacts\/[\w-]+\/audio\/[\w-]+\?version=[1-9]\d*$/.test(value)) return value;
     } else if (value.startsWith('https://') && !url.username && !url.password) {
       return url.href;
     }
@@ -152,23 +153,21 @@ export function parseBlock(value: unknown): ArtifactBlock {
         row.stage_summary && typeof row.stage_summary === 'object'
           ? (row.stage_summary as Record<string, unknown>)
           : undefined;
+      const target = summary ?? row;
+      const id = typeof target.artifact_id === 'string' ? target.artifact_id : undefined;
+      const version = typeof target.version === 'number' ? target.version : undefined;
       return {
         ...common,
         kind,
-        artifact_id:
-          (typeof summary?.artifact_id === 'string' && summary.artifact_id) ||
-          text('artifact_id'),
-        version:
-          typeof summary?.version === 'number'
-            ? summary.version
-            : number('version'),
+        artifact_id: id,
+        version,
         title:
           (typeof summary?.title === 'string' && summary.title) ||
           text('title'),
-        available:
-          typeof summary?.available === 'boolean'
-            ? summary.available
-            : Boolean(text('artifact_id') && number('version')),
+        available: Boolean(id && /^[\w-]+$/.test(id) && version && version > 0 &&
+          Number.isSafeInteger(version) && (row.stage_summary === undefined
+            ? row.available !== false
+            : summary?.available === true)),
       };
     }
     default:

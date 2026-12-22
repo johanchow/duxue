@@ -37,8 +37,12 @@ void main() {
       await tester.enterText(
           find.byType(TextField), '做一次中文模拟面试，等我先发言，把题目写到面板，语音只做简短提示。');
       await tester.pump();
+      await tester.ensureVisible(find.text('预览安排'));
       await tester.tap(find.text('预览安排'));
-      await waitFor(find.text('开始对谈'), seconds: 60);
+      await tester.scrollUntilVisible(find.text('开始对谈'), 160,
+          scrollable: find.byType(Scrollable).first,
+          maxScrolls: 240,
+          duration: const Duration(milliseconds: 250));
       await tester.tap(find.text('开始对谈'));
       await waitFor(find.text('正在对谈'));
       await tester.tap(find.byTooltip('静音'));

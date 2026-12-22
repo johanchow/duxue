@@ -204,3 +204,5 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-19　Android 真机执行 Flutter 集成测试时，默认的测试退出清理会卸载包，安装确认超时也会触发。Gradle 临时切换 applicationIdSuffix 并不能保证 Flutter 的清理目标一致。本次 Xiaomi 13 上原 com.duxue.app.debug 被清理。使用现有包名时指定 --no-uninstall，保留正常入口，安装失败不要走自动卸载重装。测试包只经 adb reverse 连接本机合成数据夹具。
 - 2026-12-19　[LiveTalk 真机验收](../specs/live-talk.md)使用 Xiaomi 13 / Android 14，原包名覆盖安装，测试入口应显式指定 initialRoute 并等 EditableText 渲染后再输入。正常包必须按 [USB 调试](../../duxue-app/README.md#本地调试与遥测)指定手机回环地址，默认 10.0.2.2 仅适用于模拟器。
 - 2026-12-19　[实时对谈布局](../../docs/technical/topic-live-talk.md#开场与音频状态)在通话期间独立铺满可用区域。Android 端从 RTC 回调读双方音量，手动模式的发言授权与实际说话高亮分开。窄屏键盘弹出时需保留输入框、发言和挂断操作。
+- 2026-12-22　[工作台对齐验收](../specs/app-workbench-parity.md)：Web 资源库先拉全页再本地过滤，App 按页解码缩略图，因此用服务端 `q` 先过滤再分页。区分课件版本接受与授课整份批准，后者只适用于复核时的舞台摘要，不可沿用静态片段选择。LiveTalk 调速 SDK 返回仅代表提交结果，实际生效需真机确认。
+- 2026-12-22　小米 13 复现历史 HTML 课件有核验记录、缺交付等级且静态步骤为空。旧版资格判断见 `artifact_delivery.py::_verified_stage`，不把制作要求当静态步骤。手机上点选标题须验证实际摘录和选区可见性，不能只看桥接事件；问答页要带历史消息测量视角文字的实际渲染高度，避免 `FittedBox` 无限制缩小。

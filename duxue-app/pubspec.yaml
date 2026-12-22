@@ -38,6 +38,7 @@ dependencies:
   path_provider: ^2.1.6
   gal: ^3.0.1
   liquid_glass_renderer: 1.0.0-dev.3
+  file_picker: ^10.3.10
 dev_dependencies:
   integration_test:
     sdk: flutter

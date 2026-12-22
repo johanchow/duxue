@@ -17,6 +17,7 @@ def saved_artifacts(
     artifact_type,
     cursor,
     container_kind=None,
+    q: str | None = None,
 ):
     before = None
     if cursor:
@@ -45,6 +46,8 @@ def saved_artifacts(
         query = query.filter(EduArtifact.container_kind == container_kind)
     if artifact_type:
         query = query.filter(EduArtifact.artifact_type == artifact_type)
+    if title := (q or "").strip():
+        query = query.filter(EduArtifact.title.icontains(title, autoescape=True))
     if before:
         stamp, identifier = before
         query = query.filter(

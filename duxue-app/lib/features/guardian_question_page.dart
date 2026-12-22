@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, PlatformException;
 import '../core/api/models/artifact_ref.dart';
 import 'artifact_destination.dart';
 import 'chat_image_viewer.dart';
@@ -44,6 +45,7 @@ class _PerspectiveSession {
   List<String>? retryKeys;
   String? retryStartToken;
   Map<String, dynamic>? retryObservation;
+  Map<String, dynamic>? retryActiveArtifact;
   bool retryStage = false;
   bool busy = false, expired = false;
   int generation = 0;
@@ -66,6 +68,7 @@ class _PerspectiveSession {
     retryKeys = null;
     retryStartToken = null;
     retryObservation = null;
+    retryActiveArtifact = null;
     retryStage = false;
     busy = false;
     expired = false;
@@ -391,6 +394,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         content: session.pendingQuestion!,
         startToken: session.retryStartToken,
         stageObservation: session.retryObservation,
+        activeArtifact: session.retryActiveArtifact,
         fromStage: session.retryStage,
         preUploadedPictures: session.pendingPictures,
         preUploadedKeys: session.retryKeys,
@@ -410,14 +414,20 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
     );
   }
 
-  Future<void> _askStage(String thread, String text, Map<String,dynamic>? observation) async {
+  Future<void> _askPicked(String thread, String text, Map<String,dynamic> activeArtifact) =>
+      _askStage(thread, text, null, activeArtifact: activeArtifact);
+
+  Future<void> _askStage(String thread, String text, Map<String,dynamic>? observation,
+      {Map<String,dynamic>? activeArtifact}) async {
     if (!mounted || _threadId != thread || mode != _mentorMode || _cur.busy) return;
     if (ModalRoute.of(context)?.isCurrent == false) Navigator.of(context).pop();
     await _dispatchTurn(targetMode: _mentorMode, content: text, useComposerDraft: false,
+      activeArtifact: activeArtifact,
       preUploadedKeys: const [], preUploadedPictures: const [], fromStage: true, stageObservation: observation);
   }
 
   Future<void> _dispatchTurn({
+    Map<String,dynamic>? activeArtifact,
     Map<String,dynamic>? stageObservation,
     bool fromStage = false,
     required String targetMode,
@@ -450,6 +460,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
       session.retryKeys = preUploadedKeys;
       session.retryStartToken = startToken;
       session.retryObservation = stageObservation;
+      session.retryActiveArtifact = activeArtifact;
       session.retryStage = fromStage;
     });
     _bottom();
@@ -475,7 +486,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         setState(() => session.stages.add(ReplyStage.preparing));
       }
       final refs = [if (!fromStage) for (final s in session.selections) s.ref];
-      final payload = jsonEncode([content, attachmentKeys, startToken, refs, stageObservation]);
+      final payload = jsonEncode([content, attachmentKeys, startToken, refs, stageObservation, activeArtifact]);
       if (session.commandPayload != payload) {
         session.commandPayload = payload;
         session.commandId = null;
@@ -487,6 +498,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
             commandId: session.commandId ??= DateTime.now().microsecondsSinceEpoch.toString(),
             attachmentKeys: attachmentKeys,
             materialRefs: refs, stageObservation: stageObservation,
+            activeArtifact: activeArtifact,
             mode: targetMode,
             onStage: (stage) {
               final nextStage = ReplyStage.fromWire(stage);
@@ -527,6 +539,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
         session.retryKeys = null;
         session.retryStartToken = null;
         session.retryObservation = null;
+        session.retryActiveArtifact = null;
         session.retryStage = false;
         session.expired = false;
         session.pendingPictures = const [];
@@ -625,7 +638,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
       setState(() { _paper = resource; _editingPaper = true; });
     } else {
       Navigator.push(context, MaterialPageRoute(builder: (_) =>
-        artifactDestination(ArtifactRole.guardian, resource, threadId: _threadId, onAsk: _askStage)));
+        artifactDestination(ArtifactRole.guardian, resource, threadId: _threadId, onAsk: _askStage, onPickedAsk: _askPicked)));
     }
   }
 
@@ -693,35 +706,31 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
     final chat = Column(children: [
       Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-          child: Row(children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xfff1f5f9),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      _modeChip(
-                        value: _studentMode,
-                        label: '体验孩子怎么学',
-                        icon: Icons.school_outlined,
-                      ),
-                      _modeChip(
-                        value: _mentorMode,
-                        label: '看导师怎么讲',
-                        icon: Icons.auto_awesome_outlined,
-                      ),
-                    ]),
-                  ),
-                ),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+            Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: const Color(0xfff1f5f9),
+                borderRadius: BorderRadius.circular(22),
               ),
+              child: Wrap(alignment: WrapAlignment.center, children: [
+                _modeChip(
+                  value: _studentMode,
+                  label: '体验孩子怎么学',
+                  icon: Icons.school_outlined,
+                ),
+                _modeChip(
+                  value: _mentorMode,
+                  label: '看导师怎么讲',
+                  icon: Icons.auto_awesome_outlined,
+                ),
+              ]),
             ),
+            Row(mainAxisSize: MainAxisSize.min, children: [
             if (isMentor && _threadId != null)
               IconButton(tooltip: '关联学生', icon: const Icon(Icons.person_search_outlined),
                 onPressed: session.busy ? null : () async {
@@ -746,6 +755,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                   tooltip: '重新开始问答',
                   onPressed: _clear,
                   icon: const Icon(Icons.add_comment_outlined)),
+            ]),
           ])),
       Expanded(
           child: ListView(
@@ -965,7 +975,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
             onPressed: () => setState(() => _paper = null)),
         ]),
         Expanded(child: KeyedSubtree(key: ValueKey('${paper.id}/${paper.version}/$_paperEpoch'),
-          child: artifactDestination(ArtifactRole.guardian, paper, threadId: _threadId, onAsk: _askStage))),
+          child: artifactDestination(ArtifactRole.guardian, paper, threadId: _threadId, onAsk: _askStage, onPickedAsk: _askPicked))),
 
       ])),
     ]);
@@ -1046,7 +1056,25 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                           (index) => ref.read(apiProvider).conversationImage(_threadId!, message['message_id'], index))
                       : Text(snapshot.hasError ? '题图加载失败' : '正在加载题图'),
                   ),
-              if (text.isNotEmpty) ChatMarkdownBody(text: text),
+              if (text.isNotEmpty)
+                if (message['role'] == 'assistant')
+                  Semantics(
+                    onLongPressHint: '复制回复',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: () async {
+                        try {
+                          await Clipboard.setData(ClipboardData(text: text));
+                          if (mounted) showMessage(context, '回复已复制');
+                        } on PlatformException {
+                          if (mounted) showMessage(context, '复制失败，请重试');
+                        }
+                      },
+                      child: ChatMarkdownBody(text: text),
+                    ),
+                  )
+                else
+                  ChatMarkdownBody(text: text),
               if (!mine &&
                   message['media'] is List &&
                   (message['media'] as List).isNotEmpty)
@@ -1112,7 +1140,7 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => GuardianCoursewarePage(
-                            threadId: _threadId, onAsk: _askStage,
+                            threadId: _threadId, onAsk: _askStage, onPickedAsk: _askPicked,
                             sourceMessageId: message['message_id'] as String?,
                             initialCoursewareId: message['courseware_id'] as String?,
                             onCreated: (id) { if(mounted) setState(()=>message['courseware_id']=id); },

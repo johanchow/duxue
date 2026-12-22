@@ -10,7 +10,7 @@ class _Materials extends ApiClient {
       : super(baseUrl: 'http://localhost', tokens: const TokenStorage());
   @override
   Future<Map<String, dynamic>> listSavedCourseware(
-          [String? cursor, String? type]) async =>
+          [String? cursor, String? type, String? q]) async =>
       {
         'items': [
           {

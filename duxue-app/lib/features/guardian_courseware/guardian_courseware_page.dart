@@ -1,11 +1,13 @@
 import '../artifact/delivery_page.dart';
 import '../material_picker.dart';
 import '../../core/api/models/courseware_failure.dart';
+import '../../core/api/models/courseware_review.dart';
 import '../../core/api/models/artifact_ref.dart';
 import '../artifact_destination.dart';
 import '../artifact/interactive_stage.dart';
 import 'dart:async';
-import 'dart:convert';
+import '../../core/api/models/courseware_problem.dart';
+import '../artifact/courseware_problem_card.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -32,12 +34,13 @@ class GuardianCoursewarePage extends ConsumerStatefulWidget {
     this.initialVersion,
     this.onCreated,
     this.sourceMessageId,
-    this.threadId, this.onAsk,
+    this.threadId, this.onAsk, this.onPickedAsk,
     super.key,
   });
 
   final String? sourceMessageId, threadId;
   final StageAsk? onAsk;
+  final PickedAsk? onPickedAsk;
   final String promptText;
   final List<String> attachmentKeys;
   final String? initialCoursewareId;
@@ -100,8 +103,11 @@ class _GuardianCoursewarePageState
   int _cmdSeq = 0;
   bool _movingCursor = false;
   bool _saving = false;
+  bool _accepting = false;
+  bool get _revisionBusy =>
+      _movingCursor || _saving || _accepting || _pendingInstruction != null ||
+      _view?['active_revision_pending'] == true;
   bool _allowLeave = false;
-  Future<List<String>>? _photos;
 
   String _nextCmdId(String prefix) =>
       '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_cmdSeq}';
@@ -139,7 +145,6 @@ class _GuardianCoursewarePageState
         if (_coursewareId != null) widget.onCreated?.call(_coursewareId!);
       }
       await _refresh();
-      _ensurePolling();
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '深度课件启动失败，请重试。');
@@ -148,6 +153,7 @@ class _GuardianCoursewarePageState
 
   void _ensurePolling() {
     _pollTimer?.cancel();
+    if (_historical) return;
     final st = _view?['status'] as String?;
     final revPending = _view?['active_revision_pending'] == true;
     if (st == 'drafting' || revPending) {
@@ -186,9 +192,9 @@ class _GuardianCoursewarePageState
   Future<void> _refresh() async {
     final cid = _coursewareId;
     if (cid == null) return;
+    final epoch = ++_loadEpoch;
     try {
       final api = ref.read(apiProvider);
-      final epoch = ++_loadEpoch;
       final version = _selectedVersion;
       final view = version == null ? await api.getMentorCourseware(cid) :
           await api.mentorCoursewareVersion(cid, version);
@@ -212,7 +218,7 @@ class _GuardianCoursewarePageState
           nextVer is int &&
           nextVer != prevVer) {
         newDiff = computeCoursewareDiff(prevView, view);
-      } else if (!revPending &&
+      } else if (!revPending && version == null &&
           view['status'] == 'ready' &&
           statusStage == 'failed' &&
           (_pendingInstruction != null ||
@@ -260,7 +266,7 @@ class _GuardianCoursewarePageState
           }
         } else if (failureMsg != null) {
           _revisionFailureMessage = failureMsg;
-          _failedInstruction = _pendingInstruction;
+          _failedInstruction = _pendingTarget == null ? _pendingInstruction : null;
           _pendingInstruction = null;
           _preRevisionView = null;
           _revisionLog.add(_RevisionLogEntry(
@@ -279,11 +285,13 @@ class _GuardianCoursewarePageState
         _scrollToStep(autoScrollTarget!);
       }
 
-      if (view['status'] != 'drafting' && !revPending) {
+      if (_historical || (view['status'] != 'drafting' && !revPending)) {
         _pollTimer?.cancel();
+      } else if (_pollTimer?.isActive != true) {
+        _ensurePolling();
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || epoch != _loadEpoch) return;
       if (error is DioException && error.response?.statusCode == 404) {
         _pollTimer?.cancel();
         setState(() {
@@ -305,16 +313,63 @@ class _GuardianCoursewarePageState
         .toList();
   }
 
-  Future<void> _sendRevision() async {
+  Future<void> _acceptRevision(Map<String, dynamic> view) async {
+    final cid = _coursewareId;
+    if (cid == null || _historical || _revisionBusy || view != _view) return;
+    final version = view['active_version'];
+    setState(() => _accepting = true);
+    final epoch = ++_loadEpoch;
+    try {
+      final updated = await ref.read(apiProvider).acceptMentorCourseware(
+        coursewareId: cid,
+        commandId: _nextCmdId('accept'),
+        expectedStateRevision: view['state_revision'] as int,
+      );
+      if (!mounted || epoch != _loadEpoch) return;
+      if (updated['courseware_id'] != cid ||
+          updated['active_version'] != version ||
+          updated['current_version']?['version_no'] != version ||
+          updated['accepted_version'] != version) {
+        throw StateError('Version changed');
+      }
+      setState(() {
+        _view = updated;
+        _activeDiff = null;
+        _error = null;
+      });
+    } catch (_) {
+      if (!mounted || epoch != _loadEpoch) return;
+      await _refresh();
+      if (!mounted || _view == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('未能确认 v$version，请核对当前版本。')),
+      );
+    } finally {
+      if (mounted) setState(() => _accepting = false);
+    }
+  }
+
+  String? _pendingTarget;
+  PickedRevision? _pickedRevision(Map<String, dynamic> view, int version) {
+    if (_historical || _revisionBusy || view['active_version'] != version) return null;
+    return (anchor, text) async {
+      if (!mounted || anchor.isEmpty || view != _view) return;
+      await _sendRevision(repair: text, target: anchor);
+    };
+  }
+
+  Future<void> _sendRevision({String? repair, String? target}) async {
     final cid = _coursewareId;
     final view = _view;
-    final text = _revisionInput.text.trim();
+    if (_historical || _revisionBusy) return;
+    final text = repair ?? _revisionInput.text.trim();
     if (cid == null || view == null || text.isEmpty) return;
     final cv = view['current_version'] as Map?;
     if (cv == null) return;
 
-    _revisionInput.clear();
+    if (repair == null) _revisionInput.clear();
     setState(() {
+      _pendingTarget = target;
       _preRevisionView = view;
       _pendingInstruction = text;
       _revisionFailureMessage = null;
@@ -328,6 +383,7 @@ class _GuardianCoursewarePageState
         coursewareId: cid,
         commandId: _nextCmdId('rev'),
         instruction: text,
+        targetStepId: target,
         baseVersionNo: cv['version_no'] as int,
         expectedStateRevision: view['state_revision'] as int,
       );
@@ -340,7 +396,7 @@ class _GuardianCoursewarePageState
         _pendingInstruction = null;
         _preRevisionView = null;
         _revisionFailureMessage = '提交修订失败，请稍后重试。';
-        _failedInstruction = text;
+        _failedInstruction = target == null ? text : null;
         _revisionLog.add(const _RevisionLogEntry(
           isUser: false,
           text: '提交修订失败，请稍后重试。',
@@ -369,7 +425,7 @@ class _GuardianCoursewarePageState
   Future<void> _moveCursor({required bool undo}) async {
     final cid = _coursewareId;
     final view = _view;
-    if (cid == null || view == null || _movingCursor) return;
+    if (cid == null || view == null || _movingCursor || _accepting) return;
     setState(() => _movingCursor = true);
     try {
       final api = ref.read(apiProvider);
@@ -406,7 +462,7 @@ class _GuardianCoursewarePageState
   }
 
   Future<bool> _save() async {
-    if (_saving || _coursewareId == null) return false;
+    if (_revisionBusy || _coursewareId == null) return false;
     setState(() => _saving = true);
     try {
       await ref.read(apiProvider).changeSavedCourseware(
@@ -480,23 +536,31 @@ class _GuardianCoursewarePageState
                   sources: List<Map<String, dynamic>>.from(_view!['material_refs'])),
             if ((history['version_summaries'] as List? ?? []).length > 1)
               PopupMenuButton<int>(tooltip: '历史版本', icon: const Icon(Icons.history),
+                enabled: !_accepting && !_movingCursor && !_saving,
                 onSelected: (number) {
                   _selectedVersion = number == _view?['active_version'] ? null : number;
                   _pollTimer?.cancel();
-                  setState(() { _view = null; _activeDiff = null; });
+                  setState(() {
+                    _view = null;
+                    _activeDiff = null;
+                    _preRevisionView = null;
+                    _pendingInstruction = null;
+                    _revisionFailureMessage = null;
+                    _failedInstruction = null;
+                  });
                   unawaited(_refresh());
                 }, itemBuilder: (_) => [for (final v in history['version_summaries'])
                   PopupMenuItem(value: v['version_no'] as int, child: Text('v${v["version_no"]}'))]),
             if (!_historical) IconButton(
               tooltip: '撤销',
-              onPressed: canUndo && !_movingCursor
+              onPressed: canUndo && !_movingCursor && !_accepting
                   ? () => _moveCursor(undo: true)
                   : null,
               icon: const Icon(Icons.undo),
             ),
             if (!_historical) IconButton(
               tooltip: '重做',
-              onPressed: canRedo && !_movingCursor
+              onPressed: canRedo && !_movingCursor && !_accepting
                   ? () => _moveCursor(undo: false)
                   : null,
               icon: const Icon(Icons.redo),
@@ -729,12 +793,61 @@ class _GuardianCoursewarePageState
           style: TextStyle(fontSize: 13, color: Color(0xff475569)),
         ),
         trailing: TextButton(
-          onPressed: _saving || _view?['active_revision_pending'] == true
+          onPressed: _revisionBusy
               ? null
               : _save,
           child: Text(_saving ? '保存中…' : '保存课件'),
         ),
       ),
+    );
+  }
+
+  Widget _buildReview(Map<String, dynamic> cv) {
+    final view = _view!;
+    final review = CoursewareReview.fromView(view, cv);
+    final editable = !_historical && review.current;
+    if (!review.draft && !review.accepted && !review.canAccept) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: review.draft ? const Color(0xfffffbeb) : _blueSoft,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (review.draft) ...[
+          Text(review.fallback ? '静态降级草稿' : '草稿 · 待核对',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          for (final warning in review.warnings) Text(warning),
+          for (final note in review.notes) Text('审校意见：$note'),
+          if (review.notes.isEmpty && review.warnings.isEmpty)
+            const Text('自动审校未通过，请在授课前核对内容。'),
+          if (review.fallback && _steps.isEmpty &&
+              cv['fallback_summary'] is String)
+            ChatMarkdownBody(text: cv['fallback_summary'] as String),
+        ],
+        if (review.accepted)
+          Text('v${cv['version_no']} 已人工确认，不代表自动核验通过。'),
+        if (editable)
+          Wrap(spacing: 8, children: [
+            if (review.draft)
+              TextButton(
+                onPressed: _revisionBusy ? null : () {
+                  if (view == _view) {
+                    unawaited(_sendRevision(repair: review.repairInstruction));
+                  }
+                },
+                child: const Text('按提示继续修复'),
+              ),
+            if (review.canAccept)
+              OutlinedButton(
+                onPressed: _revisionBusy ? null : () => _acceptRevision(view),
+                child: Text(_accepting ? '确认中…' : '接受修改'),
+              ),
+          ]),
+      ]),
     );
   }
 
@@ -748,48 +861,20 @@ class _GuardianCoursewarePageState
     final isDrafting = _view == null || _view?['status'] == 'drafting';
     final revPending =
         _view?['active_revision_pending'] == true || _pendingInstruction != null;
-    final stem = (summary?['stem_text'] as String? ?? '').trim();
+    final problem = CoursewareProblem.fromView(_coursewareId, _view);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (stem.isNotEmpty) ...[
-          const Text(
-            '题目',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: Color(0xff64748b),
-            ),
-          ),
-          const SizedBox(height: 6),
-          ChatMarkdownBody(text: stem),
-          const SizedBox(height: 12),
-        ],
-        if (_view?['retention_status'] == 'saved')
-          FutureBuilder<List<String>>(
-            future: _photos ??=
-                ref.read(apiProvider).savedCoursewarePhotos(_coursewareId!),
-            builder: (_, snapshot) => Column(
-              children: [
-                for (final photo in snapshot.data ?? <String>[])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.memory(base64Decode(photo), height: 160),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+        if (problem != null) CoursewareProblemCard(problem),
+        if (cv != null && _view?['status'] == 'ready') _buildReview(cv),
         if (summary != null) _buildSummaryCard(summary, cv),
         if (isDrafting)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: _buildPendingCard(isRevision: false),
           ),
-        if (!isDrafting && revPending && showInlineRevisionStatus)
+        if (!isDrafting && !_historical && revPending && showInlineRevisionStatus)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: _buildPendingCard(isRevision: true),
@@ -816,9 +901,11 @@ class _GuardianCoursewarePageState
           const SizedBox(height: 12),
           if (_coursewareId != null && cv['version_no'] is int)
             Align(alignment: Alignment.centerRight, child: DeliveryButton(
-              id: _coursewareId!, version: cv['version_no'], present: true)),
+              id: _coursewareId!, version: cv['version_no'], present: true, problem: problem)),
           if ((cv['rendered_html'] ?? cv['html_document']) case final String html when html.isNotEmpty)
             InteractiveStage(id: _coursewareId!, version: cv['version_no'] as int,
+              onPickedAsk: widget.onPickedAsk,
+              onPickedRevision: _pickedRevision(_view!, cv['version_no'] as int),
               threadId: widget.threadId, onAsk: widget.onAsk, key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
               html: html, summary: cv['fallback_summary'] as String?,
               screenshot: cv['fallback_screenshot'] as String?)
@@ -1117,7 +1204,7 @@ class _GuardianCoursewarePageState
                           fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                     onPressed:
-                        _movingCursor ? null : () => _moveCursor(undo: true),
+                        _movingCursor || _accepting ? null : () => _moveCursor(undo: true),
                     icon: const Icon(Icons.undo, size: 14),
                     label: const Text('撤销本次修改'),
                   ),
@@ -1160,7 +1247,8 @@ class _GuardianCoursewarePageState
     final vStatus = cv?['verification_status'] as String?;
     final methodology = cv?['methodology_key'] as String?;
     final isCustom = vStatus == 'unverified_custom';
-    final isLow = vStatus == 'low_confidence';
+    final isLow = const {'low_confidence', 'needs_manual_review', 'partial_needs_review'}
+        .contains(vStatus);
     final badgeColor =
         (isCustom || isLow) ? const Color(0xffb45309) : _teal;
     final badgeIcon = isCustom
@@ -1168,7 +1256,7 @@ class _GuardianCoursewarePageState
         : (isLow ? Icons.info_outline : Icons.verified_outlined);
     final badgeText = isCustom
         ? '自定义修订草稿（未经引擎核验）'
-        : (isLow ? '参考结论（核验置信度较低）' : '核验结论速览');
+        : (isLow ? '参考结论（自动核验未充分确认）' : '核验结论速览');
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1561,8 +1649,7 @@ class _GuardianCoursewarePageState
   }
 
   Widget _buildRevisionBar() {
-    final busy =
-        _view?['active_revision_pending'] == true || _pendingInstruction != null;
+    final busy = _revisionBusy;
     return SafeArea(
       top: false,
       child: Container(

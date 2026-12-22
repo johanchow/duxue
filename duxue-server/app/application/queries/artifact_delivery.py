@@ -103,6 +103,13 @@ def _text(value):
     return value.strip() if isinstance(value, str) else ""
 
 
+def _has_static_steps(snapshot):
+    return isinstance(snapshot, dict) and any(
+        _text(step.get("title")) or _text(step.get("action_what"))
+        for step in snapshot.get("steps") or ()
+    )
+
+
 def _segments(snapshot):
     """Only these fields can be considered for distribution. Never copy whole blocks."""
     if isinstance(snapshot, list):
@@ -110,8 +117,14 @@ def _segments(snapshot):
             yield "body", _text(page.get("text"))
         return
     if "steps" in snapshot:
+        # HTML-only versions can store the author request as the baseline stem.
+        if not _has_static_steps(snapshot):
+            return
         baseline = snapshot.get("baseline", {})
-        yield "prompt", _text(baseline.get("stem_text"))
+        if "principle_demo" not in (
+            baseline.get("subject"), snapshot.get("verification_scope")
+        ):
+            yield "prompt", _text(baseline.get("stem_text"))
         for step in snapshot["steps"]:
             yield (
                 "step",
@@ -171,13 +184,30 @@ def _segments(snapshot):
             )
 
 
-def _verified_stage(snapshot):
+def _verified_stage(snapshot, version):
+    if not _text(snapshot.get("html_document")):
+        return False
+    status = snapshot.get("verification_status")
+    if "delivery_grade" in snapshot:
+        return snapshot["delivery_grade"] == "verified" and status in (
+            "verified", "low_confidence"
+        )
+    # Pre-grade CoursewareVersion snapshots: require the original verification
+    # and linked baseline, never default a malformed modern grade to verified.
     return (
-        snapshot.get("delivery_grade") == "verified"
-        and snapshot.get("verification_status") in ("verified", "low_confidence")
-        and isinstance(snapshot.get("html_document"), str)
-        and bool(snapshot["html_document"].strip())
+        status == "verified"
+        and snapshot.get("version_no") == version
+        and isinstance(snapshot.get("steps"), list)
+        and bool(_text(snapshot.get("baseline_hash")))
+        and snapshot["baseline_hash"] == snapshot.get("baseline", {}).get("baseline_hash")
+        and "review_warnings" not in snapshot
+        and "review_notes" not in snapshot
     )
+
+
+def _stage_error(snapshot, reason):
+    hint = "请改用静态步骤" if _has_static_steps(snapshot) else "此版本没有可展示的静态步骤"
+    return HTTPException(409, f"{reason}，{hint}")
 
 
 def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage, render_stage):
@@ -185,13 +215,13 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage,
 
     source = snapshot["html_document"]
     if check_html_static_safety(source):
-        raise HTTPException(409, "互动内容未通过检查，请改用静态步骤")
+        raise _stage_error(snapshot, "互动内容未通过检查")
     try:
         html = render_stage(
             source, snapshot.get("runtime_libs"), guardian_view=False
         )
     except (ValueError, OSError, TypeError) as exc:
-        raise HTTPException(409, "互动资源不可用，请改用静态步骤") from exc
+        raise _stage_error(snapshot, "互动资源不可用") from exc
     # Approve the actual student runtime, including the CSP and bundled libraries.
     key = sha256(
         json.dumps(
@@ -255,10 +285,12 @@ def get_delivery(
     interactive = isinstance(row, InteractiveCourseware)
     # Read-only HTTP projection. Copy the last ORM fields before returning the connection.
     db.close()
-    can_preview = interactive and (approved_for_study(snapshot) if ward else _verified_stage(snapshot))
+    can_preview = interactive and (
+        approved_for_study(snapshot) if ward else _verified_stage(snapshot, version)
+    )
     if stage:
         if not can_preview:
-            raise HTTPException(409, "互动版本不可用，请改用静态步骤")
+            raise _stage_error(snapshot, "互动版本不可用")
         return _project_stage(
             actor, artifact_id, version, audience, mode, snapshot, stage, render_stage
         )
@@ -349,10 +381,13 @@ def get_delivery(
         raise HTTPException(409, "所选片段已变更，请重新复核")
     if reveal > steps:
         raise HTTPException(422, "没有对应的演示步骤")
-    if not blocks and not steps:
+    if interactive and not _has_static_steps(snapshot):
+        blocked = True
+        warnings.add("此版本没有可展示的静态步骤")
+    elif not blocks and not steps:
         blocked = True
         warnings.add("暂无可交付内容，请先复核材料")
-    if interactive:
+    elif interactive:
         warnings.add("仅展示复核后的静态步骤")
     if blocked:
         blocks = []

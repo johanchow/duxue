@@ -26,10 +26,31 @@ sealed class ArtifactBlock {
             possible:
                 raw['score_possible'] is num ? raw['score_possible'] : null);
       case 'audio_asset':
-        return AudioBlock(heading, field('title'), field('caption'));
+        return AudioBlock(heading, field('title'), field('caption'),
+            AudioSource.parse(field('data_url'), field('block_id')));
+      case 'stage_ref':
+        final summary = raw['stage_summary'];
+        final target = summary is Map ? summary : raw;
+        final id = target['artifact_id'];
+        final version = target['version'];
+        final title = target['title'];
+        final available = raw.containsKey('stage_summary')
+            ? summary is Map && summary['available'] == true
+            : raw['available'] != false;
+        return StageReferenceBlock(
+            heading,
+            title is String && title.isNotEmpty ? title : field('title'),
+            available &&
+                    id is String &&
+                    RegExp(r'^[\w-]+$').hasMatch(id) &&
+                    version is int &&
+                    version > 0 &&
+                    version <= 9007199254740991
+                ? (id: id, version: version)
+                : null);
       case 'diagram':
-        return DiagramBlock(
-            heading, field('source'), field('caption'), field('title'), field('format'));
+        return DiagramBlock(heading, field('source'), field('caption'),
+            field('title'), field('format'));
       case 'photo':
       case 'image_asset':
       case 'illustration':
@@ -69,7 +90,8 @@ class QuestionBlock extends ArtifactBlock {
 }
 
 class DiagramBlock extends ArtifactBlock {
-  const DiagramBlock(super.heading, this.source, this.caption, this.title, this.format);
+  const DiagramBlock(
+      super.heading, this.source, this.caption, this.title, this.format);
   final String source, caption, title, format;
 }
 
@@ -80,8 +102,52 @@ class PictureBlock extends ArtifactBlock {
 }
 
 class AudioBlock extends ArtifactBlock {
-  const AudioBlock(super.heading, this.title, this.caption);
+  const AudioBlock(super.heading, this.title, this.caption, [this.source]);
   final String title, caption;
+  final AudioSource? source;
+}
+
+/// Only canonical artifact paths can use the authenticated API client.
+class AudioSource {
+  const AudioSource._(this.url, [this.artifactId, this.version]);
+  final String url;
+  final String? artifactId;
+  final int? version;
+
+  static AudioSource? parse(String value, String blockId) {
+    if (value.isEmpty || RegExp(r'[\s\\]').hasMatch(value)) return null;
+    final match = RegExp(
+            r'^/api/v1/artifacts/([\w-]+)/audio/([\w-]+)\?version=([1-9]\d*)$')
+        .firstMatch(value);
+    if (match != null) {
+      final version = int.tryParse(match[3]!);
+      if (version == null || (blockId.isNotEmpty && blockId != match[2])) {
+        return null;
+      }
+      return AudioSource._(value, match[1], version);
+    }
+    if (RegExp(r'^data:audio/mpeg;base64,[A-Za-z0-9+/]+={0,2}$')
+        .hasMatch(value)) {
+      return AudioSource._(value);
+    }
+    final uri = Uri.tryParse(value);
+    if (uri != null &&
+        value.startsWith('https://') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      return AudioSource._(value);
+    }
+    return null;
+  }
+
+  bool matches(String id, int? documentVersion) =>
+      artifactId == null || (id == artifactId && version == documentVersion);
+}
+
+class StageReferenceBlock extends ArtifactBlock {
+  const StageReferenceBlock(super.heading, this.title, this.target);
+  final String title;
+  final ({String id, int version})? target;
 }
 
 class UnknownBlock extends ArtifactBlock {
