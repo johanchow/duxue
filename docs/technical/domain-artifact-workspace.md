@@ -66,13 +66,18 @@
 
 | Aggregate Root | Consistency boundary | Business responsibility |
 | :--- | :--- | :--- |
-| `EduArtifact` | 单份教育产物的归属（`owner_id` + `owner_role`）、`artifact_type`、制作状态（`status`）、保留状态（`retention_status`）、不可变基线集、不可变版本链（`versions`）、当前激活指针（`cursor`）、单调 `state_revision` 与至多 1 个活跃修订槽位；不包含异步渲染日志、模型原始草稿或聊天记录 | 守卫角色与产物形态合法性、版本不可变、Undo/Redo 指针合法性、CAS 并发防迟到覆盖、核验诚实红线与资产保存/删除终态 |
+| `EduArtifact` | 单份教育产物的归属（`owner_id` + 显式非空 `owner_role`）、显式非空 **`container_kind`**（`block_doc` \| `interactive_stage`）、过渡语义标签 `artifact_type`、制作状态（`status`）、保留状态（`retention_status`）、不可变基线集、不可变版本链（`versions`）、当前激活指针（`cursor`）、单调 `state_revision` 与至多 1 个活跃修订槽位；不包含异步渲染日志、模型原始草稿或聊天记录 | 守卫角色与双容器合法性、版本不可变、Undo/Redo 指针合法性、CAS 并发防迟到覆盖、核验诚实红线与资产保存/删除终态（四层极简正交：身份生命周期 → 版本契约与核验 → 内容本体与引用 → 受众交付投影） |
 
 ### 2.3 Entity & Value Object Inventory
 
+> **双容器与对称双外壳**：`container_kind` 收敛为 **`block_doc`**（结构化积木文档，配套 `DocShell` 三种浏览范式 `scroll` 流式 / `paged` 翻页投屏 / `print` 打印分页 + 5 种块级原子交互 `reveal` / `interact` / `cross_link` / `target_revise` / `fallback`；学生绘本 `pages[]` 与 `live_talk_report` 经 `as_block_doc` 统一投影）与 **`interactive_stage`**（隔离沙箱动态舞台，配套 `StageShell` 见 [MathStage 专题](topic-mathstage-interactive.md#42-一套-stageshell-的两种默认体验)）。
+
 | Object | Kind | Identity | Behavior and invariant responsibility |
 | :--- | :--- | :--- | :--- |
-| `ArtifactVersion` | Value Object | `version_no`（聚合内单调递增） | 不可变快照：持有 `parent_version_no`、可选 `baseline_hash`、`change_summary`、`verification_status`（客观答案核验：`verified \| partial_needs_review \| unverified_custom \| creative`）、`delivery_grade`（交付成色）、`review_warnings[]`、`review_notes[]` 与有序 `blocks[]`；发布后永不原地修改 |
+| `ArtifactVersion` | Value Object | `version_no`（聚合内单调递增） | 不可变快照：持有 `parent_version_no`、可选 `baseline_hash`、`task_contract`、`change_summary`、`verification_status`（客观答案核验：`verified \| partial_needs_review \| unverified_custom \| creative`）、`delivery_grade`（交付成色）、`review_warnings[]`、`review_notes[]`、`repair_actions[]` 与有序 `blocks[]`；发布后永不原地修改 |
+| `TaskContract` & `DocRepairAction` | Value Object | 无 | 冻结本版受众、目标、题量、必含/禁含项、是否需互动与禁直答约束；`validate_blocks_against_contract()` 严格区分**硬红线阻断**与**完备性软缺口**，`plan_doc_repairs()` 将每类缺口路由到最窄修复动作（`strip_protected_fields \| append_missing_questions \| attach_stage_ref \| replace_block \| regenerate_doc`） |
+| `ContentRef` & `StageRef` | Value Object | `(content_id, version)` / `(artifact_id, version)` | `block_doc` 内按版本精确引用独立核验内容事实（`edu_contents`）或内嵌互动舞台（`interactive_stage`），渲染水合时强制校验归属与版本不可变性 |
+| `IssueRecord` | Entity（只读发卷快照） | `issue_id` | 教师发卷时冻结的不可变记录（`edu_issue_records`），锁定 `artifact_id`、`version_no`、题序、分值、完整原始 `reference_answers`（原样深拷贝 `dict`/`list`）及待复核标记，确保批改严禁漂移到后续修订草稿 |
 | `MaterialRef`（目标） | Value Object | 无 | 版本持有的来源定位值，按来源种类、受控 ID、不可变版本与可选片段比较。只表示出处，不携带访问授权或源聚合 |
 
 | `ArtifactBlock` | Value Object | `block_id`（聚合内稳定寻址键） | 承载类型化 `block_kind`（`courseware_step \| grading_item \| lesson_section \| variant_question \| story_page \| illustration \| knowledge_card`）、`content_hash`、结构化 `payload` 与可选 `visual_spec` |
@@ -633,10 +638,12 @@ ArtifactWorkspace.CreationFootprintRecorded.v1   → {event_id, event_type, occu
 ```mermaid
 erDiagram
     edu_artifacts ||--o{ edu_artifact_versions : owns
+    edu_artifacts ||--o{ edu_issue_records : issues
     edu_artifacts {
         uuid artifact_id PK
         uuid owner_id
         string owner_role
+        string container_kind
         string artifact_type
         uuid source_thread_id
         string title
@@ -652,6 +659,27 @@ erDiagram
         uuid artifact_id PK, FK
         int version_no PK
         json payload
+    }
+    edu_contents {
+        string content_id PK
+        int version PK
+        string kind
+        uuid owner_id
+        json body
+        json source
+        json verification
+        timestamp created_at
+    }
+    edu_issue_records {
+        uuid issue_id PK
+        uuid artifact_id FK
+        int version_no
+        uuid owner_id
+        string audience
+        string title
+        json question_order
+        json scoring_rubric
+        timestamp issued_at
     }
 ```
 
@@ -759,7 +787,10 @@ erDiagram
    | **3. 客观真值（事实/算术）** | **外部确定性引擎或权威源**：数理/批改/出题/交互新数字以 `math.compute` / `ProblemSolving` 算出的标准值为真值；外部事实以 `web.search` 原始片段为依据；缺乏权威源或无法渲染标准形态的内容（如标准曲谱）须诚实声明能力边界，禁止默写硬凑 | 程序比对确定性结果（例如“应用新数字”不仅断言界面数字变化，还断言新结果等于确定性算子真值）；事实溯源核对 | 凡涉及计算、客观题、事实陈述、交互更新算式时必过 |
    | **4. 需求契合与教学质量** | **用户原始消息 + 原始对话历史中实际选定的对象/原附件**（严禁仅对照 Planner 摘要）+ 核验基线 | **独立 Judge 验**：对照用户最终实际可打开的产物内容（渲染截图/谱面/正文），校验目标对象（如继承刚选定的曲目）、预期形态、局部修订未误删改及适龄教学表达；若仅能降级提供文字说明，诚实标注并如实报告 | 产物发布与局部修订必过 |
 
-   - **交付验收不造白卷（可迭代草稿原则）**：第 1 类（安全与角色合规）为 `protected` 硬红线，未通过必须拦截；第 2/3/4 类（技术可用、局部素材、需求契合与教学质量）在有界自动修复耗尽或裁判 `unknown` 时，**禁止直接抛 422 丢弃整份创作草稿**——局部失败的配图/图表降级为占位提示块（`partial_media_dropped`），整篇产物在内容安全通过前提下以 `delivery_grade = "draft_needs_review"` + `review_warnings` / `review_notes` 照常交付，让用户直接在画布上继续对话修订。
+   - **交付验收不造白卷（完备性缺失不阻断整份交付 + 具体错误修具体地方）**：
+     - **硬红线才阻断（422 / `failed`）**：仅限第 1 类（内容安全、角色越权、无法确定性脱敏的受保护答案泄露）、完全空交付（`empty_delivery`）以及科学原理错误（`scientific_status == "failed"`）。
+     - **完备性缺失绝不阻断整份草稿交付**：题量不足（`question_count_mismatch`）、缺少内嵌互动舞台（`missing_required_interaction`）、局部素材失败（`partial_media_dropped`）或裁判暂不可用时，先执行零模型确定性修复（如 `strip_protected_fields` 剥离受保护答案字段），再在内容安全通过前提下以 `delivery_grade = "draft_needs_review"` + `review_warnings` + 结构化 `repair_actions` 照常交付草稿，禁止直接抛 422 丢弃已完成部分。
+     - **具体错误修具体地方**：文档侧由 `plan_doc_repairs()` 将每类缺口映射到最窄局部动作（`strip_protected_fields` / `append_missing_questions` / `attach_stage_ref` / `replace_block`），互动舞台侧由 `repair_scope` 分流至 `local_patch` / `rewrite_logic` / `regenerate`，严禁因局部缺失触发整篇重写。
 2. **从首期起统一复用现有 Celery 与既有三层幂等/CAS 分工（不按时间阈值硬分流）**：
    - 从 **Phase 1 第一项耗时不稳定的能力（如外部生图）** 起，即统一复用既有 Celery 异步执行通道（首期无需按格式各自建队列，避免 `<15s / >30s` 阈值割裂与同类导出跨阈值抖动）；短窗口内完成可当场返回，未完成则通过 SSE 推送进度并支持刷新后按产物状态重查。
    - **严格沿用 [§3.1](#31-state-change-trigger-matrix) 与 [§5.4](#54-async-delivery-and-queries) 既有的三层分工，禁止将易变的 `state_revision` 掺入幂等键**：

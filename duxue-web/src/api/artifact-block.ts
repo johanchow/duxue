@@ -1,3 +1,6 @@
+export const containerKinds = ['block_doc', 'interactive_stage'] as const;
+export const docLayoutModes = ['scroll', 'paged', 'print'] as const;
+
 export const blockKinds = [
   'teaching_notes',
   'markdown',
@@ -48,6 +51,13 @@ export type ArtifactBlock = Common &
         title?: string;
         caption?: string;
         mime_type?: 'audio/mpeg';
+      }
+    | {
+        kind: 'stage_ref';
+        artifact_id?: string;
+        version?: number;
+        title?: string;
+        available?: boolean;
       }
     | { kind: 'unknown' }
   );
@@ -137,6 +147,30 @@ export function parseBlock(value: unknown): ArtifactBlock {
         caption: text('caption'),
         note: text('note'),
       };
+    case 'stage_ref': {
+      const summary =
+        row.stage_summary && typeof row.stage_summary === 'object'
+          ? (row.stage_summary as Record<string, unknown>)
+          : undefined;
+      return {
+        ...common,
+        kind,
+        artifact_id:
+          (typeof summary?.artifact_id === 'string' && summary.artifact_id) ||
+          text('artifact_id'),
+        version:
+          typeof summary?.version === 'number'
+            ? summary.version
+            : number('version'),
+        title:
+          (typeof summary?.title === 'string' && summary.title) ||
+          text('title'),
+        available:
+          typeof summary?.available === 'boolean'
+            ? summary.available
+            : Boolean(text('artifact_id') && number('version')),
+      };
+    }
     default:
       return { ...common, kind: 'unknown' };
   }

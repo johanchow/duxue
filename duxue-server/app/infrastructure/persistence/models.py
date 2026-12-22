@@ -1006,7 +1006,13 @@ class GuardianReportInbox(Base):
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import synonym
 
-from app.infrastructure.persistence.artifact_tables import artifacts, versions, receipts
+from app.infrastructure.persistence.artifact_tables import (
+    artifacts,
+    contents,
+    issue_records,
+    receipts,
+    versions,
+)
 
 
 class EduArtifact(Base):
@@ -1028,9 +1034,26 @@ class CreativeWork(EduArtifact):
     __mapper_args__ = {"polymorphic_identity": "creative_work"}
     ward_id = synonym("owner_id")
 
+    def __init__(self, **kwargs):
+        if "owner_role" not in kwargs:
+            payload = kwargs.get("payload") or {}
+            kwargs["owner_role"] = payload.get(
+                "owner_role",
+                "ward" if "ward_id" in kwargs else "guardian",
+            )
+        kwargs.setdefault("container_kind", "block_doc")
+        super().__init__(**kwargs)
+
 
 class InteractiveCourseware(EduArtifact):
     __mapper_args__ = {"polymorphic_identity": "interactive_courseware"}
+
+    def __init__(self, **kwargs):
+        if "owner_role" not in kwargs:
+            payload = kwargs.get("payload") or {}
+            kwargs["owner_role"] = payload.get("owner_role", "guardian")
+        kwargs.setdefault("container_kind", "interactive_stage")
+        super().__init__(**kwargs)
 
 
 class LiveTalkReport(EduArtifact):
@@ -1043,6 +1066,14 @@ class GradingReport(EduArtifact):
 
 class LessonPack(EduArtifact):
     __mapper_args__ = {"polymorphic_identity": "lesson_pack"}
+
+
+class EduContent(Base):
+    __table__ = contents
+
+
+class EduIssueRecord(Base):
+    __table__ = issue_records
 
 
 class ArtifactVersion(Base):

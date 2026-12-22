@@ -832,3 +832,178 @@ def test_repair_scope_routes_rewrite_logic_and_regenerate_appropriately():
     assert director2.draft_initial.call_count == 2
     assert "浮力方向反了" in director2.draft_initial.call_args_list[1].kwargs["prompt_text"]
     assert repo2.get(cid2).current_version.delivery_grade == "verified"
+
+
+def test_walkthrough_renders_inline_katex_and_auto_full_solution_tab():
+    """Inline $...$ in caption/steps renders via KaTeX and missing fullSolution auto-builds the 完整解题 tab."""
+    html = """<!doctype html><html><head><style>:root{--dx-text:#ffffff;}</style></head><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '已知椭圆焦距 $2c=4$，过点 $(2,1)$。' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '求椭圆 $C$ 的标准方程。',
+            steps: [
+              {
+                title: '第 1 步：确定焦点与关系式',
+                text: '避免误用 $a^2=b^2-c^2$，应使用 $a^2=b^2+c^2$。',
+                caption: '舞台中橙色为轴上焦点 $(\\\\pm2,0)$、灰点为题面所给 $(2,1)$、绿色为 $b$、红色为 $a$。',
+                formula: '$a^2 = b^2 + 4$'
+              },
+              {
+                title: '代入已知点求解',
+                text: '将 $(2,1)$ 代入椭圆方程解得 $a^2=6, b^2=2$。',
+                caption: '最终得 $\\\\frac{x^2}{6}+\\\\frac{y^2}{2}=1$。',
+                formula: '\\\\frac{x^2}{6}+\\\\frac{y^2}{2}=1'
+              }
+            ]
+          }
+        ],
+        onChange: function() {}
+      });
+      var world = kit.createWorld(shell.stageRoot, { width: 480, height: 300, xmin: -4, xmax: 4, ymin: -3, ymax: 3 });
+      world.axes({ stepX: 1, stepY: 1 });
+    })();
+    </script></body></html>"""
+
+    # Note: deliberately omit "katex" from runtime_libs to verify shell auto-injects KaTeX when $...$ is present
+    assembled = assemble_sandbox_html(html, runtime_libs=("kit", "shell"))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1024, "height": 768})
+            page.set_content(assembled, wait_until="load")
+
+            # 1) Caption bar & derivation step body render KaTeX without raw '$'
+            assert page.locator("#dx-stage-caption .katex").count() >= 4
+            assert "$" not in page.locator("#dx-stage-caption").inner_text()
+            assert page.locator("#dx-derivation-list .katex").count() >= 2
+            assert "$" not in page.locator("#dx-derivation-list").inner_text()
+
+            # 1b) Formula box stays dark ink on white background even under dark --dx-text, and step number never duplicates
+            formula_color = page.locator("#dx-derivation-list .dx-wt-step-formula").first.evaluate(
+                "el => getComputedStyle(el).color"
+            )
+            assert formula_color == "rgb(15, 23, 42)"
+            step_head_text = page.locator("#dx-derivation-list .dx-wt-step-head").first.inner_text()
+            assert step_head_text.count("第 1 步") == 1
+            assert "确定焦点与关系式" in step_head_text
+
+            # 2) Auto-synthesized "完整解题" tab exists and shows all steps at once
+            sol_tab = page.locator("#dx-view-solution")
+            assert sol_tab.count() == 1
+            assert sol_tab.inner_text() == "完整解题"
+            sol_tab.click()
+            sol_panel = page.locator("#dx-panel-solution")
+            assert sol_panel.is_visible()
+            assert sol_panel.locator(".katex").count() >= 4
+            assert "第 2 步 · 代入已知点求解" in sol_panel.inner_text()
+
+            # 3) Clicking "舞台演示 ↗" on step 2 jumps straight back to walkthrough step 2
+            sol_panel.get_by_role("button", name="舞台演示 ↗").nth(1).click()
+            assert page.locator("#dx-panel-walkthrough").is_visible()
+            assert "第 2 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.close()
+        finally:
+            browser.close()
+
+
+def test_walkthrough_step_aliases_default_autoplay_and_static_stage_gate():
+    """Shell exposes step/extension aliases & default autoplay; sandbox blocks static no-op walkthrough stages."""
+    static_dead_html = """<!doctype html><html><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var world = null;
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '测试静态死图拦截' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '共 2 步但画面永远静止',
+            steps: [
+              { title: '步骤1', text: '静态画面' },
+              { title: '步骤2', text: '画面未变' }
+            ]
+          }
+        ],
+        onChange: function() {}
+      });
+      world = kit.createWorld({ container: shell.stageRoot, width: 480, height: 300, xRange: [-4, 4], yRange: [-3, 3] });
+      world.axes({ step: 1 });
+      world.point([0, 0], { color: kit.COLORS.primary });
+    })();
+    </script></body></html>"""
+
+    dead_res = prerun_html_sandbox(
+        static_dead_html,
+        runtime_libs=("kit", "shell"),
+        capture_screenshot=False,
+        teaching_mode="problem_walkthrough",
+    )
+    assert not dead_res.passed
+    assert any("舞台图形无任何变化" in e for e in dead_res.errors)
+
+    # Alias compatibility (s.step / s.extension) + built-in autoplay when no custom timeline exists
+    alias_html = """<!doctype html><html><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var world = null;
+      var curStep = 0;
+      function draw(){
+        if (!world) return;
+        world.clear();
+        world.axes({ step: 1 });
+        world.point([curStep, 0], { color: kit.COLORS.primary, r: 5 + curStep * 2 });
+        if (curStep >= 1) world.line([0, 0], [2, 1], { stroke: kit.COLORS.accent, strokeWidth: 3 });
+      }
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '测试兼容别名与默认播放' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '观察点与线段随步骤变化',
+            steps: [
+              { title: '画原点', text: '初始原点' },
+              { title: '连线段', text: '新增线段' }
+            ]
+          }
+        ],
+        onChange: function(s) {
+          if (typeof s.step === 'number') curStep = s.step;
+          draw();
+        }
+      });
+      world = kit.createWorld({ container: shell.stageRoot, width: 480, height: 300, xRange: [-4, 4], yRange: [-3, 3] });
+      draw();
+    })();
+    </script></body></html>"""
+
+    ok_res = prerun_html_sandbox(
+        alias_html,
+        runtime_libs=("kit", "shell"),
+        capture_screenshot=False,
+        teaching_mode="problem_walkthrough",
+    )
+    assert ok_res.passed, ok_res.errors
+
+    assembled = assemble_sandbox_html(alias_html, runtime_libs=("kit", "shell"))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1024, "height": 768})
+            page.set_content(assembled, wait_until="load")
+            assert "第 1 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.locator("#dx-step-play").click()
+            page.wait_for_timeout(2000)
+            assert "第 2 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.close()
+        finally:
+            browser.close()
