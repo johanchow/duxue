@@ -27,6 +27,8 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 
 ## 注意
 
+- Android `ARTCAICallKit` 2.11.0 的发布 POM 未声明 OkHttp，release 的 R8 会报缺失 `okhttp3.MediaType`。App Gradle 显式引入 OkHttp，由完整 release 构建验证链接。
+
 - PR #153 的 iOS CI 在 CocoaPods 安装阶段拒绝动态插件依赖静态的 `ARTCAICallKit.framework`。在 [live_talk_ios.podspec](../../duxue-app/packages/live_talk_ios/ios/live_talk_ios.podspec) 声明插件的静态链接方式，构建验收使用现有 iOS CI。
 
 - 2026-12-14 PR #148 的 iOS CI 在 `macos-latest` arm64 队列等待约 15 分钟，GitHub 未分配 runner 即取消任务。无签名真机构建切到 `macos-26-intel`，继续使用 `.flutter-version` 指定的 SDK 和 `flutter build ios --no-codesign`。

@@ -25,15 +25,17 @@ try {
     <input type="range" data-dx-param="speed" min="0" max="10" value="5">
     <span data-dx-output="product">92</span>
     <p id="status">第 1 步：个位 4×23 = 92</p>
-    <button id="next">下一步演示</button>
+    <button id="next" disabled>下一步演示</button>
     <button id="ask">💬 追问老师</button>
     <button id="add-question">追加问题</button>
     <button id="crash">模拟运行异常</button>
     <button id="silence">停止心跳</button>
     <script>
-      document.getElementById('next').addEventListener('click', () => {
+      const next = document.getElementById('next');
+      next.addEventListener('click', () => {
         document.getElementById('status').textContent = '第 2 步：十位 10×23 = 230，合并 322';
       });
+      next.disabled = false;
       document.getElementById('ask').addEventListener('click', () => {
         window.MathStageBridge.ask('为什么十位部分积要向左移一位？');
       });
@@ -514,6 +516,9 @@ try {
   assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
   async function presentCourseware() {
     await page.getByRole('button', { name: '全屏授课' }).click();
+    // Wait for Chromium to enter native fullscreen before sending a pointer event into the iframe.
+    await page.waitForFunction(() => !document.fullscreenEnabled
+      || document.fullscreenElement === document.documentElement);
     const fullscreen = page.locator('.delivery-direct');
     const fullscreenFrame = fullscreen.frameLocator('iframe.mathstage-frame');
     await fullscreenFrame.getByText('第 1 步：个位 4×23 = 92').waitFor();

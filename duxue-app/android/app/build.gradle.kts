@@ -71,4 +71,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("com.aliyun.aio:AliVCSDK_ARTC:7.10.0")
     implementation("com.aliyun.auikits.android:ARTCAICallKit:2.11.0")
+    // ARTCAICallKit uses OkHttp but its published POM omits the dependency.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
