@@ -65,6 +65,7 @@ cleanup() {
   echo "⏹ 正在停止本地调试服务..."
   for pid in "${PIDS[@]:-}"; do
     if kill -0 "${pid}" 2>/dev/null; then
+      pkill -P "${pid}" 2>/dev/null || true
       kill "${pid}" 2>/dev/null || true
     fi
   done
@@ -76,16 +77,25 @@ trap cleanup INT TERM EXIT
 
 export MATH_ENGINE_MODE="${MATH_ENGINE_MODE:-subprocess}"
 
-echo "🚀 [celery-default] 启动默认队列 Worker (-Q celery)..."
-"${VENV_PY}" -m celery -A app.workers.celery_tasks worker \
-  -Q celery --pool=solo -n "local-default@%h" -l info &
-PIDS+=("$!")
+run_celery_worker() {
+  local queue="$1"
+  local nodename="$2"
+  local cmd="${VENV_PY} -m celery -A app.workers.celery_tasks worker -Q ${queue} --pool=solo -n ${nodename} -l info"
+  if [[ -n "${RELOAD_FLAG}" ]]; then
+    "${VENV_PY}" -m watchfiles --filter python --sigkill-timeout 15 "${cmd}" app &
+  else
+    # shellcheck disable=SC2086
+    ${cmd} &
+  fi
+  PIDS+=("$!")
+}
+
+echo "🚀 [celery-default] 启动默认队列 Worker (-Q celery${RELOAD_FLAG:+, auto-reload})..."
+run_celery_worker "celery" "local-default@%h"
 
 if [[ "${SKIP_SOLVING}" -eq 0 ]]; then
-  echo "🚀 [celery-solving] 启动求解队列 Worker (-Q solving, MATH_ENGINE_MODE=${MATH_ENGINE_MODE})..."
-  "${VENV_PY}" -m celery -A app.workers.celery_tasks worker \
-    -Q solving --pool=solo -n "local-solving@%h" -l info &
-  PIDS+=("$!")
+  echo "🚀 [celery-solving] 启动求解队列 Worker (-Q solving, MATH_ENGINE_MODE=${MATH_ENGINE_MODE}${RELOAD_FLAG:+, auto-reload})..."
+  run_celery_worker "solving" "local-solving@%h"
 fi
 
 if [[ "${WORKERS_ONLY}" -eq 0 ]]; then

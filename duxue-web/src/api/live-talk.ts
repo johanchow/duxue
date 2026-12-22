@@ -17,6 +17,16 @@ export type Talk = {
   status: string;
   review_status: string;
   review?: string;
+  recording?: boolean;
+  recording_available?: boolean;
+  audio_ready?: boolean;
+  audio_duration_sec?: number | null;
+};
+
+export type TalkAudio = {
+  url: string;
+  expires_at: number;
+  duration_sec?: number | null;
 };
 
 export type TalkReport = {
@@ -37,12 +47,14 @@ export function talkApi(thread: string) {
       background = '',
       include_context = false,
       speech_rate = 1.0,
+      recording = false,
     ): Promise<Talk> =>
       api('v1/agent/turns', 'POST', {
         skill_hint: 'edu.live_talk',
         thread_id: thread,
         content: objective,
         review,
+        recording,
         minutes,
         background,
         include_context,
@@ -64,6 +76,7 @@ export function talkApi(thread: string) {
       api(path(id) + '/end', 'POST', undefined, undefined, true),
     retryReview: (id: string): Promise<Talk> =>
       api(path(id) + '/review/retry', 'POST'),
+    audio: (id: string): Promise<TalkAudio> => api(path(id) + '/audio'),
     get: (id: string): Promise<Talk> => api(path(id)),
   };
 }

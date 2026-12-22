@@ -301,3 +301,11 @@ Web 排障先区分入房、远端音轨订阅、浏览器播放、本地采集�
 开发环境在会前目标输入框下方选择「音频诊断」，可选择默认采集或关闭浏览器回声消除、降噪和自动增益。使用耳机，保持麦克风和话术一致，每次说完留出安静时段。在浏览器控制台过滤 `[LiveTalk]`，查看音轨实际设置、每两秒本地和远端峰值、收发字节、下行累计能量、SDK 状态及错误码。诊断默认关闭，仅输出统计数据和事件元数据。
 
 2026-12-20 使用 08:46 场次保存的会前配置，在新实例中用合成英语重放。默认和关闭三项处理两轮均收到语音，后者实际音轨设置均为 false。成功发生在合成语音输入后。真实麦克风的异常原因仍需对照。
+
+### 7.5 整通混音录音与鉴权回放
+
+2026-12-22 接入上海地域整通混音录音链路（不开启逐句回调）：
+
+- **物理分桶与双模板**：保留深圳主桶与摄像头桶，在华东2（上海）新建私有录音专用桶 `johan-duxue-livetalk-sh` 并绑定至上海 IMS 存储管理。IMS 侧并存两套智能体模板：`LIVE_TALK_UNRECORDED_AGENT_ID`（不录音，默认路由）与 `LIVE_TALK_RECORDED_AGENT_ID`（开启 `full_audio_record` 写入上海私有桶，并开启 `agent_status` + `chat_record` 回调至 `POST /api/v1/live-talk/ims`）。
+- **显式授权与白名单落库**：`Prepare` 与 `TalkBrief` 新增 `recording: bool = False`。开启录音但服务端未配置录音模板或存储时返回 409，不静默降级。回调仅允许已配置的智能体 ID；收到 `full_audio_record` 时仅对 `recording_scope="full"` 的会话校验 `audio_url` 归属 `LIVE_TALK_OSS_BUCKET` 与 `LIVE_TALK_OSS_ENDPOINT`（防 SSRF/路径穿越），剥离查询签名后幂等落库 `(audio_bucket, audio_object_key, audio_duration_sec, audio_recorded_at)`（迁移 `20261222_58`）。
+- **鉴权回放**：`GET /v1/conversations/{tid}/live-talk/{sid}/audio` 重新校验当前身份、线程归属与 `clear_version` 后，为上海私有桶签发 300 秒短期只读 HTTPS URL 并附带 `Cache-Control: no-store`。Guardian Web 准备弹窗新增「授权整通录音（会后回放）」开关，结束态自动轮询并挂载原生音频播放器。

@@ -109,6 +109,21 @@ def catalog():
         raise HTTPException(503, str(error)) from error
 
 
+@router.post("/reload")
+def reload_runtime():
+    if os.getenv("APP_ENV", "test") in {"production", "prod"}:
+        raise HTTPException(403, "manual configuration reload is disabled in production")
+    from app.agent_specs import release_runtime
+
+    runtime = release_runtime.runtime
+    if runtime is None:
+        raise HTTPException(503, "Admin配置运行时未启动")
+    result = runtime.reload_now()
+    if not result.get("loaded"):
+        raise HTTPException(503, result.get("error") or "Admin配置刷新失败")
+    return {"reloaded": True, **result}
+
+
 @router.post("/validate")
 def validate(body: ValidateInput):
     try:

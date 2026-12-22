@@ -24,6 +24,7 @@ class TalkBrief:
     language: str | None = None
     role: str | None = None
     speech_rate: float = 1.0
+    recording: bool = False
 
     def __post_init__(self):
         if (

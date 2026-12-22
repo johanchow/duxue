@@ -86,10 +86,24 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
   margin: 12px 0;
   padding: 10px 14px;
   border-radius: 12px;
   background: #f4f8f7;
+}
+.audioPlayer {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f2f7f6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.audioPlayer audio {
+  width: 100%;
 }
 .reportCheck {
   display: inline-flex;

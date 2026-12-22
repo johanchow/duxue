@@ -18,6 +18,8 @@ from app.agent_specs.definitions import pinned_definitions, use_definitions
 
 
 class ReleaseRuntime:
+    poll_interval_seconds: float = 30.0
+
     def __init__(self, source: str, token: str, cache: Path, expected_environment=None, expected_region=None):
         self.source, self.token, self.cache = source.rstrip("/"), token, cache
         self.expected_environment = expected_environment
@@ -27,6 +29,7 @@ class ReleaseRuntime:
         self.failure_code: str | None = None
         self.stop_event = threading.Event()
         self.thread = None
+        self._tick_lock = threading.Lock()
         self.instance_id = f"{socket.gethostname()}:{os.getpid()}"
 
     def accept(self, release):
@@ -63,6 +66,10 @@ class ReleaseRuntime:
             logging.getLogger(__name__).warning("[config-drift] %s", drift["message"])
 
     def tick(self, *, acknowledge=True):
+        with self._tick_lock:
+            self._tick_locked(acknowledge=acknowledge)
+
+    def _tick_locked(self, *, acknowledge=True):
         headers = {"Authorization": "Bearer " + self.token}
         failure_code = "admin_request_failed"
         try:
@@ -157,6 +164,37 @@ class ReleaseRuntime:
             except Exception:  # noqa: BLE001 - invalid cache must not prevent startup
                 self.last_error = "invalid_cached_release"
 
+    def config_header_value(self) -> str | None:
+        current = self.current
+        if current is None:
+            return None
+        record, snapshot = current
+        kind = record.get("kind") or "release"
+        rev = record.get("revision") if kind == "draft" else record.get("generation")
+        short_digest = (snapshot.digest or "")[:8]
+        if kind == "draft":
+            return f"draft:rev{rev}:{short_digest}"
+        return f"release:g{rev}:{short_digest}"
+
+    def reload_now(self) -> dict:
+        self.tick(acknowledge=False)
+        current = self.current
+        if current is None:
+            return {
+                "loaded": False,
+                "error": self.last_error or self.failure_code or "unavailable",
+            }
+        record, snapshot = current
+        kind = record.get("kind") or "release"
+        return {
+            "loaded": True,
+            "kind": kind,
+            "id": record.get("id"),
+            "revision": record.get("revision") if kind == "draft" else record.get("generation"),
+            "digest": snapshot.digest,
+            "header": self.config_header_value(),
+        }
+
     def start(self, *, block=True):
         self.restore_cache()
         if block:
@@ -165,7 +203,7 @@ class ReleaseRuntime:
         def poll():
             while not self.stop_event.is_set():
                 self.tick()
-                self.stop_event.wait(30)
+                self.stop_event.wait(self.poll_interval_seconds)
 
         self.thread = threading.Thread(
             target=poll, daemon=True, name="agent-config-pull"
@@ -181,10 +219,27 @@ class ReleaseRuntime:
 class WorkingDraftRuntime(ReleaseRuntime):
     """Local App preview of Admin test data. Keep the pinned bundle in memory only."""
 
+    poll_interval_seconds: float = 2.0
+
+    def __init__(self, source: str, token: str, cache: Path, expected_environment=None, expected_region=None):
+        super().__init__(
+            source,
+            token,
+            cache,
+            expected_environment=expected_environment,
+            expected_region=expected_region,
+        )
+        raw_interval = os.getenv("AGENT_CONFIG_DRAFT_POLL_SECONDS", "").strip()
+        if raw_interval:
+            try:
+                self.poll_interval_seconds = max(0.5, float(raw_interval))
+            except ValueError:
+                pass
+
     def restore_cache(self):
         pass
 
-    def tick(self, *, acknowledge=False):
+    def _tick_locked(self, *, acknowledge=False):
         headers = {"Authorization": "Bearer " + self.token}
         try:
             response = httpx.get(self.source + "/working-draft", headers=headers, timeout=5)
@@ -208,6 +263,13 @@ class WorkingDraftRuntime(ReleaseRuntime):
                     raise ValueError("release digest mismatch")
                 compiled.catalog.activation = {"id": record["id"], "generation": record["revision"]}
                 self.current = (record, compiled)
+                logging.getLogger(__name__).info(
+                    "[agent-config] loaded %s id=%s rev=%s digest=%s",
+                    record["kind"],
+                    record["id"],
+                    record["revision"],
+                    compiled.digest[:12],
+                )
             self.last_error = None
         except (httpx.HTTPError, KeyError, ValueError) as error:
             self.last_error = type(error).__name__
@@ -283,13 +345,29 @@ def configured_call(function):
 
 
 def register_worker_lifecycle():
-    from celery.signals import worker_process_init, worker_process_shutdown
+    from celery.signals import (
+        worker_process_init,
+        worker_process_shutdown,
+        worker_ready,
+        worker_shutdown,
+    )
 
-    def start(**kwargs):
-        start_runtime(block=False)
+    def start_process(**kwargs):
+        if runtime is None:
+            start_runtime(block=False)
+
+    def start_ready(**kwargs):
+        # --pool=solo runs tasks in the main worker process and does not emit
+        # worker_process_init; ensure runtime is started and synchronously loaded.
+        if runtime is None:
+            start_runtime(block=True)
 
     def stop(**kwargs):
+        global runtime
         close_runtime()
+        runtime = None
 
-    worker_process_init.connect(start, weak=False, dispatch_uid="agent-config-start")
+    worker_process_init.connect(start_process, weak=False, dispatch_uid="agent-config-start")
     worker_process_shutdown.connect(stop, weak=False, dispatch_uid="agent-config-stop")
+    worker_ready.connect(start_ready, weak=False, dispatch_uid="agent-config-start-ready")
+    worker_shutdown.connect(stop, weak=False, dispatch_uid="agent-config-stop-ready")

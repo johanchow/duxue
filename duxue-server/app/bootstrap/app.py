@@ -24,8 +24,10 @@ def create_app() -> FastAPI:
         allow_origins=list(settings.cors_allow_origins),
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Agent-Config"],
     )
 
+    from app.agent_specs import release_runtime as _release_runtime
     from app.infrastructure.i18n.locale_context import (
         resolve_request_locale_context,
         use_locale_context,
@@ -40,7 +42,14 @@ def create_app() -> FastAPI:
             x_content_locale=request.headers.get("x-content-locale"),
         )
         with use_locale_context(ctx):
-            return await call_next(request)
+            response = await call_next(request)
+        if os.getenv("APP_ENV", "development") not in {"production", "prod"}:
+            rt = _release_runtime.runtime
+            header_fn = getattr(rt, "config_header_value", None)
+            header_val = header_fn() if callable(header_fn) else None
+            if header_val:
+                response.headers["X-Agent-Config"] = header_val
+        return response
     @app.exception_handler(StaleDataError)
     async def stale_write(request: Request, error: StaleDataError):
         return JSONResponse(status_code=409, content={"detail": "数据已变化，请刷新后重试"})

@@ -21,13 +21,30 @@ _SDK_ERRORS = (
 
 
 class IMS:
-    def __init__(self, client: Client, agent_id: str, *, caption_board=False):
+    def __init__(
+        self,
+        client: Client,
+        agent_id: str,
+        *,
+        recorded_agent_id: str = "",
+        caption_board: bool = False,
+    ):
         self.caption_board = caption_board
         self.client = client
         self.agent_id = agent_id
+        self.recorded_agent_id = recorded_agent_id
 
     @classmethod
-    def connect(cls, region, agent_id, key, secret, *, caption_board=False):
+    def connect(
+        cls,
+        region,
+        agent_id,
+        key,
+        secret,
+        *,
+        recorded_agent_id: str = "",
+        caption_board: bool = False,
+    ):
         config = Config(
             region_id=region,
             access_key_id=key,
@@ -35,7 +52,12 @@ class IMS:
             connect_timeout=5000,
             read_timeout=10000,
         )
-        return cls(Client(config), agent_id, caption_board=caption_board)
+        return cls(
+            Client(config),
+            agent_id,
+            recorded_agent_id=recorded_agent_id,
+            caption_board=caption_board,
+        )
 
     def start(
         self,
@@ -44,9 +66,14 @@ class IMS:
         *,
         greeting: str | None = None,
         speech_rate: float | None = None,
+        recording: bool = False,
     ) -> Room:
+        target_agent_id = self.recorded_agent_id if recording else self.agent_id
+        if not target_agent_id:
+            raise ProviderError()
+        use_caption_board = self.caption_board and not recording
         # Wire format for the workflow whose TTS node filters Chinese square brackets.
-        if self.caption_board and "【板书：内容】" not in instructions:
+        if use_caption_board and "【板书：内容】" not in instructions:
             instructions += (
                 "\n面板输出协议：需要展示文字时，在回答最前面输出一个【板书：内容】，"
                 "将内容替换成不超过1200字的纯文本，不嵌套或省略括号。"
@@ -58,7 +85,7 @@ class IMS:
             else None
         )
         request = models.GenerateAIAgentCallRequest(
-            aiagent_id=self.agent_id,
+            aiagent_id=target_agent_id,
             session_id=session_id,
             user_id=session_id.replace("-", ""),
             expire=1800,
@@ -89,8 +116,8 @@ class IMS:
                 result.user_id,
                 result.aiagent_user_id,
                 result.token,
-                self.agent_id,
-                "caption_v1" if self.caption_board else None,
+                target_agent_id,
+                "caption_v1" if use_caption_board else None,
             )
             if not all(
                 (
