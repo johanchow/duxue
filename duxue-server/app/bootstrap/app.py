@@ -45,7 +45,8 @@ def create_app() -> FastAPI:
             response = await call_next(request)
         if os.getenv("APP_ENV", "development") not in {"production", "prod"}:
             rt = _release_runtime.runtime
-            header_val = rt.config_header_value() if rt is not None else None
+            header_fn = getattr(rt, "config_header_value", None)
+            header_val = header_fn() if callable(header_fn) else None
             if header_val:
                 response.headers["X-Agent-Config"] = header_val
         return response
