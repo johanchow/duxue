@@ -381,3 +381,45 @@ def test_working_draft_logs_configuration_validation_reason(tmp_path, monkeypatc
     assert runtime.current is None
     assert runtime.last_error == 'ValueError'
     assert 'code compatibility mismatch' in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ({"status": 403}, "admin_http_403"),
+        ({"status": 200, "body": {"environment": "prod"}}, "no_active_release"),
+        (
+            {"status": 200, "body": {"environment": "prod", "release": {"id": "r1"}}},
+            "release_rejected",
+        ),
+    ],
+)
+def test_preflight_reports_only_safe_release_diagnostics(
+    response, expected, monkeypatch, tmp_path
+):
+    import httpx
+
+    from app.agent_specs import release_runtime
+    from app.agent_specs.__main__ import main
+
+    runtime = ReleaseRuntime(
+        'http://private-admin/api/internal', 'private-token', tmp_path / 'release.json',
+        expected_environment='prod',
+    )
+    monkeypatch.setattr(release_runtime, 'configured_runtime', lambda: runtime)
+    monkeypatch.setattr(sys, 'argv', ['agent_specs', 'preflight'])
+    monkeypatch.setattr(
+        httpx,
+        'get',
+        lambda *args, **kwargs: httpx.Response(
+            response['status'],
+            request=httpx.Request('GET', 'http://private-admin/api/internal/release'),
+            json=response.get('body', {'message': 'private-response'}),
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match=expected) as exc:
+        main()
+
+    assert 'private-' not in str(exc.value)
+    assert runtime.current is None

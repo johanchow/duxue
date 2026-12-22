@@ -502,3 +502,47 @@ def test_execution_upgrade_changes_only_known_rules_and_preserves_custom_text():
     assert files["agents/edu.main-agent.json"]["prompt"]["template"] == "前置。" + STEP_RULE + "。后置"
     assert files["agents/edu.skill-planner.json"]["prompt"]["template"] == "自定义规划规则"
     assert files["agents/edu.creative-review.json"]["prompt"]["template"] == "保留审核要求\n" + REVIEW_SCOPE
+
+
+def test_main_agent_preserves_release_from_before_artifact_routing(monkeypatch):
+    import json
+    from pathlib import Path
+
+    from app.agent_specs import admin_bundle, education_workspace
+
+    fixture = Path(__file__).parents[2] / "fixtures" / "mathstage-admin.json"
+    current = json.loads(fixture.read_text())["bundle"]
+    previous = copy.deepcopy(current)
+    agent_path = "agents/edu.main-agent.json"
+    new_fields = ("artifact_operation", "target_artifact_id")
+
+    def remove_new_fields(files):
+        properties = files[agent_path]["output_schema"]["properties"]
+        for field in new_fields:
+            properties.pop(field, None)
+
+    remove_new_fields(previous["files"])
+    current_contracts = education_workspace.contracts
+
+    def previous_contracts(files):
+        contracts = current_contracts(files)
+        remove_new_fields(contracts)
+        return contracts
+
+    # Reconstruct the published fingerprint as the previous compiler generated it.
+    with monkeypatch.context() as patch:
+        patch.setattr(education_workspace, "contracts", previous_contracts)
+        previous["compatibility"] = admin_bundle.contract_compatibility(previous["files"])
+
+    compiled = admin_bundle.compile_bundle(previous, region="cn")
+    assert compiled.digest == admin_bundle.digest(previous)
+    assert compiled.bundle == previous
+    assert not any(
+        field in compiled.catalog.units["edu.main-agent"].output_schema["properties"]
+        for field in new_fields
+    )
+    latest = admin_bundle.compile_bundle(current, region="cn")
+    assert all(
+        field in latest.catalog.units["edu.main-agent"].output_schema["properties"]
+        for field in new_fields
+    )

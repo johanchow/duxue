@@ -152,6 +152,8 @@
 
 ## 注意
 
+- 2026-12-22，PR #153 合并后的 Server 部署在配置预检阶段被拦截。对正式 cn 的 R17 做只读回放，旧镜像可验证发布摘要，新镜像因 `edu.main-agent` 新增可选产物路由字段而改变旧快照的契约指纹。兼容逻辑从快照重建历史字段集合，原发布摘要继续校验。预检失败只输出固定诊断码和 HTTP 状态码。
+
 - 2026-12-16，PR #150 的 Server CI 使用 `ubuntu-latest` 分配到 Ubuntu 26.04，预置的 Microsoft APT 软件源返回 403，导致 FFmpeg 和 Noto CJK 的安装步骤在测试前退出。Server CI 固定到 Ubuntu 24.04，与 Guardian Web CI 使用相同的系统版本。升级 runner 时先验证系统依赖安装和 Chromium 回归。
 
 - 2026-12-16，PR #149 的 Guardian Web 浏览器回归在提取 Chromium 打印 PDF 的文字时因缺少 PyMuPDF 失败。浏览器任务需显式安装测试依赖，本地和 CI 共用 [依赖清单](../../duxue-web/tests/requirements.txt)。PDF 内容断言继续核对公开内容存在、私有内容未进入学生版。

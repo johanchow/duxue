@@ -690,9 +690,12 @@ def contracts(files=None, *, include_audio=True):
             definitions = doc["output_schema"]["$defs"]
             definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")
             definitions["CreativeToolCall"]["properties"]["tool_id"]["enum"].remove("media.generate_audio")
-        if name == "edu.main-agent" and files and "teaching_policy" not in files[path]["output_schema"]["properties"]:
-            # Preserve compilation of historical snapshots before unified Ward teaching_policy.
-            doc["output_schema"]["properties"].pop("teaching_policy", None)
+        if name == "edu.main-agent" and files:
+            # Reconstruct the schema of immutable releases before optional fields were added.
+            existing_props = files[path]["output_schema"]["properties"]
+            for field in ("teaching_policy", "artifact_operation", "target_artifact_id"):
+                if field not in existing_props:
+                    doc["output_schema"]["properties"].pop(field, None)
         if name == "edu.creative-author" and files and "action" not in files[path]["output_schema"]["properties"]:
             # Preserve compilation of historical snapshots before the tool-calling loop upgrade.
             doc["output_schema"]["properties"].pop("action", None)
