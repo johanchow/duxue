@@ -30,7 +30,7 @@ class _FakeCoursewareApi extends ApiClient {
   @override
   Future<List<String>> savedCoursewarePhotos(String id) async => [];
   @override
-  Future<Map<String, dynamic>> listSavedCourseware([String? cursor, String? type]) async => {
+  Future<Map<String, dynamic>> listSavedCourseware([String? cursor, String? type, String? q]) async => {
         'items': [
           if (saved)
             {
@@ -116,6 +116,7 @@ class _FakeCoursewareApi extends ApiClient {
     required String instruction,
     required int baseVersionNo,
     required int expectedStateRevision,
+    String? targetStepId,
     bool allowUnverifiedOverride = false,
   }) async {
     revisionCalls++;
@@ -174,7 +175,7 @@ void main() {
     await tester.tap(find.text('几何备课'));
     await tester.pumpAndSettle();
     expect(find.text('深度课件 · v1'), findsOneWidget);
-    expect(find.text('题目'), findsOneWidget);
+    expect(find.text('原题对照'), findsOneWidget);
     expect(
         find.textContaining('沿表面怎样到达相对顶点', findRichText: true), findsWidgets);
     expect(api.creations, 1);
@@ -494,6 +495,7 @@ class _MultiStepCoursewareApi extends _FakeCoursewareApi {
     required String instruction,
     required int baseVersionNo,
     required int expectedStateRevision,
+    String? targetStepId,
     bool allowUnverifiedOverride = false,
   }) async {
     if (failNextRevision) {
@@ -511,6 +513,7 @@ class _MultiStepCoursewareApi extends _FakeCoursewareApi {
       commandId: commandId,
       instruction: instruction,
       baseVersionNo: baseVersionNo,
+      targetStepId: targetStepId,
       expectedStateRevision: expectedStateRevision,
       allowUnverifiedOverride: allowUnverifiedOverride,
     );

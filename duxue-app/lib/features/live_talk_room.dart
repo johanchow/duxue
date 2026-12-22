@@ -1,4 +1,77 @@
 import 'package:flutter/material.dart';
+import '../core/live_talk.dart';
+
+class LiveTalkRateButton extends StatefulWidget {
+  const LiveTalkRateButton(
+      {super.key, required this.initialRate, required this.ready});
+  final double initialRate;
+  final bool ready;
+
+  @override
+  State<LiveTalkRateButton> createState() => _LiveTalkRateButtonState();
+}
+
+class _LiveTalkRateButtonState extends State<LiveTalkRateButton> {
+  late double rate = widget.initialRate;
+  bool sending = false;
+  String? feedback;
+
+  Future<void> change(double value) async {
+    if (sending || !widget.ready || value == rate) return;
+    setState(() {
+      sending = true;
+      feedback = null;
+    });
+    // Both SDKs acknowledge submission, not the audible result.
+    bool accepted;
+    try {
+      accepted = await liveTalkChannel
+              .invokeMethod<bool>('speechRate', value)
+              .timeout(const Duration(seconds: 5)) ==
+          true;
+    } on Exception {
+      accepted = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      sending = false;
+      if (accepted) rate = value;
+      feedback = accepted ? '已提交' : '未确认，请重试';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<double>(
+        tooltip: widget.ready ? '调整 AI 语速' : '等待调速通道就绪',
+        enabled: widget.ready && !sending,
+        initialValue: rate,
+        onSelected: change,
+        itemBuilder: (_) => [
+          for (final value in liveTalkRates)
+            PopupMenuItem(value: value, child: Text('$value×')),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: SizedBox(
+            height: 48,
+            child:
+                Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text('语速 $rate×',
+                  style: TextStyle(
+                      color: widget.ready ? Colors.white : Colors.white54)),
+              if (sending || feedback != null || !widget.ready)
+                Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      sending ? '提交中…' : feedback ?? '等待连接',
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.white70),
+                    )),
+            ]),
+          ),
+        ),
+      );
+}
 
 class LiveTalkRoom extends StatelessWidget {
   const LiveTalkRoom(

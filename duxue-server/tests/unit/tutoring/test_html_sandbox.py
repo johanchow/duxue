@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from playwright.sync_api import sync_playwright
+
 from app.infrastructure.media.html_sandbox import (
     apply_html_patches,
     assemble_sandbox_html,
@@ -9,6 +11,43 @@ from app.infrastructure.media.html_sandbox import (
     extract_focus_hints,
     prerun_html_sandbox,
 )
+
+
+def test_picker_targets_title_without_promoting_stage_to_edit_anchor():
+    html = assemble_sandbox_html(
+        """<!doctype html><html><body><section id="stage" data-duxue-block-id="whole">
+        <h1><span>三角形</span>面积</h1><div class="title">底和高</div>
+        <h2 data-duxue-node-id="subtitle"><b>练习</b>一</h2>
+        <p>其他内容</p></section></body></html>""",
+        guardian_view=True,
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(has_touch=True)
+        page.set_content("""<iframe sandbox="allow-scripts"></iframe><script>
+            window.picks = [];
+            onmessage = e => { if (e.data.type === 'mathstage:selected') picks.push(e.data); };
+            </script>""")
+        page.eval_on_selector("iframe", "(f, html) => f.srcdoc = html", html)
+        frame = page.frame_locator("iframe")
+        frame.locator("h1").wait_for()
+        for index, (target, text, anchor) in enumerate([
+            ("h1 span", "三角形面积", ""),
+            (".title", "底和高", ""),
+            ("h2 b", "练习一", "subtitle"),
+        ]):
+            page.evaluate("""document.querySelector('iframe').contentWindow.postMessage(
+                {type:'mathstage:picker', enabled:true}, '*')""")
+            frame.locator(target).tap()
+            page.wait_for_function("i => picks.length > i", arg=index, timeout=2000)
+            pick = page.evaluate("picks.at(-1)")
+            assert pick["textExcerpt"] == text
+            assert pick["anchorId"] == anchor
+            assert pick["blockId"] == "whole"
+            assert pick["anchorKind"] == "text"
+            if anchor:
+                assert pick["selector"] == "#" + anchor
+        browser.close()
 
 
 def test_static_safety_blocks_external_network_and_storage():
@@ -186,7 +225,9 @@ def test_extract_focus_hints_parses_line_col_and_identifier_without_duplicating_
 
 
 def test_interpret_judge_response_validates_findings_and_preserves_all_p0s():
-    from app.infrastructure.ai.mentor_courseware_adapters import _interpret_judge_response
+    from app.infrastructure.ai.mentor_courseware_adapters import (
+        _interpret_judge_response,
+    )
 
     # Malformed findings MUST NEVER upgrade a rejected verdict to passed
     malformed = _interpret_judge_response({"passed": False, "findings": [{}]})

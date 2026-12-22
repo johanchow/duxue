@@ -14,6 +14,7 @@ try {
     viewport: { width: 1440, height: 900 },
   });
   const sample = JSON.parse(readFileSync(new URL('../../contracts/render/delivery-example.json', import.meta.url)));
+  const { block_samples: refs } = JSON.parse(readFileSync(new URL('../../contracts/render/contract.json', import.meta.url)));
   const errors = [];
   let extraMaterialRequests = 0;
   let pagingMaterials = false;
@@ -25,15 +26,17 @@ try {
     <input type="range" data-dx-param="speed" min="0" max="10" value="5">
     <span data-dx-output="product">92</span>
     <p id="status">第 1 步：个位 4×23 = 92</p>
-    <button id="next">下一步演示</button>
+    <button id="next" disabled>下一步演示</button>
     <button id="ask">💬 追问老师</button>
     <button id="add-question">追加问题</button>
     <button id="crash">模拟运行异常</button>
     <button id="silence">停止心跳</button>
     <script>
-      document.getElementById('next').addEventListener('click', () => {
+      const next = document.getElementById('next');
+      next.addEventListener('click', () => {
         document.getElementById('status').textContent = '第 2 步：十位 10×23 = 230，合并 322';
       });
+      next.disabled = false;
       document.getElementById('ask').addEventListener('click', () => {
         window.MathStageBridge.ask('为什么十位部分积要向左移一位？');
       });
@@ -240,6 +243,7 @@ try {
         { kind: 'image_asset', data_url: 'data:image/png;base64,' + png.toString('base64'), caption: '红笔批注图' },
         { kind: 'diagram', title: '无源结构图' },
         { kind: 'audio_asset', data_url: audioUrl, title: '朗读示例', caption: '节奏跟读' },
+        refs.stage, refs.missing_stage,
         { kind: 'photo', source_url: 'javascript:void(0)', source_title: '无效来源', data_url: 'data:image/png;base64,AAAA', caption: '损坏照片' },
         { kind: 'photo', source_url: 'https://example.org/picture' },
         sample.blocks[1],
@@ -514,6 +518,9 @@ try {
   assert.equal(await paper.getByRole('button', { name: '打印 / PDF' }).isVisible(), false);
   async function presentCourseware() {
     await page.getByRole('button', { name: '全屏授课' }).click();
+    // Wait for Chromium to enter native fullscreen before sending a pointer event into the iframe.
+    await page.waitForFunction(() => !document.fullscreenEnabled
+      || document.fullscreenElement === document.documentElement);
     const fullscreen = page.locator('.delivery-direct');
     const fullscreenFrame = fullscreen.frameLocator('iframe.mathstage-frame');
     await fullscreenFrame.getByText('第 1 步：个位 4×23 = 92').waitFor();
@@ -603,6 +610,7 @@ try {
   await page.getByRole('button', {name:'重新读取'}).click();
   await page.getByRole('img', { name: '红笔批注图' }).waitFor();
   await page.getByText('当前版本暂不支持此内容').waitFor();
+  assert.equal(await page.locator('.creative-audio audio').getAttribute('preload'), 'none');
   for (const player of [page.locator('.chat-media-audio audio'), page.locator('.creative-audio audio')]) {
     await player.waitFor();
     assert.equal(await player.getAttribute('src'), audioUrl);
@@ -617,6 +625,13 @@ try {
     page.getByRole('link', { name: '下载 MP3' }).click(),
   ]);
   assert.deepEqual(readFileSync(await audioDownload.path()), mp3);
+  await page.getByText('关联的互动舞台暂不可用').waitFor();
+  await Promise.all([
+    page.waitForRequest(r => r.url().includes(`/artifacts/${refs.stage.artifact_id}/versions/${refs.stage.version}/delivery?`)),
+    page.getByRole('button', { name: '打开互动演示' }).click(),
+  ]);
+  await page.getByRole('button', { name: '返回编辑' }).click();
+  await page.getByRole('button', { name: '打开互动演示' }).waitFor();
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('.creative-audio audio:visible').count(), 0);
   await page.emulateMedia({ media: 'screen' });

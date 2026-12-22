@@ -52,6 +52,7 @@ function attribution(source?: string) {
 
 export function BlockRenderer(props: Props) {
   const { locale, pick } = useI18n();
+  const [failedAudio, setFailedAudio] = useState<string>();
   const verificationLabels = getVerificationLabels(locale);
   const {
     block: b,
@@ -95,9 +96,11 @@ export function BlockRenderer(props: Props) {
         return (
           <figure className="creative-audio">
             <strong>{b.title || pick('朗读音频', 'Audio')}</strong>
-            {b.data_url ? (
+            {b.data_url && failedAudio !== b.data_url ? (
               <div className="creative-audio-controls">
-                <audio key={b.data_url} controls preload="metadata" src={b.data_url} aria-label={b.title || pick('朗读音频', 'Audio')} />
+                <audio key={b.data_url} controls preload="none" src={b.data_url}
+                  onError={() => setFailedAudio(b.data_url)}
+                  aria-label={b.title || pick('朗读音频', 'Audio')} />
                 <a
                   href={b.data_url.startsWith('/api/') ? b.data_url + (b.data_url.includes('?') ? '&' : '?') + 'download=true' : b.data_url}
                   download={b.data_url.startsWith('data:') ? (b.title || pick('朗读音频', 'audio')) + '.mp3' : undefined}

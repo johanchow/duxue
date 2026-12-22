@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
 import '../shared/voice_composer.dart';
 import 'artifact/controllers/artifact_controller.dart';
+import 'artifact/controllers/document_audio.dart';
 
 class EducationDocumentPage extends ConsumerStatefulWidget {
   const EducationDocumentPage(
@@ -182,6 +183,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
   Widget build(BuildContext context) {
     final controller = ref.watch(artifactProvider(resource));
     final data = controller.doc;
+    final audio = data == null ? null : ref.watch(documentAudioProvider(data));
     final busy = controller.busy;
     final error = controller.error;
     final wideReview = MediaQuery.sizeOf(context).width >= 860 &&
@@ -249,6 +251,31 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                     ? null : () => selectBlock(index),
                 child: Text('只改第 ${index + 1} 段'))),
             BlockRenderer(block,
+                openStage: (id, version) async {
+                  await audio?.stop();
+                  if (!context.mounted || controller.doc != data ||
+                      ModalRoute.of(context)?.isCurrent != true) {
+                    return;
+                  }
+                  await Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => DeliveryPage(id: id, version: version)));
+                },
+                audio: block is AudioBlock && audio != null &&
+                        block.source?.matches(widget.id, data.version) == true
+                    ? (
+                        playing: audio.playing == block,
+                        loading: audio.loading == block,
+                        busy: audio.loading != null,
+                        message: audio.feedback == block ? audio.message : null,
+                        play: () => audio.run(block),
+                        save: () => audio.run(block, save: true),
+                        share: () {
+                          final box = context.findRenderObject() as RenderBox;
+                          audio.run(block, shareAt:
+                              box.localToGlobal(Offset.zero) & box.size);
+                        },
+                      )
+                    : null,
                 onPage:
                     data.pageCount > 0 ? (page) => showPage(page - 1) : null,
                 onDerive: deriving

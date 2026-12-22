@@ -7,6 +7,44 @@ import 'package:webview_flutter/webview_flutter.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('picker ignores parent messages, accepts one child selection and disables picking',
+      (tester) async {
+    final results = <String>[];
+    final picker = StagePicker((value) => results.add(value.selector));
+    Widget view(StagePicker? current) => MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: MathStageHost(
+          picker: current,
+          html: '''
+            <script>
+              window.addEventListener('message', event => {
+                if(event.data.type === 'mathstage:picker') {
+                  parent.postMessage({type:'mathstage:size',height:event.data.enabled?366:367},'*');
+                }
+                if(event.data === 'select') {
+                  parent.postMessage({type:'mathstage:selected',selector:'p'},'*');
+                }
+              });
+              parent.postMessage({type:'mathstage:ready'},'*');
+              setInterval(()=>parent.postMessage({type:'mathstage:heartbeat'},'*'),1000);
+            </script>''',
+        ))));
+    await tester.pumpWidget(view(picker));
+    final surface = find.byType(WebViewWidget);
+    await _waitForStage(tester, () => surface.evaluate().length == 1 &&
+        tester.getSize(surface).height == 366);
+    expect(tester.getSize(surface).height, 366);
+    final controller = tester.widget<WebViewWidget>(surface).platform.params.controller;
+    await controller.runJavaScript('''
+      window.postMessage({type:'mathstage:selected',selector:'div'},'*');
+      document.querySelector('iframe').contentWindow.postMessage('select','*');
+    ''');
+    await _waitForStage(tester, () => results.isNotEmpty);
+    expect(results, ['p']);
+    await tester.pumpWidget(view(null));
+    await _waitForStage(tester, () => tester.getSize(surface).height == 367);
+    expect(tester.getSize(surface).height, 367);
+  });
+
   testWidgets('native WebView forwards size and error from the isolated child',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(

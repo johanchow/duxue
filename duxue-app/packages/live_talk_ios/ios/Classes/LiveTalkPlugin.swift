@@ -36,6 +36,10 @@ public final class LiveTalkPlugin: NSObject, FlutterPlugin, ARTCAICallEngineDele
         case "end":
             close()
             result(nil)
+        case "speechRate":
+            guard let rate = call.arguments as? Double, (0.5...2.0).contains(rate)
+            else { result(failure); return }
+            result(engine?.updateTtsSpeechRate(rate: rate) == true)
         case "manual":
             guard let flag = call.arguments as? Bool, engine?.enablePushToTalk(enable: flag) == true
             else { result(failure); return }
@@ -76,6 +80,7 @@ public final class LiveTalkPlugin: NSObject, FlutterPlugin, ARTCAICallEngineDele
 
     public func onPushToTalk(enable: Bool) { emit("manual", String(enable)) }
     public func onCallBegin() { emit("connected") }
+    public func onAgentDataChannelAvailable() { emit("dataReady") }
     public func onCallEnd() { emit("ended") }
     public func onErrorOccurs(code: ARTCAICallErrorCode) { emit("error") }
     public func onReceivedAgentCustomMessage(data: [String: Any]?) { emit("message", data) }

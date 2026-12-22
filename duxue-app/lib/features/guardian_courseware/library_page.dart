@@ -1,10 +1,9 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers.dart';
 import '../../core/api/models/artifact_ref.dart';
 import '../artifact_destination.dart';
+import 'library_controller.dart';
 
 class CoursewareLibraryPage extends ConsumerStatefulWidget {
   const CoursewareLibraryPage({super.key});
@@ -13,49 +12,22 @@ class CoursewareLibraryPage extends ConsumerStatefulWidget {
 }
 
 class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
-  List<Map<String, dynamic>> rows = [];
-  String? next, error, type;
-  bool busy = false;
-  final thumbnails = <String, Uint8List>{};
+  final search = TextEditingController();
+  late final library = LibraryController(() => ref.read(apiProvider));
   @override
   void initState() {
     super.initState();
-    load();
+    library.load();
+    library.addListener(_rebuild);
   }
 
-  Future<void> load({bool more = false}) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      final data = await ref
-          .read(apiProvider)
-          .listSavedCourseware(more ? next : null, type);
-      if (!mounted) return;
-      final incoming = List<Map<String, dynamic>>.from(data['items'] as List);
-      if (!more) thumbnails.clear();
-      for (final row in incoming) {
-        final id = ArtifactRef.parse(row)?.id;
-        final encoded = row['thumbnail'];
-        if (id != null && encoded is String) {
-          try {
-            thumbnails[id] = base64Decode(encoded);
-          } on FormatException {
-            thumbnails.remove(id);
-          }
-        }
-      }
-      setState(() {
-        rows = [if (more) ...rows, ...incoming];
-        next = data['next_cursor'] as String?;
-      });
-    } catch (_) {
-      if (mounted) setState(() => error = '读取失败，请重试');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  void _rebuild() => setState(() {});
+
+  @override
+  void dispose() {
+    search.dispose();
+    library.dispose();
+    super.dispose();
   }
 
   Future<void> edit(Map<String, dynamic> row, String action) async {
@@ -97,7 +69,7 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
             .showSnackBar(const SnackBar(content: Text('操作失败，请刷新重试')));
       }
     }
-    if (mounted) await load();
+    if (mounted) await library.load();
   }
 
   Widget menuFor(Map<String, dynamic> row) => PopupMenuButton<String>(
@@ -110,18 +82,42 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
   bool _titleFromQuestion(Map<String, dynamic> row) {
     final title = (row['title'] as String? ?? '').trim();
     final question = row['question_text'] as String? ?? '';
-    return title.isNotEmpty && (title == question ||
-        (title.runes.length == 80 && question.startsWith(title)));
+    return title.isNotEmpty &&
+        (title == question ||
+            (title.runes.length == 80 && question.startsWith(title)));
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('我的资源库')),
       body: RefreshIndicator(
-          onRefresh: load,
+          onRefresh: library.load,
           child: ListView(
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: TextField(
+                    controller: search,
+                    maxLength: 80,
+                    textInputAction: TextInputAction.search,
+                    onChanged: library.search,
+                    decoration: InputDecoration(
+                      hintText: '搜索资源标题',
+                      counterText: '',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: library.query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清空搜索',
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                search.clear();
+                                library.search('');
+                              }),
+                    ),
+                  ),
+                ),
                 Wrap(children: [
                   for (final entry in const {
                     'all': '全部',
@@ -132,24 +128,21 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
                   }.entries)
                     ChoiceChip(
                         label: Text(entry.value),
-                        selected: (type ?? 'all') == entry.key,
-                        onSelected: busy
-                            ? null
-                            : (_) {
-                                setState(() {
-                                  type = entry.key == 'all' ? null : entry.key;
-                                  rows = [];
-                                  next = null;
-                                });
-                                load();
-                              }),
+                        selected: (library.type ?? 'all') == entry.key,
+                        onSelected: (_) => library
+                            .selectType(entry.key == 'all' ? null : entry.key)),
                 ]),
-                if (busy) const LinearProgressIndicator(),
-                if (error != null)
-                  TextButton(onPressed: load, child: Text(error!)),
-                if (!busy && error == null && rows.isEmpty)
-                  const ListTile(title: Text('还没有保存的资源')),
-                for (final r in rows)
+                if (library.busy) const LinearProgressIndicator(),
+                if (library.error != null)
+                  TextButton(
+                      onPressed: library.load, child: Text(library.error!)),
+                if (!library.busy &&
+                    library.error == null &&
+                    library.rows.isEmpty)
+                  ListTile(
+                      title: Text(
+                          library.query.isEmpty ? '还没有保存的资源' : '没有找到匹配的资源')),
+                for (final r in library.rows)
                   if (ArtifactRef.parse(r)?.type != ArtifactType.courseware)
                     ListTile(
                         title: Text(r['title'] as String? ?? '教学资源'),
@@ -165,11 +158,12 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
                                         builder: (_) => artifactDestination(
                                             ArtifactRole.guardian,
                                             ArtifactRef.parse(r)!)));
-                                if (mounted) await load();
+                                if (mounted) await library.load();
                               })
                   else
                     ListTile(
-                        leading: switch (thumbnails[ArtifactRef.parse(r)?.id]) {
+                        leading: switch (
+                            library.thumbnails[ArtifactRef.parse(r)?.id]) {
                           final bytes? => Image.memory(bytes,
                               width: 48,
                               height: 48,
@@ -179,8 +173,9 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
                         },
                         title: Text(
                             (_titleFromQuestion(r)
-                                ? r['question_text']
-                                : r['title']) as String? ?? '教学资源',
+                                    ? r['question_text']
+                                    : r['title']) as String? ??
+                                '教学资源',
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis),
                         subtitle: Column(
@@ -205,12 +200,13 @@ class _LibraryState extends ConsumerState<CoursewareLibraryPage> {
                                   builder: (_) => artifactDestination(
                                       ArtifactRole.guardian,
                                       ArtifactRef.parse(r)!)));
-                          if (mounted) await load();
+                          if (mounted) await library.load();
                         },
                         trailing: menuFor(r)),
-                if (next != null)
+                if (library.next != null)
                   TextButton(
-                      onPressed: busy ? null : () => load(more: true),
+                      onPressed:
+                          library.busy ? null : () => library.load(more: true),
                       child: const Text('加载更多'))
               ])));
 }

@@ -1,4 +1,5 @@
 import 'api/models/artifact_delivery.dart';
+import 'api/models/artifact_block.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -574,6 +575,7 @@ class ApiClient {
     String? commandId,
     String? skillHint,
     String? requestedArtifact,
+    Map<String, dynamic>? activeArtifact,
     Map<String, dynamic>? stageObservation,
     List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
@@ -586,6 +588,7 @@ class ApiClient {
           'state_token': stateToken,
           if (skillHint != null) 'skill_hint': skillHint,
           if (requestedArtifact != null) 'requested_artifacts': [requestedArtifact],
+          if (activeArtifact != null) 'active_artifact': activeArtifact,
           if (threadId != null) 'thread_id': threadId,
           if (commandId != null) 'command_id': commandId,
           if (stageObservation != null) 'stage_observation': stageObservation,
@@ -885,6 +888,28 @@ class ApiClient {
     }
   }
 
+  Future<Uint8List> artifactAudio(AudioSource source, CancelToken cancel) async {
+    if (source.url.startsWith('data:')) {
+      return base64Decode(source.url.split(',').last);
+    }
+    // The /api prefix is the Web proxy. Never send account headers to a CDN.
+    final internal = source.artifactId != null;
+    final client = internal ? dio : Dio(_options(''));
+    try {
+      final response = await client.get<List<int>>(
+          internal ? source.url.substring('/api'.length) : source.url,
+          cancelToken: cancel,
+          options: Options(responseType: ResponseType.bytes, followRedirects: false));
+      final mime = response.headers.value(Headers.contentTypeHeader)?.split(';').first;
+      if (mime != 'audio/mpeg' || response.data?.isNotEmpty != true) {
+        throw const FormatException('Invalid MP3 response');
+      }
+      return Uint8List.fromList(response.data!);
+    } finally {
+      if (!internal) client.close();
+    }
+  }
+
   Future<Uint8List> artifactImage(String id, int index) async {
     final res = await dio.get<List<int>>('/v1/artifacts/$id/images/$index',
         options: Options(responseType: ResponseType.bytes));
@@ -899,12 +924,15 @@ class ApiClient {
       Map<String,dynamic>.from((await dio.post('/v1/artifacts/$id/commands', data:body,
         options: Options(receiveTimeout: const Duration(minutes:5)))).data as Map);
 
-  Future<Map<String, dynamic>> listSavedCourseware([String? cursor, String? type]) async =>
-      _artifactPage(type, cursor);
+  Future<Map<String, dynamic>> listSavedCourseware(
+          [String? cursor, String? type, String? q]) =>
+      _artifactPage(type, cursor, q: q?.trim());
 
-  Future<Map<String, dynamic>> _artifactPage(String? type, String? cursor) async =>
+  Future<Map<String, dynamic>> _artifactPage(String? type, String? cursor,
+          {String? q}) async =>
       Map<String, dynamic>.from((await dio.get('/v1/artifacts', queryParameters: {
         if (type != null) 'artifact_type': type, if (cursor != null) 'cursor': cursor,
+        if (q != null && q.isNotEmpty) 'q': q,
       })).data as Map);
 
   Future<List<String>> savedCoursewarePhotos(String id) async =>
@@ -947,6 +975,7 @@ class ApiClient {
     required String instruction,
     required int baseVersionNo,
     required int expectedStateRevision,
+    String? targetStepId,
     bool allowUnverifiedOverride = false,
   }) async =>
       Map<String, dynamic>.from(
@@ -954,8 +983,22 @@ class ApiClient {
           'command_id': commandId,
           'instruction': instruction,
           'base_version_no': baseVersionNo,
+          if (targetStepId != null) 'target_step_id': targetStepId,
           'expected_state_revision': expectedStateRevision,
           'allow_unverified_override': allowUnverifiedOverride,
+        }))
+            .data as Map,
+      );
+
+  Future<Map<String, dynamic>> acceptMentorCourseware({
+    required String coursewareId,
+    required String commandId,
+    required int expectedStateRevision,
+  }) async =>
+      Map<String, dynamic>.from(
+        (await dio.post('/guardian/courseware/$coursewareId/accept', data: {
+          'command_id': commandId,
+          'expected_state_revision': expectedStateRevision,
         }))
             .data as Map,
       );

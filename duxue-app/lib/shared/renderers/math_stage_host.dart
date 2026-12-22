@@ -13,6 +13,11 @@ String stageDocument(String html) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'self' about:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <style>*{box-sizing:border-box}html,body,iframe{border:0;margin:0;width:100%;height:100%}</style>
 <script>
+let pickerToken = null;
+function setStagePicker(token) {
+  pickerToken = token;
+  document.querySelector('iframe').contentWindow.postMessage({type:'mathstage:picker',enabled:!!token},'*');
+}
 function readStage(token) {
   const channel = new MessageChannel();
   const port = channel.port1;
@@ -27,13 +32,84 @@ function readStage(token) {
   document.querySelector('iframe').contentWindow.postMessage({type:'mathstage:read'},'*',[channel.port2]);
 }
 addEventListener('message',e=>{
- if(e.source!==document.querySelector('iframe')?.contentWindow)return;
- const m=e.data;if(!m||!['mathstage:ready','mathstage:size','mathstage:heartbeat','mathstage:error'].includes(m.type))return;
+ const frame=document.querySelector('iframe');
+ if(!frame || e.source!==frame.contentWindow || e.origin!=='null')return;
+ const m=e.data;
+ if(m?.type==='mathstage:selected'){
+   if(!pickerToken || Object.keys(m).length>8 ||
+      Object.values(m).some(v=>typeof v!=='string'||v.length>600))return;
+   const raw=JSON.stringify({token:pickerToken,selection:m});
+   if(raw.length<=3072) StageEvents.postMessage(raw);
+   return;
+ }
+ if(m?.type==='mathstage:ready' && pickerToken)setStagePicker(pickerToken);
+ if(!m||!['mathstage:ready','mathstage:size','mathstage:heartbeat','mathstage:error'].includes(m.type))return;
  StageEvents.postMessage(JSON.stringify({type:m.type,height:Number(m.height)||0}));
 });</script><iframe sandbox="allow-scripts" srcdoc="$source"></iframe>''';
 }
 
 typedef StageValues = Map<String, Map<String, num?>>;
+
+class StageSelection {
+  const StageSelection._(this.selector, this.text, this.anchor);
+  final String selector, text;
+  final String? anchor;
+
+  static StageSelection? parse(Map data, String html) {
+    const limits = {
+      'type': 32,
+      'selector': 256,
+      'tag': 32,
+      'textExcerpt': 160,
+      'htmlExcerpt': 600,
+      'anchorId': 64,
+      'blockId': 64,
+      'anchorKind': 16,
+    };
+    if (data['type'] != 'mathstage:selected' ||
+        data.entries.any((e) =>
+            e.value is! String || e.value.length > (limits[e.key] ?? -1))) {
+      return null;
+    }
+    final selector = data['selector'] as String? ?? '';
+    final anchor = data['anchorId'] as String? ?? '';
+    final block = data['blockId'] as String? ?? '';
+    final id = RegExp(r'^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]*$');
+    if (selector.trim().isEmpty ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(selector) ||
+        (data.containsKey('tag') &&
+            !RegExp(r'^[a-z][a-z0-9:-]*$').hasMatch(data['tag'])) ||
+        (data.containsKey('anchorKind') &&
+            !const {'block', 'formula', 'svg', 'stage', 'text'}
+                .contains(data['anchorKind'])) ||
+        (block.isNotEmpty && !id.hasMatch(block))) {
+      return null;
+    }
+    if (anchor.isNotEmpty) {
+      if (!id.hasMatch(anchor) || selector != '#$anchor') return null;
+      final attribute = RegExp(
+          '''\\sdata-duxue-(?:node|block)-id\\s*=\\s*["']${RegExp.escape(anchor)}["']''');
+      if (!attribute.hasMatch(html)) return null;
+    }
+    return StageSelection._(
+        selector, data['textExcerpt'] ?? '', anchor.isEmpty ? null : anchor);
+  }
+}
+
+/// The opaque frame sees only the enabled flag, never the native channel token.
+class StagePicker {
+  StagePicker(this.onSelect);
+  final ValueChanged<StageSelection> onSelect;
+  final String _token = _newToken();
+  bool _consumed = false;
+  @visibleForTesting
+  String get testToken => _token;
+}
+
+String _newToken() {
+  final random = Random.secure();
+  return base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
+}
 
 /// Reads are disposable. The response token never crosses into the untrusted iframe.
 class StageReader {
@@ -54,9 +130,7 @@ class StageReader {
     final send = _request;
     if (send == null) return null;
     final pending = _pending = Completer<StageValues?>();
-    final random = Random.secure();
-    final token = _token =
-        base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
+    final token = _token = _newToken();
     try {
       unawaited(send(token).catchError((Object _) {
         if (_token == token) cancel();
@@ -110,14 +184,18 @@ class MathStageHost extends StatefulWidget {
       {super.key,
       required this.html,
       this.reader,
+      this.picker,
+      this.onStageFailed,
       this.summary,
       this.screenshot,
-      this.surface = _webStage});
+      this.surface});
 
   final String html;
   final StageReader? reader;
+  final StagePicker? picker;
+  final VoidCallback? onStageFailed;
   final String? summary, screenshot;
-  final StageSurface surface;
+  final StageSurface? surface;
   @override
   State<MathStageHost> createState() => _MathStageState();
 }
@@ -146,6 +224,7 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
 
   void fail(String reason) {
     widget.reader?.cancel();
+    widget.onStageFailed?.call();
     timer?.cancel();
     if (mounted) setState(() => error = reason);
   }
@@ -158,7 +237,7 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
   }
 
   void event(String message) {
-    if (!mounted || error != null) return;
+    if (!mounted || error != null || message.length > 3072) return;
     Object? data;
     try {
       data = jsonDecode(message);
@@ -166,6 +245,21 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
       return;
     }
     if (data is! Map) return;
+    final picker = widget.picker;
+    if (data['selection'] case final Map selection) {
+      if (!active ||
+          picker == null ||
+          picker._consumed ||
+          data.length != 2 ||
+          data['token'] != picker._token) {
+        return;
+      }
+      final selected = StageSelection.parse(selection, widget.html);
+      if (selected == null) return;
+      picker._consumed = true;
+      picker.onSelect(selected);
+      return;
+    }
     switch (data['type']) {
       case 'snapshot':
         if (active) widget.reader?._receive(data);
@@ -235,9 +329,10 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
           height: height,
           child: KeyedSubtree(
               key: ValueKey(token),
-              child: widget.surface == _webStage
-                  ? _WebStage(widget.html, receive, widget.reader)
-                  : widget.surface(widget.html, receive)));
+              child: widget.surface == null
+                  ? _WebStage(
+                      widget.html, receive, widget.reader, widget.picker)
+                  : widget.surface!(widget.html, receive)));
     }
     return SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -261,12 +356,10 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
   }
 }
 
-Widget _webStage(String html, ValueChanged<String> event) =>
-    _WebStage(html, event);
-
 class _WebStage extends StatefulWidget {
-  const _WebStage(this.html, this.event, [this.reader]);
+  const _WebStage(this.html, this.event, this.reader, this.picker);
   final StageReader? reader;
+  final StagePicker? picker;
   final String html;
   final ValueChanged<String> event;
   @override
@@ -289,6 +382,21 @@ class _SurfaceState extends State<_WebStage> {
   }
 
   @override
+  void didUpdateWidget(_WebStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.picker != oldWidget.picker) unawaited(syncPicker());
+  }
+
+  Future<void> syncPicker() async {
+    try {
+      await controller?.runJavaScript(
+          'window.setStagePicker && setStagePicker(${jsonEncode(widget.picker?._token)})');
+    } catch (_) {
+      if (mounted) widget.event('{"type":"mathstage:error"}');
+    }
+  }
+
+  @override
   void dispose() {
     if (widget.reader?._request == request) {
       widget.reader?.cancel();
@@ -302,6 +410,9 @@ class _SurfaceState extends State<_WebStage> {
       final view = WebViewController();
       await view.setJavaScriptMode(JavaScriptMode.unrestricted);
       await view.setNavigationDelegate(NavigationDelegate(
+          onPageFinished: (_) {
+            if (mounted && widget.picker != null) unawaited(syncPicker());
+          },
           onNavigationRequest: (request) =>
               request.url == 'about:blank' || request.url == 'about:srcdoc'
                   ? NavigationDecision.navigate
@@ -314,6 +425,7 @@ class _SurfaceState extends State<_WebStage> {
       if (mounted) {
         widget.reader?._request = request;
         setState(() => controller = view);
+        if (widget.picker != null) unawaited(syncPicker());
       }
     } catch (_) {
       if (mounted) widget.event('{"type":"mathstage:error"}');

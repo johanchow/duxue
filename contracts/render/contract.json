@@ -4,6 +4,28 @@
   "container_kinds": ["block_doc", "interactive_stage"],
   "doc_layout_modes": ["scroll", "paged", "print"],
   "artifact_blocks": ["teaching_notes", "variant_question", "grading_item", "diagram", "markdown", "photo", "illustration", "image_asset", "audio_asset"],
+  "reference_blocks": ["stage_ref"],
+  "block_samples": {
+    "audio": {
+      "kind": "audio_asset",
+      "block_id": "ba2faa35-b368-449e-a53d-362752622158",
+      "title": "节奏跟读",
+      "caption": "听一遍再跟读",
+      "data_url": "/api/v1/artifacts/7ec57714-f40f-41f1-9cfe-70196f617f50/audio/ba2faa35-b368-449e-a53d-362752622158?version=3"
+    },
+    "stage": {
+      "kind": "stage_ref",
+      "artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff",
+      "version": 2,
+      "stage_summary": {"artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff", "version": 2, "title": "椭圆动态演示", "available": true, "container_kind": "interactive_stage"}
+    },
+    "missing_stage": {
+      "kind": "stage_ref",
+      "artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff",
+      "version": 1,
+      "stage_summary": {"artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff", "version": 1, "available": false}
+    }
+  },
   "grading_statuses": ["correct", "partial", "incorrect", "needs_manual_review", "verified", "not_applicable"],
   "courseware_failure_reasons": ["problem_context_missing", "output_length_truncated", "model_timeout", "model_output_invalid", "output_safety_blocked", "production_failed"],
   "legacy_courseware_failure_reasons": ["html_sandbox_failed", "pedagogical_review_failed", "mathstage_budget_exhausted"],

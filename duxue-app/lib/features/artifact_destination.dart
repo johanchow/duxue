@@ -9,7 +9,7 @@ import 'ward_creative_work.dart';
 enum ArtifactRole { guardian, ward }
 
 Widget artifactDestination(ArtifactRole role, ArtifactRef resource,
-        {String? threadId, StageAsk? onAsk}) =>
+        {String? threadId, StageAsk? onAsk, PickedAsk? onPickedAsk}) =>
     switch ((role, resource.type)) {
       (ArtifactRole.ward, ArtifactType.courseware) =>
         WardStagePage(id: resource.id, threadId: threadId, onAsk: onAsk),
@@ -19,6 +19,7 @@ Widget artifactDestination(ArtifactRole role, ArtifactRef resource,
         GuardianCoursewarePage(
             threadId: threadId,
             onAsk: onAsk,
+            onPickedAsk: onPickedAsk,
             initialCoursewareId: resource.id,
             initialVersion: resource.version,
             promptText: ''),

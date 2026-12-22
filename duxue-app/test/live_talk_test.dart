@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:duxue_app/features/live_talk_page.dart';
 import 'package:duxue_app/features/live_talk_room.dart';
 import 'package:duxue_app/core/live_talk.dart';
@@ -8,10 +10,25 @@ class _Preview extends Fake implements LiveTalkApi {
   @override
   Future<Map<String, dynamic>> prepare(String goal, bool review,
       {int minutes = 15,
+      double speechRate = 1.0,
       String background = "",
       bool includeContext = false}) async {
     expect(goal, '听我演讲');
-    expect(review, false);
+    if (review) {
+      expect(speechRate, 0.75);
+      return {
+        'status': 'ready',
+        'goal': '练习演讲',
+        'method': '先听后评',
+        'material': '演讲稿',
+        'role': '听众',
+        'language': '中文',
+        'review_instructions': '评价论据',
+        'preview': '旧版摘要',
+        'voice_available': false,
+      };
+    }
+    expect(speechRate, 1.0);
     return {'status': 'ready', 'preview': '先听完再点评', 'voice_available': false};
   }
 }
@@ -35,6 +52,7 @@ class _Rounds extends Fake implements LiveTalkApi {
   @override
   Future<Map<String, dynamic>> prepare(String goal, bool review,
           {int minutes = 15,
+          double speechRate = 1.0,
           String background = '',
           bool includeContext = false}) async =>
       {
@@ -58,6 +76,81 @@ class _Rounds extends Fake implements LiveTalkApi {
 }
 
 void main() {
+  testWidgets('five rates, structured review and re-preview after rate change',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(450, 1350));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(home: LiveTalkPage(api: _Preview())));
+    await tester.enterText(find.byType(TextField), '听我演讲');
+    Future<void> tap(String text) async {
+      await tester.tap(find.text(text).last);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('根据对谈转写生成复盘');
+    await tap('1.0×');
+    for (final rate in ['0.75', '0.9', '1.0', '1.15', '1.3']) {
+      expect(find.text('$rate×'), findsWidgets);
+    }
+    await tap('0.75×');
+    await tap('预览安排');
+    for (final value in ['练习演讲', '先听后评', '演讲稿', '中文', '听众', '评价论据']) {
+      expect(find.text(value), findsOneWidget);
+    }
+    expect(find.text('旧版摘要'), findsNothing);
+    await tap('0.75×');
+    await tap('1.3×');
+    expect(find.text('预览安排'), findsOneWidget);
+    expect(find.text('评价论据'), findsNothing);
+  });
+
+  testWidgets('rate waits for SDK and preserves last submission on failure',
+      (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    final pending = Completer<bool>();
+    messenger.setMockMethodCallHandler(liveTalkChannel, (call) async {
+      calls.add(call);
+      if (calls.length == 1) return pending.future;
+      if (calls.length == 2) return false;
+      throw PlatformException(code: 'rtc');
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(liveTalkChannel, null));
+    Widget button(bool ready) => MaterialApp(
+        home:
+            Scaffold(body: LiveTalkRateButton(initialRate: 0.9, ready: ready)));
+    await tester.pumpWidget(button(false));
+    expect(
+        tester
+            .widget<PopupMenuButton<double>>(
+                find.byType(PopupMenuButton<double>))
+            .enabled,
+        isFalse);
+    await tester.pumpWidget(button(true));
+    Future<void> select(String value) async {
+      await tester.tap(find.byTooltip('调整 AI 语速'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(value));
+      await tester.pumpAndSettle();
+    }
+
+    await select('1.15×');
+    expect(find.text('提交中…'), findsOneWidget);
+    expect(find.text('语速 0.9×'), findsOneWidget);
+    pending.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('已提交'), findsOneWidget);
+    for (final value in ['1.3×', '0.75×']) {
+      await select(value);
+      expect(find.text('语速 1.15×'), findsOneWidget);
+      expect(find.text('未确认，请重试'), findsOneWidget);
+      expect(find.text('已提交'), findsNothing);
+    }
+    expect(calls.map((c) => c.method), everyElement('speechRate'));
+    expect(calls.map((c) => c.arguments), [1.15, 1.3, 0.75]);
+  });
+
   testWidgets('meeting keeps controls in view and moves board below on phones',
       (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -98,6 +191,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: LiveTalkPage(api: _Rounds())));
     for (final text in ['本对话的复盘报告', '对谈复盘 · 演讲', '保存复盘报告']) {
       await tester.ensureVisible(find.text(text));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(text));
       await tester.pumpAndSettle();
     }
@@ -140,9 +234,12 @@ void main() {
 
   testWidgets('preview works without RTC and editing invalidates the old plan',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: LiveTalkPage(api: _Preview())));
     await tester.enterText(find.byType(TextField), '听我演讲');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('预览安排'));
     await tester.tap(find.text('预览安排'));
     await tester.pumpAndSettle();
     expect(find.text('先听完再点评'), findsOneWidget);

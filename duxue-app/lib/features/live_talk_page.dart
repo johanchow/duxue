@@ -16,6 +16,8 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
   final goal = TextEditingController(), input = TextEditingController();
   final answer = TextEditingController(), background = TextEditingController();
   int minutes = 15;
+  double speechRate = 1.0;
+  bool dataReady = false;
   bool includeContext = false;
   List<Map<String, dynamic>>? reports;
   final saved = <String>{};
@@ -79,6 +81,8 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
           });
         case 'connected':
           setState(() => connected = true);
+        case 'dataReady':
+          setState(() => dataReady = true);
         case 'ended':
           await finish();
         case 'error':
@@ -153,11 +157,16 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
             talk!['revision'] as int, answer.text.trim())
         : await widget.api.prepare(goal.text.trim(), review,
             minutes: minutes,
+            speechRate: speechRate,
             background: background.text,
             includeContext: includeContext);
     if (mounted) {
       setState(() {
         talk = result;
+        final rate = result['speech_rate'];
+        if (rate is num && liveTalkRates.contains(rate)) {
+          speechRate = rate.toDouble();
+        }
         answer.clear();
       });
     }
@@ -294,6 +303,8 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
                                 'mute', !muted);
                             muted = !muted;
                           }))),
+              LiveTalkRateButton(
+                  initialRate: speechRate, ready: connected && dataReady),
               IconButton(
                   color: Colors.white,
                   tooltip: '扬声器',
@@ -388,6 +399,25 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
                   onChanged: (_) => setState(resetPlan),
                   decoration: const InputDecoration(
                       hintText: '想怎么聊？例如，请扮演面试官，围绕我的项目经历追问。')),
+              ListTile(
+                title: const Text('AI 语速'),
+                trailing: DropdownButton<double>(
+                  value: speechRate,
+                  items: [
+                    for (final rate in liveTalkRates)
+                      DropdownMenuItem(value: rate, child: Text('$rate×')),
+                  ],
+                  onChanged: busy
+                      ? null
+                      : (rate) {
+                          if (rate == null || rate == speechRate) return;
+                          setState(() {
+                            speechRate = rate;
+                            resetPlan();
+                          });
+                        },
+                ),
+              ),
               ExpansionTile(title: Text('时长与背景材料 · $minutes 分钟'), children: [
                 DropdownButton<int>(
                     value: minutes,
@@ -432,7 +462,7 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
               if (talk != null)
                 Padding(
                     padding: const EdgeInsets.symmetric(vertical: 18),
-                    child: Text(talk!['preview'] as String)),
+                    child: _PlanSummary(TalkPreview(talk!, review: review))),
               if (talk != null)
                 TextField(
                     controller: answer,
@@ -486,5 +516,30 @@ class _LiveTalkPageState extends State<LiveTalkPage> {
             ]
           ],
         )));
+  }
+}
+
+class _PlanSummary extends StatelessWidget {
+  const _PlanSummary(this.plan);
+  final TalkPreview plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = Theme.of(context).textTheme.titleSmall;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (plan.fallback.isNotEmpty) Text(plan.fallback),
+      for (final field in plan.fields.entries)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(width: 80, child: Text(field.key, style: label)),
+            Expanded(child: Text(field.value)),
+          ]),
+        ),
+      if (plan.criteria.isNotEmpty) ...[
+        Text('报告评价维度与标准', style: label),
+        Text(plan.criteria),
+      ],
+    ]);
   }
 }

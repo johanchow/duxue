@@ -105,6 +105,33 @@ void main() {
     });
   }
 
+  test('点选追问只传只读上下文，定向修订传锚点和版本锁', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    final calls = <String, dynamic>{};
+    server.listen((request) async {
+      calls[request.uri.path] = jsonDecode(await utf8.decoder.bind(request).join());
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"content":"ok"}');
+      await request.response.close();
+    });
+    final api = ApiClient(baseUrl: 'http://127.0.0.1:${server.port}',
+        tokens: _MemoryTokens(accessToken: 'adult', refreshToken: null, ward: null));
+    const active = {'artifact_id':'a', 'artifact_type':'interactive_courseware',
+      'base_version_no':2, 'target_anchor_id':'node-2'};
+    await api.guardianExperienceTurn(content: '解释', threadId: 't',
+        activeArtifact: active, mode: 'guardian_explain');
+    await api.requestMentorCoursewareRevision(coursewareId: 'a', commandId: 'c',
+        instruction: '改颜色', baseVersionNo: 2, expectedStateRevision: 9,
+        targetStepId: 'node-2');
+    expect(calls['/v1/agent/turns']['active_artifact'], active);
+    expect(calls['/guardian/courseware/a/revisions'], {
+      'command_id':'c', 'instruction':'改颜色', 'base_version_no':2,
+      'expected_state_revision':9, 'target_step_id':'node-2',
+      'allow_unverified_override':false,
+    });
+  });
+
   test('断流后用同一线程和命令读取最终结果', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(server.close);

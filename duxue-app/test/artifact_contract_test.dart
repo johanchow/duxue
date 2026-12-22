@@ -34,7 +34,10 @@ void main() {
           ...contract['legacy_courseware_failure_reasons'],
         ]));
     expect(gradingLabels.keys, unorderedEquals(contract['grading_statuses']));
-    for (final kind in contract['artifact_blocks']) {
+    for (final kind in [
+      ...contract['artifact_blocks'],
+      ...contract['reference_blocks']
+    ]) {
       expect(ArtifactBlock.parse({'kind': kind}), isNot(isA<UnknownBlock>()),
           reason: kind);
     }
@@ -45,6 +48,46 @@ void main() {
     expect(scored.earned, 0);
     expect(scored.possible, isNull);
     expect(scored.page, isNull);
+  });
+
+  test('共享样本绑定准确的音频路径、舞台版本和不可用状态', () {
+    final samples = contract['block_samples'];
+    final audio = ArtifactBlock.parse(samples['audio']) as AudioBlock;
+    expect(audio.source!.url, samples['audio']['data_url']);
+    expect(audio.source!.version, 3);
+    expect(audio.source!.matches('other', 3), isFalse);
+    expect(audio.source!.matches(audio.source!.artifactId!, 2), isFalse);
+    for (final url in [
+      '//example.com',
+      'https://x:y@example.org/a.mp3',
+      'http://example.org/a.mp3',
+      '/api/v1/private',
+      '/api/../outside',
+      'data:text/html;base64,YQ==',
+      '/api/v1/artifacts/sample/audio/x?version=0'
+    ]) {
+      expect(AudioSource.parse(url, ''), isNull);
+    }
+    expect(
+        AudioSource.parse('https://cdn.example.org/read.mp3', '')!.artifactId,
+        isNull);
+    expect(AudioSource.parse(audio.source!.url, 'other'), isNull);
+    final stage = ArtifactBlock.parse(samples['stage']) as StageReferenceBlock;
+    expect(stage.target, (id: samples['stage']['artifact_id'], version: 2));
+    for (final raw in [
+      samples['missing_stage'],
+      {...samples['stage'], 'stage_summary': {}},
+      for (final version in [0, -1, 2.5, '2'])
+        {
+          ...samples['stage'],
+          'stage_summary': {
+            ...samples['stage']['stage_summary'],
+            'version': version
+          }
+        }
+    ]) {
+      expect((ArtifactBlock.parse(raw) as StageReferenceBlock).target, isNull);
+    }
   });
 
   test(

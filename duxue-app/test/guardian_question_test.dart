@@ -12,6 +12,7 @@ import 'package:duxue_app/features/ward_pages.dart';
 import 'package:duxue_app/providers.dart';
 import 'package:duxue_app/shared/voice_composer.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,6 +41,7 @@ class _Api extends ApiClient {
       {required String content,
       String? stateToken, String? threadId, String? commandId, String? skillHint, String? requestedArtifact,
       Map<String, dynamic>? stageObservation,
+      Map<String, dynamic>? activeArtifact,
     List<Map<String, dynamic>> materialRefs = const [],
     List<String> attachmentKeys = const [],
       String mode = 'student_guide', void Function(String)? onStage}) async {
@@ -425,6 +427,49 @@ void main() {
     expect(find.byType(GuardianReportView), findsOneWidget);
     expect(find.text('今日计划'), findsNothing);
     expect(api.planReads, 0);
+  });
+
+  testWidgets('长按 AI 回复复制原始公式和换行，不复制用户问题', (tester) async {
+    const reply = '推导如下：\n\n' r'$a^2+b^2=c^2$';
+    final api = _Api()..pending = Completer<Map<String, dynamic>>();
+    api.pending!.complete({'content': reply});
+    await _home(tester, api);
+    await _tab(tester, '问答');
+    await tester.widget<VoiceComposer>(find.byType(VoiceComposer))
+        .onVoiceFinal('如何推导？');
+    await tester.pumpAndSettle();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final copied = <String>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add(call.arguments['text'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.longPress(find.text('如何推导？', findRichText: true).first);
+    expect(copied, isEmpty);
+    await tester.longPress(find.textContaining('推导如下', findRichText: true).first);
+    await tester.pumpAndSettle();
+    expect(copied, [reply]);
+    expect(find.text('回复已复制'), findsOneWidget);
+  });
+
+  testWidgets('手机有历史消息时两种视角保持可读、可触达', (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _Api();
+    await _home(tester, api);
+    await _tab(tester, '问答');
+    await tester.tap(find.text('用一道示例题'));
+    await tester.pumpAndSettle();
+    for (final label in ['体验孩子怎么学', '看导师怎么讲']) {
+      final text = find.text(label);
+      final height = tester.getBottomLeft(text).dy - tester.getTopLeft(text).dy;
+      expect(height, greaterThanOrEqualTo(13));
+    }
+    expect(find.byTooltip('重新开始问答').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('历史对话').hitTestable(), findsOneWidget);
   });
 
   testWidgets(
