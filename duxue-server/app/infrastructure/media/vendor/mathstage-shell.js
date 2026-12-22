@@ -398,7 +398,18 @@
 
     host.appendChild(root);
 
+    var autoPlayTimer = null;
+
+    function stopAutoPlay() {
+      if (autoPlayTimer !== null) {
+        global.clearInterval(autoPlayTimer);
+        autoPlayTimer = null;
+      }
+      if (btnPlay) btnPlay.textContent = '▶ 播放';
+    }
+
     function pauseActiveTimeline() {
+      stopAutoPlay();
       if (global.__MATHSTAGE_TIMELINE__ && typeof global.__MATHSTAGE_TIMELINE__.pause === 'function') {
         global.__MATHSTAGE_TIMELINE__.pause();
       }
@@ -406,13 +417,19 @@
 
     function snapshot() {
       var pq = progressByQ[activeQ];
+      var qId = subquestions[activeQ].id || ('q' + (activeQ + 1));
+      var inExt = activeView === 'extension';
       return {
         view: activeView,
         subquestionIndex: activeQ,
-        subquestionId: subquestions[activeQ].id || ('q' + (activeQ + 1)),
+        subquestionId: qId,
+        subquestion: qId,
         currentStep: pq.currentStep,
+        step: pq.currentStep,
+        stepIndex: pq.currentStep,
         revealedUntil: pq.revealedUntil,
-        inExtension: activeView === 'extension',
+        inExtension: inExt,
+        extension: inExt,
       };
     }
 
@@ -484,6 +501,14 @@
       btnPrev.disabled = pq.currentStep <= 0;
       btnNext.disabled = steps.length === 0 || pq.currentStep >= steps.length - 1;
       stepCounter.textContent = steps.length ? ('第 ' + (pq.currentStep + 1) + ' / ' + steps.length + ' 步') : '';
+      if (
+        activeView === 'walkthrough' &&
+        typeof cur.progress === 'number' &&
+        global.__MATHSTAGE_TIMELINE__ &&
+        typeof global.__MATHSTAGE_TIMELINE__.seek === 'function'
+      ) {
+        try { global.__MATHSTAGE_TIMELINE__.seek(cur.progress); } catch (_) {}
+      }
     }
 
     function setView(v) {
@@ -534,7 +559,36 @@
       btnPlay.addEventListener('click', function () {
         if (global.__MATHSTAGE_TIMELINE__ && typeof global.__MATHSTAGE_TIMELINE__.toggle === 'function') {
           global.__MATHSTAGE_TIMELINE__.toggle();
+          return;
         }
+        if (autoPlayTimer !== null) {
+          stopAutoPlay();
+          return;
+        }
+        var steps = subquestions[activeQ].steps || [];
+        if (steps.length <= 1) return;
+        var pq = progressByQ[activeQ];
+        if (pq.currentStep >= steps.length - 1) {
+          pq.currentStep = 0;
+          renderShellUI();
+          onChange(snapshot());
+        }
+        btnPlay.textContent = '⏸ 暂停';
+        autoPlayTimer = global.setInterval(function () {
+          var curSteps = subquestions[activeQ].steps || [];
+          var curPq = progressByQ[activeQ];
+          if (activeView !== 'walkthrough' || curPq.currentStep >= curSteps.length - 1) {
+            stopAutoPlay();
+            return;
+          }
+          curPq.currentStep += 1;
+          if (curPq.currentStep > curPq.revealedUntil) curPq.revealedUntil = curPq.currentStep;
+          renderShellUI();
+          onChange(snapshot());
+          if (curPq.currentStep >= curSteps.length - 1) {
+            stopAutoPlay();
+          }
+        }, 1800);
       });
     }
 

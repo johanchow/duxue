@@ -47,7 +47,9 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "统一离线交互壳 `shell`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageShell`）：\n"
         "严禁手写整页 CSS 布局、顶栏 Tab、推导列表或重置按钮！直接调用 `window.MathStageShell.mount('#dx-app', config)`：\n"
         "- 互动探索模式：`{ composition: 'single_stage'|'continuous_scene', controlsTitle, stages: [{id,label}], readouts: [{key,label,unit,outputKey,digits}], controls: [{id,kind:'slider'|'stepper'|'action'|'presets', ...}] }`；\n"
-        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula}]}], allowFullSolution, fullSolution, extension?: {enabled,label,title,readouts,controls}, onChange, onExtensionAction }`。\n"
+        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula,caption?}]}], allowFullSolution, fullSolution?: [{title,body,formula?,answer?}], extension?: {enabled,label,title,readouts,controls}, onChange(snap), onExtensionAction(action) }`。\n"
+        "  - `onChange(snap)` 回调字段严格为 `{ view, subquestionId, subquestionIndex, currentStep, revealedUntil, inExtension }`；必须在 `onChange` 中依据 `snap.subquestionId` 与 `snap.currentStep` 逐步增量绘制并高亮当前步的关键几何对象/辅助线/关注点（禁止所有步渲染同一张静止图）。\n"
+        "  - `onExtensionAction(action)` 回调参数为 `{ type: 'set'|'reset_extension', key, value }`。\n"
         "自动接管响应式双视口布局、自上而下累积推导、切问进度保持、原题/拓展隔离与 `__DX_STAGE_STATE__`。"
     ),
     "kit": (

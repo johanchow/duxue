@@ -1,5 +1,6 @@
 """Immutable worksheet issue records tying printed sheets to exact versions for grading."""
 
+from copy import deepcopy
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -51,12 +52,24 @@ def issue_worksheet(
                     "content_ref": block.get("content_ref"),
                 }
             )
+            raw_answers = block.get("reference_answers")
+            frozen_answers = deepcopy(raw_answers) if raw_answers is not None else []
             scoring_rubric.append(
                 {
                     "number": q_index,
                     "block_id": block_id,
-                    "reference_answers": list(block.get("reference_answers") or []),
+                    "reference_answers": frozen_answers,
                     "score_possible": block.get("score_possible"),
+                    **(
+                        {"status": block["status"]}
+                        if block.get("status") is not None
+                        else {}
+                    ),
+                    **(
+                        {"needs_manual_review": bool(block["needs_manual_review"])}
+                        if "needs_manual_review" in block
+                        else {}
+                    ),
                 }
             )
 

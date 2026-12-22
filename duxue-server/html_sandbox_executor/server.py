@@ -491,6 +491,88 @@ def _snapshot_outside_control(page: Any, ctrl: Any) -> tuple[str, str]:
     )
 
 
+def _verify_walkthrough_stage_progression(
+    page: Any,
+    errors: list[str],
+) -> int:
+    """Deterministic gate: stepping through a multi-step walkthrough must visually update #dx-stage-root."""
+    try:
+        has_shell = bool(
+            page.evaluate(
+                "() => !!(document.getElementById('dx-stage-root') && document.getElementById('dx-step-next'))"
+            )
+        )
+        if not has_shell:
+            return 0
+
+        was_in_extension = bool(
+            page.evaluate(
+                "() => { const p = document.getElementById('dx-panel-extension'); return !!(p && !p.classList.contains('dx-wt-hidden')); }"
+            )
+        )
+        if was_in_extension:
+            exit_btn = page.locator("#dx-exit-extension")
+            if exit_btn.count() and exit_btn.is_visible():
+                exit_btn.click()
+                page.wait_for_timeout(40)
+
+        walkthrough_btn = page.locator("#dx-view-walkthrough")
+        if walkthrough_btn.count() and walkthrough_btn.is_visible():
+            walkthrough_btn.click()
+            page.wait_for_timeout(40)
+
+        replay_btn = page.locator("#dx-step-replay")
+        if replay_btn.count() and replay_btn.is_visible():
+            replay_btn.click()
+            page.wait_for_timeout(50)
+
+        next_btn = page.locator("#dx-step-next")
+        if not next_btn.count() or not next_btn.is_visible() or next_btn.is_disabled():
+            return 0
+
+        def _stage_digest() -> str:
+            return str(
+                page.evaluate(
+                    """() => {
+                      const root = document.getElementById('dx-stage-root');
+                      if (!root) return '';
+                      const canvases = Array.from(root.querySelectorAll('canvas')).map((c) => {
+                        try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                      }).join('|');
+                      return root.innerHTML + '||' + canvases;
+                    }"""
+                )
+                or ""
+            )
+
+        frames: set[str] = {_stage_digest()}
+        clicks = 0
+        for _ in range(8):
+            if next_btn.is_disabled():
+                break
+            next_btn.click()
+            page.wait_for_timeout(60)
+            clicks += 1
+            frames.add(_stage_digest())
+
+        if clicks >= 1 and len(frames) <= 1:
+            errors.append(
+                "分步讲解点击「下一步」后舞台图形无任何变化（请检查 onChange 中是否正确读取 currentStep 并重绘舞台）"
+            )
+
+        if replay_btn.count() and replay_btn.is_visible():
+            replay_btn.click()
+            page.wait_for_timeout(30)
+        if was_in_extension:
+            enter_btn = page.locator("#dx-enter-extension")
+            if enter_btn.count() and enter_btn.is_visible():
+                enter_btn.click()
+                page.wait_for_timeout(30)
+        return clicks
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def _verify_timeline(
     page: Any,
     errors: list[str],
@@ -1153,6 +1235,8 @@ class WarmChromiumWorker:
                     teaching_mode=resolved_teaching_mode,
                     frames=storyboard_frames,
                 )
+            if not errors and resolved_teaching_mode == "problem_walkthrough":
+                interactions_tested += _verify_walkthrough_stage_progression(page, errors)
             if not errors and "data-dx-checks" in assembled_html.lower():
                 # Smoke tests may have changed unrelated sliders or flipped a pole.
                 # Start the comparisons from the authored defaults in the same offline context.

@@ -910,3 +910,100 @@ def test_walkthrough_renders_inline_katex_and_auto_full_solution_tab():
             page.close()
         finally:
             browser.close()
+
+
+def test_walkthrough_step_aliases_default_autoplay_and_static_stage_gate():
+    """Shell exposes step/extension aliases & default autoplay; sandbox blocks static no-op walkthrough stages."""
+    static_dead_html = """<!doctype html><html><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var world = null;
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '测试静态死图拦截' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '共 2 步但画面永远静止',
+            steps: [
+              { title: '步骤1', text: '静态画面' },
+              { title: '步骤2', text: '画面未变' }
+            ]
+          }
+        ],
+        onChange: function() {}
+      });
+      world = kit.createWorld({ container: shell.stageRoot, width: 480, height: 300, xRange: [-4, 4], yRange: [-3, 3] });
+      world.axes({ step: 1 });
+      world.point([0, 0], { color: kit.COLORS.primary });
+    })();
+    </script></body></html>"""
+
+    dead_res = prerun_html_sandbox(
+        static_dead_html,
+        runtime_libs=("kit", "shell"),
+        capture_screenshot=False,
+        teaching_mode="problem_walkthrough",
+    )
+    assert not dead_res.passed
+    assert any("舞台图形无任何变化" in e for e in dead_res.errors)
+
+    # Alias compatibility (s.step / s.extension) + built-in autoplay when no custom timeline exists
+    alias_html = """<!doctype html><html><body><div id="dx-app"></div><script>
+    (function(){
+      var kit = window.MathStageKit;
+      var world = null;
+      var curStep = 0;
+      function draw(){
+        if (!world) return;
+        world.clear();
+        world.axes({ step: 1 });
+        world.point([curStep, 0], { color: kit.COLORS.primary, r: 5 + curStep * 2 });
+        if (curStep >= 1) world.line([0, 0], [2, 1], { stroke: kit.COLORS.accent, strokeWidth: 3 });
+      }
+      var shell = window.MathStageShell.mount('#dx-app', {
+        teachingMode: 'problem_walkthrough',
+        problem: { stem: '测试兼容别名与默认播放' },
+        subquestions: [
+          {
+            id: 'q1',
+            label: '第 (1) 问',
+            prompt: '观察点与线段随步骤变化',
+            steps: [
+              { title: '画原点', text: '初始原点' },
+              { title: '连线段', text: '新增线段' }
+            ]
+          }
+        ],
+        onChange: function(s) {
+          if (typeof s.step === 'number') curStep = s.step;
+          draw();
+        }
+      });
+      world = kit.createWorld({ container: shell.stageRoot, width: 480, height: 300, xRange: [-4, 4], yRange: [-3, 3] });
+      draw();
+    })();
+    </script></body></html>"""
+
+    ok_res = prerun_html_sandbox(
+        alias_html,
+        runtime_libs=("kit", "shell"),
+        capture_screenshot=False,
+        teaching_mode="problem_walkthrough",
+    )
+    assert ok_res.passed, ok_res.errors
+
+    assembled = assemble_sandbox_html(alias_html, runtime_libs=("kit", "shell"))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(viewport={"width": 1024, "height": 768})
+            page.set_content(assembled, wait_until="load")
+            assert "第 1 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.locator("#dx-step-play").click()
+            page.wait_for_timeout(2000)
+            assert "第 2 / 2 步" in page.locator("#dx-step-counter").inner_text()
+            page.close()
+        finally:
+            browser.close()

@@ -339,7 +339,9 @@ def test_issue_record_freezes_v1_even_after_v2_revision(db_session):
                         "block_id": "b1",
                         "kind": "variant_question",
                         "stem": "改版后第1题",
-                        "reference_answers": ["60°"],
+                        "reference_answers": {"1": "60°", "2": "120°"},
+                        "status": "needs_manual_review",
+                        "needs_manual_review": True,
                         "score_possible": 10,
                     }
                 ],
@@ -355,6 +357,13 @@ def test_issue_record_freezes_v1_even_after_v2_revision(db_session):
         version_no=1,
         audience="student",
     )
+    issued_v2 = issue_worksheet(
+        db_session,
+        owner_id=teacher,
+        artifact_id=sheet.id,
+        version_no=2,
+        audience="student",
+    )
     db_session.commit()
 
     frozen = resolve_issue_record(db_session, owner_id=teacher, issue_id=issued["issue_id"])
@@ -362,6 +371,11 @@ def test_issue_record_freezes_v1_even_after_v2_revision(db_session):
     assert frozen["question_order"][0]["stem"] == "原第1题"
     assert frozen["scoring_rubric"][0]["reference_answers"] == ["45°"]
     assert frozen["scoring_rubric"][0]["score_possible"] == 5
+
+    frozen_v2 = resolve_issue_record(db_session, owner_id=teacher, issue_id=issued_v2["issue_id"])
+    assert frozen_v2["scoring_rubric"][0]["reference_answers"] == {"1": "60°", "2": "120°"}
+    assert frozen_v2["scoring_rubric"][0]["status"] == "needs_manual_review"
+    assert frozen_v2["scoring_rubric"][0]["needs_manual_review"] is True
 
 
 def test_as_block_doc_unifies_story_pages_and_live_talk_report(db_session):
