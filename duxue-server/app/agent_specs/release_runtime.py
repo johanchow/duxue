@@ -24,6 +24,7 @@ class ReleaseRuntime:
         self.expected_region = expected_region.strip().lower() if isinstance(expected_region, str) and expected_region.strip() else None
         self.current = None
         self.last_error = None
+        self.failure_code: str | None = None
         self.stop_event = threading.Event()
         self.thread = None
         self.instance_id = f"{socket.gethostname()}:{os.getpid()}"
@@ -63,19 +64,23 @@ class ReleaseRuntime:
 
     def tick(self, *, acknowledge=True):
         headers = {"Authorization": "Bearer " + self.token}
-        target = None
+        failure_code = "admin_request_failed"
         try:
             release_url = self.source + "/release"
             if self.expected_region:
                 release_url += f"?region={self.expected_region}"
             response = httpx.get(release_url, headers=headers, timeout=5)
             response.raise_for_status()
+            failure_code = "invalid_admin_response"
             target = response.json()
             if self.expected_environment and target.get("environment") != self.expected_environment:
+                failure_code = "admin_environment_mismatch"
                 raise ValueError("Admin环境不匹配，拒绝加载其他环境配置")
             if self.expected_region and target.get("region") and target.get("region") != self.expected_region:
+                failure_code = "admin_region_mismatch"
                 raise ValueError("Admin区域不匹配，拒绝加载其他区域配置")
             if target.get("release"):
+                failure_code = "release_rejected"
                 incoming = target["release"]
                 if (self.current is None or self.current[0]["id"] != incoming["id"]
                         or self.current[0].get("generation") != target.get("generation")):
@@ -87,9 +92,16 @@ class ReleaseRuntime:
                         "activated_at": target.get("activated_at"),
                     })
             if self.current is None:
+                failure_code = "no_active_release"
                 raise ValueError("Admin没有可加载的已发布配置")
             self.last_error = None
+            self.failure_code = None
         except Exception as error:  # noqa: BLE001 - keep the last successful configuration
+            if isinstance(error, httpx.HTTPStatusError):
+                failure_code = f"admin_http_{error.response.status_code}"
+            elif isinstance(error, httpx.TimeoutException):
+                failure_code = "admin_timeout"
+            self.failure_code = failure_code
             self.last_error = (
                 str(error)[:200]
                 if isinstance(error, ValueError)
