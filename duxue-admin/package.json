@@ -22,7 +22,9 @@
     "user:role": "tsx scripts/setup.ts role",
     "config:export": "tsx scripts/setup.ts export-config",
     "config:import": "tsx scripts/setup.ts import-config",
-    "config:import-upgrade": "tsx scripts/setup.ts import-upgrade"
+    "config:import-upgrade": "tsx scripts/setup.ts import-upgrade",
+    "config:stage-promotion": "tsx scripts/setup.ts stage-promotion",
+    "config:activate-promotion": "tsx scripts/setup.ts activate-promotion"
   },
   "dependencies": {
     "@dagrejs/dagre": "3.1.3",

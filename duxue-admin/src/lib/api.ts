@@ -14,6 +14,7 @@ import {
 import { config } from './config';
 import { serverCall } from './server';
 import { workingDraft } from './working-draft';
+import { notifyDevApiReload } from './dev-reload';
 import { requireAuthorizedWorkflowChanges } from './workflow-policy';
 
 const uuid = (value: unknown) =>
@@ -475,6 +476,7 @@ export async function handle(request: Request, parts: string[]) {
           });
           return result.rows[0];
         });
+        notifyDevApiReload();
         return Response.json(saved);
       }
       if (parts[2] === 'discard' && method === 'POST') {
@@ -486,6 +488,7 @@ export async function handle(request: Request, parts: string[]) {
           assert(result.rows[0], '修改已变化，请刷新后重试', 409);
           await audit(client, user.id, 'draft.discard', draft.id);
         });
+        notifyDevApiReload();
         return Response.json({ ok: true });
       }
       if (parts[2] === 'validate' && method === 'POST') {
@@ -591,6 +594,7 @@ export async function handle(request: Request, parts: string[]) {
           });
           return { ...row, region };
         });
+        notifyDevApiReload();
         return Response.json(release);
       }
     }

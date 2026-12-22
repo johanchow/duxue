@@ -41,6 +41,8 @@ def main():
     os.chdir(root.parent / 'duxue-server')
     arguments = [os.sys.executable, '-m', 'uvicorn', 'app.bootstrap.agent_admin:app',
                  '--host', '127.0.0.1', '--port', '8011']
+    if environment.get('ADMIN_EXECUTOR_NO_RELOAD') != '1':
+        arguments.extend(['--reload', '--reload-dir', 'app', '--reload-dir', 'agent_specs'])
     if environment.get('DUXUE_PYTHON_ARCH') and os.sys.platform == 'darwin':
         os.execve('/usr/bin/arch', ['arch', '-' + environment['DUXUE_PYTHON_ARCH'], *arguments], environment)
     os.execve(os.sys.executable, arguments, environment)
