@@ -11,6 +11,7 @@ type Props = {
   reviewFilter: string;
   setPage: (page: number) => void;
   continueFrom: (block: ArtifactBlock, course: boolean) => void;
+  onOpenStage?: (ref: { artifact_id: string; version: number; title?: string }) => void;
 };
 function BlockImage({
   src,
@@ -62,6 +63,34 @@ export function BlockRenderer(props: Props) {
   } = props;
   function content() {
     switch (b.kind) {
+      case 'stage_ref':
+        return (
+          <div className="creative-audio">
+            <strong>{b.title || pick('内嵌互动舞台', 'Embedded Interactive Stage')}</strong>
+            {b.available && b.artifact_id && b.version ? (
+              <div className="creative-audio-controls">
+                <span>{pick(`版本 v${b.version}`, `Version v${b.version}`)}</span>
+                {props.onOpenStage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      props.onOpenStage?.({
+                        artifact_id: b.artifact_id!,
+                        version: b.version!,
+                        title: b.title,
+                      })
+                    }
+                  >
+                    {pick('打开互动演示', 'Open Stage')}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p>{pick('关联的互动舞台暂不可用', 'Linked interactive stage unavailable')}</p>
+            )}
+          </div>
+        );
       case 'audio_asset':
         return (
           <figure className="creative-audio">

@@ -160,8 +160,12 @@ flowchart TD
 | `board-v1` / `reactive` | **历史只读兼容** | 保留供历史产物回放，不参与新课件规划 |
 
 ### 3.3 `StageKit Core`（轻量离线科学底座）
+> **能力建设铁律（拒绝重型私有 JSON 拼装 DSL）**：不发明私有声明式组件拼装语言，原生 HTML/SVG/Canvas/JS 与 KaTeX 是模型母语；底座仅保留极薄原生 JS 纯函数原语（`StageKit`）+ 极少量高频整包母版，按需渐进披露并允许长尾混写原生代码兜底。
+
 1. **世界坐标与直观绘图**：`kit.createWorld({ container, width, height, xRange, yRange })` 默认 **x 向右、y 向上**，从源头消灭 SVG y 轴倒置（如加重船上浮）；`world.line`、`world.arrow`、`world.point`、`world.label`、`world.polygon` 同时兼容散开数值与 `[x, y]` / `{x, y}` 点对象，自动归一化 `strokeWidth`/`dash` 等驼峰属性；内置语义色板 `kit.COLORS`、标签边界避让与 ≥36px 触控热区。
-2. **高阶几何/物理确定性原语（减少盲写算错）**：提供 `kit.midpoint(a,b)`、`kit.rotatePoint/rotatePoints(pts, center, rad)`、`kit.reflectPoint/reflectPoints(pts, lineA, lineB)`、`kit.translatePoints(pts, dx, dy)`、`kit.orderCCW(pts)`（自动逆时针排顶点，杜绝多边形轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp`、`kit.clamp` 与矢量 `kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`。
+2. **高阶几何/物理/解析几何确定性原语（减少盲写算错）**：
+   - 通用变换与矢量：`kit.midpoint(a,b)`、`kit.rotatePoint/rotatePoints(pts, center, rad)`、`kit.reflectPoint/reflectPoints(pts, lineA, lineB)`、`kit.translatePoints(pts, dx, dy)`、`kit.orderCCW(pts)`（自动逆时针排顶点，杜绝多边形轮廓自交）、`kit.polygonArea(pts)`、`kit.lerp`、`kit.clamp` 与矢量 `kit.vecAdd/vecSub/vecScale/vecLen/vecNorm`；
+   - 高中解析几何：`kit.ellipsePoint(cx,cy,a,b,theta)`、`kit.perpendicularBisector(a,b)`（返回 `{mid,p1,p2,slope}`）、`kit.intersectLineEllipse(lineA,lineB,cx,cy,a,b)`（返回 0/1/2 个交点数组）、`kit.angleDeg(a,vertex,b)`（返回 0–180° 夹角，精确判锐/直/钝角）。
 3. **极简数值与故障区分**：正常值直接返回有限 `number`；数学无定义调用 `kit.undef("原因")`，未测量调用 `kit.pending()`；原生 `NaN`/`Infinity` 或运行时异常自动记入 `__MATHSTAGE_KIT_FAULTS__` 并在沙箱硬阻断，严禁伪装成无定义。
 4. **轻量过程时间轴 `kit.timeline({ duration, events, onFrame })`**：平台统一管播放/暂停/重播/倍速与关键事件短停顿，并暴露确定性 `seek(progress)` 供沙箱零等待采样多帧；过程连续性服从物理模型（位置连续不可穿透、速度在接触瞬间跃变，严禁每步销毁重建 DOM 瞬移）。
 5. **算绘同源最小契约**：`学生操作 → StageShell/StageKit → [可选] update(state, action) → 纯函数 compute(state) → 同一帧 derived → 只读 draw(stage, derived) + 读数解说 + 沙箱与追问快照`。
@@ -191,11 +195,16 @@ flowchart TD
 
 | 设计维度 | 动态讲题 `problem_walkthrough` | 互动探索 `concept_exploration` |
 | :--- | :--- | :--- |
-| **首屏与锚点** | **宿主持有原题卡**（复用 `/photos` + 干净题干与小问，禁把制作指令 `prompt_text` 当原题；全屏授课态右上角提供悬浮「查看原题」）；顶栏 `[原题] [分步讲解] [完整解析]` + 按需 `[拓展探究 ↗]` | 纯净现象舞台 + 可操作对象 + 一个明确探索目标，不强加题目导航 |
+| **首屏与锚点** | **宿主持有原题卡**（复用 `/photos` + 干净题干与小问，禁把制作指令 `prompt_text` 当原题；全屏授课态右上角提供悬浮「查看原题」）；顶栏 `[原题] [分步讲解] [完整解题]` + 按需 `[拓展探究 ↗]` | 纯净现象舞台 + 可操作对象 + 一个明确探索目标，不强加题目导航 |
 | **主操作与参数** | 跟随演示、暂停、回看、对照原题；**主线锁定已知量**（一般符号标明示意取值），严禁把改参滑块混进原题底部 | 拖动、点击、调变量、预测验证与比较；在有效范围内开放改参并显式标注临界边界 |
 | **公式与推导** | **自上而下增量累积**：每问独立记录 `currentStep` 与 `revealedUntil`，首次推进在下方追加并高亮，回看保留第 $1 \dots \text{revealedUntil}$ 步且同步舞台，切问暂停并保存进度，「本问重讲」仅清本问 | 读数、公式与解说随当前实验状态实时更新，支持改参前后对照 |
-| **结论与权限** | 第 0 步不提前剧透答案；「完整解析」仅在独立核验且受众有权限时开放（学生受保护任务由服务端物理裁剪 DOM） | 先给可观察反馈，鼓励归纳规律再换条件检验 |
-| **恢复与拓展隔离** | 查看原题/完整解析/返回拓展均恢复原小问与进度；拓展独立保存状态，**严禁将拓展结论写回原题** | 允许撤销、一键复位与反复试验 |
+| **结论与权限** | 第 0 步不提前剧透答案；「完整解题」在未传 `fullSolution` 时自动从 `subquestions[*].steps` 按问平铺汇总并支持「舞台演示 ↗」一键回跳；学生受保护任务（`allowFullSolution: false`）由服务端物理裁剪 DOM | 先给可观察反馈，鼓励归纳规律再换条件检验 |
+| **恢复与拓展隔离** | 查看原题/完整解题/返回拓展均恢复原小问与进度；拓展独立保存状态，**严禁将拓展结论写回原题** | 允许撤销、一键复位与反复试验 |
+
+**`StageShell` 确定性工程契约（与 `DocShell` 对称，见 [ArtifactWorkspace §2.3](domain-artifact-workspace.md#23-entity--value-object-inventory)）**：
+- **动态公式与高对比度**：底部总结栏、分步推导、原题与完整解题等所有动态文本统一经 `renderRichText` 走 KaTeX 渲染；含 `$`/`\(`/`\[` 的 `shell` 课件由沙箱自动兜底注入离线 KaTeX；浅色公式框 `.dx-wt-step-formula` 锁定深色文字 `#0f172a` 防止暗色主题变量导致白底白字；步骤标题经 `formatStepHeading` 自动去重（消除 `第 1 步 · 第 1 步`）。
+- **步骤回调与默认播放**：`onChange(snap)` 标准字段为 `{ view, subquestionId, subquestionIndex, currentStep, revealedUntil, inExtension }`（并兼容透出 `step`/`stepIndex`/`subquestion`/`extension` 别名）；`btnPlay` 优先驱动 `__MATHSTAGE_TIMELINE__`，未注册自定义时间轴时启用内置默认分步自动演播；步骤含 `progress` 时切步自动 `seek(progress)`。
+- **双容器嵌套**：`interactive_stage` 除独立全屏打开外，可通过 `stage_ref` 嵌入 `block_doc`（打印模式自动降级为静态关键帧）。
 
 ### 4.3 组合 vs 派生规则（何时合在一份课件中，何时派生独立作品）
 
@@ -248,9 +257,11 @@ flowchart TD
 | 归属 | 保障对象 | 具体测什么 |
 | :--- | :--- | :--- |
 | **离线回归（CI / 评测）** | 平台通用代码（`StageShell` / `StageKit`）、黄金母版内核、核验器自身 | 累积推导、切问恢复、拓展隔离、世界坐标、几何原语、`timeline`、`NaN` 阻断、母版联合参数可达性、7 组三态历史反例回归 |
-| **线上实时核验（每次生成/修订必跑）** | 当次 AI 新生成的个性化内容 | 按 `teaching_mode` 执行对称必测项：<br>• **动态讲题**：小问完整 + 过程动画中间帧连环图 + 主线无假滑块 + 结论与求解基线一致 + 按权限揭示答案（**不因缺少改参滑块而拒绝**）<br>• **互动探索**：**严拒纯翻页伪探索** + 所有可见科学参数真实联动画布/读数 + 边界 `kit.undef` 正确、无 `NaN`<br>• **讲题附拓展**：额外验证进拓展改参后返回原题不污染原题状态 |
+| **线上实时核验（每次生成/修订必跑）** | 当次 AI 新生成的个性化内容 | 按 `teaching_mode` 执行对称必测项：<br>• **动态讲题**：小问完整 + **分步静止死图门禁**（`_verify_walkthrough_stage_progression`：连续点击「下一步」后 `#dx-stage-root` 的 SVG/Canvas 必须真实变化） + 过程动画中间帧连环图 + 主线无假滑块 + 结论与求解基线一致 + 按权限揭示答案（**不因缺少改参滑块而拒绝**）<br>• **互动探索**：**严拒纯翻页伪探索** + 所有可见科学参数真实联动画布/读数 + 边界 `kit.undef` 正确、无 `NaN`<br>• **讲题附拓展**：额外验证进拓展改参后返回原题不污染原题状态 |
 
 ### 5.3 四态科学交付红线与按错误类型分流修复
+
+> **与全产物统一的交付与修复原则**（详见 [ArtifactWorkspace §7.3](domain-artifact-workspace.md#73-交付验收异步复用与分阶段演进)）：① **硬红线才阻断，完备性/审校瑕疵不造白卷**——科学原理错误（`failed`）、安全违规或空内容硬阻断；教学审校建议、审核服务暂不可用或预算耗尽但已有可用草稿时，以 `draft_needs_review` + `review_warnings` 照常交付草稿供续修；② **具体错误修具体地方**——按故障作用域路由至最窄修复动作（`local_patch` / `rewrite_logic` / `regenerate`），避免局部小错触发整份重写。
 
 **四态裁决（`courseware.review.output.v3`）**：
 - **`passed`**：证据匹配且通过安全、交互与科学核验 → 交付 `verified`（凭证绑定内容摘要）。

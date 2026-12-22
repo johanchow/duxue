@@ -64,14 +64,22 @@ export function Artifact({
     [pickerActive, setPickerActive] = useState(false),
     [acceptedVersion, setAcceptedVersion] = useState<number | null>(null),
     [showDiffOverlay, setShowDiffOverlay] = useState(true),
-    [holdingCssCompare, setHoldingCssCompare] = useState(false);
+    [holdingCssCompare, setHoldingCssCompare] = useState(false),
+    [docLayout, setDocLayout] = useState<'scroll' | 'paged'>('scroll'),
+    [pagedIndex, setPagedIndex] = useState(0);
   const actionMenu = useRef<HTMLDetailsElement>(null);
   function closeMenu() {
     if (actionMenu.current) actionMenu.current.open = false;
   }
   useEffect(() => {
     setAcceptedVersion(null);
+    setPagedIndex(0);
   }, [resource.artifact_id]);
+  useEffect(() => {
+    if (data?.layout_mode === 'paged') setDocLayout('paged');
+    else setDocLayout('scroll');
+    setPagedIndex(0);
+  }, [resource.artifact_id, data?.layout_mode]);
   useEffect(() => {
     if (!pickerActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -636,7 +644,64 @@ export function Artifact({
                     ))}
                   </div>
                 )}
-                {data.blocks?.map((block: ArtifactBlock, i: number) => (
+                {data.blocks && data.blocks.length > 1 && (
+                  <div className="review-summary" aria-label={pick('阅读模式', 'DocShell layout')}>
+                    <button
+                      type="button"
+                      aria-pressed={docLayout === 'scroll'}
+                      onClick={() => setDocLayout('scroll')}
+                    >
+                      {pick('流式阅读', 'Scroll')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={docLayout === 'paged'}
+                      onClick={() => {
+                        setDocLayout('paged');
+                        setPagedIndex(0);
+                      }}
+                    >
+                      {pick('分屏翻页', 'Paged')}
+                    </button>
+                    {docLayout === 'paged' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={pagedIndex <= 0}
+                          onClick={() => setPagedIndex((n) => Math.max(0, n - 1))}
+                        >
+                          {pick('上一页', 'Prev')}
+                        </button>
+                        <span>
+                          {pagedIndex + 1} / {data.blocks.length}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={pagedIndex >= data.blocks.length - 1}
+                          onClick={() =>
+                            setPagedIndex((n) =>
+                              Math.min((data.blocks?.length || 1) - 1, n + 1),
+                            )
+                          }
+                        >
+                          {pick('下一页', 'Next')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {(docLayout === 'paged' && data.blocks?.length
+                  ? [
+                      {
+                        block: data.blocks[Math.min(pagedIndex, data.blocks.length - 1)],
+                        index: Math.min(pagedIndex, data.blocks.length - 1),
+                      },
+                    ]
+                  : (data.blocks || []).map((block: ArtifactBlock, index: number) => ({
+                      block,
+                      index,
+                    }))
+                ).map(({ block, index: i }: { block: ArtifactBlock; index: number }) => (
                   <div key={block.block_id || i}>
                     {!historical && data.revision_anchors?.[i] && (
                       <button type="button" className="revise-block"
@@ -645,8 +710,17 @@ export function Artifact({
                         {pick(`只改第 ${i + 1} 段`, `Edit block ${i + 1}`)}
                       </button>
                     )}
-                    <BlockRenderer block={block} mediaMessage={data.media_message}
-                      busy={busy} reviewFilter={reviewFilter} setPage={setPage} continueFrom={continueFrom}/>
+                    <BlockRenderer
+                      block={block}
+                      mediaMessage={data.media_message}
+                      busy={busy}
+                      reviewFilter={reviewFilter}
+                      setPage={setPage}
+                      continueFrom={continueFrom}
+                      onOpenStage={(ref) =>
+                        openDelivery({ id: ref.artifact_id, version: ref.version })
+                      }
+                    />
                   </div>
                 ))}
               </div>

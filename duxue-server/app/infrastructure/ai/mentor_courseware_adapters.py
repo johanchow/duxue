@@ -833,7 +833,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
                 payload_dict["repair_strategy"] = (
                     "【几何/变换整块重写模式】本次错误属于几何变换、顶点坐标或物理计算逻辑错误，严禁只打零碎单行补丁（极易漏改关联顶点/轮廓/标注）！"
                     "请用一个完整补丁整块替换整个 `compute()` 与 `draw()` 逻辑（或直接输出完整 html_document），"
-                    "并优先调用 `MathStageKit` 确定性原语（`kit.midpoint` / `kit.rotatePoints` / `kit.reflectPoints` / `kit.orderCCW` / `world.polygon`）保证几何关系 100% 一致。"
+                    "并优先调用 `MathStageKit` 确定性原语（`kit.midpoint` / `kit.rotatePoints` / `kit.reflectPoints` / `kit.orderCCW` / `kit.perpendicularBisector` / `kit.intersectLineEllipse` / `kit.angleDeg` / `world.polygon`）保证几何关系 100% 一致。"
                 )
             else:
                 payload_dict["repair_strategy"] = (

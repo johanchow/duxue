@@ -30,6 +30,7 @@ def library(
         "creative_work", "interactive_courseware", "grading_report", "lesson_pack"
     ]
     | None = None,
+    container_kind: Literal["block_doc", "interactive_stage"] | None = None,
     cursor: str | None = None,
     actor: Principal = Depends(current_guardian_or_ward),
     db: Session = Depends(get_db),
@@ -39,6 +40,7 @@ def library(
         owner_id=actor.user_id,
         role=actor.role,
         artifact_type=artifact_type,
+        container_kind=container_kind,
         cursor=cursor,
     )
 
@@ -65,6 +67,43 @@ def delivery_order(
 
     items = [item.model_dump(mode="json") for item in body.items]
     return {"items": suggest_order(db, actor, items, body.instruction)}
+
+
+class IssueWorksheetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version_no: int = Field(strict=True, ge=1)
+    audience: Literal["student", "teacher"] = "student"
+
+
+@router.get("/issues/{issue_id}")
+def get_issue_record(
+    issue_id: UUID,
+    actor: Annotated[Principal, Depends(current_guardian)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    from app.application.commands.edu_issues import resolve_issue_record
+
+    return resolve_issue_record(db, owner_id=actor.user_id, issue_id=str(issue_id))
+
+
+@router.post("/{artifact_id}/issues", status_code=201)
+def create_issue_record(
+    artifact_id: UUID,
+    body: IssueWorksheetBody,
+    actor: Annotated[Principal, Depends(current_guardian)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    from app.application.commands.edu_issues import issue_worksheet
+
+    record = issue_worksheet(
+        db,
+        owner_id=actor.user_id,
+        artifact_id=str(artifact_id),
+        version_no=body.version_no,
+        audience=body.audience,
+    )
+    db.commit()
+    return record
 
 
 class DocumentCommand(BaseModel):

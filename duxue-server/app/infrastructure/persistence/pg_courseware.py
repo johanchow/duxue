@@ -105,6 +105,8 @@ class PgCoursewareRepository:
                         artifact_id=courseware.courseware_id,
                         artifact_type="interactive_courseware",
                         owner_id=courseware.guardian_id,
+                        owner_role="guardian",
+                        container_kind="interactive_stage",
                         command_id=command_id,
                         title="",
                         photos=[],

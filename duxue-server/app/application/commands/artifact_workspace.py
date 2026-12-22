@@ -53,7 +53,7 @@ def apply(db, work, action, pages=None):
             .scalar()
         )
         number = latest + 1
-        if work.artifact_type == "interactive_courseware" and work.payload.get("owner_role") == "ward":
+        if work.container_kind == "interactive_stage" and work.owner_role == "ward":
             pages = dict(pages, version_no=number, parent_version_no=work.branch[work.cursor])
         db.add(ArtifactVersion(work_id=work.id, number=number, pages=pages))
         sources = (work.payload or {}).get("version_sources", {})
@@ -67,8 +67,8 @@ def apply(db, work, action, pages=None):
     work.revision += 1
     work.expires_at = None
     if (
-        (work.artifact_type == "creative_work" and work.payload.get("owner_role","ward") == "ward"
-         or work.artifact_type == "interactive_courseware" and work.payload.get("owner_role") == "ward")
+        work.owner_role == "ward"
+        and work.artifact_type in {"creative_work", "interactive_courseware"}
         and work.saved
         and action in ("save", "revise")
     ):
@@ -146,6 +146,8 @@ def create_talk_report(db, parent, session_id, objective, feedback, evidence):
     work = LiveTalkReport(
         id=session_id,
         owner_id=parent.ward_id or parent.guardian_id,
+        owner_role="ward" if parent.ward_id else "guardian",
+        container_kind="block_doc",
         source_thread_id=parent.id,
         title="对谈复盘 · " + objective[:68],
         payload={"owner_role": "ward" if parent.ward_id else "guardian"},
@@ -158,3 +160,58 @@ def create_talk_report(db, parent, session_id, objective, feedback, evidence):
     }))
     db.flush()
     return work
+
+
+def as_block_doc(db, work, *, version_no=None) -> dict:
+    """Project any block_doc artifact (adult doc, ward story pages, or live_talk_report) into one uniform DocShell view."""
+    if work.container_kind != "block_doc":
+        raise HTTPException(422, "仅 block_doc 支持统一文档视图投影")
+    data = view(db, work, version_no=version_no)
+    raw = data.pop("pages")
+
+    if isinstance(raw, list):
+        blocks = [
+            {
+                "block_id": str(page.get("block_id") or f"page-{idx + 1}"),
+                "kind": "markdown",
+                "heading": f"第 {idx + 1} 页",
+                "text": str(page.get("text") or ""),
+                **({"scene": page["scene"]} if page.get("scene") else {}),
+            }
+            for idx, page in enumerate(raw)
+        ]
+        layout_mode = "paged"
+        readonly = False
+    elif work.artifact_type == "live_talk_report" and isinstance(raw, dict) and "blocks" not in raw:
+        blocks = [
+            {
+                "block_id": "talk-feedback",
+                "kind": "markdown",
+                "heading": str(raw.get("objective") or "对谈复盘"),
+                "text": str(raw.get("feedback") or ""),
+            },
+            *[
+                {
+                    "block_id": f"talk-evidence-{idx + 1}",
+                    "kind": "markdown",
+                    "heading": f"证据片段 {idx + 1}",
+                    "text": str(ev),
+                }
+                for idx, ev in enumerate(raw.get("evidence") or [])
+            ],
+        ]
+        layout_mode = "scroll"
+        readonly = True
+    else:
+        blocks = list((raw or {}).get("blocks") or [])
+        layout_mode = (raw or {}).get("layout_mode") or "scroll"
+        readonly = False
+
+    return {
+        **data,
+        "artifact_type": work.artifact_type,
+        "container_kind": "block_doc",
+        "layout_mode": layout_mode,
+        "readonly": readonly,
+        "blocks": blocks,
+    }

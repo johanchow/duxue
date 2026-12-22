@@ -635,8 +635,65 @@
     return l < 1e-12 ? [0, 0] : [p[0] / l, p[1] / l];
   }
 
+  function ellipsePoint(cx, cy, a, b, theta) {
+    return [
+      Number(cx) + Number(a) * Math.cos(Number(theta)),
+      Number(cy) + Number(b) * Math.sin(Number(theta)),
+    ];
+  }
+
+  function perpendicularBisector(a, b) {
+    var p1 = _xy(a), p2 = _xy(b);
+    var dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+    if (Math.hypot(dx, dy) < 1e-12) return null;
+    var mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    var nx = -dy, ny = dx;
+    var slope = Math.abs(nx) < 1e-12 ? null : ny / nx;
+    return {
+      mid: mid,
+      p1: [mid[0] - nx, mid[1] - ny],
+      p2: [mid[0] + nx, mid[1] + ny],
+      slope: slope,
+    };
+  }
+
+  function intersectLineEllipse(lineA, lineB, cx, cy, a, b) {
+    var p1 = _xy(lineA), p2 = _xy(lineB);
+    var rx = Number(a), ry = Number(b);
+    if (!(rx > 0) || !(ry > 0)) return [];
+    var x0 = p1[0] - Number(cx), y0 = p1[1] - Number(cy);
+    var dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+    var A = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+    if (A < 1e-15) return [];
+    var B = (2 * x0 * dx) / (rx * rx) + (2 * y0 * dy) / (ry * ry);
+    var C = (x0 * x0) / (rx * rx) + (y0 * y0) / (ry * ry) - 1;
+    var disc = B * B - 4 * A * C;
+    if (disc < -1e-10) return [];
+    if (Math.abs(disc) <= 1e-10) {
+      var t0 = -B / (2 * A);
+      return [[p1[0] + t0 * dx, p1[1] + t0 * dy]];
+    }
+    var s = Math.sqrt(disc);
+    var t1 = (-B - s) / (2 * A);
+    var t2 = (-B + s) / (2 * A);
+    return [
+      [p1[0] + t1 * dx, p1[1] + t1 * dy],
+      [p1[0] + t2 * dx, p1[1] + t2 * dy],
+    ];
+  }
+
+  function angleDeg(a, vertex, b) {
+    var pa = _xy(a), pv = _xy(vertex), pb = _xy(b);
+    var ux = pa[0] - pv[0], uy = pa[1] - pv[1];
+    var vx = pb[0] - pv[0], vy = pb[1] - pv[1];
+    var lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu < 1e-12 || lv < 1e-12) return null;
+    var cosTheta = clamp((ux * vx + uy * vy) / (lu * lv), -1, 1);
+    return (Math.acos(cosTheta) * 180) / Math.PI;
+  }
+
   global.MathStageKit = {
-    version: 'v4-proto-3',
+    version: 'v4-proto-4',
     COLORS: COLORS,
     undef: undef,
     pending: pending,
@@ -658,6 +715,10 @@
     vecScale: vecScale,
     vecLen: vecLen,
     vecNorm: vecNorm,
+    ellipsePoint: ellipsePoint,
+    perpendicularBisector: perpendicularBisector,
+    intersectLineEllipse: intersectLineEllipse,
+    angleDeg: angleDeg,
     createWorld: createWorld,
     timeline: timeline,
     run: run,
