@@ -517,8 +517,8 @@ export function LiveTalk({
                       'Enter any changes or additions here',
                     )
                   : pick(
-                      '比如，你来扮演面试官，围绕项目经历追问。',
-                      'For example, interview me about a recent project.',
+                      '比如，用英语陪我练习点餐对话，你扮演餐厅服务员，我卡住时再提示。',
+                      'For example, practice ordering food in English—play the waiter and give hints if I get stuck.',
                     )
             }
             onChange={(e) => setGoal(e.target.value)}

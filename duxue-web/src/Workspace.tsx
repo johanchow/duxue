@@ -1,7 +1,8 @@
 import dynamic from 'next/dynamic';
 import { DeliveryView } from './features/artifact/DeliveryView';
 import { useDeliveryQueue } from './features/artifact/useDeliveryQueue';
-import { MaterialPicker, type Selection } from './features/chat/MaterialPicker';
+import { MentionMenu, type MentionMenuHandle, type Selection } from './features/chat/MaterialPicker';
+import { findMentionQuery, stripMentionTrigger, type MentionTrigger } from './features/chat/mention';
 import { StarterIcon } from './ui/StarterIcon';
 import { BrandLogo } from './ui/BrandLogo';
 import { chatVisualCaption } from './api/visual';
@@ -181,6 +182,8 @@ export default function Workspace({
     [loadingThread, setLoadingThread] = useState(''),
     [selections, setSelections] = useState<Selection[]>([]),
     [choosing, setChoosing] = useState(false),
+    [mentionTrigger, setMentionTrigger] = useState<MentionTrigger | null>(null),
+    [dismissedAt, setDismissedAt] = useState<number | null>(null),
     [draft, setDraft] = useState(initialPrompt),
     [files, setFiles] = useState<File[]>([]),
     [resource, setResource] = useState<Resource>(),
@@ -259,6 +262,8 @@ export default function Workspace({
 
   const fileInput = useRef<HTMLInputElement>(null),
     promptInput = useRef<HTMLTextAreaElement>(null),
+    composerRef = useRef<HTMLDivElement>(null),
+    mentionRef = useRef<MentionMenuHandle>(null),
     generation = useRef(0),
     alive = useRef(true);
   const snapshotRef = useRef<StageReader | null>(null);
@@ -907,6 +912,54 @@ export default function Workspace({
         close={closeDelivery}
       />
     );
+  const mentionOpen = (choosing || Boolean(mentionTrigger)) && !busy && selections.length < 12;
+
+  function syncMention(nextText: string, caret: number | null) {
+    if (busy || selections.length >= 12 || caret == null) {
+      setMentionTrigger(null);
+      return;
+    }
+    const found = findMentionQuery(nextText, caret);
+    if (!found) {
+      setMentionTrigger(null);
+      if (dismissedAt !== null) setDismissedAt(null);
+      return;
+    }
+    if (found.start === dismissedAt) {
+      setMentionTrigger(null);
+      return;
+    }
+    setChoosing(false);
+    setMentionTrigger(found);
+  }
+
+  function closeMention() {
+    if (mentionTrigger) setDismissedAt(mentionTrigger.start);
+    setChoosing(false);
+    setMentionTrigger(null);
+  }
+
+  function handleSelectMention(s: Selection) {
+    if (!selection) setEditing(false);
+    setPickedBlock(null);
+    setSelections((old) =>
+      old.some((item) => JSON.stringify(item.ref) === JSON.stringify(s.ref)) ? old : [...old, s],
+    );
+    if (mentionTrigger) {
+      const stripped = stripMentionTrigger(draft, mentionTrigger);
+      setDraft(stripped.text);
+      setMentionTrigger(null);
+      setDismissedAt(null);
+      requestAnimationFrame(() => {
+        promptInput.current?.focus();
+        promptInput.current?.setSelectionRange(stripped.caret, stripped.caret);
+      });
+    } else {
+      setChoosing(false);
+      requestAnimationFrame(() => promptInput.current?.focus());
+    }
+  }
+
   return (
     <div className="shell">
       <div className="sidebar-slot">
@@ -1462,6 +1515,7 @@ export default function Workspace({
                   </div>
                 )}
                 <div
+                  ref={composerRef}
                   className={['composer', dragging && 'dragging'].filter(Boolean).join(' ')}
                   onDragEnter={(e) => {
                     e.preventDefault();
@@ -1554,22 +1608,57 @@ export default function Workspace({
                       </div>
                     </div>
                   )}
-                  {choosing && <MaterialPicker current={resource?.artifact_type !== 'interactive_courseware' ? resource?.artifact_id : undefined}
-                    close={() => setChoosing(false)} choose={s => {
-                      if (!selection) setEditing(false);
-                      setPickedBlock(null);
-                      setSelections(old => old.some(item => JSON.stringify(item.ref) === JSON.stringify(s.ref)) ? old : [...old, s]);
-                    }}/>}
-                  {selections.map((s, i) => <button key={i} type="button" className="material-chip" disabled={busy}
-                    onClick={() => setSelections(old => old.filter((_, j) => i !== j))}>{s.label} ×</button>)}
+                  {mentionOpen && (
+                    <MentionMenu
+                      ref={mentionRef}
+                      anchorRef={composerRef}
+                      current={
+                        resource?.artifact_type !== 'interactive_courseware'
+                          ? resource?.artifact_id
+                          : undefined
+                      }
+                      currentTitle={resource?.title}
+                      query={mentionTrigger?.query}
+                      inlineSearch={choosing && !mentionTrigger}
+                      close={closeMention}
+                      choose={handleSelectMention}
+                    />
+                  )}
+                  {!!selections.length && (
+                    <div className="material-chips">
+                      {selections.map((s, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          className="material-chip"
+                          disabled={busy}
+                          onClick={() => setSelections((old) => old.filter((_, j) => i !== j))}
+                        >
+                          <span aria-hidden="true">@</span> {s.label} ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <textarea
                     ref={promptInput}
                     aria-label={pick('教学任务', 'Teaching prompt')}
                     maxLength={maxPromptLength}
                     onKeyDown={(event) => {
-                      if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (mentionOpen && mentionRef.current?.onKeyDown(event.key)) {
+                        event.preventDefault();
+                        return;
+                      }
+                      if (event.key !== 'Enter' || event.shiftKey) return;
                       event.preventDefault();
                       void send();
+                    }}
+                    onKeyUp={(event) => {
+                      if (['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return;
+                      syncMention(event.currentTarget.value, event.currentTarget.selectionStart);
+                    }}
+                    onClick={(event) => {
+                      syncMention(event.currentTarget.value, event.currentTarget.selectionStart);
                     }}
                     value={draft}
                     disabled={busy}
@@ -1579,11 +1668,17 @@ export default function Workspace({
                         add(Array.from(e.clipboardData.files));
                       }
                     }}
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      syncMention(e.target.value, e.target.selectionStart);
+                    }}
                     placeholder={
                       revisionTarget
                         ? pick('说明要修改的位置和要求', 'Describe what to change and how')
-                        : pick('说说你想做什么，或拖拽/粘贴教学材料', 'Describe what you want to create, or drag/paste materials')
+                        : pick(
+                            '说说你想做什么，输入 @ 引用已有资源，或拖拽/粘贴图片',
+                            'Describe what you want to create, type @ to reference resources, or paste images',
+                          )
                     }
                   />
                   {files.map((f, i) => (
@@ -1628,10 +1723,29 @@ export default function Workspace({
                       disabled={busy || !!revisionTarget}
                       onClick={() => fileInput.current?.click()}
                     >
-                      {pick('＋ 上传材料', '+ Upload Materials')}
+                      {pick('＋ 上传图片', '+ Upload Images')}
                     </button>
-                    <button type="button" className="composer-upload-btn" disabled={busy || selections.length >= 12}
-                      onClick={() => setChoosing(true)}>{pick('引用材料', 'Reference')}</button>
+                    <button
+                      type="button"
+                      data-mention-anchor=""
+                      className="composer-upload-btn"
+                      disabled={busy || selections.length >= 12}
+                      title={pick(
+                        '引用已有课件、教案或批改（输入 @ 也可唤起）',
+                        'Reference saved lessons, plans or grading (or type @)',
+                      )}
+                      onClick={() => {
+                        if (choosing && !mentionTrigger) {
+                          setChoosing(false);
+                        } else {
+                          setMentionTrigger(null);
+                          setDismissedAt(null);
+                          setChoosing(true);
+                        }
+                      }}
+                    >
+                      {pick('@ 引用', '@ Reference')}
+                    </button>
                     {artifactData?.canAskStage && !files.length && !pickedBlock &&
                       resource?.artifact_type === 'interactive_courseware' && !revisionTarget && !selections.length && (
                       <button type="button" className="composer-upload-btn" disabled={busy || !draft.trim()}
