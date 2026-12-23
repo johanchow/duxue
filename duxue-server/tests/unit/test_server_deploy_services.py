@@ -67,9 +67,9 @@ elif [[ $action == drain && $FAIL == drain ]]; then exit 1; fi
         return
     steps = log.read_text().splitlines()
     if failure == "check":
-        assert steps == ["beat:check", "worker:check", "api:check"]
+        assert set(steps) == {"beat:check", "worker:check", "api:check"}
         return
-    assert steps[:3] == ["beat:prepare", "worker:prepare", "api:prepare"]
+    assert set(steps[:3]) == {"beat:prepare", "worker:prepare", "api:prepare"}
     if failure == "prepare":
         assert len(steps) == 3
         return
@@ -84,6 +84,120 @@ elif [[ $action == drain && $FAIL == drain ]]; then exit 1; fi
     assert steps[12:17] == ["worker:start", "api:start", "beat:start", "beat:open", "api:open"]
     if failure == "public":
         assert steps[17:] == ["api:fence", "beat:fence", "beat:stop-beat"]
+
+
+def test_deploy_cn_prepares_nodes_in_parallel_with_acr_vpc_registry(tmp_path):
+    barrier = tmp_path / "barrier"
+    barrier.mkdir()
+    ssh = tmp_path / "ssh"
+    ssh.write_text("""#!/usr/bin/env bash
+case "${!#}" in
+    *"tar -xf"*) tar -tf - >/dev/null; exit $? ;;
+esac
+set -- ${!#}
+role=${6//\\'/}
+action=${7//\\'/}
+registry=${8//\\'/}
+user=${9//\\'/}
+cat >/dev/null
+echo "$role:$action:$registry:$user" >> "$LOG"
+touch "$BARRIER/$role"
+for _ in $(seq 1 40); do
+    if [[ $(ls "$BARRIER" | wc -l) -eq 3 ]]; then
+        printf 'backend=%064d\\n' 1
+        exit 0
+    fi
+    sleep 0.05
+done
+echo "prepare did not run in parallel" >&2
+exit 1
+""")
+    ssh.chmod(0o700)
+    log = tmp_path / "steps"
+    vpc_registry = "crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com"
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(log), "BARRIER": str(barrier),
+        "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "1",
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_ACTOR": "test",
+        "IMAGE_REGISTRY": vpc_registry, "IMAGE_REGISTRY_USERNAME": "ops@aliyun.com",
+        "IMAGE_REGISTRY_PASSWORD": "mock-acr-password",
+        "DEPLOY_SSH_PRIVATE_KEY": "mock", "DEPLOY_KNOWN_HOSTS": "mock",
+        "DEPLOY_MODE": "check-cn",
+    }
+    for key, repo in (
+        ("DUXUE_SERVER_IMAGE", "duxue-server"),
+        ("DUXUE_MATH_IMAGE", "duxue-math"),
+        ("DUXUE_HTML_SANDBOX_IMAGE", "duxue-html-sandbox"),
+        ("DUXUE_ADMIN_IMAGE", "duxue-admin"),
+        ("DUXUE_ADMIN_EXECUTOR_IMAGE", "duxue-agent-executor"),
+        ("GUARDIAN_WEB_IMAGE", "duxue-guardian-web"),
+    ):
+        env[key] = f"{vpc_registry}/duxue-server/{repo}@sha256:" + "b" * 64
+    result = subprocess.run(["bash", "scripts/deploy-cn.sh"], cwd=ROOT, env=env, check=False)
+    assert result.returncode == 0
+    assert set(log.read_text().splitlines()) == {
+        f"{role}:check:{vpc_registry}:ops@aliyun.com" for role in ("beat", "worker", "api")
+    }
+
+
+@pytest.mark.parametrize("fail_repo", ["", "duxue-html-sandbox"])
+def test_sync_cn_acr_copies_all_images_in_parallel_and_emits_vpc_digests(tmp_path, fail_repo):
+    docker = tmp_path / "docker"
+    docker.write_text("""#!/usr/bin/env bash
+if [[ $1 == login ]]; then
+    cat >/dev/null
+    exit 0
+fi
+if [[ $1 == buildx && $2 == imagetools && $3 == create ]]; then
+    target=$5
+    if [[ -n $FAIL_REPO && $target == *"/$FAIL_REPO:"* ]]; then
+        echo "simulated copy error" >&2
+        exit 1
+    fi
+    echo "$target" >> "$LOG"
+    exit 0
+fi
+if [[ $1 == buildx && $2 == imagetools && $3 == inspect ]]; then
+    printf 'Name:   %s\\nDigest: sha256:%064d\\n' "$4" 9
+    exit 0
+fi
+exit 2
+""")
+    docker.chmod(0o700)
+    log = tmp_path / "targets"
+    out_env = tmp_path / "github_env"
+    public_reg = "crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com"
+    vpc_reg = "crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com"
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(log), "FAIL_REPO": fail_repo,
+        "SYNC_OUTPUT_ENV": str(out_env), "GITHUB_ACTOR": "test", "GHCR_TOKEN": "mock-ghcr",
+        "ACR_REGISTRY": public_reg, "ACR_VPC_REGISTRY": vpc_reg, "ACR_NAMESPACE": "duxue-server",
+        "ACR_USERNAME": "ops@aliyun.com", "ACR_PASSWORD": "mock-acr-password",
+    }
+    repos = {
+        "DUXUE_SERVER_IMAGE": "duxue-server",
+        "DUXUE_MATH_IMAGE": "duxue-math",
+        "DUXUE_HTML_SANDBOX_IMAGE": "duxue-html-sandbox",
+        "DUXUE_ADMIN_IMAGE": "duxue-admin",
+        "DUXUE_ADMIN_EXECUTOR_IMAGE": "duxue-agent-executor",
+        "GUARDIAN_WEB_IMAGE": "duxue-guardian-web",
+    }
+    for key, repo in repos.items():
+        env[key] = f"ghcr.io/johanchow/{repo}@sha256:" + "a" * 64
+    result = subprocess.run(["bash", "scripts/sync-cn-acr.sh"], cwd=ROOT, env=env, check=False)
+    if fail_repo:
+        assert result.returncode != 0
+        assert not out_env.exists()
+        return
+    assert result.returncode == 0
+    assert set(log.read_text().splitlines()) == {
+        f"{public_reg}/duxue-server/{repo}:cn-latest" for repo in repos.values()
+    }
+    emitted = dict(line.split("=", 1) for line in out_env.read_text().splitlines())
+    expected_digest = "sha256:" + "0" * 63 + "9"
+    assert emitted == {
+        key: f"{vpc_reg}/duxue-server/{repo}@{expected_digest}" for key, repo in repos.items()
+    }
 
 
 def test_node_profiles_keep_browsers_off_api_and_beat():

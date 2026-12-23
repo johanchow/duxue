@@ -164,13 +164,14 @@ flowchart TB
   - Admin 仅在 Schedule 叠加 `deploy/docker-compose.schedule.yml`，设置 `ADMIN_VPC_IP` 为该机实际私网 IPv4，保留本地回环给 Nginx，禁止使用通配地址。安全组仅允许 API 与 Computer 私网 IP 访问 3021。
   - 两个 Worker 复用 Celery 心跳更新本机文件，Compose 检查其新鲜度，不额外启动应用进程。心跳不能证明执行槽可用；仍须实测两队列消费和内存峰值后设置内存上限，验证 Admin 私网连通与公网拒绝。
 - [ ] **5. 三节点初始化与维护窗口发布**
-  - **已实现**：`.github/workflows/production-cn.yml`、`scripts/deploy-cn.sh` 与 `scripts/deploy-cn-node.sh`。三端自动构建，不独立部署。
+  - **已实现**：`.github/workflows/production-cn.yml`、`scripts/sync-cn-acr.sh`、`scripts/deploy-cn.sh` 与 `scripts/deploy-cn-node.sh`。三端自动构建推 GHCR，不独立部署；CN 维护窗口发布前由 Runner 并行将 6 个镜像摘要同步至阿里云深圳 ACR 个人版（固定标签 `:cn-latest` 避免触达 200 Tag 上限），三台 ECS 并行从 ACR VPC 内网（`ACR_VPC_REGISTRY`）按精确 `@sha256:...` 摘要拉取。
+  - **GitHub `production` 镜像仓库配置**：Variables 设 `ACR_REGISTRY`、`ACR_VPC_REGISTRY`、`ACR_NAMESPACE`；Secrets 设 `ACR_USERNAME`、`ACR_PASSWORD`。
   - **改造**：
     - 已验证：API 和 Computer 已安装 Ubuntu 官方软件源的 Docker Engine 29.1.3、Compose 2.40.3，开机自启，Swap 各约 4 GiB。两机 `duxue` 可访问 Docker，三机私网 ICMP 互通。GitHub `production` 的 `DEPLOY_KNOWN_HOSTS` 已回读核对三条主机指纹。
     - 2026-12-23 预检：三机 `~/duxue-server/.env.prod.next`、Schedule `~/duxue-admin/.env.prod.next`（均为 `0600`）已准备，使用同一 RDS 实例的内网地址。通过各机 SSH 转发验证业务库只读 `SELECT 1`，Schedule 另验管理库。各角色实际 Compose 叠加文件通过 `config --quiet`（镜像名为占位值），API 的 Web 专用网络已创建。
     - 候选文件不自动生效。首次拆机前复核原配置是否有更新；按 §2.4 排空并停服、备份现有配置后，才在相同目录将候选文件切为 `.env.prod`。旧 Schedule 配置仍引用公网 RDS，勿提前关闭公网地址。
-    - 已回读确认 GitHub `production` 环境仅允许 `main` 分支。新 API 的 Nginx、维护目录与双域证书已就绪，指定新机 IP 验证 HTTPS 均返回维护 503。Schedule 已安装 Admin 与旧入口独立维护开关，原配置备份在 `/etc/nginx/before-split.5sdylk`。待完成：Actions 身份登录、GHCR 拉取、业务端口连通及目标镜像实际预检。
-    - 按第四章初始化后，在真实三机演练正常发布、预检失败和迁移后恢复；核对实际任务消费、Beat 调度及 Admin 回执。
+    - 2026-12-23 首发：GitHub `production` 仅允许 `main`，[三机预检](https://github.com/johanchow/duxue/actions/runs/51218092342) 成功后用同一批镜像手动完成切换。三机 Admin 配置摘要一致，两个队列均实测消费，Beat 调度正常。主域和 `create` 已切至 API，Admin 保持原址，三个公网入口均返回 200。旧机 `legacy` 保持关闭旧入口，旧 Redis 已停且保留数据，Nginx 备份在 `/etc/nginx/before-split.5sdylk`。
+    - 待演练：完整 `deploy-cn` 自动发布、预检失败和迁移后恢复；核对 Admin 回执。
 
 - [x] **6. 生产课件禁止静默降级**
   - `APP_ENV=production` 下课件存储初始化要求 Redis 可用。生成或修订入队异常返回 503，不在 API 本机执行；尝试标记草稿失败或释放修订锁。网络异常不证明消息未送达，重投前核对任务和持久化状态。
@@ -201,7 +202,7 @@ flowchart TB
 | 工作流 | 触发条件 | 结果 |
 |---|---|---|
 | `server-ci.yml` | Server 相关 PR | Pytest、数学沙箱烟测、构建镜像 |
-| `production-cn.yml` | 仅手动选择 `main`，确认 `deploy-cn` | 同一提交调用以下三个构建，按返回的六个镜像摘要串行部署三机 |
+| `production-cn.yml` | 仅手动选择 `main`，确认 `check-cn` 或 `deploy-cn` | 同一提交调用以下三个构建，将 6 个镜像并行同步至深圳 ACR，再三机并行从 VPC 内网预检/拉取并执行维护窗口部署 |
 | `server-deploy.yml` | Server 相关 `main` 推送或统一入口调用 | 测试并发布 Server 和两个沙箱镜像 |
 | `guardian-web-ci.yml` | Web 相关 PR / 推送 | 单测、生产构建、会话重启与浏览器回归 |
 | `guardian-web-deploy.yml` | Web 相关 `main` 推送或统一入口调用 | 推 GHCR 镜像并执行镜像冒烟 |
@@ -219,7 +220,7 @@ flowchart TB
 1. GitHub `production` 环境仅允许 `main`，配置 Secret `DEPLOY_SSH_PRIVATE_KEY`，变量 `DEPLOY_KNOWN_HOSTS` 放三台公网 IP 对应、独立核实的 OpenSSH 主机公钥行。三机授权同一部署公钥。仓库的 `GITHUB_TOKEN` 须能读取六个 GHCR 包，节点只在拉取期间使用临时 Docker 登录目录。
 2. 三机准备 §2.3 配置，Schedule 另备 `duxue-admin/.env.prod`。API 建立外部 Docker 网络 `duxue-guardian-web-upstream`（`172.30.31.0/29`，网关 `.1`），按需放置 `duxue-web/web.env`。API 和 Schedule 创建目录 `/var/www/duxue-maintenance`，部署用户可写、Nginx 可遍历。API 安装 [API](../duxue-server/deploy/api.nginx.conf) 与 [Web](../duxue-web/deploy/create.nginx.conf) 模板，Schedule 安装 [Admin](../duxue-admin/deploy/admin.nginx.conf) 模板。新模板的 HTTP `/api/` 返回 308 转 HTTPS。用 `python3 scripts/check-cn-nginx.py` 验证回环入口；真实站点另验 `nginx -t`、证书与维护响应。
    - 新 API 初始化留有 `active`，`prepare` 遇到此标记会中止。首次发布仅在确认新机未承接流量、旧入口仍受保护且不是失败恢复后清除初始化标记，再由流程设置维护。勿在 DNS 已切换但上游尚未启动时直接清除。
-   - `duxuelai.xyz` 与 `create.duxuelai.xyz` 共用证书，不启用 `www`。首次 DNS 验证证书 2027-03-23 到期，临时钩子已移除，**当前不能自动续期**。两域解析切换并确认 HTTP 挑战目录可达后，在 API 以管理员身份执行 `certbot reconfigure --cert-name duxuelai.xyz --authenticator webroot --webroot-path /var/www/letsencrypt --deploy-hook 'nginx -t && systemctl reload nginx'`，再用 `certbot renew --cert-name duxuelai.xyz --dry-run --run-deploy-hooks` 验证。若延迟切换，须在到期前另行续签。
+   - `duxuelai.xyz` 与 `create.duxuelai.xyz` 共用证书，不启用 `www`。2026-12-23 已验证双域 HTTP 挑战目录可达，切换至 webroot，`certbot.timer` 已启用且模拟续签通过。重建时在 API 以管理员身份执行 `certbot reconfigure --cert-name duxuelai.xyz --authenticator webroot --webroot-path /var/www/letsencrypt --preferred-challenges http --deploy-hook 'nginx -t && systemctl reload nginx'`，再用 `certbot renew --cert-name duxuelai.xyz --dry-run --run-deploy-hooks` 验证。云助手默认 60 秒可能不足。
 3. **首次拆机是人工前置步骤**：先触发 `Deploy CN maintenance` 输入 `check-cn`，从 `.env.prod.next` 预检三机登录、镜像拉取和 DB/Redis 连接；不切换配置、不停服务、不迁移。Schedule 在 `/var/www/duxue-maintenance/` 下以 `legacy` 单独封住旧 API/Web，`active` 仅控制 Admin。按 §2.4 排空并停止旧服务（含旧 Beat、Web），核对旧 Redis，完成新入口解析与证书准备。流水线不会清空 Redis、改 DNS 或替你停止 Schedule 的旧 API/Worker/Web。公网验收要求 DNS 已指向目标节点。
 4. 确认备份与窗口后触发 `Deploy CN maintenance` 输入 `deploy-cn`。准备阶段先拉取镜像、验证 DB/Redis 连通性和三机端点一致性。进入维护后，若任务仍在途或队列非空，脚本中止而不清队列。迁移后逐机实时预检（禁止缓存代替 Admin），核对摘要；Worker ping 只证明控制通道响应，另需人工验证实际消费。
 5. **中断恢复**：检查最后执行步骤、各机实际运行镜像与数据库版本。按 §2.4 恢复，必要时在维护状态下单独启动旧 Worker 排空。核验完成后才移除两机的 `active` 文件；残留维护标记会阻止直接重跑。每次发布文件在 `/home/duxue/releases/<SHA>-<run>-<attempt>/`，`current-cn` 是各机启动指针，不是全站验收凭证。中断及重试不得默认回退数据库。

@@ -8,7 +8,13 @@ case "${DEPLOY_MODE:-}" in
     *) echo "Expected check-cn or deploy-cn" >&2; exit 2 ;;
 esac
 [[ $GITHUB_REF == refs/heads/main && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
-[[ $GITHUB_ACTOR =~ ^[a-zA-Z0-9_-]+$ && -n ${GHCR_TOKEN:?} ]]
+registry=${IMAGE_REGISTRY:-ghcr.io}
+registry_user=${IMAGE_REGISTRY_USERNAME:-${GITHUB_ACTOR:-}}
+registry_password=${IMAGE_REGISTRY_PASSWORD:-${GHCR_TOKEN:-}}
+[[ $registry =~ ^(ghcr\.io|[a-z0-9-]+-vpc\.[a-z0-9-]+\.(personal\.cr\.)?aliyuncs\.com)$ ]] ||
+    { echo "Invalid IMAGE_REGISTRY: $registry" >&2; exit 1; }
+[[ $registry_user =~ ^[a-zA-Z0-9_.@+-]+$ && -n $registry_password ]] ||
+    { echo "Missing or invalid image registry credentials" >&2; exit 1; }
 release="/home/duxue/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -17,7 +23,7 @@ printf '%s\n' "${DEPLOY_KNOWN_HOSTS:?}" > "$tmp/known_hosts"
 unset DEPLOY_SSH_PRIVATE_KEY
 for key in DUXUE_SERVER_IMAGE DUXUE_MATH_IMAGE DUXUE_HTML_SANDBOX_IMAGE \
     DUXUE_ADMIN_IMAGE DUXUE_ADMIN_EXECUTOR_IMAGE GUARDIAN_WEB_IMAGE; do
-    [[ ${!key} =~ ^ghcr.io/[a-zA-Z0-9_.-]+/duxue-[a-z-]+@sha256:[0-9a-f]{64}$ ]] ||
+    [[ ${!key} =~ ^(ghcr\.io|[a-z0-9-]+-vpc\.[a-z0-9-]+\.(personal\.cr\.)?aliyuncs\.com)/[a-zA-Z0-9_.-]+/duxue-[a-z-]+@sha256:[0-9a-f]{64}$ ]] ||
         { echo "Missing or invalid image digest: $key" >&2; exit 1; }
     printf '%s=%s\n' "$key" "${!key}" >> "$tmp/images.env"
 done
@@ -38,21 +44,42 @@ remote() {
 
 node() {
     echo "[$1] $2" >&2
-    remote "$1" "cd '$release' && bash scripts/deploy-cn-node.sh '$1' '$2' '$GITHUB_ACTOR'"
+    remote "$1" "cd '$release' && bash scripts/deploy-cn-node.sh '$1' '$2' '$registry' '$registry_user'"
 }
 
-for role in beat worker api; do
+stage_and_prepare() {
+    local role=$1
     tar -cf - scripts/deploy-cn-node.sh duxue-server/docker-compose{,.math,.sandbox,.guardian-web}.yml \
         duxue-admin/deploy/docker-compose{,.schedule}.yml duxue-web/deploy/docker-compose.yml \
         -C "$tmp" images.env |
         remote "$role" "umask 077 && mkdir -p '$release' && tar -xf - -C '$release'"
-    printf '%s\n' "$GHCR_TOKEN" | node "$role" "$prepare" | tee "$tmp/$role.log"
+    printf '%s\n' "$registry_password" | node "$role" "$prepare" > "$tmp/$role.log" 2> "$tmp/$role.err"
+}
+
+roles=(beat worker api)
+pids=()
+for role in "${roles[@]}"; do
+    stage_and_prepare "$role" &
+    pids+=("$!")
+done
+failed=0
+for i in "${!roles[@]}"; do
+    role=${roles[$i]}
+    if ! wait "${pids[$i]}"; then
+        failed=1
+    fi
+    cat "$tmp/$role.err" >&2
+    cat "$tmp/$role.log"
+done
+unset registry_password IMAGE_REGISTRY_PASSWORD GHCR_TOKEN
+(( failed == 0 )) || exit 1
+
+for role in "${roles[@]}"; do
     backend=$(sed -n 's/^backend=//p' "$tmp/$role.log")
     [[ $backend =~ ^[a-f0-9]{64}$ && $backend == "${baseline:-$backend}" ]] ||
         { echo "Missing or inconsistent database/broker on $role" >&2; exit 1; }
     baseline=$backend
 done
-unset GHCR_TOKEN
 if [[ $DEPLOY_MODE == check-cn ]]; then
     echo "Candidate checks passed; no cutover: $release"
     exit 0

@@ -45,16 +45,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Deploy one tested revision
+      - name: Sync release images to CN ACR
         env:
-          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_VPC_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
           DUXUE_SERVER_IMAGE: ${{ needs.server.outputs.server }}
           DUXUE_MATH_IMAGE: ${{ needs.server.outputs.math }}
           DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.server.outputs.sandbox }}
           DUXUE_ADMIN_IMAGE: ${{ needs.admin.outputs.admin }}
           DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.admin.outputs.executor }}
           GUARDIAN_WEB_IMAGE: ${{ needs.web.outputs.web }}
+        run: bash scripts/sync-cn-acr.sh
+      - name: Deploy one tested revision
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          IMAGE_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
+          IMAGE_REGISTRY_USERNAME: ${{ secrets.ACR_USERNAME }}
+          IMAGE_REGISTRY_PASSWORD: ${{ secrets.ACR_PASSWORD }}
           DEPLOY_MODE: ${{ inputs.confirm }}
         run: bash scripts/deploy-cn.sh

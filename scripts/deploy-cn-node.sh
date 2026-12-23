@@ -53,7 +53,9 @@ case "$role:$action" in
         export DOCKER_CONFIG
         DOCKER_CONFIG=$(mktemp -d)
         trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-        docker login ghcr.io -u "$3" --password-stdin
+        registry=${3:?Missing image registry}
+        registry_user=${4:?Missing image registry username}
+        docker login "$registry" -u "$registry_user" --password-stdin
         srv config --quiet
         srv pull
         # Use the tools service: no fixed Web network address or live service ports.
