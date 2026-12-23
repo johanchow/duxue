@@ -287,7 +287,7 @@ gh workflow run production-cn.yml --ref main -f confirm=check-cn
 
 #### 2. 正式维护窗口发布（停服约 1~2 分钟）
 
-确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main` → 输入 `deploy-cn`**，或执行：
+确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main` → 输入 `deploy-cn`**（默认 `rebuild=false`，优先复用 `main` 已构建并通过测试的 GHCR 镜像，仅缺失镜像的分组才按需重建；需强制全量重测重建时勾选 `rebuild=true`），或执行：
 
 ```bash
 gh workflow run production-cn.yml --ref main -f confirm=deploy-cn
