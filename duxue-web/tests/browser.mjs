@@ -386,6 +386,7 @@ try {
   assert.equal(await seasons.locator('#sPhase').inputValue(), '180');
   await seasons.getByRole('button', { name: /地轴不倾斜/ }).click();
   assert.equal(await seasons.locator('#sTilt').inputValue(), '0');
+  await seasons.getByText('50.0°', { exact: true }).nth(1).waitFor();
   assert.equal(await seasons.getByText('50.0°', { exact: true }).count(), 2);
   await page.locator('#explore .lesson-modal button').focus();
   await page.keyboard.press('Escape');
