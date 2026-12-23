@@ -1,6 +1,6 @@
 # 平台
 
-- 2026-12-23 [深圳 ACR 内网加速与并行拉取](../../docs/deployment.md#三当前需要改造的事项checklist)：为避免 1 Mbps 公网串行冷拉 GHCR 耗时 30+ 分钟，CN 发布在 Runner 侧用 `scripts/sync-cn-acr.sh` 并行同步 6 个镜像到深圳 ACR 个人版（固定 `:cn-latest` 防止 200 Tag 上限），三台 ECS 在 `deploy-cn.sh` 并行 `prepare` 且从 VPC 内网按精确 digest 拉取。
+- 2026-12-23 [深圳 ACR 内网加速与并行拉取](../../docs/deployment.md#三当前需要改造的事项checklist)：为避免 1 Mbps 公网串行冷拉 GHCR 耗时 30+ 分钟，CN 发布在 Runner 侧用 `scripts/sync-cn-acr.sh` 并行同步 6 个镜像到深圳 ACR 个人版（固定 `:cn-latest` 防止 200 Tag 上限），三台 ECS 在 `deploy-cn.sh` 并行 `prepare` 且从 VPC 内网按精确 digest 拉取。阿里云 ACR 个人版会拒收 BuildKit 默认附带的 OCI provenance attestation（`application/vnd.oci.empty.v1+json`），同步前须从源 index 中剥离并仅复制 `linux/amd64` 镜像 manifest。
 
 - 2026-12-23 [深圳首发](../../docs/deployment.md#深圳维护窗口操作)：[预检日志](https://github.com/johanchow/duxue/actions/runs/51218092342/job/158208065070) 中同一 651.5 MB 层在三机分别下载 58、1116、578 秒，串行冷拉不计入停服时间。首次维护标记须由 `duxue` 创建，仅目录可写不能保证 `touch` 已有 root 文件成功。
 

@@ -37,12 +37,32 @@ keys=(
 
 sync_one() {
     local key=$1 src=$2
-    [[ $src =~ ^ghcr\.io/[a-zA-Z0-9_.-]+/(duxue-[a-z-]+)@sha256:[0-9a-f]{64}$ ]] ||
+    [[ $src =~ ^(ghcr\.io/[a-zA-Z0-9_.-]+/(duxue-[a-z-]+))@sha256:[0-9a-f]{64}$ ]] ||
         { echo "Invalid source image for $key: $src" >&2; return 1; }
-    local repo=${BASH_REMATCH[1]}
+    local src_repo=${BASH_REMATCH[1]}
+    local repo=${BASH_REMATCH[2]}
     local target="${ACR_REGISTRY}/${ACR_NAMESPACE}/${repo}:cn-latest"
-    echo "[acr-sync] $repo <- $src" >&2
-    docker buildx imagetools create -t "$target" "$src" >/dev/null
+    # ACR Personal rejects BuildKit OCI attestation manifests (application/vnd.oci.empty.v1+json).
+    # Extract the concrete linux/amd64 image manifest from the source index before copying.
+    local copy_src
+    copy_src=$(docker buildx imagetools inspect --raw "$src" | python3 -c '
+import json, sys
+src_repo, fallback = sys.argv[1], sys.argv[2]
+doc = json.load(sys.stdin)
+for item in doc.get("manifests", []):
+    plat = item.get("platform") or {}
+    ann = item.get("annotations") or {}
+    if (
+        plat.get("os") == "linux"
+        and plat.get("architecture") == "amd64"
+        and ann.get("vnd.docker.reference.type") != "attestation-manifest"
+    ):
+        print(src_repo + "@" + item["digest"])
+        sys.exit(0)
+print(fallback)
+' "$src_repo" "$src")
+    echo "[acr-sync] $repo <- $copy_src" >&2
+    docker buildx imagetools create -t "$target" "$copy_src" >/dev/null
     local digest
     digest=$(docker buildx imagetools inspect "$target" | sed -n 's/^Digest:[[:space:]]*//p' | head -n 1)
     [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] ||

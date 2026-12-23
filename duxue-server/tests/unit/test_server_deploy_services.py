@@ -148,8 +148,22 @@ if [[ $1 == login ]]; then
     cat >/dev/null
     exit 0
 fi
+if [[ $1 == buildx && $2 == imagetools && $3 == inspect && $4 == --raw ]]; then
+    cat <<'JSON'
+{"manifests":[
+  {"digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","platform":{"os":"linux","architecture":"amd64"}},
+  {"digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","platform":{"os":"unknown","architecture":"unknown"},"annotations":{"vnd.docker.reference.type":"attestation-manifest"}}
+]}
+JSON
+    exit 0
+fi
 if [[ $1 == buildx && $2 == imagetools && $3 == create ]]; then
     target=$5
+    src=$6
+    if [[ $src != *"@sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
+        echo "expected concrete amd64 manifest, got $src" >&2
+        exit 1
+    fi
     if [[ -n $FAIL_REPO && $target == *"/$FAIL_REPO:"* ]]; then
         echo "simulated copy error" >&2
         exit 1
