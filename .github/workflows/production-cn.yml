@@ -1,4 +1,4 @@
-name: Deploy CN maintenance
+name: Deploy CN
 on:
   workflow_dispatch:
     inputs:

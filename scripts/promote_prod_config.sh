@@ -169,7 +169,7 @@ echo "✅ 已导出测试快照：source=${SOURCE_LABEL}, region=${REGION}, dige
 
 if [[ "${WAIT_DEPLOY}" -eq 1 ]]; then
   echo "🔎 [2/6] 确认正式 Admin 与 Executor 已升级到最新 main..."
-  wait_github_workflow "production-cn.yml" "Deploy CN maintenance"
+  wait_github_workflow "production-cn.yml" "Deploy CN"
 else
   echo "⏭️ [2/6] 跳过等待维护发布（未传 --wait-deploy）。"
 fi
