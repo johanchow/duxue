@@ -105,9 +105,7 @@ export default function Landing({
   const [authOpen, setAuthOpen] = useState(binding);
   const [videoFailed, setVideoFailed] = useState(false);
   const [promptKey, setPromptKey] = useState<PromptKey>('physics');
-  const [effectsAllowed, setEffectsAllowed] = useState(false);
-  const [glassEnabled, setGlassEnabled] = useState(true);
-  const glass = effectsAllowed && glassEnabled;
+  const [motionAllowed, setMotionAllowed] = useState(false);
   const authPanel = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const visible = authOpen || binding;
@@ -121,10 +119,8 @@ export default function Landing({
   }
 
   useEffect(() => {
-    const preference = window.matchMedia(
-      '(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce)',
-    );
-    const sync = () => setEffectsAllowed(!preference.matches);
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setMotionAllowed(!preference.matches);
     sync();
     preference.addEventListener('change', sync);
     return () => preference.removeEventListener('change', sync);
@@ -171,7 +167,7 @@ export default function Landing({
 
   const activePrompt = (isEn ? EN_SAMPLES : PROMPT_SAMPLES)[promptKey];
   return (
-    <div className="showcase" data-glass={glass ? 'on' : 'off'}>
+    <div className="showcase">
       <GlassRim />
       <div className="showcase-content" inert={visible}>
         <header className="showcase-header">
@@ -186,17 +182,6 @@ export default function Landing({
             {demoVideoUrl && <a href="#demo">{pick('产品演示', 'Demo')}</a>}
           </nav>
           <div className="showcase-header-actions">
-            {effectsAllowed && (
-              <button
-                type="button"
-                className="glass-switch"
-                aria-pressed={glass}
-                onClick={() => setGlassEnabled((on) => !on)}
-              >
-                <span aria-hidden="true" />
-                {pick('玻璃', 'Glass')}
-              </button>
-            )}
             <LanguageToggle />
             <button type="button" className="showcase-login" onClick={() => openAuth(false)}>
               {pick('登录', 'Sign In')}
@@ -209,7 +194,7 @@ export default function Landing({
 
         <main>
           <section id="top" className="season-hero">
-            <Sunrise motion={effectsAllowed} />
+            <Sunrise motion={motionAllowed} />
             <div className="showcase-container hero-content">
               <div className="season-copy">
                 <h1>
@@ -225,18 +210,18 @@ export default function Landing({
                 </p>
                 <div className="hero-ctas">
                   <a data-glass-host="" className="showcase-button" href="#explore">
-                    {glass && <GlassLayer material="tinted" backdrop=".season-hero" />}
+                    <GlassLayer material="tinted" backdrop=".season-hero" />
                     {pick('体验四季实验', 'Explore seasons')} <span aria-hidden="true">↗</span>
                   </a>
                   <a data-glass-host="" className="showcase-secondary-btn" href="#workflow">
-                    {glass && <GlassLayer backdrop=".season-hero" tint={0.32} blur={1.2} />}
+                    <GlassLayer backdrop=".season-hero" tint={0.32} blur={1.2} />
                     <span aria-hidden="true">↘</span> {pick('看高考互动课件', 'Explore geometry')}
                   </a>
                 </div>
               </div>
             </div>
             <div data-glass-host="" className="showcase-container audience">
-              {glass && <GlassLayer backdrop=".season-hero" tint={0.42} blur={3} swell={false} />}
+              <GlassLayer backdrop=".season-hero" tint={0.42} blur={3} swell={false} />
               {[
                 ['explore', pick('孩子', 'Students'), pick('分步提示 · 探究答疑', 'Hints and exploration')],
                 ['workflow', pick('老师', 'Teachers'), pick('互动课件 · 作业批改', 'Lessons and grading')],

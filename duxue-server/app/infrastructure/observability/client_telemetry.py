@@ -36,17 +36,33 @@ _histograms: dict[str, Any] = {}
 _rate_windows: dict[str, deque[float]] = defaultdict(deque)
 
 
+def _sdk_disabled() -> bool:
+    return os.getenv("OTEL_SDK_DISABLED", "false").lower() in {"1", "true", "yes"}
+
+
+def _signal_enabled(signal_env: str) -> bool:
+    return (not _sdk_disabled()) and bool(
+        os.getenv(signal_env) or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    )
+
+
 def _enabled() -> bool:
-    return bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) and os.getenv("OTEL_SDK_DISABLED", "false").lower() not in {"1", "true", "yes"}
+    return (
+        _signal_enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        or _signal_enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+        or _signal_enabled("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+    )
 
 
 def _providers():
     global _tracer, _meter
-    if not _enabled():
+    traces_on = _signal_enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    metrics_on = _signal_enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+    if not (traces_on or metrics_on):
         return None, None
     with _lock:
-        if _tracer is not None:
-            return _tracer, _meter
+        if (not traces_on or _tracer is not None) and (not metrics_on or _meter is not None):
+            return (_tracer if traces_on else None), (_meter if metrics_on else None)
         from opentelemetry.exporter.otlp.proto.http.metric_exporter import (
             OTLPMetricExporter,
         )
@@ -63,12 +79,17 @@ def _providers():
             SERVICE_NAME: "duxue-app", "service.component": "mobile-client",
             "telemetry.relay": "duxue-server", "deployment.environment.name": os.getenv("APP_ENV", "development"),
         })
-        tracer_provider = TracerProvider(resource=resource)
-        tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-        meter_provider = MeterProvider(metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())], resource=resource)
-        _tracer = tracer_provider.get_tracer("duxue.app.relay")
-        _meter = meter_provider.get_meter("duxue.app.relay")
-        return _tracer, _meter
+        if traces_on and _tracer is None:
+            tracer_provider = TracerProvider(resource=resource)
+            tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+            _tracer = tracer_provider.get_tracer("duxue.app.relay")
+        if metrics_on and _meter is None:
+            meter_provider = MeterProvider(
+                metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())],
+                resource=resource,
+            )
+            _meter = meter_provider.get_meter("duxue.app.relay")
+        return (_tracer if traces_on else None), (_meter if metrics_on else None)
 
 
 def _attributes(event: ClientTelemetryEvent) -> dict[str, Any]:
@@ -102,18 +123,25 @@ def relay(events: list[ClientTelemetryEvent]) -> int:
                    if event.name == conversation_latency.EVENT]
     validated = [(event, _attributes(event)) for event in events if event.name != conversation_latency.EVENT]
     if completions:
-        if not _enabled() or not conversation_latency.export_completions(completions):
+        logs_ready = _signal_enabled("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") or (
+            _enabled()
+            and not _signal_enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+            and not _signal_enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+        )
+        if not logs_ready or not conversation_latency.export_completions(completions):
             return 0
         if not validated:
             return len(completions)
     tracer, meter = _providers()
-    if tracer is None or meter is None:
-        return 0
+    if tracer is None and meter is None:
+        return len(completions)
     accepted = len(completions)
     for event, attrs in validated:
         if event.signal == "metric":
             if event.value is None:
                 raise ValueError("metric value is required")
+            if meter is None:
+                continue
             if event.name in _DURATION_METRICS:
                 instrument = _histograms.setdefault(event.name, meter.create_histogram(event.name, unit="ms"))
                 instrument.record(event.value, attributes=attrs)
@@ -121,14 +149,20 @@ def relay(events: list[ClientTelemetryEvent]) -> int:
                 instrument = _counters.setdefault(event.name, meter.create_counter(event.name, unit="1"))
                 instrument.add(event.value, attributes=attrs)
         else:
-            counter = _counters.setdefault(event.name, meter.create_counter(event.name, unit="1"))
-            counter.add(1, attributes=attrs)
-            with tracer.start_as_current_span(event.name, context=_parent_context(event), attributes=attrs) as span:
-                if event.duration_ms is not None:
-                    span.set_attribute("app.duration_ms", event.duration_ms)
-                    histogram = _histograms.setdefault(f"{event.name}.duration", meter.create_histogram(f"{event.name}.duration", unit="ms"))
-                    histogram.record(event.duration_ms, attributes=attrs)
-                span.add_event("app.telemetry.relayed", {"app.signal": event.signal})
+            if meter is not None:
+                counter = _counters.setdefault(event.name, meter.create_counter(event.name, unit="1"))
+                counter.add(1, attributes=attrs)
+            if tracer is not None:
+                with tracer.start_as_current_span(event.name, context=_parent_context(event), attributes=attrs) as span:
+                    if event.duration_ms is not None:
+                        span.set_attribute("app.duration_ms", event.duration_ms)
+                        if meter is not None:
+                            histogram = _histograms.setdefault(f"{event.name}.duration", meter.create_histogram(f"{event.name}.duration", unit="ms"))
+                            histogram.record(event.duration_ms, attributes=attrs)
+                    span.add_event("app.telemetry.relayed", {"app.signal": event.signal})
+            elif event.duration_ms is not None and meter is not None:
+                histogram = _histograms.setdefault(f"{event.name}.duration", meter.create_histogram(f"{event.name}.duration", unit="ms"))
+                histogram.record(event.duration_ms, attributes=attrs)
         accepted += 1
     return accepted
 

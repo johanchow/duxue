@@ -64,8 +64,22 @@ _LANGFUSE_EVENT_KEYS = frozenset({
 })
 
 
+def _sdk_disabled() -> bool:
+    return os.getenv("OTEL_SDK_DISABLED", "false").lower() in {"1", "true", "yes"}
+
+
+def _otlp_signal_enabled(signal_env: str) -> bool:
+    return (not _sdk_disabled()) and bool(
+        os.getenv(signal_env) or os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+    )
+
+
 def _grafana_enabled() -> bool:
-    return bool(os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) and os.getenv("OTEL_SDK_DISABLED", "false").lower() not in {"1", "true", "yes"}
+    return (
+        _otlp_signal_enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        or _otlp_signal_enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+        or _otlp_signal_enabled("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+    )
 
 
 def _langfuse_enabled() -> bool:
@@ -74,7 +88,7 @@ def _langfuse_enabled() -> bool:
         os.getenv("LANGFUSE_ENABLED", "false").lower() in {"1", "true", "yes"}
         and bool(os.getenv("LANGFUSE_PUBLIC_KEY"))
         and bool(os.getenv("LANGFUSE_SECRET_KEY"))
-        and os.getenv("OTEL_SDK_DISABLED", "false").lower() not in {"1", "true", "yes"}
+        and not _sdk_disabled()
     )
 
 
@@ -122,13 +136,17 @@ class _JsonFormatter(logging.Formatter):
 def configure_observability(*, component: str, app=None, engine=None) -> bool:
     """Configure OTLP once per process; return false when export is disabled.
 
-    Grafana reads standard ``OTEL_EXPORTER_OTLP_*`` variables. Langfuse is an
-    optional second span processor and never receives OTLP logs or metrics.
+    Reads standard ``OTEL_EXPORTER_OTLP_*`` variables, including per-signal
+    endpoints (e.g. Aliyun SLS logs + ARMS traces) as well as a single unified
+    gateway endpoint (e.g. Grafana Cloud). Langfuse is an optional second span
+    processor and never receives OTLP logs or metrics.
     """
     global _configured
-    grafana_enabled = _grafana_enabled()
+    traces_enabled = _otlp_signal_enabled("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+    metrics_enabled = _otlp_signal_enabled("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+    logs_enabled = _otlp_signal_enabled("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
     langfuse_enabled = _langfuse_enabled()
-    if not grafana_enabled and not langfuse_enabled:
+    if not (traces_enabled or metrics_enabled or logs_enabled or langfuse_enabled):
         return False
     with _lock:
         if _configured:
@@ -151,7 +169,7 @@ def configure_observability(*, component: str, app=None, engine=None) -> bool:
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
         tracer_provider = TracerProvider(resource=resource)
-        if grafana_enabled:
+        if traces_enabled:
             tracer_provider.add_span_processor(BatchSpanProcessor(_GrafanaSpanExporter(OTLPSpanExporter())))
         trace.set_tracer_provider(tracer_provider)
         if langfuse_enabled:
@@ -164,14 +182,14 @@ def configure_observability(*, component: str, app=None, engine=None) -> bool:
                 base_url=os.getenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com"),
                 should_export_span=_should_export_to_langfuse,
             )
-        if grafana_enabled:
+        if metrics_enabled:
             metrics.set_meter_provider(MeterProvider(
                 metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())], resource=resource,
             ))
         _register_runtime_gauges(component)
 
         logger_provider = None
-        if grafana_enabled:
+        if logs_enabled:
             logger_provider = LoggerProvider(resource=resource)
             logger_provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
             _logs.set_logger_provider(logger_provider)

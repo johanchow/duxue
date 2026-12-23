@@ -1,6 +1,7 @@
 # 可观测与评测运行
 
 - 2026-12-23 双队列[指标口径](../../docs/observability.md#41-duxue-serverfastapi--celery)：由 API 观测队列深度，避免 Worker 退出后丢失积压信号；调度任务未执行不等同 Beat 宕机。告警模板未在线导入验收。
+- 2026-12-23 OTLP 导出支持按信号分端点（`OTEL_EXPORTER_OTLP_{LOGS,TRACES,METRICS}_ENDPOINT`），兼容 US 单入口 Grafana Cloud 与 CN 阿里云 SLS + ARMS 分入口部署；未配置的信号不初始化对应 exporter。
 
 事实源：[observability](../../docs/observability.md) §7.1、[eval-offline](../../docs/technical/eval-offline.md)。
 

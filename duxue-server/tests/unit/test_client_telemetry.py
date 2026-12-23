@@ -50,3 +50,28 @@ def test_client_telemetry_rejects_sensitive_or_untemplated_attributes(attributes
 def test_client_telemetry_contract_rejects_non_w3c_trace_ids():
     with pytest.raises(ValueError):
         event(trace_id="not-a-trace")
+
+
+def test_client_telemetry_logs_only_endpoint_exports_completions_without_metrics_or_traces(monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from app.infrastructure.observability import client_telemetry
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", raising=False)
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://127.0.0.1:9/v1/logs")
+
+    completion = ClientTelemetryEvent(
+        signal="event",
+        name="app.conversation.completed",
+        turn_id="a" * 32,
+        duration_ms=420,
+        completed_ms=1766480000000,
+        attributes={"role": "ward", "result": "success"},
+    )
+    export_mock = MagicMock(return_value=True)
+    with patch.object(client_telemetry.conversation_latency, "export_completions", export_mock):
+        assert client_telemetry.relay([completion]) == 1
+        assert export_mock.call_count == 1
+        assert client_telemetry._providers() == (None, None)

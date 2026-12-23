@@ -278,7 +278,24 @@ Server 端 OTEL SDK 完整支持通过环境变量配置，无需改动代码：
 
 在 `.env` 文件中统一维护，通过 `python-dotenv` 或 Docker Compose `env_file` 加载。
 
-服务端不再需要用 `opentelemetry-instrument` 包裹启动命令：应用 bootstrap 会在检测到 `OTEL_EXPORTER_OTLP_ENDPOINT` 后初始化 exporter。测试或离线环境设置 `OTEL_SDK_DISABLED=true`；未配置 endpoint 时不会创建 exporter。`api`、`worker`、`beat` 通过 `OTEL_SERVICE_COMPONENT` 作为资源属性区分。
+服务端不再需要用 `opentelemetry-instrument` 包裹启动命令：应用 bootstrap 会在检测到通用 `OTEL_EXPORTER_OTLP_ENDPOINT` 或任意分信号端点（`OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`、`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`、`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`）后按信号初始化对应 exporter；未配置的信号不会创建 exporter。测试或离线环境设置 `OTEL_SDK_DISABLED=true`。`api`、`worker`、`beat` 通过 `OTEL_SERVICE_COMPONENT` 作为资源属性区分。
+
+#### 双区 OTLP 后端配置（US Grafana Cloud / CN 阿里云）
+
+代码层统一使用标准 OTLP HTTP/Protobuf，业务埋点零差异；按部署区域在 `.env` 中注入对应后端参数即可：
+
+- **US 部署（Grafana Cloud，单入口收三路信号）**：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` + `OTEL_EXPORTER_OTLP_HEADERS` + `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`。
+- **CN 部署（阿里云 CMS 2.0 / 可观测链路 OpenTelemetry 版）**：优先使用单入口直收 Traces/Logs/Metrics（同地域 ECS 使用 `-intranet` 内网域名，本地开发使用公网域名）；若需将日志单独写入自定义 SLS Logstore，也可留空通用入口改配 `OTEL_EXPORTER_OTLP_{LOGS,TRACES,METRICS}_{ENDPOINT,HEADERS}`：
+
+```env
+OTEL_SDK_DISABLED=false
+OTEL_SERVICE_NAME=duxue-server
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+
+# 阿里云 CMS 2.0 统一 OTLP 入口（CN 生产用 *-intranet.log.aliyuncs.com，本地用 *.log.aliyuncs.com）
+OTEL_EXPORTER_OTLP_ENDPOINT=https://<arms_project>.<region>-intranet.log.aliyuncs.com/apm/trace/opentelemetry
+OTEL_EXPORTER_OTLP_HEADERS=x-arms-license-key=<license_key>,x-arms-project=<arms_project>,x-cms-workspace=<cms_workspace>
+```
 
 Guardian 真机本地排查时，用 `duxue-server/.env` 的 OTLP 配置启动测试服务，设置 `OTEL_SDK_DISABLED=false`、`OTEL_SERVICE_COMPONENT=guardian-local` 及 `OTEL_TRACES_SAMPLER=always_on`。只需要 Grafana 时设置 `LANGFUSE_ENABLED=false`。配置来源与加载确认见 [Agent 本地联调](../duxue-server/agent_specs/README.md#本地联调)。Grafana Tempo 可筛选 `resource.service.component = "guardian-local"`，从 `POST /guardian/experience/turn` 展开 `llm.request` 和审核 span。客户端遥测通过 [App 本地调试配置](../duxue-app/README.md#本地调试与遥测) 启用，HTTP 与 ASR 分别记录，不能把服务端 HTTP 时长当成语音端到端时长。
 
