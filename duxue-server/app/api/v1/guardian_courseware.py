@@ -33,6 +33,7 @@ from app.application.commands.mentor_courseware import (
     RequestCoursewareRevisionInput,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
+from app.bootstrap.settings import settings
 from app.contexts.tutoring.domain.mentor_courseware import (
     CoursewareConflictError,
     CoursewareDomainError,
@@ -148,17 +149,22 @@ def _inject_traceparent(ctx) -> str | None:
 
 
 def _should_use_celery(orchestrator) -> bool:
+    if settings.app_env == "production":
+        return True
     if orchestrator is not _orchestrator:
         return False
     if os.getenv("COURSEWARE_INLINE_BACKGROUND") == "1":
         return False
-    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("COURSEWARE_FORCE_CELERY") != "1":
-        return False
-    return True
+    return not os.getenv("PYTEST_CURRENT_TEST") or os.getenv("COURSEWARE_FORCE_CELERY") == "1"
+
+
+def _queue_unavailable() -> HTTPException:
+    return HTTPException(503, {"code": "courseware_queue_unavailable", "message": "课件任务提交失败，请稍后重试"})
 
 
 def _dispatch_initial(
     *,
+    commands: MentorCoursewareCommandService,
     orchestrator,
     courseware_id: UUID,
     trace_ctx,
@@ -177,12 +183,13 @@ def _dispatch_initial(
                 traceparent=_inject_traceparent(trace_ctx),
             )
             return
-        except Exception:
-            logger.warning(
-                "Failed to enqueue courseware initial task to Celery; falling back to local background execution (courseware_id=%s)",
-                courseware_id,
-                exc_info=True,
-            )
+        except Exception as exc:
+            logger.exception("Courseware initial dispatch failed (courseware_id=%s)", courseware_id)
+            try:
+                commands.fail_production(courseware_id=courseware_id, reason_code="initial_dispatch_failed")
+            except Exception:
+                logger.exception("Failed to mark draft as failed (courseware_id=%s)", courseware_id)
+            raise _queue_unavailable() from exc
     if background_tasks is not None:
         background_tasks.add_task(
             _run_with_trace,
@@ -232,13 +239,9 @@ def _dispatch_revision(
                 traceparent=_inject_traceparent(trace_ctx),
             )
             return
-        except Exception:
-            logger.warning(
-                "Failed to enqueue courseware revision task to Celery; falling back to local background execution (courseware_id=%s revision_id=%s)",
-                courseware_id,
-                revision_id,
-                exc_info=True,
-            )
+        except Exception as exc:
+            # The caller releases the revision lock before propagating the error.
+            raise _queue_unavailable() from exc
     if background_tasks is not None:
         background_tasks.add_task(
             _run_with_trace,
@@ -411,6 +414,7 @@ def start_courseware_from_turn(
     if not res.idempotent_replay:
         trace_ctx = otel_context.get_current()
         _dispatch_initial(
+            commands=_commands,
             orchestrator=_orchestrator,
             courseware_id=res.courseware_id,
             trace_ctx=trace_ctx,
@@ -452,6 +456,7 @@ def create_courseware(
         trace_ctx = _capture_trace_context(request)
         thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
         _dispatch_initial(
+            commands=commands,
             orchestrator=orchestrator,
             courseware_id=res.courseware_id,
             trace_ctx=trace_ctx,

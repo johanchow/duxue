@@ -1,0 +1,60 @@
+name: Deploy CN maintenance
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "check-cn 仅预检候选配置；deploy-cn 确认已备份、首次旧机已排空，允许停服迁移"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production-cn
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          case "$CONFIRM" in check-cn|deploy-cn) ;; *) exit 1 ;; esac
+  server:
+    needs: gate
+    uses: ./.github/workflows/server-deploy.yml
+  admin:
+    needs: gate
+    uses: ./.github/workflows/admin-deploy.yml
+  web:
+    needs: gate
+    uses: ./.github/workflows/guardian-web-deploy.yml
+  deploy:
+    needs: [server, admin, web]
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy one tested revision
+        env:
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DUXUE_SERVER_IMAGE: ${{ needs.server.outputs.server }}
+          DUXUE_MATH_IMAGE: ${{ needs.server.outputs.math }}
+          DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.server.outputs.sandbox }}
+          DUXUE_ADMIN_IMAGE: ${{ needs.admin.outputs.admin }}
+          DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.admin.outputs.executor }}
+          GUARDIAN_WEB_IMAGE: ${{ needs.web.outputs.web }}
+          DEPLOY_MODE: ${{ inputs.confirm }}
+        run: bash scripts/deploy-cn.sh

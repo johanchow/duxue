@@ -67,31 +67,43 @@ def _prompt_map(db, ward_ids: set[str]) -> dict[str, str]:
 @celery_app.task(name="duxue.submit_daily_batches")
 @_observed_task
 def submit_daily_batches(day: str | None = None) -> int:
-    target = date.fromisoformat(day) if day else date.today()
+    target = date.fromisoformat(day) if day else now().date()
     start, end = utc_bounds(target)
     db = SessionLocal()
     try:
         from app.infrastructure.persistence.models import ObservationSettings
         active_wards = db.query(ObservationSettings.ward_id).filter(ObservationSettings.enabled.is_(True) | ObservationSettings.report_enabled.is_(True))
-        pending = db.query(Frame).filter(Frame.ward_id.not_in(active_wards), Frame.analyzed.is_(False), Frame.batch_id.is_(None), Frame.captured_at >= start, Frame.captured_at < end).order_by(Frame.captured_at).all()
-        if not pending:
+        frames = db.query(Frame).filter(
+            Frame.ward_id.not_in(active_wards), Frame.analyzed.is_(False),
+            Frame.batch_id.is_(None), Frame.oss_key.is_not(None),
+            Frame.captured_at >= start, Frame.captured_at < end,
+        ).order_by(Frame.captured_at, Frame.id).with_for_update(skip_locked=True).all()
+        if not frames:
             return 0
-        submitted = 0
-        # Batch inference no longer has a tenant partition; a batch may safely contain
-        # frames for several wards because each result is routed by its ward_id.
-        for frames in (pending,):
-            client = DashscopeInference()
-            provider_id = client.submit(frames, _prompt_map(db, {frame.ward_id for frame in frames}))
-            record_batch(submitted=True)
-            batch = AnalysisBatch(batch_date=target, provider_batch_id=provider_id, status="submitted", frame_count=len(frames))
-            db.add(batch); db.flush()
-            for frame in frames: frame.batch_id = batch.id
-            for ward_id in {frame.ward_id for frame in frames}:
-                report = db.query(Report).filter(Report.ward_id == ward_id, Report.report_date == target).one_or_none()
-                if report is None: db.add(Report(ward_id=ward_id, report_date=target, status="processing"))
-                else: report.status = "processing"
-            db.commit(); submitted += 1
-        return submitted
+        client = DashscopeInference()
+        ward_ids = {frame.ward_id for frame in frames}
+        prompts = _prompt_map(db, ward_ids)
+        batch = AnalysisBatch(batch_date=target, status="submitting", frame_count=len(frames))
+        db.add(batch)
+        db.flush()
+        for frame in frames:
+            frame.batch_id = batch.id
+        # Commit the claim before the billable call. A lost reply must not release it.
+        db.commit()
+        batch.provider_batch_id = client.submit(frames, prompts)
+        if not batch.provider_batch_id:
+            raise RuntimeError(f"Missing provider ID for batch {batch.id}")
+        batch.status = "submitted"
+        # Publish report state and make the batch pollable in the same transaction.
+        for ward_id in ward_ids:
+            report = db.query(Report).filter(Report.ward_id == ward_id, Report.report_date == target).one_or_none()
+            if report is None:
+                db.add(Report(ward_id=ward_id, report_date=target, status="processing"))
+            else:
+                report.status = "processing"
+        db.commit()
+        record_batch(submitted=True)
+        return 1
     finally: db.close()
 
 
@@ -100,9 +112,13 @@ def submit_daily_batches(day: str | None = None) -> int:
 def poll_batches() -> int:
     db = SessionLocal(); completed = 0
     try:
-        batches = db.query(AnalysisBatch).filter(AnalysisBatch.status.in_(["submitted", "running"])).all()
-        client = DashscopeInference() if batches else None
-        for batch in batches:
+        pending = db.query(AnalysisBatch).filter(AnalysisBatch.status.in_(["submitted", "running"]))
+        batch_ids = pending.with_entities(AnalysisBatch.id).all()
+        client = DashscopeInference() if batch_ids else None
+        for (batch_id,) in batch_ids:
+            batch = pending.filter(AnalysisBatch.id == batch_id).with_for_update(skip_locked=True).one_or_none()
+            if batch is None:
+                continue
             status, results = client.retrieve(batch.provider_batch_id)
             frames = db.query(Frame).filter(Frame.batch_id == batch.id).all()
             submitted_at = batch.submitted_at.replace(tzinfo=timezone.utc) if batch.submitted_at.tzinfo is None else batch.submitted_at
@@ -146,7 +162,9 @@ def purge_expired_frames() -> int:
     from app.infrastructure.storage.object_storage import camera_storage, storage
     db = SessionLocal()
     try:
-        frames = db.query(Frame).filter(Frame.purge_after < now(), Frame.training_candidate.is_(False)).all()
+        frames = db.query(Frame).filter(
+            Frame.purge_after < now(), Frame.training_candidate.is_(False), Frame.oss_key.is_not(None),
+        ).with_for_update(skip_locked=True).all()
         for frame in frames:
             (camera_storage if frame.gateway_id else storage).delete(frame.oss_key)
             # Keep structured fields for future classifier recomputation; remove only sensitive image reference.
@@ -181,27 +199,31 @@ def consume_memory_facts(limit: int = 100) -> int:
     """Consume versioned facts without letting Memory republish their source event."""
     db = SessionLocal(); consumed = 0
     try:
-        rows = (db.query(OutboxEvent).filter(
+        pending = db.query(OutboxEvent).filter(
             OutboxEvent.event_type == "LearningFactRecorded.v1",
             OutboxEvent.status == "pending", OutboxEvent.available_at <= now(),
-        ).order_by(OutboxEvent.created_at).limit(limit).all())
+        ).order_by(OutboxEvent.created_at, OutboxEvent.id).with_for_update(skip_locked=True)
         service = SqlAlchemyMemoryCommandService(db)
-        for row in rows:
+        for _ in range(limit):
+            row = pending.first()
+            if row is None:
+                break
+            row.attempts += 1
             try:
-                fact = LearningFactRecorded.model_validate(row.payload)
-                service.ingest_learning_fact(fact)
-                if fact.event_type == "tutoring.session_closed":
-                    service.settle_tutoring_episode(fact.source_id, version=fact.source_version)
-                row.status = "published"; row.published_at = now(); row.attempts += 1
-                db.commit(); consumed += 1
-            except Exception:
-                db.rollback()
-                retry = db.get(OutboxEvent, row.id)
-                retry.attempts += 1
-                retry.available_at = now() + timedelta(minutes=min(60, 2 ** min(retry.attempts, 6)))
-                if retry.attempts >= 8:
-                    retry.status = "failed"
-                db.commit()
+                with db.begin_nested():
+                    fact = LearningFactRecorded.model_validate(row.payload)
+                    service.ingest_learning_fact(fact)
+                    if fact.event_type == "tutoring.session_closed":
+                        service.settle_tutoring_episode(fact.source_id, version=fact.source_version)
+            except Exception:  # noqa: BLE001 - retain the claim while scheduling this event's retry
+                row.available_at = now() + timedelta(minutes=min(60, 2 ** min(row.attempts, 6)))
+                if row.attempts >= 8:
+                    row.status = "failed"
+            else:
+                row.status = "published"
+                row.published_at = now()
+                consumed += 1
+            db.commit()
         return consumed
     finally: db.close()
 
@@ -339,7 +361,7 @@ def recover_artifact_media():
         recover_media_jobs(db, render_creative_illustrations.delay, timestamp=time())
 
 
-@celery_app.task(name="duxue.produce_courseware_initial")
+@celery_app.task(name="duxue.produce_courseware_initial", soft_time_limit=300, time_limit=360)
 @_observed_task
 def produce_courseware_initial(
     *,
@@ -368,7 +390,7 @@ def produce_courseware_initial(
         otel_context.detach(token)
 
 
-@celery_app.task(name="duxue.produce_courseware_revision")
+@celery_app.task(name="duxue.produce_courseware_revision", soft_time_limit=300, time_limit=360)
 @_observed_task
 def produce_courseware_revision(
     *,

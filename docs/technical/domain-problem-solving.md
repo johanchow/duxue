@@ -307,7 +307,7 @@ erDiagram
 |---|---|
 | **Ports & Adapters** | `ProblemSolverModelPort` → `QwenProblemSolverGateway`（复用 Admin 发布包中的 `tutoring.blueprint-planner` 受控 Thinking 组件，物理剥离 `reasoning_content`，上下文不含学生历史对话）；确定性核验复用 `MathEnginePort` → Unix Socket 独立容器 `MathEngineAdapter` |
 | **Persistence & Transactions** | `SqlProblemDossierRepository` 映射 `problem_dossiers` 表（Alembic 迁移 `20261117_37_problem_dossiers.py`）；所有 LLM 与容器计算均在 DB 事务外执行，状态写回为毫秒级本地短事务；幂等并发由 `(fingerprint, scope, owner_ward_id)` 索引与 `lease_until` 租约保护 |
-| **Async Delivery** | 独立 Celery 队列 `solving`（任务 `duxue.solve_problem_dossier`，`docker-compose.yml` 独立 `solving-worker -Q solving -c 2`，`docker-compose.math.yml` 挂载只读 `math-socket`）；Broker 消息仅传 `dossier_id` 与 OSS `attachment_keys`，严禁图片 Base64 进 Redis |
+| **Async Delivery** | 独立 Celery 队列 `solving`（任务 `duxue.solve_problem_dossier`，独立 `solving-worker` 并发见[部署规范](../deployment.md#22-基础设施与节点职责清单)，`docker-compose.math.yml` 挂载只读 `math-socket`）；Broker 消息仅传 `dossier_id` 与 OSS `attachment_keys`，严禁图片 Base64 进 Redis |
 | **Security & Observability** | `GetProblemDossier` 强校验 `owner_ward_id`；客户端 API、SSE、`TutoringMessage` 与公开 Trace 载荷绝不序列化 `final_answers` 或思维链；按档位记录任务耗时与置信度分布 |
 
 运行约束（初始值，可配置校准）：

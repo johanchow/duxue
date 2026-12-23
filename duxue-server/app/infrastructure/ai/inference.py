@@ -51,7 +51,12 @@ class DashscopeInference:
         try:
             with model_call_span(operation="vlm_batch_submit", model=settings.vlm_model) as telemetry:
                 uploaded = self.client.files.create(file=path, purpose="batch")
-                batch = self.client.batches.create(input_file_id=uploaded.id, endpoint="/v1/chat/completions", completion_window=settings.batch_completion_window, metadata={"ds_name": f"duxue-{frames[0].captured_at.date()}"})
+                # Retrying an ambiguous POST can create a second billable batch.
+                batch = self.client.with_options(max_retries=0).batches.create(
+                    input_file_id=uploaded.id, endpoint="/v1/chat/completions",
+                    completion_window=settings.batch_completion_window,
+                    metadata={"ds_name": f"duxue-{frames[0].batch_id}"},
+                )
                 telemetry["provider_request_id"] = getattr(batch, "id", None)
                 record_vlm_frames(count=len(frames), mode="batch")
                 return batch.id

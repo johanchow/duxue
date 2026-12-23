@@ -2,6 +2,7 @@
 # Kernel-level network isolation (network_mode: none) + cgroups limits + zero secrets.
 services:
   html-sandbox:
+    profiles: ["worker"]
     image: ${DUXUE_HTML_SANDBOX_IMAGE:-duxue-html-sandbox:local}
     build:
       context: .
@@ -24,13 +25,6 @@ services:
       interval: 30s
       timeout: 2s
       retries: 3
-  api:
-    environment:
-      HTML_SANDBOX_SOCKET: /run/html-sandbox/sandbox.sock
-    volumes: ["html-sandbox-socket:/run/html-sandbox:ro"]
-    depends_on:
-      html-sandbox:
-        condition: service_healthy
   worker:
     environment:
       HTML_SANDBOX_SOCKET: /run/html-sandbox/sandbox.sock

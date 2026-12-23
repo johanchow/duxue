@@ -111,7 +111,7 @@ class RedisCoursewareRepository(MentorCoursewareRepository):
         redis_client: Any,
         *,
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
-        key_prefix: str = "",
+        key_prefix: str,
     ) -> None:
         self._r = redis_client
         self._ttl = ttl_seconds
@@ -119,10 +119,10 @@ class RedisCoursewareRepository(MentorCoursewareRepository):
         self._cas = self._r.register_script(_CAS_LUA)
 
     def _key(self, courseware_id: UUID | str) -> str:
-        return f"{self._prefix}duxue:mentor_courseware:{courseware_id}"
+        return f"{self._prefix}mentor_courseware:{courseware_id}"
 
     def _cmd_key(self, guardian_id: UUID, command_id: str) -> str:
-        return f"{self._prefix}duxue:mentor_courseware_cmd:{guardian_id}:{command_id}"
+        return f"{self._prefix}mentor_courseware_cmd:{guardian_id}:{command_id}"
 
     def get(self, courseware_id: UUID) -> MentorCourseware | None:
         raw = self._r.get(self._key(courseware_id))
@@ -181,14 +181,14 @@ class RedisProductionStatusStore(ProductionStatusStore):
         redis_client: Any,
         *,
         ttl_seconds: int = DEFAULT_TTL_SECONDS,
-        key_prefix: str = "",
+        key_prefix: str,
     ) -> None:
         self._r = redis_client
         self._ttl = ttl_seconds
         self._prefix = key_prefix
 
     def _key(self, courseware_id: UUID | str) -> str:
-        return f"{self._prefix}duxue:mentor_courseware_status:{courseware_id}"
+        return f"{self._prefix}mentor_courseware_status:{courseware_id}"
 
     def set_status(self, snapshot: ProductionStatusSnapshot) -> None:
         self._r.set(self._key(snapshot.courseware_id), json.dumps(snapshot.to_dict(), ensure_ascii=False), ex=self._ttl)
@@ -214,34 +214,31 @@ def _resolve_redis_url() -> str:
         return explicit
     if os.getenv("PYTEST_CURRENT_TEST"):
         return ""
-    try:
-        from app.bootstrap.settings import settings
+    from app.bootstrap.settings import settings
 
-        return (settings.redis_url or "").strip()
-    except Exception:
-        return ""
-
-
-def _resolve_redis_key_prefix(redis_url: str) -> str:
-    from urllib.parse import urlsplit
-
-    return "duxue:test:" if urlsplit(redis_url).username == "duxue_test" else ""
+    return (settings.redis_url or "").strip()
 
 
 def build_default_courseware_stores() -> tuple[MentorCoursewareRepository, ProductionStatusStore]:
-    """Use Redis when configured and reachable, else in-memory store."""
-    redis_url = _resolve_redis_url()
+    """Production API and workers must share the same validated Redis endpoint."""
+    from app.bootstrap.settings import settings
+
+    production = settings.app_env == "production"
+    redis_url = (settings.redis_url or "").strip() if production else _resolve_redis_url()
+    if production and not redis_url:
+        raise RuntimeError("Production courseware requires Redis")
     if redis_url:
         try:
             import redis  # type: ignore[import-untyped]
 
             client = redis.Redis.from_url(redis_url, socket_timeout=2, socket_connect_timeout=2)
             client.ping()
-            prefix = _resolve_redis_key_prefix(redis_url)
+            prefix = settings.redis_key_prefix
             return (
                 RedisCoursewareRepository(client, key_prefix=prefix),
                 RedisProductionStatusStore(client, key_prefix=prefix),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            if production:
+                raise RuntimeError("Production courseware Redis unavailable") from exc
     return InMemoryCoursewareRepository(), InMemoryProductionStatusStore()

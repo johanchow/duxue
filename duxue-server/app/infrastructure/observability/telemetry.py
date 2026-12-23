@@ -207,38 +207,56 @@ def _register_runtime_gauges(component: str) -> None:
             unit="1",
             description="Devices whose last heartbeat is currently online in the database.",
         )
-    if component == "worker":
+        # Measure from the API so a stalled or missing consumer cannot hide a backlog.
         meter.create_observable_gauge(
             "duxue.celery.queue.depth",
             callbacks=[_observe_celery_queue],
             unit="1",
-            description="Approximate pending task count in the default Celery queue.",
+            description="Pending Redis messages by queue, excluding reserved and active tasks.",
         )
 
 
 def _observe_online_devices(_options):
-    try:
-        from sqlalchemy import func
+    from sqlalchemy import func
+    from sqlalchemy.exc import SQLAlchemyError
 
-        from .database import SessionLocal
-        from .models import Device
+    from app.infrastructure.persistence.database import SessionLocal
+    from app.infrastructure.persistence.models import Device
+
+    try:
         with SessionLocal() as db:
             count = db.query(func.count(Device.id)).filter(Device.status == "online").scalar() or 0
         return [metrics.Observation(count)]
-    except Exception:
+    except SQLAlchemyError:
         return []
 
 
 def _observe_celery_queue(_options):
-    try:
-        import redis
+    import redis
+    from kombu.transport.redis import Channel
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
 
-        from app.bootstrap.settings import settings
-        client = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=1, socket_timeout=1)
-        # Celery's default Redis transport queue key is `celery`; a custom
-        # queue still has full task traces, while this gauge remains absent.
-        return [metrics.Observation(client.llen(settings.redis_key_prefix + "celery"), {"celery.queue": "celery"})]
-    except Exception:
+    from app.bootstrap.settings import settings
+
+    try:
+        queues = ("celery", "solving")
+        with redis.Redis.from_url(
+            settings.redis_url, socket_connect_timeout=1, socket_timeout=1,
+            retry=Retry(NoBackoff(), 0),
+        ) as client:
+            pipe = client.pipeline(transaction=False)
+            for queue in queues:
+                for priority in Channel.priority_steps:
+                    suffix = f"{Channel.sep}{priority}" if priority else ""
+                    pipe.llen(settings.redis_key_prefix + queue + suffix)
+            depths = pipe.execute()
+            size = len(Channel.priority_steps)
+            return [
+                metrics.Observation(sum(depths[i * size:(i + 1) * size]), _queue_attrs(queue))
+                for i, queue in enumerate(queues)
+            ]
+    except (redis.RedisError, OSError):
         return []
 
 
@@ -249,7 +267,7 @@ def _instrument(*, component: str, app=None, engine=None) -> None:
     if engine is not None:
         from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
         SQLAlchemyInstrumentor().instrument(engine=engine)
-    if component in {"worker", "beat"}:
+    if component in {"worker", "solving-worker", "beat"}:
         from opentelemetry.instrumentation.celery import CeleryInstrumentor
         CeleryInstrumentor().instrument()
     try:
@@ -284,6 +302,7 @@ _batch_total = _meter().create_counter("duxue.batch.total", unit="1")
 _frames = _meter().create_counter("duxue.capture.frames", unit="1")
 _celery_tasks = _meter().create_counter("duxue.celery.tasks", unit="1")
 _celery_duration = _meter().create_histogram("duxue.celery.task.duration", unit="ms")
+_celery_wait = _meter().create_histogram("duxue.celery.queue.wait", unit="ms")
 _asr_sessions = _meter().create_counter("duxue.asr.sessions", unit="1")
 
 
@@ -1206,8 +1225,16 @@ def record_frame(*, result: str) -> None:
     _frames.add(1, attributes={"capture.result": result})
 
 
+def _queue_attrs(queue: str) -> dict[str, str]:
+    return {"celery.queue": queue, "celery.environment": os.getenv("APP_ENV", "development")}
+
+
+def record_celery_wait(*, queue: str, duration_ms: int) -> None:
+    _celery_wait.record(duration_ms, attributes=_queue_attrs(queue))
+
+
 def record_celery_task(*, task: str, result: str, duration_ms: int) -> None:
-    attrs = {"celery.task": task, "celery.result": result}
+    attrs = {"celery.task": task, "celery.result": result, "celery.environment": os.getenv("APP_ENV", "development")}
     _celery_tasks.add(1, attributes=attrs)
     _celery_duration.record(duration_ms, attributes=attrs)
 

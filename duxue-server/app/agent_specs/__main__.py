@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 
@@ -13,16 +14,22 @@ def main():
     args = parser.parse_args()
     if args.command == 'preflight':
         from app.agent_specs import release_runtime
-        from app.bootstrap.settings import settings  # noqa: F401 - load deployment ENV_FILE.
+        from app.bootstrap.settings import (
+            settings,  # noqa: F401 - load deployment ENV_FILE.
+        )
         from app.infrastructure.ai.components import validate_overrides
         validate_overrides()
         candidate = release_runtime.configured_runtime()
-        candidate.restore_cache()
+        # A maintenance release must verify the live Admin, not a previous snapshot.
+        if os.getenv("AGENT_PREFLIGHT_REQUIRE_LIVE") != "1":
+            candidate.restore_cache()
         candidate.tick(acknowledge=False)
         if candidate.current is None:
             reason = candidate.failure_code or 'unavailable'
-            raise RuntimeError(f'Admin配置不可用，保留原运行服务 ({reason})')
-        from app.application.capabilities.tutoring.image_review import require_configuration
+            raise RuntimeError(f'Admin配置不可用 ({reason})')
+        from app.application.capabilities.tutoring.image_review import (
+            require_configuration,
+        )
 
         require_configuration(candidate.current[0]['bundle'])
         print('Admin配置已验证：' + candidate.current[1].digest)

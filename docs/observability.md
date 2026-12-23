@@ -147,9 +147,11 @@ Python 端使用 OTEL Log Bridge，structlog 日志经 OTLP 导出到 Loki，每
 | 指标名 | 类型 | 说明 |
 |--------|------|------|
 | `duxue.ai.inference_duration_seconds` | Histogram | VLM 推理耗时分布 |
-| `duxue.celery.queue_depth` | Gauge | Celery 队列待处理任务数 |
+| `duxue.celery.queue.depth` | Gauge | API 定期合计 `celery` 和 `solving` 各自的 Redis 优先级列表，不含已预取和执行中的任务；Redis 查询失败不报零 |
+| `duxue.celery.queue.wait` | Histogram (ms) | 从生产者发布前到 Worker 开始执行，含传输、预取等待；仅统计已开始且无 ETA 的任务，跨机需对时 |
+| `duxue.celery.tasks` | Counter | 按环境、任务和结果计数；硬超时强杀可能无法执行任务内埋点，需结合 Worker 日志判断 |
 | `duxue.capture.frames_total` | Counter | 接收帧总数（含成功/失败标签） |
-| `duxue.device.online_count` | Gauge | 当前在线设备数（按心跳判定） |
+| `duxue.device.online` | Gauge | 当前在线设备数（按心跳判定） |
 | `duxue.vlm.frames_analyzed_daily` | Counter | **每日实际推理帧数。**第一期不做帧过滤，这个数字直接等于账单，也是判断何时该推进自部署的依据 |
 | `duxue.batch.fallback_ratio` | Gauge | **降级到实时 API 的批次占比。**长期偏高说明 Batch 实际时延不可靠，需重新评估该方案 |
 

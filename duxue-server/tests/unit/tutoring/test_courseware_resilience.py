@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from fastapi import BackgroundTasks
+import pytest
+from fastapi import BackgroundTasks, HTTPException
 
 from app.api.v1 import guardian_courseware as gc_api
 from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
@@ -19,7 +20,7 @@ from app.infrastructure.persistence.mentor_baseline_cache import (
 from app.workers import celery_tasks
 
 
-def test_courseware_dispatch_enqueues_celery_and_falls_back_on_broker_error(monkeypatch):
+def test_courseware_dispatch_enqueues_celery_and_fails_closed(monkeypatch):
     cid = uuid4()
     fake_delay = MagicMock()
     monkeypatch.setenv("COURSEWARE_FORCE_CELERY", "1")
@@ -28,6 +29,7 @@ def test_courseware_dispatch_enqueues_celery_and_falls_back_on_broker_error(monk
 
     bg = BackgroundTasks()
     gc_api._dispatch_initial(
+        commands=gc_api._commands,
         orchestrator=gc_api._orchestrator,
         courseware_id=cid,
         trace_ctx=gc_api.otel_context.get_current(),
@@ -39,17 +41,71 @@ def test_courseware_dispatch_enqueues_celery_and_falls_back_on_broker_error(monk
     assert fake_delay.call_args.kwargs["thread_id"] == "t-1"
     assert len(bg.tasks) == 0
 
-    # If Celery broker fails, gracefully fall back to BackgroundTasks
+    monkeypatch.setattr(gc_api, "settings", SimpleNamespace(app_env="production"))
+    monkeypatch.setenv("COURSEWARE_INLINE_BACKGROUND", "1")
     failing_delay = MagicMock(side_effect=RuntimeError("broker down"))
     monkeypatch.setattr(celery_tasks.produce_courseware_initial, "delay", failing_delay)
-    gc_api._dispatch_initial(
-        orchestrator=gc_api._orchestrator,
-        courseware_id=cid,
-        trace_ctx=gc_api.otel_context.get_current(),
-        thread_id="t-2",
-        background_tasks=bg,
+    commands = MagicMock()
+    with pytest.raises(HTTPException) as error:
+        gc_api._dispatch_initial(
+            commands=commands, orchestrator=gc_api._orchestrator, courseware_id=cid,
+            trace_ctx=gc_api.otel_context.get_current(), background_tasks=bg,
+        )
+    assert error.value.status_code == 503
+    failing_delay.assert_called_once()
+    commands.fail_production.assert_called_once_with(courseware_id=cid, reason_code="initial_dispatch_failed")
+    assert not bg.tasks
+
+
+def test_production_revision_broker_failure_releases_lock_without_thread(monkeypatch):
+    monkeypatch.setattr(gc_api, "settings", SimpleNamespace(app_env="production"))
+    commands = MagicMock()
+    commands.request_revision.return_value = SimpleNamespace(
+        idempotent_replay=False, revision_id="r1", base_version_no=1, started_state_revision=3,
     )
-    assert len(bg.tasks) == 1
+    cid = uuid4()
+    with (
+        patch.object(celery_tasks.produce_courseware_revision, "delay", side_effect=RuntimeError("down")),
+        patch.object(gc_api.threading, "Thread") as thread,
+        pytest.raises(HTTPException) as error,
+    ):
+        gc_api.submit_and_dispatch_revision(
+            commands=commands, orchestrator=gc_api._orchestrator, guardian_id=uuid4(),
+            courseware_id=cid, command_id="edit", instruction="调整字体", base_version_no=1,
+            expected_state_revision=2,
+        )
+    assert error.value.status_code == 503
+    thread.assert_not_called()
+    commands.fail_production.assert_called_once_with(
+        courseware_id=cid, reason_code="revision_dispatch_failed", revision_id="r1",
+    )
+
+
+@pytest.mark.parametrize("url", ["", "redis://redis/0"])
+def test_production_courseware_store_requires_redis(url):
+    from app.infrastructure.persistence import mentor_courseware_store as stores
+
+    config = SimpleNamespace(app_env="production", redis_url=url)
+    with (
+        patch("app.bootstrap.settings.settings", config),
+        patch("redis.Redis.from_url") as connect,
+        pytest.raises(RuntimeError, match="Redis"),
+    ):
+        connect.return_value.ping.side_effect = ConnectionError("down")
+        stores.build_default_courseware_stores()
+    assert connect.call_count == int(bool(url))
+
+
+def test_courseware_deadlines_and_worker_routes():
+    app = celery_tasks.celery_app
+    assert app.conf.worker_prefetch_multiplier == 1
+    router = app.amqp.Router()
+    for task in (celery_tasks.produce_courseware_initial, celery_tasks.produce_courseware_revision):
+        assert router.route({}, task.name)["queue"].name == "celery"
+        assert (task.soft_time_limit, task.time_limit) == (300, 360)
+    assert router.route({}, celery_tasks.SOLVE_TASK_NAME)["queue"].name == "solving"
+    assert app.conf.task_time_limit is None
+    assert app.conf.task_soft_time_limit is None
 
 
 def test_celery_courseware_tasks_delegate_to_orchestrator(monkeypatch):
@@ -163,11 +219,7 @@ def test_redis_courseware_stores_apply_test_acl_key_prefix():
     from app.infrastructure.persistence.mentor_courseware_store import (
         RedisCoursewareRepository,
         RedisProductionStatusStore,
-        _resolve_redis_key_prefix,
     )
-
-    assert _resolve_redis_key_prefix("redis://duxue_test:secret@127.0.0.1:16379/1") == "duxue:test:"
-    assert _resolve_redis_key_prefix("redis://duxue:secret@127.0.0.1:6379/0") == ""
 
     class _DummyRedis:
         def register_script(self, script):
@@ -177,6 +229,6 @@ def test_redis_courseware_stores_apply_test_acl_key_prefix():
     gid = uuid4()
     repo = RedisCoursewareRepository(_DummyRedis(), key_prefix="duxue:test:")
     status_store = RedisProductionStatusStore(_DummyRedis(), key_prefix="duxue:test:")
-    assert repo._key(cid) == f"duxue:test:duxue:mentor_courseware:{cid}"
-    assert repo._cmd_key(gid, "cmd-1") == f"duxue:test:duxue:mentor_courseware_cmd:{gid}:cmd-1"
-    assert status_store._key(cid) == f"duxue:test:duxue:mentor_courseware_status:{cid}"
+    assert repo._key(cid) == f"duxue:test:mentor_courseware:{cid}"
+    assert repo._cmd_key(gid, "cmd-1") == f"duxue:test:mentor_courseware_cmd:{gid}:cmd-1"
+    assert status_store._key(cid) == f"duxue:test:mentor_courseware_status:{cid}"

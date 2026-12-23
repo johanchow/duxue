@@ -1,6 +1,7 @@
 # Merge with docker-compose.yml. Unix socket is the only communication channel.
 services:
   math-engine:
+    profiles: ["api", "worker"]
     image: ${DUXUE_MATH_IMAGE:-duxue-math:local}
     build:
       context: .
@@ -29,6 +30,9 @@ services:
       math-engine:
         condition: service_healthy
   worker:
+    depends_on:
+      math-engine:
+        condition: service_healthy
     environment:
       MATH_ENGINE_SOCKET: /run/math/engine.sock
     volumes: ["math-socket:/run/math:ro"]

@@ -293,7 +293,7 @@ class SqlAlchemyMemoryCommandService:
         changed: list[DerivedSignal] = []
         for signal in self.db.query(DerivedSignal).filter(
             DerivedSignal.status.in_(["candidate", "active", "challenged"])
-        ):
+        ).with_for_update(skip_locked=True):
             if signal.expires_at is not None and signal.expires_at <= at:
                 signal.status = "expired"; signal.last_evaluated_at = at; changed.append(signal)
                 continue

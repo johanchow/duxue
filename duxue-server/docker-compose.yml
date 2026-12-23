@@ -1,3 +1,10 @@
+x-worker-health: &worker-health
+  test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(not 0 <= time.time()-os.stat('/tmp/duxue-worker-heartbeat').st_mtime < 30)"]
+  interval: 15s
+  timeout: 3s
+  start_period: 45s
+  retries: 3
+
 services:
   migrate:
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
@@ -7,42 +14,55 @@ services:
     profiles: ["tools"]
 
   api:
+    profiles: ["api"]
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: uvicorn app.bootstrap.app:app --host 0.0.0.0 --port 8000
+    command: uvicorn app.bootstrap.app:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 60
+    stop_grace_period: 75s
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: api
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     volumes: ["./var/admin:/app/var/admin"]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=9)"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 3
 
   worker:
+    profiles: ["worker"]
+    healthcheck: *worker-health
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: python -m celery -A app.workers.celery_tasks worker -Q celery -l info
+    command: python -m celery -A app.workers.celery_tasks worker -Q celery -c 1 -l info
+    stop_grace_period: 390s
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: worker
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "1"
     volumes: ["./var/admin:/app/var/admin"]
     restart: unless-stopped
 
   solving-worker:
+    profiles: ["worker"]
+    healthcheck: *worker-health
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
-    command: python -m celery -A app.workers.celery_tasks worker -Q solving -c 2 -l info
+    command: python -m celery -A app.workers.celery_tasks worker -Q solving -c 1 -l info
+    stop_grace_period: 390s
     env_file: ${ENV_FILE:-.env}
     environment:
       OTEL_SERVICE_COMPONENT: solving-worker
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "1"
     volumes: ["./var/admin:/app/var/admin"]
     restart: unless-stopped
 
   beat:
+    profiles: ["beat"]
     image: ${DUXUE_SERVER_IMAGE:-duxue-server:local}
     build: .
     command: python -m celery -A app.workers.celery_tasks beat -l info

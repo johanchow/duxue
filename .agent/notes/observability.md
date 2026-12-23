@@ -1,5 +1,7 @@
 # 可观测与评测运行
 
+- 2026-12-23 双队列[指标口径](../../docs/observability.md#41-duxue-serverfastapi--celery)：由 API 观测队列深度，避免 Worker 退出后丢失积压信号；调度任务未执行不等同 Beat 宕机。告警模板未在线导入验收。
+
 事实源：[observability](../../docs/observability.md) §7.1、[eval-offline](../../docs/technical/eval-offline.md)。
 
 ## 目标

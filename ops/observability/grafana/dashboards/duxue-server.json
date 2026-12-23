@@ -47,7 +47,7 @@
       "id": 7,
       "title": "Celery task failures",
       "type": "timeseries",
-      "targets": [{"refId": "A", "expr": "sum by (celery_task) (rate(duxue_celery_tasks_total{celery_result=\"error\"}[$__rate_interval]))"}]
+      "targets": [{"refId": "A", "expr": "sum by (celery_environment, celery_task) (rate(duxue_celery_tasks_total{celery_result=\"error\"}[$__rate_interval]))"}]
     },
     {
       "id": 8,
@@ -57,9 +57,16 @@
     },
     {
       "id": 9,
-      "title": "Celery default queue depth",
+      "title": "Celery pending messages by queue",
       "type": "timeseries",
-      "targets": [{"refId": "A", "expr": "sum by (celery_queue) (duxue_celery_queue_depth)"}]
+      "targets": [{"refId": "A", "expr": "max by (celery_environment, celery_queue) (duxue_celery_queue_depth)"}]
+    },
+    {
+      "id": 13,
+      "title": "Celery mean enqueue-to-start delay",
+      "type": "timeseries",
+      "fieldConfig": {"defaults": {"unit": "ms"}},
+      "targets": [{"refId": "A", "expr": "sum by (celery_environment, celery_queue) (rate(duxue_celery_queue_wait_milliseconds_sum[$__rate_interval])) / sum by (celery_environment, celery_queue) (rate(duxue_celery_queue_wait_milliseconds_count[$__rate_interval]))"}]
     },
     {
       "id": 10,

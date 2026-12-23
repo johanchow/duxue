@@ -14,16 +14,13 @@ import time
 from typing import Any, Sequence
 
 from app.contexts.tutoring.domain.mentor_courseware import VerificationBaseline
-from app.infrastructure.persistence.mentor_courseware_store import (
-    _resolve_redis_key_prefix,
-    _resolve_redis_url,
-)
+from app.infrastructure.persistence.mentor_courseware_store import _resolve_redis_url
 
 logger = logging.getLogger(__name__)
 
 BASELINE_CACHE_TTL_SECONDS = 30 * 60
 _MAX_IN_MEMORY_ENTRIES = 64
-_KEY_PREFIX = "duxue:mentor_baseline_cache:"
+_KEY_PREFIX = "mentor_baseline_cache:"
 
 _lock = threading.Lock()
 _memory_cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -46,8 +43,10 @@ def _get_redis():
 
                 client = redis.Redis.from_url(url, socket_timeout=2, socket_connect_timeout=2)
                 client.ping()
+                from app.bootstrap.settings import settings
+
+                _redis_key_prefix = settings.redis_key_prefix
                 _redis_client = client
-                _redis_key_prefix = _resolve_redis_key_prefix(url)
             except Exception:
                 _redis_client = None
                 _redis_key_prefix = ""

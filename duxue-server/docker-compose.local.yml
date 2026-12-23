@@ -1,9 +1,9 @@
-# Docker Desktop reaches the local SSH tunnel through host.docker.internal.
+# Docker Desktop reaches the local test Redis through host.docker.internal.
 x-debug-environment: &debug-environment
   APP_ENV: test
   REDIS_URL: ""
   REDIS_HOST: host.docker.internal
-  REDIS_PORT: "16379"
+  REDIS_PORT: ${REDIS_PORT:?Start the local test Redis first}
   REDIS_DB: "1"
   REDIS_USERNAME: duxue_test
   REDIS_PASSWORD: ${REDIS_PASSWORD:?Set the debug Redis password in .env}

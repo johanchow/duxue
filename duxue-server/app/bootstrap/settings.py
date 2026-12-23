@@ -41,6 +41,8 @@ def _integer(name: str, default: str) -> int:
 class Settings:
     tutoring_assessment_mode: str = os.getenv("TUTORING_ASSESSMENT_MODE", "off").lower()
     database_url: str = _required("DATABASE_URL").replace("postgresql+asyncpg://", "postgresql+psycopg://")
+    db_pool_size: int = _integer("DB_POOL_SIZE", "5")
+    db_max_overflow: int = _integer("DB_MAX_OVERFLOW", "3")
     secret_key: str = os.getenv("JWT_SECRET_KEY", "").strip() or os.getenv("SECRET_KEY", "").strip()
     access_token_minutes: int = _integer("ACCESS_TOKEN_MINUTES", "15")
     refresh_token_days: int = _integer("REFRESH_TOKEN_DAYS", "30")
@@ -190,32 +192,43 @@ class Settings:
         redis = urlsplit(self.redis_url)
         postgres = urlsplit(self.database_url)
         database = unquote(postgres.path.lstrip("/"))
-        if database == "duxue-prod" and (
-            self.app_env != "production" or redis.path not in {"", "/", "/0"} or "db" in parse_qs(redis.query)
+        if not self.app_env.isascii() or not self.app_env.isalnum() or self.app_env == "prod":
+            raise ConfigurationError("Invalid APP_ENV for Redis namespace; use production for prod")
+        username = unquote(redis.username or "")
+        if (database == "duxue-prod" or username == "duxue_prod") and not (
+            self.app_env == "production"
+            and database == "duxue-prod"
+            and "dbname" not in parse_qs(postgres.query)
+            and redis.scheme in {"redis", "rediss"}
+            and username == "duxue_prod"
+            and redis.password
+            and redis.path == "/0"
+            and not redis.query
         ):
-            raise ConfigurationError("Production PostgreSQL requires APP_ENV=production and Redis /0")
-
-        shared_debug = database == "duxue-test" or redis.username == "duxue_test"
+            raise ConfigurationError("Production requires duxue-prod and authenticated duxue_prod on Redis /0")
+        shared_debug = database == "duxue-test" or username == "duxue_test"
         if shared_debug and not (
             self.app_env == "test"
             and postgres.scheme.startswith("postgresql")
             and database == "duxue-test"
             and "dbname" not in parse_qs(postgres.query)
             and redis.scheme in {"redis", "rediss"}
-            and redis.username == "duxue_test"
+            and username == "duxue_test"
+            and redis.password
             and redis.path == "/1"
             and not redis.query
         ):
             raise ConfigurationError("Shared debug Redis requires APP_ENV=test, duxue-test PostgreSQL and duxue_test on Redis /1")
-        if shared_debug and any(
+        if any(
             os.getenv(key) not in {None, "", self.redis_url}
             for key in ("CELERY_BROKER_URL", "CELERY_RESULT_BACKEND", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
         ):
-            raise ConfigurationError("Shared debug Celery endpoints must match the validated Redis URL")
+            raise ConfigurationError("Celery endpoints must match the validated Redis URL")
 
     @property
     def redis_key_prefix(self) -> str:
-        return "duxue:test:" if urlsplit(self.redis_url).username == "duxue_test" else ""
+        environment = "prod" if self.app_env == "production" else self.app_env
+        return f"duxue:{environment}:"
 
 
 settings = Settings()

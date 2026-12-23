@@ -1,5 +1,25 @@
 # 平台
 
+- 2026-12-23 [首次拆机](../../docs/deployment.md#深圳维护窗口操作)：候选镜像预检与停服分离，未明确选择模式必须拒绝执行。旧 API/Web 的维护标记与 Admin 分开，否则切换后重新开放 Admin 会让 DNS 缓存用户访问已退役的上游。
+
+- 2026-12-23 [深圳入口检查](../../docs/deployment.md#深圳维护窗口操作)：新 API 仅主域及 `create` 共用证书。`/run` 挂载为 `noexec`，不能直接存放可执行 Certbot 钩子。计时器启动不代表能续期，切流后需切换验证方式并演练。首次 `prepare` 前注意初始化维护标记。
+
+- 2026-12-23 [三机预检](../../docs/deployment.md#三当前需要改造的事项checklist)：候选配置与运行配置分开；Compose 静态检查不验证镜像拉取和容器运行。工作流校验 `main` 不等于 GitHub 环境已限制分支。
+
+- 2026-12-23 [逻辑库分配](../../docs/deployment.md#本地调试与测试环境约定)：默认账号不再通过业务库启动校验；逻辑库编号不能替代频道前缀。三机独立验证托管账号不等于服务已切换，首次切换按[部署清单](../../docs/deployment.md#三当前需要改造的事项checklist)执行。
+
+- 2026-12-23 [Redis 隔离与验收](../../docs/deployment.md)：发布排空检查与应用必须使用同一命名空间；托管实例账号不是按键隔离的 ACL，未验证权限时不能给本地分发生产实例的读写账号。
+
+- 2026-12-23 [深圳维护窗口](../../docs/deployment.md#深圳维护窗口操作)：三份构建成功不等于上线；只以统一发布结果与线上验收为准。发版预检须实时访问 Admin，业务运行仍保留 last-good 恢复。角色脚本未在 ECS 上执行，首次拆机、维护开关及备份需先核实。共享部署公钥不等于共享主机密钥；本机 SSH 成功也不能证明 Actions Secret 匹配。初始化验收见[部署清单](../../docs/deployment.md#三当前需要改造的事项checklist)。
+
+- 2026-12-23 [部署清单第 3、4 项](../../docs/deployment.md#三当前需要改造的事项checklist)：行锁在提交时释放，批内报告函数不得自行 commit；丢失付费提交回执后不能按“未提交”重试。Server 需显式选择 Compose profile，Admin 私网叠加文件尚未接入单机流水线。
+
+- 2026-12-23 [三节点部署清单](../../docs/deployment.md#三当前需要改造的事项checklist) 第 6–8 项完成仓库基线。课件入队异常不代表消息未送达；禁止本机补跑。Compose 2.29.2 不识别 Web 网络 `gw_priority`，不应删除网络约束绕过校验。
+
+- 2026-12-23 [维护窗口发布](../../docs/deployment.md#24-维护窗口发布目标流程)：不兼容迁移后仅回退镜像可能无法启动；当前自动发布工作流尚未实现维护窗口门禁。
+
+- 2026-12-23 [双队列部署基线](../../docs/deployment.md#三当前需要改造的事项checklist)：预取限制不能抢占已运行的课件任务；按短任务等待和业务时效决定是否拆队列。Compose 配置通过不等于三机已切流。
+
 - 2026-12-14 移除代码层按 `DEPLOY_REGION` 隐式猜测供应商的兜底分支（51 passed + `ruff` 通过）：
   - `settings.py`（`AI_DEFAULT_PROVIDER`）、`captcha.py`（`CAPTCHA_PROVIDER`，并恢复 `_client` 命名修复 `test_guardian_captcha.py`）、`identity.py`（`SMS_PROVIDER`）全部改为纯环境变量显式驱动，消除「`.env.prod.cn` / `.env.prod.us` / 代码兜底」三套维护问题；`.env.example` 与本机 `.env` 显式补齐 `DEPLOY_REGION`、`AI_DEFAULT_PROVIDER`、`CAPTCHA_PROVIDER`、`SMS_PROVIDER`、`IMAGE_PROVIDER`。
 
@@ -151,6 +171,8 @@
 - DDD 管业务语义与用例事务。Workflow 的节点、恢复、模型失败由 agent 设计管。
 
 ## 注意
+
+- ECS 根盘满时，`/var/lib/containerd` 占用约 30 GiB。经授权按旧发布 SHA 删除 18 个镜像标签，逐项核对容器引用并保留当前、在途与最近回滚版本。根盘从 100% 降到 61%，可用 14.8 GiB，业务 API 健康检查通过。镜像实际释放量以主机 `df` 为准。
 
 - 2026-12-22，Deploy Server `50947150576` 在 `cf978a7` 通过 R17 预检和公网健康检查。先备份正式 Admin 管理库并校验生产草稿，待新版 Server 上线后将测试 cn R33 原包发布为正式 cn R18。两边发布包和 digest `2c104cdbdf39…` 一致，正式校验零契约漂移，5 个实例回执加载 R18。证据和备份在忽略目录 `duxue-server/var/qa/admin-promotion-20261222.Sd9uuG/`。
 
@@ -319,7 +341,7 @@
 - 2026-11-22 基于测试 Admin 工作草稿 `da210b2f-d24e-40cf-9e4f-db60ef3c99e5`（rev 19）运行 `scripts/upgrade_tutoring_turn.py` 并通过 `config:import-upgrade` 升级写入 rev 20，回读校验一致（`digest: 6b8b7a6aa52b22de05ca9604ab2f5b6e7597a402c336a8dbba12e5fd7a8caa2f`；仅 `workflows/tutoring.json` 变更：`execution="turn_graph"`、`rollout_percent=0`、27 节点 30 边，未发布）。确认 `tutoring.science` 已严格覆盖旧 `tutoring.math` 全部操作，不对 Admin 执行 `upgrade_math_bundle.py`（该脚本本身无未提交改动，仅保留供 11 项现有单测/契约测试构造夹具）。
 - 2026-11-22 优化 `duxue-admin` 答疑流程图纯展示层（不改动服务端契约与配置摘要）：`tutoring` 主图默认折叠非控制流 `parent` 虚线归属节点并提供一键切换开关；`tutoring-retry` 子图页面上方增加可点击「单次尝试内部管道」卡片条（直达 `tutoring.turn`、`tutoring.exit_gate` 和 `tutoring-vet`）；补齐 `tutoring` 与 `tutoring-retry` 全部分支 `condition_id` 的中文标签与触发条件说明。`workflow-graph.test.ts` 20/20、`typecheck` 与 `next build` 全通过。
 
-- 2026-11-22 本地调试与 ECS 正式服务共用标准 Redis，测试账号、逻辑库、Kombu 和结果前缀、SSH 隧道与旧队列处理见[部署记录](../../docs/deployment.md#本地调试共用-ecs-redis)。实测 `PSUBSCRIBE` 需要准确授权订阅模式；仅凭认证 PING 无法验收 worker。
+- 2026-12-23 [本地独立 Redis](../../docs/deployment.md#本地调试与测试环境约定) 已替代原共用 SSH 隧道。Kombu `PSUBSCRIBE` 需要精确授权订阅模式；仅凭认证 PING 无法验收 worker。
 
 - 2026-11-23 答疑生成子流程统一为 `tutoring.model_loop`，父节点按同名 ref 进入。改名涉及完整配置文件清单、固定发布的运行绑定及 trace 节点前缀；历史发布仍按自身标识加载。测试 Admin 以 R14 为基线导入工作草稿 revision 2，迁移方法见[配置快照导入导出](../../duxue-admin/README.md#配置快照导入导出)。
 

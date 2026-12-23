@@ -1,0 +1,9 @@
+# Opt-in only on the Schedule host. Keep loopback for Nginx and deploy checks.
+services:
+  admin:
+    ports:
+      - "${ADMIN_VPC_IP:?Schedule private IPv4 required}:3021:3000"
+    networks: !override
+      default: {}
+networks: !override
+  default: {}

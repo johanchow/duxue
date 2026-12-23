@@ -10,6 +10,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 
 def main():
@@ -52,7 +53,9 @@ def main():
         from app.agent_specs import release_runtime
         from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
         from app.agent_specs.catalog import load_catalog
-        from app.bootstrap.app import app
+        # This fixture isolates Admin HTTP/cache recovery, not Redis availability.
+        with patch("redis.Redis.ping", return_value=True):
+            from app.bootstrap.app import app
         from app.infrastructure.ai.components import COMPONENTS
 
         try:
@@ -80,6 +83,12 @@ def main():
                 assert COMPONENTS.get('companion.intent').prompt.text.endswith('Smoke version.')
                 assert load_catalog().spec('reflection').edges[0].target == 'END'
                 state['available'] = False
+                strict = subprocess.run(
+                    [sys.executable, '-m', 'app.agent_specs', 'preflight'],
+                    env={**os.environ, 'AGENT_PREFLIGHT_REQUIRE_LIVE': '1'},
+                    capture_output=True, text=True, check=False,
+                )
+                assert strict.returncode != 0 and 'admin_http_503' in strict.stderr, strict.stderr
                 runtime.tick()
                 assert runtime.current[1].digest == replacement['digest']
                 assert client.get('/health').status_code == 200

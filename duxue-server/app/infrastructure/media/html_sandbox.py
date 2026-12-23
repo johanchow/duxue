@@ -1250,6 +1250,11 @@ def prerun_html_sandbox(
             teaching_mode=teaching_mode,
         )
 
+    if os.getenv("APP_ENV", "").strip().lower() in {"production", "prod"}:
+        return SandboxPrerunResult(
+            passed=False, errors=("生产环境缺少 HTML 沙箱连接",), stage="sandbox_transport"
+        )
+
     # Local development uses the same process watchdog as the dedicated UDS container.
     from html_sandbox_executor.server import WarmChromiumWorker
 

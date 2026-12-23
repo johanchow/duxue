@@ -3,16 +3,14 @@
 #
 # 执行顺序：
 #   1. 从本机测试 Admin 导出指定 Release（或 --draft）并校验摘要
-#   2. [可选 --wait-deploy] 等待 GitHub Actions 最新 Deploy Admin (main) 完成
+#   2. [可选 --wait-deploy] 等待深圳维护窗口发布完成
 #   3. 备份正式 Admin 数据库并验证归档可读（pg_restore --list）
 #   4. 通过正式 Admin 容器 stage-promotion 写入并校验正式草稿（此时不切发布指针）
-#   5. [可选 --wait-deploy] 等待 GitHub Actions 最新 Deploy Server (main) 完成
+#   5. 确认晋升期间没有更换发布目录
 #   6. 通过正式 Admin 容器 activate-promotion 切换发布指针并核对在线实例 loaded 回执（失败自动回滚）
 #
 # 用法示例：
-#   PROD_ECS_SSH=duxue@api.duxuelai.xyz bash scripts/promote_prod_config.sh --release R33 --wait-deploy
-#   PROD_ECS_SSH=duxue@api.duxuelai.xyz bash scripts/promote_prod_config.sh --release R33
-#   PROD_ECS_SSH=duxue@api.duxuelai.xyz bash scripts/promote_prod_config.sh --release R33 --stage-only
+#   PROD_ECS_SSH=duxue@47.107.176.107 bash scripts/promote_prod_config.sh --release R33 --wait-deploy
 
 set -euo pipefail
 
@@ -110,7 +108,7 @@ if [[ -n "${RELEASE_REF}" && "${USE_DRAFT}" -eq 1 ]]; then
   exit 1
 fi
 if [[ -z "${SSH_TARGET}" ]]; then
-  echo "❌ 请通过环境变量 PROD_ECS_SSH 或参数 --ssh-target 指定正式 ECS 地址（例如 duxue@api.duxuelai.xyz）。" >&2
+  echo "❌ 请通过 PROD_ECS_SSH 或 --ssh-target 指定 Schedule 地址。" >&2
   exit 1
 fi
 
@@ -133,8 +131,8 @@ wait_github_workflow() {
   local run_info
   run_info="$(gh run list --workflow "${workflow_file}" --branch main --limit 1 --json databaseId,status,conclusion,headSha --jq '.[0] | "\(.databaseId) \(.status) \(.conclusion // "") \(.headSha[0:7])"')"
   if [[ -z "${run_info}" || "${run_info}" == "   " ]]; then
-    echo "⚠️ 未找到 ${workflow_file} 在 main 的运行记录，跳过等待。"
-    return 0
+    echo "未找到 ${workflow_file} 在 main 的运行记录，中止晋升。" >&2
+    return 1
   fi
   local run_id status conclusion sha
   read -r run_id status conclusion sha <<<"${run_info}"
@@ -171,10 +169,19 @@ echo "✅ 已导出测试快照：source=${SOURCE_LABEL}, region=${REGION}, dige
 
 if [[ "${WAIT_DEPLOY}" -eq 1 ]]; then
   echo "🔎 [2/6] 确认正式 Admin 与 Executor 已升级到最新 main..."
-  wait_github_workflow "admin-deploy.yml" "Deploy Admin"
+  wait_github_workflow "production-cn.yml" "Deploy CN maintenance"
 else
-  echo "⏭️ [2/6] 跳过等待 Deploy Admin（未传 --wait-deploy）。"
+  echo "⏭️ [2/6] 跳过等待维护发布（未传 --wait-deploy）。"
 fi
+
+ACTIVE=$(ssh ${SSH_OPTS} -p "$SSH_PORT" "$SSH_TARGET" \
+  'test ! -e /var/www/duxue-maintenance/active && readlink -e /home/duxue/current-cn')
+[[ $ACTIVE =~ ^/home/duxue/releases/[a-f0-9]{40}-[0-9]+-[0-9]+$ ]]
+ADMIN_COMPOSE="test ! -e /var/www/duxue-maintenance/active
+   test \"\$(readlink -e /home/duxue/current-cn)\" = '$ACTIVE'
+   set -a && . '$ACTIVE/images.env' && set +a
+   ADMIN_VPC_IP=172.27.54.16 docker compose -p duxue-admin --env-file .env.prod \
+     -f '$ACTIVE/duxue-admin/deploy/docker-compose.yml' -f '$ACTIVE/duxue-admin/deploy/docker-compose.schedule.yml' run --rm --no-deps -T admin"
 
 if [[ "${SKIP_BACKUP}" -eq 0 ]]; then
   echo "💾 [3/6] 备份正式 Admin 数据库并校验归档..."
@@ -208,8 +215,7 @@ fi
 STAGE_OUT="$(ssh ${SSH_OPTS} -p "${SSH_PORT}" "${SSH_TARGET}" \
   "set -euo pipefail
    cd '${REMOTE_ADMIN_DIR}'
-   set -a && . ./images.env && set +a
-   docker compose --env-file .env.prod -f docker-compose.yml run --rm --no-deps -T admin \
+   ${ADMIN_COMPOSE} \
      node ops/setup.cjs stage-promotion - ${STAGE_FLAGS}" < "${SNAPSHOT_FILE}")"
 echo "   stage 结果：${STAGE_OUT}"
 
@@ -224,12 +230,7 @@ if [[ "${STAGE_ONLY}" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "${WAIT_DEPLOY}" -eq 1 ]]; then
-  echo "🔎 [5/6] 等待正式新版 Server 部署上线后再切换发布指针..."
-  wait_github_workflow "server-deploy.yml" "Deploy Server"
-else
-  echo "⏭️ [5/6] 跳过等待 Deploy Server（未传 --wait-deploy）。"
-fi
+echo "🔎 [5/6] 激活前将再次核对当前发布目录。"
 
 echo "🚀 [6/6] 切换正式发布指针并核对在线实例加载回执..."
 ACTIVATE_FLAGS="--digest ${DIGEST} --region ${REGION} --wait-seconds ${WAIT_SECONDS} --min-instances ${MIN_INSTANCES}"
@@ -240,8 +241,7 @@ fi
 ACTIVATE_OUT="$(ssh ${SSH_OPTS} -p "${SSH_PORT}" "${SSH_TARGET}" \
   "set -euo pipefail
    cd '${REMOTE_ADMIN_DIR}'
-   set -a && . ./images.env && set +a
-   docker compose --env-file .env.prod -f docker-compose.yml run --rm --no-deps -T admin \
+   ${ADMIN_COMPOSE} \
      node ops/setup.cjs activate-promotion ${ACTIVATE_FLAGS}")"
 echo "   activate 结果：${ACTIVATE_OUT}"
 echo "🎉 正式配置晋升与实例回执核验全部通过！(region=${REGION}, digest=${DIGEST})"

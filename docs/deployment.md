@@ -1,323 +1,266 @@
-# 部署与 CI/CD
+# 读学系统 — 部署架构与发布规范
 
-仓库是 monorepo，GitHub Actions 工作流统一位于根目录 `.github/workflows/`：
+> 本文定义深圳三节点目标架构与发布规范。仓库已提供 `production-cn.yml` 维护窗口入口，尚未完成首次三机切换。第三章勾选项仅表示仓库实现，不代表线上验收。
+
+---
+
+## 一、部署原则
+
+按[项目约定](../AGENTS.md#铁律不可违反)，测试期只维护当前契约。发布选在无用户使用的维护窗口，上线后也接受短暂停机。不引入 K8s、蓝绿切流、滚动发布或常驻备用 API。
+
+1. **有状态底座全部托管，容器内不自建数据库与缓存**
+   - PostgreSQL、Redis、对象存储均使用阿里云托管服务（RDS、云数据库 Redis 7.0 主备版、OSS），把主备切换、持久化、备份与硬件故障隔离交给云厂商。
+   - **选型红线**：云 Redis 必须使用支持完整命令集（`BRPOP`、Lua、Pub/Sub）的**标准主备版**，禁止使用命令受限的 Tair Serverless KV。
+2. **在线流量与重计算异步任务物理隔离**
+   - 在线 HTTP / SSE / WebSocket（ASR）请求与耗时长的异步任务（Playwright 课件渲染、解题、VLM 观察分析）部署在不同 ECS，避免重任务 CPU/内存尖峰拖慢或 OOM 击穿在线 API。
+3. **调度全局单点、Worker 可横扩、任务必须幂等**
+   - `celery beat` 全局只运行 **1 个实例**（或未来升级基于 Redis 锁的主备调度器），避免定时任务重复派发。
+   - 不假定消息只执行一次或一定重投。数据库并发领取需原子互斥，任务中断后按持久化状态核对；付费请求结果未知时先对账。
+4. **安全沙箱按需 Sidecar，坚持内核级断网隔离**
+   - `html-sandbox` 与 `math-engine` 保持 `network_mode: none` + `read_only: true` + `cap_drop: [ALL]`，仅通过同机本地 Unix Domain Socket 通信，不改造成跨机 TCP 服务。
+   - **按实际调用链精简部署**：`html-sandbox`（1.5 GiB）仅用于异步课件渲染，**只在 Worker 节点部署**；`math-engine`（轻量化）在 API 同步答疑与 Worker 异步解题中均会调用，在两个节点各跑一个无状态 Sidecar。
+5. **内网通信与最小公网暴露面**
+   - 节点之间、节点到 RDS / Redis / OSS 全部走**同 VPC 内网地址**（免公网流量费、低延迟）。
+   - Worker 节点不暴露任何业务公网端口；Admin 内部配置接口（`/api/internal/`）仅对 VPC 私网开放，公网 Nginx 一律拒绝。
+6. **停服后单点迁移**
+   - 测试期允许不兼容的 Schema 变更，保留版本化迁移和恢复路径。业务库由 Schedule 单次执行 `alembic upgrade head`，管理库独立迁移。旧进程停止后才改库，不能假设旧镜像能读新库。
+
+---
+
+## 二、多节点部署架构
+
+### 2.1 三节点目标架构图
+
+全部计算与托管资源均位于 **阿里云 华南1（深圳） · VPC `vpc-wz9qrngh6gifk6fugxx3y`**：
+
+```mermaid
+flowchart TB
+    subgraph Client["公网用户与设备"]
+        App["读学 App / 浏览器"]
+        Gateway["家庭采集网关<br/>(duxue-gateway)"]
+    end
+
+    subgraph VPC["阿里云 华南1（深圳） · VPC vpc-wz9qrngh6gifk6fugxx3y"]
+        subgraph ECS1["① duxue-api（2C4G · Ubuntu 24.04 · 47.112.196.243）"]
+            Nginx1["Nginx (443 HTTPS / WSS / SSE)"]
+            Web["duxue-web (Next.js :3031)"]
+            API["duxue-server api (FastAPI :8000)"]
+            Math1["math-engine Sidecar<br/>(network_mode: none)"]
+            Nginx1 --> Web & API
+            Web -- "本机 Docker 内网" --> API
+            API -. "Unix Socket" .-> Math1
+        end
+
+        subgraph ECS2["② duxue-computer（2C4G · Ubuntu 24.04 · 私网 172.27.48.1）"]
+            Worker["celery worker (-Q celery)"]
+            Solver["solving-worker (-Q solving)"]
+            Sandbox["html-sandbox Sidecar<br/>(Playwright · 1.5GiB · 无网)"]
+            Math2["math-engine Sidecar<br/>(无网)"]
+            Worker -. "Unix Socket" .-> Sandbox
+            Worker & Solver -. "Unix Socket" .-> Math2
+        end
+
+        subgraph ECS3["③ duxue-schedule（2C2G · Ubuntu 26.04）"]
+            Nginx3["Nginx (admin.duxuelai.xyz :443)"]
+            Admin["duxue-admin (:3021)<br/>+ executor (:8011)"]
+            Beat["celery beat（全局唯一）"]
+            Migrate["alembic upgrade head<br/>（发版单次迁移入口）"]
+            Nginx3 --> Admin
+        end
+
+        subgraph Managed["阿里云全托管底座（全部走 VPC 内网）"]
+            RDS[("阿里云 RDS PostgreSQL<br/>duxue-prod + duxue-admin-prod")]
+            Redis[("阿里云 Redis 7.0 标准主备版<br/>Celery Broker · 缓存 · 状态 · 限流")]
+            OSS[("阿里云 OSS<br/>业务 Bucket + 摄像头 Bucket")]
+        end
+    end
+
+    subgraph External["外部云服务 / SaaS"]
+        AI["大模型 / ASR / TTS / LiveTalk<br/>(DashScope · Bedrock)"]
+        AuthSvc["阿里云人机验证 Captcha · 短信 PNVS"]
+        Obs["可观测性（Grafana / Loki / Tempo / Langfuse）"]
+    end
+
+    App -- "HTTPS / WSS<br/>duxuelai.xyz · create.duxuelai.xyz" --> Nginx1
+    Gateway -- "HTTPS" --> Nginx1
+    App & Gateway -. "公网预签名 URL 直传/下载" .-> OSS
+
+    API & Worker & Solver & Admin & Migrate -- "VPC 内网 5432" --> RDS
+    API & Worker & Solver & Beat -- "VPC 内网 6379" --> Redis
+    API & Worker & Solver -- "OSS 内网 Endpoint" --> OSS
+    API & Worker & Solver -- "VPC 私网 :3021 + Internal Token<br/>(每 30s 拉取 Agent Release)" --> Admin
+
+    API & Worker & Solver --> AI
+    API --> AuthSvc
+    API & Worker & Solver & Beat --> Obs
+```
+
+### 2.2 基础设施与节点职责清单
+
+#### 托管云资源（直接购买，免维护）
+
+| 资源 | 规格 / 用途 | 连接方式 |
+|---|---|---|
+| **阿里云 RDS PostgreSQL** | 主备高可用版；承载业务库 `duxue-prod` 与管理库 `duxue-admin-prod` | VPC 内网 `5432`，白名单放行 3 台 ECS 私网段 |
+| **阿里云 Redis 7.0** | 云原生标准版（1 GB，1 主 1 备）；承载 Celery Broker、课件状态缓存、限流与未来 Web Session | VPC 内网 `6379`，DB `/0`，密码认证 + ECS 安全组授权 |
+| **阿里云 OSS** | 业务对象 Bucket、摄像头帧 Bucket（`OSS_BUCKET_CAMERA`）、公开下载页 Bucket（`duxue-download-page`） | 服务端走深圳内网 Endpoint（`oss-cn-shenzhen-internal.aliyuncs.com`）；客户端走公网预签名 URL 直传 |
+
+#### 自建 ECS 节点（3 台按职责拆分）
+
+| 节点名称 | 规格与系统 | 对外域名 | 运行容器 | 关键资源与安全配置 |
+|---|---|---|---|---|
+| **`duxue-api`** | 2C4G `ecs.e-c1m2.large`<br/>Ubuntu 24.04 | `duxuelai.xyz`<br/>`create.duxuelai.xyz` | `Nginx`、`duxue-web`、`duxue-server api`、`math-engine` | 不部署 `html-sandbox`（省 1.5 GiB 内存）、不跑 Worker/Beat；开启 **4G Swap**；公网仅开 `80/443`。 |
+| **`duxue-computer`** | 2C4G `ecs.e-c1m2.large`<br/>Ubuntu 24.04 | 无 | `worker` (`-Q celery -c 1`)、`solving-worker` (`-Q solving -c 1`)、`html-sandbox`、`math-engine` | 公网不开任何业务端口；**必须开启 4G Swap**；`html-sandbox` 保持 `mem_limit: 1536m`。 |
+| **`duxue-schedule`** | 2C2G Ubuntu 26.04 | `admin.duxuelai.xyz` | `Nginx`、`duxue-admin`、`executor`、`celery beat` | 全局唯一 Beat 与迁移执行机；公网业务仅开 `443`（拒绝 `/api/internal/`）；**VPC 私网对另外两台放行 `3021`** 供拉取配置；切换完成后下线本机旧 `duxue-redis` 容器。 |
+
+2026-12-23 核实的公网 / 私网地址（三机均已通过本机 `duxue` 账号严格主机校验 SSH 登录）：
+- API：`47.112.196.243` / `172.27.48.2`。
+- Computer：`47.112.208.176` / `172.27.48.1`。
+- Schedule：`47.107.176.107` / `172.27.54.16`。
+
+### 2.3 跨节点核心环境变量约定
+
+3 台 ECS 的 `/home/duxue/duxue-server/.env.prod`（权限 `0600`，不提交 Git）须保持底座配置一致：
+
+| 变量 | 生产取值约定 |
+|---|---|
+| `APP_ENV` | `production` |
+| `DATABASE_URL` | 阿里云 RDS 内网地址，库名 `duxue-prod` |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` / `REDIS_USERNAME` / `REDIS_PASSWORD` | 阿里云 Redis 7.0 内网地址、`6379`、[逻辑库与专用账号](#本地调试与测试环境约定)、独立密码。使用分项配置时留空 `REDIS_URL` |
+| `STORAGE_BACKEND` | `oss`（多节点生产严禁使用 `local`） |
+| `OSS_ENDPOINT_INTERNAL` | `https://oss-cn-shenzhen-internal.aliyuncs.com` |
+| `AGENT_CONFIG_SOURCE` | `admin` |
+| `AGENT_CONFIG_SOURCE_URL` | `http://172.27.54.16:3021/api/internal` |
+| `AGENT_ADMIN_INTERNAL_TOKEN` | 与 `duxue-admin` 一致的 ≥32 位随机密钥 |
+| `AGENT_CONFIG_CACHE` | `/app/var/admin/last-good.json`（每台各自持久化本地目录 `./var/admin:/app/var/admin`） |
+
+### 2.4 维护窗口发布（目标流程）
+
+1. **窗口前准备**：确定同一批次的镜像摘要、配置与迁移版本，在各机提前拉取并检查依赖连通性。涉及不兼容变更时同步准备 Web、App、网关等受影响端；确认备份、恢复步骤和窗口时长。准备失败不动运行版本。
+2. **停止新任务**：公网入口进入维护状态（503），停止唯一 Beat，关闭 API、Web 和其他生产者；保留 Worker 及其依赖，核对在途、已预取、延迟和排队任务。排空或逐项确认可恢复后再停 Worker、沙箱及需更新的 Admin。无人在线不代表后台无任务；无法安全排空则推迟迁移。
+3. **迁移与预检**：按第一章执行所需迁移。先启动或确认 Admin 与 executor，就绪后核对目标 Active Release。各使用配置的节点分别用目标镜像及本机挂载运行 `python -m app.agent_specs preflight`，核对版本与摘要、预热 `last-good.json`，不能用 Schedule 的结果代替其他节点。
+4. **启动与验收**：先启动本机沙箱，再启动两个 Worker、API 和 Web。通过内网或本机验证就绪、两队列实际消费、配置加载与关键请求；最后启动唯一 Beat，确认调度正常后解除维护。仅更新独立静态资源不要求整站停服。
+5. **失败处理**：停服后验收失败保持维护，停止继续派发。若未改变数据契约，可恢复上一组镜像与配置；否则优先修复当前版本，必要时经确认恢复匹配的备份和镜像，禁止仅自动回退旧镜像或自动降库。
+
+**首次拆机**：按上述顺序停止原单机服务，核对旧 Redis 的任务与业务状态后，统一切换托管 Redis，无双写或旧消息适配。测试 Web 会话可重新登录；不默认清库、删卷或丢弃未完成任务。提前核对 DNS TTL 与证书，新入口通过指定域名的本机冒烟后再改两条 A 记录；旧入口在缓存过渡期仅返回维护提示。DNS 生效时间与日常重启窗口分开估算。
+
+---
+
+## 三、当前需要改造的事项（Checklist）
+
+### P0：3 节点上线必改（本次落地优先完成）
+
+- [ ] **1. 接入阿里云托管 Redis 7.0 并下线单机 `duxue-redis`**
+  - 已绑定深圳 ECS 安全组，未申请公网地址。三机均用专用账号通过私网验证 AUTH、SELECT 0、PING、临时队列 LPUSH/BRPOP、EVAL、SUBSCRIBE。尚未验证生产 Celery 实际消费。
+  - 三机 `~/.config/duxue/redis-prod.env` 已并入 §3 第 5 项的候选文件，服务不会自动读取。按 §2.4 排空旧服务后再切换，删除旧数据需单独确认。
+- [x] **2. 双队列执行基线（仓库配置，非线上验收）**
+  - `celery` 承载课件、观察、报告和定时任务；`solving` 只处理独立解题。两个 Worker 均按 §2.2 部署，Schedule 不消费业务队列。仅当实测短任务等待影响业务且资源足够时再考虑 `maintenance`。
+  - 预取倍率 1，启动重连，结果保留 1 小时（测试 Redis 前缀不变）。仅课件生成与修订使用 300s 软、360s 硬超时；Compose 给 Worker 390s 退出宽限，其他长任务发版前仍需排空。未全局开启晚确认或进程丢失重投，先逐任务验证幂等和计费恢复。
+- [x] **3. 定时任务并发领取与批次防重提（仓库基线）**
+  - 记忆事实逐条领取、保存点回滚；信号演进、帧清理及批次领取使用 PostgreSQL `FOR UPDATE SKIP LOCKED`。报告与批次完成状态同事务提交。
+  - 提交付费 Batch 前先持久化 `submitting` 及帧归属，关闭创建请求的 SDK 重试。长时间停在该状态的批次按供应商 `ds_name=duxue-<本地批次ID>` 核对；确认已受理才回填供应商 ID 并转 `submitted`，无法确认时禁止自动重提。该保护不覆盖超时后逐帧实时推理的跨进程崩溃重放。
+- [ ] **4. 拆分 Docker Compose 节点角色 & 暴露 `duxue-admin` 私网配置端口**
+  - Server 以 `docker-compose.yml` 为基础：`--profile api` 叠加 math 和 guardian-web，`--profile worker` 叠加 math 和 sandbox，`--profile beat` 不叠加。迁移单独指定 `--profile tools run --rm migrate`。API 仅绑定本机 `8000`，生产未配置 HTML 沙箱 socket 时拒绝本机执行。
+  - Admin 仅在 Schedule 叠加 `deploy/docker-compose.schedule.yml`，设置 `ADMIN_VPC_IP` 为该机实际私网 IPv4，保留本地回环给 Nginx，禁止使用通配地址。安全组仅允许 API 与 Computer 私网 IP 访问 3021。
+  - 两个 Worker 复用 Celery 心跳更新本机文件，Compose 检查其新鲜度，不额外启动应用进程。心跳不能证明执行槽可用；仍须实测两队列消费和内存峰值后设置内存上限，验证 Admin 私网连通与公网拒绝。
+- [ ] **5. 三节点初始化与维护窗口发布**
+  - **已实现**：`.github/workflows/production-cn.yml`、`scripts/deploy-cn.sh` 与 `scripts/deploy-cn-node.sh`。三端自动构建，不独立部署。
+  - **改造**：
+    - 已验证：API 和 Computer 已安装 Ubuntu 官方软件源的 Docker Engine 29.1.3、Compose 2.40.3，开机自启，Swap 各约 4 GiB。两机 `duxue` 可访问 Docker，三机私网 ICMP 互通。GitHub `production` 的 `DEPLOY_KNOWN_HOSTS` 已回读核对三条主机指纹。
+    - 2026-12-23 预检：三机 `~/duxue-server/.env.prod.next`、Schedule `~/duxue-admin/.env.prod.next`（均为 `0600`）已准备，使用同一 RDS 实例的内网地址。通过各机 SSH 转发验证业务库只读 `SELECT 1`，Schedule 另验管理库。各角色实际 Compose 叠加文件通过 `config --quiet`（镜像名为占位值），API 的 Web 专用网络已创建。
+    - 候选文件不自动生效。首次拆机前复核原配置是否有更新；按 §2.4 排空并停服、备份现有配置后，才在相同目录将候选文件切为 `.env.prod`。旧 Schedule 配置仍引用公网 RDS，勿提前关闭公网地址。
+    - 已回读确认 GitHub `production` 环境仅允许 `main` 分支。新 API 的 Nginx、维护目录与双域证书已就绪，指定新机 IP 验证 HTTPS 均返回维护 503。Schedule 已安装 Admin 与旧入口独立维护开关，原配置备份在 `/etc/nginx/before-split.5sdylk`。待完成：Actions 身份登录、GHCR 拉取、业务端口连通及目标镜像实际预检。
+    - 按第四章初始化后，在真实三机演练正常发布、预检失败和迁移后恢复；核对实际任务消费、Beat 调度及 Admin 回执。
+
+- [x] **6. 生产课件禁止静默降级**
+  - `APP_ENV=production` 下课件存储初始化要求 Redis 可用。生成或修订入队异常返回 503，不在 API 本机执行；尝试标记草稿失败或释放修订锁。网络异常不证明消息未送达，重投前核对任务和持久化状态。
+- [x] **7. 分离存活与就绪探针**
+  - `/health` 仅检查存活；Compose 使用 `/readyz` 检查数据库查询、Redis PING 和已加载的 Agent 配置，未就绪返回 503。配置版本一致性另按 §2.4 核验。
+- [x] **8. PostgreSQL 连接池与长连接退出基线**
+  - `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` 每进程默认 5/3，Compose 两个 Worker 各设 2/1。上线前按实际进程数、管理库及其他连接核对 RDS 余量。Uvicorn 等待 60s，容器宽限 75s，允许 SSE、ASR 断线后重连。
+- [ ] **9. 配置核心运维告警**
+  - 已提供[队列积压、等待、失败率及调度链路告警模板](../ops/observability/grafana/alerts/duxue-server.yaml)，指标口径见[可观测性](observability.md#41-duxue-serverfastapi--celery)。上线需核实 Prometheus 指标名、环境标签、数据源 UID、通知路由和维护期静默，导入后验证告警与恢复。
+  - ECS 可用内存、持续换页、容器 OOM 与异常重启。
+  - 两队列积压长度及入队到开始执行的等待时间；课件运行期间重点核对 Sprint 到期延迟、晚报准点率，不能仅凭 `LLEN` 判断是否阻塞。
+  - Celery 任务失败率与超时率（硬超时需另接 Worker 进程日志）。
+  - `mark_offline_devices` 连续 3 分钟未成功执行时排查 Beat、Broker、Worker 和指标上报链路，不能据此直接认定 Beat 宕机。
+  - 阿里云 Redis 内存使用率（75% 告警）与 RDS 连接数/CPU 告警
+
+### 暂不实施
+
+三台机器只做职责隔离，不提供 API 冗余。只有明确需要多实例时，才评估 ALB、第二台 API、共享 Web 会话与刷新锁、可信代理链和跨实例限流。
+
+---
+
+## 四、各子系统发布与基础设施约定
+
+### CI/CD 工作流总表
+
+下表为本版本合入 `main` 后的触发方式。深圳 ECS 只允许统一维护窗口入口部署，App 和海外工作流独立。
 
 | 工作流 | 触发条件 | 结果 |
 |---|---|---|
-| `admin-deploy.yml` | main上的Admin/Python执行代码更新或手动触发 | 测试、构建两个GHCR镜像、迁移独立管理库、更新Admin容器、HTTPS健康检查 |
-| `admin-ci.yml` | Admin相关PR/推送及被部署流程调用 | 真实PostgreSQL约束/权限测试、类型检查与Next.js构建 |
-| `server-ci.yml` | Server 相关 PR | Pytest、构建 Docker 镜像 |
-| `server-deploy.yml` | Server 相关 `main` 推送或手动触发 | 推送 GHCR 镜像、远端迁移、启动 API/Worker/Beat、健康检查 |
-| `app-ci.yml` | Guardian 相关 PR，或被 `app-release.yml` 调用 | Flutter 静态检查与测试 |
-| `app-release.yml` | 每次 `main` 推送或在 `main` 手动触发 | 测试后签名 APK，保留 Artifacts，并发布下载页、APK 与最新版本元数据到 OSS |
-| `guardian-web-ci.yml` | Guardian Web 相关 PR/推送及发布流程调用 | 单测、生产构建、会话重启和浏览器回归，在 PR 验证生产镜像 |
-| `guardian-web-deploy.yml` | Guardian Web 相关 PR 合入 `main`，或在 `main` 手动触发 | 测试、推送 GHCR 镜像、更新 ECS Web 容器和验证公网 HTTPS |
-| `download-ci.yml` | 下载页/发布脚本/相关工作流 PR，或被发布流程调用 | Node 页面分流测试、Python 发布及工作流回归 |
-| `sites-pages.yml` | `sites/**` 合入 `main` 或手动触发 | 将演示目录发布到 GitHub Pages |
+| `server-ci.yml` | Server 相关 PR | Pytest、数学沙箱烟测、构建镜像 |
+| `production-cn.yml` | 仅手动选择 `main`，确认 `deploy-cn` | 同一提交调用以下三个构建，按返回的六个镜像摘要串行部署三机 |
+| `server-deploy.yml` | Server 相关 `main` 推送或统一入口调用 | 测试并发布 Server 和两个沙箱镜像 |
+| `guardian-web-ci.yml` | Web 相关 PR / 推送 | 单测、生产构建、会话重启与浏览器回归 |
+| `guardian-web-deploy.yml` | Web 相关 `main` 推送或统一入口调用 | 推 GHCR 镜像并执行镜像冒烟 |
+| `admin-ci.yml` | Admin 相关 PR / 推送 | PostgreSQL 约束/权限测试、类型检查与 Next.js 构建 |
+| `admin-deploy.yml` | Admin 相关 `main` 推送或统一入口调用 | 测试并发布 Admin 与 executor 镜像 |
+| `app-ci.yml` / `app-release.yml` | App PR / `main` 推送 | Flutter 测试、签名 APK、发布下载页与版本元数据至 OSS |
+| `download-ci.yml` / `sites-pages.yml` | 下载页 / `sites/**` 变更 | 下载页回归 / 演示页发布到 GitHub Pages |
 
-技术演示入口：<https://johanchow.github.io/duxue/>。仓库 Pages 已启用，发布来源为 GitHub Actions。工作流把 `sites/` 的内容作为站点根上传，公开路径不含目录名；相关文件合入 `main` 后自动更新。首次发布需等本工作流进入 `main` 并运行完成。
+**固定约定**：
+- 部署用户 `duxue`、SSH 端口 `22`、Server 部署目录 `/home/duxue/duxue-server`、Web 目录 `/home/duxue/duxue-web`、Admin 目录 `/home/duxue/duxue-admin`。
+- 镜像统一托管在 `ghcr.io/<owner>/<service>:<git-sha>`；ECS 仅拉取镜像，不本地构建业务镜像。
 
-Guardian 的 Android 开发包由 `app-release.yml` 打出。iOS 与 Play 商店 AAB 仍由 Codemagic 负责；当前仓库未提交 `duxue-app/ios`，故不能配置 IPA。先在开发机确认应用标识后生成并提交该工程：
+### 深圳维护窗口操作
 
-```bash
-cd duxue-app
-flutter create --platforms=ios --org <你的反向域名组织标识> .
-```
+1. GitHub `production` 环境仅允许 `main`，配置 Secret `DEPLOY_SSH_PRIVATE_KEY`，变量 `DEPLOY_KNOWN_HOSTS` 放三台公网 IP 对应、独立核实的 OpenSSH 主机公钥行。三机授权同一部署公钥。仓库的 `GITHUB_TOKEN` 须能读取六个 GHCR 包，节点只在拉取期间使用临时 Docker 登录目录。
+2. 三机准备 §2.3 配置，Schedule 另备 `duxue-admin/.env.prod`。API 建立外部 Docker 网络 `duxue-guardian-web-upstream`（`172.30.31.0/29`，网关 `.1`），按需放置 `duxue-web/web.env`。API 和 Schedule 创建目录 `/var/www/duxue-maintenance`，部署用户可写、Nginx 可遍历。API 安装 [API](../duxue-server/deploy/api.nginx.conf) 与 [Web](../duxue-web/deploy/create.nginx.conf) 模板，Schedule 安装 [Admin](../duxue-admin/deploy/admin.nginx.conf) 模板。新模板的 HTTP `/api/` 返回 308 转 HTTPS。用 `python3 scripts/check-cn-nginx.py` 验证回环入口；真实站点另验 `nginx -t`、证书与维护响应。
+   - 新 API 初始化留有 `active`，`prepare` 遇到此标记会中止。首次发布仅在确认新机未承接流量、旧入口仍受保护且不是失败恢复后清除初始化标记，再由流程设置维护。勿在 DNS 已切换但上游尚未启动时直接清除。
+   - `duxuelai.xyz` 与 `create.duxuelai.xyz` 共用证书，不启用 `www`。首次 DNS 验证证书 2027-03-23 到期，临时钩子已移除，**当前不能自动续期**。两域解析切换并确认 HTTP 挑战目录可达后，在 API 以管理员身份执行 `certbot reconfigure --cert-name duxuelai.xyz --authenticator webroot --webroot-path /var/www/letsencrypt --deploy-hook 'nginx -t && systemctl reload nginx'`，再用 `certbot renew --cert-name duxuelai.xyz --dry-run --run-deploy-hooks` 验证。若延迟切换，须在到期前另行续签。
+3. **首次拆机是人工前置步骤**：先触发 `Deploy CN maintenance` 输入 `check-cn`，从 `.env.prod.next` 预检三机登录、镜像拉取和 DB/Redis 连接；不切换配置、不停服务、不迁移。Schedule 在 `/var/www/duxue-maintenance/` 下以 `legacy` 单独封住旧 API/Web，`active` 仅控制 Admin。按 §2.4 排空并停止旧服务（含旧 Beat、Web），核对旧 Redis，完成新入口解析与证书准备。流水线不会清空 Redis、改 DNS 或替你停止 Schedule 的旧 API/Worker/Web。公网验收要求 DNS 已指向目标节点。
+4. 确认备份与窗口后触发 `Deploy CN maintenance` 输入 `deploy-cn`。准备阶段先拉取镜像、验证 DB/Redis 连通性和三机端点一致性。进入维护后，若任务仍在途或队列非空，脚本中止而不清队列。迁移后逐机实时预检（禁止缓存代替 Admin），核对摘要；Worker ping 只证明控制通道响应，另需人工验证实际消费。
+5. **中断恢复**：检查最后执行步骤、各机实际运行镜像与数据库版本。按 §2.4 恢复，必要时在维护状态下单独启动旧 Worker 排空。核验完成后才移除两机的 `active` 文件；残留维护标记会阻止直接重跑。每次发布文件在 `/home/duxue/releases/<SHA>-<run>-<attempt>/`，`current-cn` 是各机启动指针，不是全站验收凭证。中断及重试不得默认回退数据库。
 
-生成后，配置 Android keystore、Apple Developer / App Store Connect 和 Google Play Service Account，再启用 Codemagic 的正式发布 workflow。不要把这些凭据、`.env.prod` 或原生签名文件提交到 Git。
+### Guardian Web 正式部署
 
-## 远端固定布局（写在 workflow 里）
+- 入口为 `https://create.duxuelai.xyz/`，A 记录指向 `duxue-api`（`47.112.196.243`），由 Nginx 终止 TLS（支持 300s 超时、关闭 `proxy_buffering`、最大请求体 `10m`）反代至本机 `127.0.0.1:3031`。
+- 深圳统一发布固定 Compose 项目名 `duxue-guardian-web`，不单独回退 Web。
+- 单 Web 实例使用命名卷持久化会话，不为首次拆机开发会话迁移逻辑。
 
-单生产机约定如下，**不要**再配成 GitHub Secrets：
+### Admin正式站点
 
-| 项 | 固定值 | 说明 |
-|---|---|---|
-| `DEPLOY_SERVER_USER` | `duxue` | SSH 登录用户 |
-| `DEPLOY_SERVER_PORT` | `22` | SSH 端口 |
-| `DEPLOY_PATH` | `/home/duxue/duxue-server` | Server 部署目录；`ssh` 登录后 `cd ~/duxue-server` 即可见 |
+- 入口为 `https://admin.duxuelai.xyz/`，运行在 `duxue-schedule`，部署目录 `/home/duxue/duxue-admin`，Nginx 终止 TLS 并**严格拒绝公网 `/api/internal/`**（返回 404）。
+- 使用独立管理库 `duxue-admin-prod`；Python 执行器（`executor`）仅在 Docker 内部 `:8011` 提供隔离校验与调试，使用内存 SQLite，不接触业务库。
+- `scripts/promote_prod_config.sh` 的 `PROD_ECS_SSH` 指向 Schedule；从 `current-cn` 读取镜像和 Compose，`--wait-deploy` 只等待统一维护工作流。维护中禁止晋升。
 
-首次上线前在 ECS 执行：
+### Guardian 双端发码人机验证
 
-```bash
-mkdir -p /home/duxue/duxue-server
-# 将 .env.prod 放到该目录（永远不要提交 Git）
-```
+- 采用阿里云验证码 2.0（中国内地 Web / App 两个正式场景）；FastAPI 使用仅授予 `yundun-afs:VerifyCaptcha` 权限的专用 RAM AccessKey 验签，验签失败或服务不可用时不发短信/邮件。
+- App 默认加载 `https://create.duxuelai.xyz/auth-captcha`（本地调试支持 `adb reverse tcp:3031 tcp:3031`）。
 
-工作流上传 Compose 与镜像，**不会**覆盖 `.env.prod`；Grafana 与可选 Langfuse 的
-凭据都只保存在该文件中。
+### Guardian APK 与下载页发布
 
-SSH 使用 `StrictHostKeyChecking=no`（不要求配置 `DEPLOY_SERVER_KNOWN_HOSTS`）。适合当前单机、密钥登录的场景；换机或重装后一般也无需改 Secrets。
-
-## GitHub Environments 与 Secrets
-
-在 GitHub 只建立一个 `production` Environment，并在其中配置凭据。若要做到合并即自动上线，请不要为该 Environment 配置 required reviewers。
-
-### Server deploy
-
-GitHub Actions 使用自动提供的 `GITHUB_TOKEN` 推送镜像；无需创建 Registry 或额外 Variables。镜像名固定为 `ghcr.io/<GitHub 用户或组织>/duxue-server:<git-sha>`。
-
-| Secret | 用途 |
-|---|---|
-| `DEPLOY_SSH_PRIVATE_KEY` | 部署用户 SSH 私钥 |
-| `DEPLOY_SERVER_HOST` | **公网域名**（不要填裸 IP），例如 `duxuelai.xyz`。同时用于 SSH 与健康检查 |
-| `GHCR_USERNAME` | 有权读取该 GitHub Packages 容器包的 GitHub 用户名或机器人用户名 |
-| `GHCR_PULL_TOKEN` | 该账号的 classic PAT，最小权限为 `read:packages`；仅供 ECS 拉取私有 GHCR 镜像 |
-
-健康检查**不再单独配置**：部署结束后请求
-
-```text
-https://$DEPLOY_SERVER_HOST/api/health
-```
-
-约定 Nginx 把 `/api` 反代到本机 `8000`。因此 `DEPLOY_SERVER_HOST` 必须是已备案、已上 HTTPS 证书的域名；填 IP 时证书校验通常会失败。
-
-部署顺序：拉取镜像 → Alembic 迁移 → 启动 api/worker/beat → `GET https://$HOST/api/health`。
-
-### Guardian APK
-
-每次 PR 合入 `main`（以及其他 `main` 推送）都会自动测试、签名打包并发布；也可在 Actions 里对 `main` 手动 Run workflow。非 `main` 的手动运行跳过发布。包内 API 地址固定为 `https://duxuelai.xyz/api`。
-
-下载入口：<https://download.duxuelai.xyz/>。二维码固定指向此地址。代码见 [`download-page/`](../download-page/) 与 [发布脚本](../scripts/publish-download.py)。PR #82 合入 `main` 后，[首次自动发布](https://github.com/johanchow/duxue/actions/runs/42239915167)成功，页面已从首次上线的 Build 20 自动更新到 Build 21。
-
-发布顺序：Flutter 分析与测试、下载页/发布回归 → 签名 APK → 保存 Actions Artifact → 上传不可覆盖的版本化 APK → 核对大小与 SHA-256 元数据 → 上传下载页 → 最后更新 `latest.json`。任何前置步骤失败都不切换最新版本；历史包保留，不自动删除。签名密钥在最后的清理步骤移除。
-
-OSS 公开对象布局：
-
-```text
-index.html
-latest.json
-releases/android/guardian-{version}-{build}-{commit7}-{sha256前12位}.apk
-media/duxue-demo-{video|poster|captions}-{内容摘要}.{mp4|jpg|vtt}
-```
-
-页面脚本在发布时嵌入 HTML，页面以单个对象更新，不依赖第三方脚本。`index.html` 和 `latest.json` 使用 `Cache-Control: no-store, max-age=0`，页面读取元数据也禁用缓存；版本化 APK 使用长期不可变缓存及下载附件头。公开对象名不用 `+`：实测 OSS 静态托管会把它解析成空格；Actions Artifact 的名称仍沿用原有 `+` 规则。
-
-首页只在用户点击下载按钮后下载APK，Android手机与浏览器手机模拟模式均不自动跳转；保留微信外部浏览器指引和网络失败重试。iOS暂未开放，鸿蒙显示Android兼容性提示。不承诺小米等浏览器必定提供商店入口；未上架安卓商店。
-
-同一发布工作流通过 `guardian-release` 串行化。发布脚本拒绝让旧构建号覆盖较新的版本，拒绝同构建号对应不同 APK；重复发布相同安装包无需重传，失败后可重跑该次 workflow。若该 workflow 的构建号规则变更，仍必须遵守下文的构建号连续性约定。
-
-本地验证（复用服务端虚拟环境的 OSS SDK / PyYAML）：
-
-```bash
-node --test download-page/*.test.js
-duxue-server/.venv/bin/python -m unittest discover -s scripts/tests -v
-cd duxue-app
-flutter test test/release_version_test.dart
-```
-
-#### 下载页基础设施
-
-2026-11-06 用户授权配置，首次发布和合入 `main` 后的自动发布均已验证。
-
-| 配置 | 当前状态 |
-|---|---|
-| Bucket | `duxue-download-page`，华北2（北京），专用于公开下载资源 |
-| 公网 Endpoint | `oss-cn-beijing.aliyuncs.com` |
-| 下载域名 | `download.duxuelai.xyz`，已绑定 Bucket |
-| DNS | 已添加 CNAME 到控制台推荐的 `duxue-download-page.cn-beijing.taihangpfm.cn`，`dig` 已验证生效 |
-| 公开访问 | 已仅对下载 Bucket 关闭阻止公共访问，并保存公共读 ACL；写操作仍需认证，未修改其他 Bucket |
-| 静态托管 | 默认首页 `index.html`，子目录首页未开启；HTTPS 页面、元数据和 APK 实测均为 200 |
-| HTTPS | 0 元、90 天个人测试证书已签发并托管至 OSS，2027-02-04 到期；`curl` 证书校验通过（`ssl_verify_result=0`）。个人测试证书仅供开发测试，正式商用需更换适用证书 |
-| 发布身份 | 已创建专用 RAM 用户 `duxue-download-publisher`，仅启用 AccessKey，不启用控制台登录 |
-| 发布策略 | 已创建并绑定 `DuxueDownloadPublish`；仅允许 `acs:oss:*:*:duxue-download-page/*` 的 `oss:PutObject` / `oss:GetObject`，不授予删除或 Bucket 管理权限 |
-| GitHub 凭据 | 已在 `production` Environment 新增并核对 `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET`，未改动现有签名及 ECS 凭据 |
-| 商店链接 | 尚未上架 iOS 或安卓商店；首版只提供 APK，iOS 显示暂未开放 |
-
-ECS 的 SSH 私钥不等于 OSS API 凭据。发布账号独立于现有业务 RAM 用户；不得将私钥或 AccessKey 写入仓库或公开下载 Bucket。
+- 公开下载入口：`https://download.duxuelai.xyz/`（托管在阿里云 OSS Bucket `duxue-download-page`，使用仅授予该 Bucket `PutObject`/`GetObject` 的专用 RAM 用户 `duxue-download-publisher`）。
+- **官网演示视频**：遵循 **本地预览 → 用户确认 → PR 合入 `main` → 自动发布**，不可变媒体清单归属 `download-page/demo-assets.json`。
 
 #### App 版本管理
 
-- **版本名**以 `duxue-app/pubspec.yaml` 的 `version` 为唯一来源。例如 `0.2.0+1` 中的 `0.2.0`；发布功能时更新次版本，发布修复时更新补丁版本。合并代码不会自动修改版本名，也不会回写版本提交。
-- **构建号**由 APK workflow 的 `GITHUB_RUN_NUMBER` 覆盖 pubspec 的 `+1`。同一 workflow 的新 run 递增，失败后重跑同一次 run 保留原号；编号允许有空缺。替换 workflow 或发布渠道时，须保证新构建号高于所有已分发的安装包。
-- 登录页与家长「我的」页读取安装包的真实版本与构建号，CI 另注入短 commit SHA，例如 `版本 0.2.0 (Build 42) · abcdef1`。本地构建默认使用 pubspec 的完整版本，不显示未注入的 SHA。
-- Actions Artifact 与 APK 同名，例如 `guardian-0.2.0+42-abcdef1` / `guardian-0.2.0+42-abcdef1.apk`，便于核对安装包。
+- **版本名**以 `duxue-app/pubspec.yaml` 的 `version` 为唯一来源；**构建号**由 `app-release.yml` 的 `GITHUB_RUN_NUMBER` 覆盖；历史版本化 APK 不可覆盖，`index.html` 与 `latest.json` 禁用缓存。
 
-日常合并仅产生新的构建号（如 `0.2.0+42` → `0.2.0+43`）；准备下一次版本发布时，在对应 PR 中更新 pubspec 的版本名。CI 不传 `--build-name`，防止覆盖该唯一来源。此策略不引入版本机器人或自动补丁升级。
+### 本地调试与测试环境约定
 
-| Secret | 用途 |
-|---|---|
-| `APP_KEYSTORE_BASE64` | `duxue-app.keystore` 的 Base64 |
-| `APP_KEYSTORE_PASSWORD` | 密钥库口令 |
-| `APP_KEY_ALIAS` | 别名，当前为 `duxue-app` |
-| `APP_KEY_PASSWORD` | 密钥口令 |
-
-本地没有 `KEYSTORE_FILE` 时，release 构建仍用 debug 签名，方便 `flutter run --release`。
-
-Server 与 App 的 CI/CD 由上述工作流维护。Go采集网关已有 [Gateway CI](../.github/workflows/gateway-ci.yml)、本地三平台构建脚本及systemd模板；当前只构建测试与产物，不自动发布或部署。实际配置/运行见[家庭实验手册](camera-setup-guide.md)，架构与依赖边界见[采集设计](technical/design-gateway.md)。
-
-### 官网演示视频素材
-
-新版首页已在本地完成视频接入及四项能力展示，待用户验收，线上已恢复此前版本。发布顺序固定为：**本地修改与预览 → 用户确认 → 创建PR → 合入main → 发布流水线自动更新首页**。不得直接调用OSS写入首页替代该流程。
-
-录制、合成与来源说明见 [视频制作脚本](../scripts/demo-video/README.md)，字幕和剪辑时间线在同目录 `shots.json`。媒体的公开路径、摘要、大小与类型唯一归属 [资源清单](../download-page/demo-assets.json)；大文件保存在被Git忽略的 `output/homepage-demo/`，不提交到仓库。
-
-用户确认后如需准备新版媒体，`scripts/publish-website.py --directory output/homepage-demo` 只上传并核对不可变媒体，不写 `index.html`、APK或 `latest.json`。首页由main流水线调用 `publish-download.py:page_bytes()` 将下载和章节脚本内嵌，并替换清单中的媒体URL后发布；后续APK发布复用媒体，不重新合成视频。
-
-
-## Admin正式站点
-
-目标域名`https://admin.duxuelai.xyz`，与现有Server同台ECS，部署目录`/home/duxue/duxue-admin`。现有API/Worker/Beat由原部署流程维护；本流程仅更新Admin和私有Python配置执行器。
-
-阿里云已配置`admin`的A记录到ECS公网`47.107.176.107`（TTL 10分钟）。Nginx配置模板在[deploy目录](../duxue-admin/deploy/)：先用`admin.http.nginx.conf`提供HTTP-01验证路径，解析生效后申请独立证书，再切换`admin.nginx.conf`并执行`nginx -t`后reload。已有主站证书只包含apex/www，不用于Admin。HTTPS配置将80重定向443、把请求反代到127.0.0.1:3021，拒绝公网`/api/internal/`，调试请求超时300秒。
-
-```bash
-# 在ECS以root首次安装并签发；证书申请要求上述DNS已生效。
-NEEDRESTART_MODE=l apt-get install -y --no-install-recommends certbot
-certbot certonly --webroot -w /var/www/letsencrypt \
-  -d admin.duxuelai.xyz --agree-tos --register-unsafely-without-email --non-interactive
-# 安装SSL站点配置后校验并reload，保留主站配置。
-nginx -t
-systemctl reload nginx
-systemctl enable --now certbot.timer
-```
-
-证书续期deploy hook先`nginx -t`再`systemctl reload nginx`。2026-11-09已完成独立证书签发、HTTPS安装与续期dry-run（含deploy hook）；certbot.timer已启用。公网HTTP跳转HTTPS、健康检查200、内部发布接口404、Chrome正式管理员登录及35文件目录读取通过。首次证书有效期至2027-02-07，后续自动续期。
-
-正式部署文件为`docker-compose.yml`、`deploy.sh`、`images.env`和权限0600的`.env.prod`；目录归属duxue，模式0700。私有环境模板见[production.env.example](../duxue-admin/deploy/production.env.example)，数据库连接参数复用业务生产配置但库固定为`duxue-admin-prod`；测试库不迁移到正式库。共享内部密钥应独立随机生成，模型密钥仅给执行器；首次管理员单独初始化，不复用本地测试密码。凭据、pem、环境与本机`.local/production-bootstrap.json`均不得提交。
-
-容器采用Node 22.21.1、Next standalone与无root用户；迁移CLI打成独立CommonJS包，包含pg/dotenv依赖，避免standalone文件追踪遗漏CLI依赖。运行镜像不含本机.env、测试凭据、浏览器数据或旧静态后台。Python执行器仅监听Docker内部8011端口，使用内存SQLite和本地临时存储；Node仅绑定宿主127.0.0.1:3021，交给Nginx终止TLS。
-
-`Deploy Admin`复用既有GitHub `production`环境的部署SSH及GHCR拉取凭据，无新增Secret。合入main的相关变更触发：Admin CI → 构建/推送Admin与executor的提交SHA镜像 → 上传Compose/部署脚本 → 拉取镜像 → 正式管理库迁移 → 等待两个容器健康 → 公网HTTPS检查。仅代码进入main后自动部署才生效；开发分支不自动更新正式实例。
-
-```bash
-# ECS上检查/重启当前已记录版本；命令不会回显私有环境。
-cd /home/duxue/duxue-admin
-docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml ps
-docker compose --env-file .env.prod --env-file images.env -f docker-compose.yml up -d --wait
-# 另可指定已验证的两个SHA镜像调用deploy.sh完成发布。
-```
-
-`images.env`记录最后健康镜像；更新失败时部署脚本恢复该镜像组合。迁移不自动回滚，后续迁移须保持对上个镜像的兼容。初次ECS无法连接Docker Hub时，可从[Docker官方ECR仓库](https://gallery.ecr.aws/docker/library/node)获取相同Node版本；日常正式构建由GitHub Actions完成，ECS只从GHCR拉取镜像。
-
-正式环境首次验证脚本[production-smoke.mjs](../duxue-admin/scripts/production-smoke.mjs)在私有Docker网络执行：独立管理员登录/安全Cookie、未登录/跨站拒绝、35文件配置校验与真实意图模型调试、首次初始化发布、无业务写入的Workflow执行。首次管理员临时env在初始化后移除，登录凭据保存在本机忽略目录供用户领取。
-
-## Guardian 双端发码人机验证
-
-阿里云验证码 2.0 使用中国内地的两个正式场景。Web 和 App 的公开身份标及场景 ID 见 [Web 部署配置](../duxue-web/deploy/docker-compose.yml)。本地 Next.js 将这三项配置放入 `duxue-web/.env.local`，该文件不提交。
-
-当前使用无痕验证，低风险访问可能直接通过，有风险时才展示二次挑战；未出现弹窗不能作为防护失效的判断依据。验证方式见[阿里云场景管理](https://help.aliyun.com/zh/captcha/captcha2-0/user-guide/scene-management/)。检查时应确认运行中的发码接口拒绝缺失和无效凭证，并核对浏览器实际加载了 SDK 和对应场景。
-
-FastAPI 的运行环境配置同一对 `CAPTCHA_WEB_SCENE_ID` 和 `CAPTCHA_APP_SCENE_ID`。使用专用 RAM 用户的 `CAPTCHA_ACCESS_KEY_ID` 和 `CAPTCHA_ACCESS_KEY_SECRET`，权限仅授予 `yundun-afs:VerifyCaptcha`。凭据保存在相应环境的服务端配置。验签失败或服务不可用时不发送短信或邮件。
-
-App 发布包默认加载 `https://create.duxuelai.xyz/auth-captcha`。其他环境通过 `GUARDIAN_CAPTCHA_URL` 指定对应的第一方 HTTPS 页面。本地 Android 调试包允许通过 `adb reverse tcp:3031 tcp:3031` 加载 `http://127.0.0.1:3031/auth-captcha`。发布时把包含该页面的 Web、双端发码表单和要求验签的 FastAPI 同批交付。
-
-## Guardian Web 正式部署
-
-教师和家长工作台入口为 <https://create.duxuelai.xyz/>。阿里云公网 DNS 的 `create` A 记录指向 ECS `47.107.176.107`，TTL 10 分钟。Nginx 终止 TLS 并反代到 ECS 的 `127.0.0.1:3031`。上游是同台 ECS 的生产 FastAPI，账号和教学资源沿用生产业务库。Next.js 会话写入该单实例的 Docker 命名卷，容器重建后可恢复。
-
-### GitHub Actions
-
-合入 `main` 的 PR 涉及 `duxue-web/**` 或两个 Guardian Web 工作流时自动发布。工作流按路径监听 `main` 推送，并通过 GitHub API 核对该提交是否是已合入 `main` 的 PR 最终提交。`main` 支持手动补发。任务获得部署名额后取当前 `main` 提交，Web CI、镜像构建和部署使用同一提交。Actions 推送 `ghcr.io/<owner>/duxue-guardian-web:<git-sha>`，通过镜像运行测试后 ECS 按摘要拉取。拉取使用该次 Actions 的临时包凭据。SSH 使用现有 `production` 的部署账号，主机公钥固定在该 Environment 的 `GUARDIAN_WEB_SSH_KNOWN_HOSTS` 变量，首列为 `guardian-web-ecs`。轮换 ECS 主机密钥后，从可信管理通道核对新公钥再更新该变量。
-
-ECS 部署根目录为 `/home/duxue/duxue-web`。`current` 指向通过容器健康检查和本机 HTTPS 检查的发布目录，目录内的 `image.env` 保存镜像摘要。健康检查失败时恢复上一发布。ECS 保留当前和上一版工作台镜像，部署脚本和 Nginx 配置模板见 [Web 部署目录](../duxue-web/deploy/)。
-
-### ECS 首次准备
-
-首次准备和 Nginx 模板变更由运维在 ECS 应用。以下地址是该生产环境的固定布局。
-
-1. 以 `root` 创建部署目录和专用 Docker 网络。
-
-   ```sh
-   install -d -m 0750 -o duxue -g duxue /home/duxue/duxue-web
-   docker network create --driver bridge --subnet 172.30.31.0/29 --gateway 172.30.31.1 duxue-guardian-web-upstream
-   ```
-
-2. 将 [生产 API Compose 叠加文件](../duxue-server/docker-compose.guardian-web.yml) 放入 Server 部署目录。Server 发布用它将 API 接入专用网络的 `172.30.31.3`，只信任 Web 的 `172.30.31.2`。独立引导时沿用当前生产镜像和 `ENV_FILE=.env.prod`，在现有两个 Compose 文件之后加载此叠加文件，并用 `up -d --no-deps --no-build --pull never --wait api` 仅更新 API。Next.js 仅信任从 Docker 桥接网关 `172.30.31.1` 到达、由 Nginx 覆盖的 `X-Real-IP`。
-3. 在 Nginx 站点目录先启用 `create.http.nginx.conf`，校验配置并 reload。DNS 生效后运行下列命令申请证书，再切换到 `create.nginx.conf`。沿用现有 Certbot timer 与 Nginx reload 部署钩子。
-
-   ```sh
-   certbot certonly --webroot -w /var/www/letsencrypt \
-     -d create.duxuelai.xyz --agree-tos --register-unsafely-without-email --non-interactive
-   nginx -t && systemctl reload nginx
-   certbot renew --cert-name create.duxuelai.xyz --dry-run --run-deploy-hooks
-   ```
-
-4. 首次启动后检查 `https://create.duxuelai.xyz/`、匿名 `/api/session` 和现有 API/Admin 健康。
-
-## 业务Redis与Celery运行环境
-
-2026-11-09现场修复后，业务Server使用同台ECS的标准Redis 7.4 Docker服务，实例名`duxue-redis`。Tair Serverless KV不支持现有Celery依赖的BRPOP与Pub/Sub，不能仅凭PING成功视为兼容；限制见[阿里云命令支持文档](https://help.aliyun.com/zh/redis/product-overview/commands-supported-by-tair-serverless-kv-instances)。原云端实例未释放，临时参数调整已恢复。
-
-- 运维目录：ECS `/home/duxue/duxue-redis/`，独立Compose项目，镜像固定digest；与Server共享Docker私有网络`duxue-server_default`，无宿主/公网Redis端口。
-- `redis.conf`包含随机密码，权限0600，由容器Redis用户读取；`data/`是持久化目录，AOF每秒落盘。内存上限128MiB且noeviction，容器内存上限256MiB；不要删除该目录或以普通磁盘清理清空它。
-- Server连接在`/home/duxue/duxue-server/.env.prod`，`REDIS_HOST=duxue-redis`、`REDIS_USERNAME=default`，密码对应私有redis.conf；业务API/Worker/Beat均需重建才能加载修改。不要将Docker内部地址作为本机开发连接。
-- 既有Server自动部署只更新API/Worker/Beat，保留这个独立Redis服务与持久目录；环境文件不随Git部署覆盖。重启Redis可在运维目录执行`docker compose up -d --wait`，不得对其执行清数据操作。
-- 本次原云队列33条任务已复制并成功执行，原队列保留作恢复记录，不能再次无条件重放。仅root可读的队列快照与环境备份在`/root/`，不进入Git。
-- 验收需同时验证Redis认证、Worker pong、真实无业务副作用任务的结果回写、Beat实际派发与业务任务成功，不能只看容器Up或API健康。AOF状态需为enabled且last_write_status=ok。
-
-当前方案与ECS共用故障域，AOF everysec存在约一秒写入丢失窗口；如后续转回托管服务，需选择支持Celery所需完整命令的标准Redis/Tair规格，并安排队列与结果迁移。
-
-### 本地调试共用 ECS Redis
-
-| 环境 | PostgreSQL | Redis 连接 | Celery 键与频道 |
+| 环境 | PostgreSQL | Redis 逻辑库 | Celery 键与频道前缀 |
 |---|---|---|---|
-| 正式 | `duxue-prod` | ECS 私网 `duxue-redis:6379/0` | 既有队列与结果键 |
-| 本地调试 | `duxue-test` | SSH 隧道至同一实例，账号 `duxue_test`，逻辑库 `1` | `duxue:test:` 前缀，任务结果保留 1 小时 |
+| **生产** | `duxue-prod` | 阿里云 Redis `/0`（专用账号 `duxue_prod`） | `duxue:prod:` |
+| **本地调试** | `duxue-test` | 独立测试 Redis `/1`（本机 `16380`，账号 `duxue_test`） | `duxue:test:`（`result_expires=3600`） |
 
-- 本机服务从私有 `duxue-server/.env` 读取 `APP_ENV=test`、测试 PostgreSQL 连接和 Redis 分项配置。留空 `REDIS_URL`，设置 `REDIS_SCHEME=redis`、`REDIS_HOST=127.0.0.1`、`REDIS_PORT=16379`、`REDIS_DB=1`、`REDIS_USERNAME=duxue_test` 和该账号的密码。本机观察回放也使用这份 `.env`。Compose 本地覆盖将 Redis 主机改为 `host.docker.internal`，API、两个 worker、Beat 和迁移进程使用同一测试库。
-- 当前调试 Mac 的 LaunchAgent `org.duxue.debug-redis-tunnel` 在登录时启动 SSH 并在断线后重连。本机监听 `127.0.0.1:16379`。专用 SSH key 只用于转发，服务器授权行限定目标为 Redis 容器的私网 IP 与 6379 端口。若 ECS 重建 Redis 容器导致 IP 变化，同步更新授权行的 `permitopen` 和本机 LaunchAgent 的 `-L` 目标，再重新加载隧道。
-- 测试 Redis ACL 的键模式为 `~duxue:test:*`，频道为 `&duxue:test:*`。Kombu 的模式订阅还需显式允许 `&duxue:test:/1.celeryev/worker.*` 和 `&duxue:test:/1.celery.pidbox`。账号使用命令白名单，整库清理、枚举全库键和管理命令均未授权。账号规则已同时写入运行中实例与挂载的私有 `redis.conf`。新增直接使用 Redis 的业务键时应带上 `settings.redis_key_prefix`。
-- 验收时先让调试求解 worker 离线，通过本地 API 提交新题，核对 `/1` 中的 `duxue:test:solving` 队列和测试库中的 pending 档案。启动调试 worker 后，对照同一 task ID 验证领取、结果回写、结果 TTL 和档案的最终状态。测试账号读取无前缀键应被拒绝。可用管理员 `ACL DRYRUN` 验证整库清理被拒绝。
-- 两个逻辑库共享 128 MiB 内存上限和持久化进程。调试时关注整个实例的 `used_memory` 和队列积压量。2026-11-22 切换前本机队列的 4 条消息已转入测试队列并执行，旧列表归档在本机 `archived:solving:20261122`，保留作核对，重复投递会再次执行求解。
+共享实例按项目登记逻辑库编号，无需建库。读学占用 `/0`，云端 `/1` 保留不用；下一个项目可分配 `/2`（生产）、预留 `/3`（测试），使用自己的账号和 `<项目>:<环境>:` 前缀。新增环境先核对实例支持的库数量和已有分配，不复用编号。预留编号不代表允许测试接入生产实例。Redis Pub/Sub 不按逻辑库隔离，频道也要加前缀。
 
-## 生产Server接入Admin配置
+本机安装 `redis-server` 后，在 `duxue-server` 执行 `.venv/bin/python scripts/start_local_redis.py`，重启电脑后再次执行。脚本只监听回环地址，数据保存在 `~/.local/share/duxue/redis-test`，认证成功才更新测试 `.env`。重启本地 API 和 Worker 使配置生效；旧 SSH 隧道中的任务不会自动迁移。各开发机队列独立，不要对共享测试库同时运行多个 Beat。
 
-业务可编辑Agent配置只由Admin维护，模式/缓存/离线快照参数见[配置入口](../duxue-server/agent_specs/README.md#运行模式)。本轮代码启用production加载，不改业务API协议。部署前必须完成以下准备，不能先替换运行容器再补配置：
-
-1. Admin Node接入现有`duxue-server_default`私有网络，别名`duxue-admin`；执行器仍只接Admin网络。已有实例首次可在线增加该网络，后续由Admin Compose自动声明。公网Nginx继续拒绝`/api/internal/`。
-2. ECS Server `.env.prod`设置`AGENT_CONFIG_SOURCE=admin`、`AGENT_CONFIG_SOURCE_URL=http://duxue-admin:3000/api/internal`、与Admin一致的`AGENT_ADMIN_INTERNAL_TOKEN`及`AGENT_CONFIG_CACHE=/app/var/admin/last-good.json`。勿回显密钥；修改前保留0600备份。
-3. 从私有发布接口读取并验证当前prod发布，将完整`id/digest/bundle/environment/kind`缓存预备于`/home/duxue/duxue-server/var/admin/last-good.json`（0600）。Server Compose将这个目录挂到API/Worker/Beat；不得当构建缓存清除。
-4. main发布拉取镜像、迁移后，先以新API镜像运行`python -m app.agent_specs preflight`。仅验证/缓存，不启动轮询、不冒充在线实例回执；网络短暂失败可用已有兼容prod缓存。预检失败保留原容器，等待处理配置；重试也用于等待Admin独立部署的网络就绪。
-5. 预检通过才更新API/Worker/Beat；API启动同步加载，Celery子进程先恢复预热缓存、后台轮询。核对Admin实例回执、线上真实答疑及后台任务。原请求固定旧快照，新请求在成功加载后使用新版本；发布/回滚无需重建业务容器。
-
-首次准备已在2026-11-09完成私有地址连通、prod发布验证、缓存预热与ECS环境文件更新；未重启现有业务容器，当前运行代码仍为566f4cc。待本轮代码合入main并自动部署后切换，不以预检容器或文件准备冒充业务已加载。已有R1发布的契约仍兼容，不重建或覆盖正式管理库。
-
-
-## 数学执行器与配置升级
-
-实现说明见 [数学核验设计](technical/tutoring-math.md)。正式升级验收记录见本节末尾；以下为配置和部署顺序。
-
-1. **先导出再升级控制执行器。** 从旧Admin导出当前工作草稿（若有）或当前发布快照；保留其id、digest、revision及environment。新代码契约不加载旧格式快照，避免升级后无法导出旧包。勿使用历史测试夹具替代当前配置。
-2. 在Server目录生成升级候选（不覆盖源文件、不发布）：
-
-   ```bash
-   .venv/bin/python -m scripts.upgrade_math_bundle /path/current.json /path/math-candidate.json --enable
-   ```
-
-   不加`--enable`只迁移工具/协议清单，保留未授权状态。候选是draft，不能伪装成原发布；仅用于明确指定的离线评测或草稿导入。
-3. 更新Admin控制执行器到新代码，在Admin目录执行：
-
-   ```bash
-   ADMIN_INIT_EMAIL=<管理员邮箱> npm run config:import-upgrade -- /path/math-candidate.json
-   ```
-
-   仅有效管理员、同环境可导入。原工作草稿id/revision或当前发布id/digest必须仍匹配；发布来源遇到已有草稿拒绝覆盖。原base_bundle/base_release_id保留，revision递增、旧校验/调试证据失效；不改变发布指针。
-4. 先在测试环境启动数学执行器并让API/离线评测/Admin控制执行器通过`MATH_ENGINE_SOCKET`访问专用socket。API/Worker部署组合为：
-
-   ```bash
-   docker compose -f docker-compose.yml -f docker-compose.math.yml build math-engine
-   docker compose -f docker-compose.yml -f docker-compose.math.yml up -d --wait math-engine api worker solving-worker beat
-   ```
-
-   配置见Compose：无网络、非root、只读根目录、无业务凭据、资源配额；专用volume仅共享socket。不要把Docker socket挂进业务容器。Admin控制执行器若独立容器运行，也需挂载同环境的socket volume并设置路径；本机调试可另启动本机执行器，但它不等价于生产容器隔离。
-5. 在相同配置摘要下完成导师、备用模型、Judge真实调试及答疑回放后，由管理员正常发布；Server预检通过才更新服务。发布旧代码无法理解的新契约前，要安排Admin/Server兼容升级窗口，旧服务继续使用已固定的旧包，不把新包加载失败当作已切换成功。
-
-Server CI安装数学测试依赖、构建独立镜像，并运行`python scripts/smoke_math_container.py duxue-math:ci`验证计算、UID、网络/文件系统与资源配置。Server Deploy构建同SHA数学镜像、上传Compose overlay并等待健康；没有合并/推送不会执行部署。回滚应同时恢复兼容的代码镜像与Admin完整发布包。
-
-独立解题任务由 `solving-worker` 消费 `solving` 队列，普通 `worker` 只消费 `celery`，不能替代它。发布时须将 `solving-worker` 纳入镜像拉取和服务启动列表，确认其数学 socket、Admin 发布回执及真实队列消费。数据库迁移成功与健康接口正常不代表解题 Worker 已上线。
-
-### 2026-11-17 正式升级验收
-
-正式 Admin 配置从 R2 升级至 R3（`30f227e1ef890f442ac059943f580f2c6ad702cd43af5c928a503695f63466e3`，54文件），以正式原发布为基线，保留已有主备模型与Judge模型，补齐数学/蓝图/局部图片工具及主动视觉交付协议。新增规划器使用 `qwen3.7-plus-2026-05-26`，独立复读使用 `qwen3.8-flash`；不是将测试R12整包复制到正式库。
-
-Admin/Executor及API、普通Worker、独立解题Worker、Beat、数学执行器均运行 `d1483f236c57d0e2c802164650f77bbaddffc17d` 对应镜像。业务库迁移37，API及两个Worker的5个进程回执均加载R3；首轮ReadTimeout后已恢复。公网API/Admin健康检查200、Celery两类Worker pong、数学socket运算及真实 `solving` 队列消费通过。
-
-正式草稿中两槽模型与完整Tutoring隔离调试成功，Admin保留记录。后台解题使用无关联学生的临时合成题，产出两条路线并结算T2低置信度，结束后清理档案与任务结果。该结果证明任务分派、模型、数学执行器和落库链路连通，不证明简单题高置信度解题质量，亦未覆盖真实图片复读或全量教学评测。
-
-升级前已完整备份正式Admin数据库并保存旧配置。备份、发布与部署/验证证据仅在本机ignored `duxue-server/var/environment-audit-20261117/`，含私有内容，不提交Git。本次通过ECS受控命令部署已构建镜像；GitHub历史失败run不会因此改为成功。流水线缺失解题Worker的修复须随仓库变更提交，后续自动部署才会采用。
-
-### 2026-11-18 正式数学裁判配置发布
-
-正式 Admin 从 R3 发布至 R4（`1328ac28-e247-411e-8e76-591fd34000f7`）。基于正式 R3，仅在 `tutoring.leak-judge` 提示词前增加数学审核阶段的输入解析与必返 `math_consistent` 约定。保留正式的模型、超时、审核协议及配图规则。正式 R3 已包含数学审核规则，隔离对照的概念解释和错误计算两例在 R3 与 R4 均符合预期。
-
-R4 候选通过正式执行器校验，诗句释义和分数比较的完整 Tutoring 调试均成功。分数题主模型首次尝试失败，重试后完成。发布记录关联正式 Admin 裁判调试 `9d7bfb77-8369-4a16-ac00-fad02c98ab13`。正式 API、普通 Worker 和解题 Worker 共 5 个进程均回执加载 R4，Admin 与 API 健康检查均返回 200。本次仅发布 Admin 配置，运行进程自动拉取。验收证据保存在本机忽略目录 `duxue-server/var/guardian-judge-prod/`。
+- `settings.py` 启动时校验上述环境、数据库、Redis 专用账号、非空密码和逻辑库的配对，拒绝 URL 查询参数覆盖选库。
+- 直接读写业务键或频道必须使用 `settings.redis_key_prefix`，其他项目使用独立项目名。首次切换前人工核对旧无前缀队列及旧课件状态，发布脚本只检查新生产前缀。
+- [阿里云账号权限](https://help.aliyun.com/zh/redis/user-guide/create-and-manage-database-accounts)仅区分只读与读写，[不支持 ACL SETUSER](https://help.aliyun.com/zh/redis/developer-reference/commands-supported-by-apsaradb-for-redis-community-edition)。逻辑库、前缀和 SSH 隧道都不能限制账号访问其他项目的数据。仅同一信任范围内的生产项目可共享实例；测试不得连接生产实例。

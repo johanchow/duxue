@@ -151,6 +151,6 @@ def analyze_and_generate(
     report.profile_changed = False
     report.status = "ready"
     report.generated_at = now()
-    db.commit()
-    db.refresh(report)
+    # The polling task owns the batch lock and commits all reports with its status.
+    db.flush()
     return report

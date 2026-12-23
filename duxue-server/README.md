@@ -63,12 +63,12 @@ ENV_FILE=.env .venv/bin/alembic current --check-heads
 
 ## Docker
 
-业务Compose连接现有RDS、Redis与OSS；当前正式Redis为同ECS独立持久化Docker服务，运行维护见[部署文档](../docs/deployment.md#业务redis与celery运行环境)。Agent发布源通过私有Docker网络连接Admin：
+三节点按[部署文档](../docs/deployment.md)选择角色和叠加文件。以下为单机全角色示例，不用于三节点切换：
 
 ```bash
 # Grafana 与可选 Langfuse 均由 `.env.prod` 中的环境变量直接配置。
 ENV_FILE=.env.prod docker compose --profile tools run --rm migrate
-ENV_FILE=.env.prod docker compose -f docker-compose.yml -f docker-compose.math.yml up -d --wait math-engine api worker solving-worker beat
+ENV_FILE=.env.prod docker compose -f docker-compose.yml -f docker-compose.math.yml -f docker-compose.sandbox.yml --profile api --profile worker --profile beat up -d --wait
 ```
 
 如需启用 Langfuse Cloud，在 `.env.prod` 配置 `LANGFUSE_ENABLED=true`、项目 API key
@@ -77,13 +77,13 @@ ENV_FILE=.env.prod docker compose -f docker-compose.yml -f docker-compose.math.y
 
 生产环境还需把 Admin Web 的实际 HTTPS Origin 填入 `CORS_ALLOW_ORIGINS`；不要使用 `*`，因为 Guardian 的 JWT 请求需要受限的浏览器跨域策略。
 
-GitHub Actions 的构建与部署配置见仓库根目录的 [部署说明](../docs/deployment.md)。Server 相关改动合并至 `main` 后，镜像会推送至 GitHub Container Registry（GHCR），再在生产机执行迁移并重启服务。
+GitHub Actions 的构建与部署配置见[深圳维护窗口操作](../docs/deployment.md#深圳维护窗口操作)。合入 `main` 只自动构建并推送 GHCR，深圳生产机的迁移和重启由统一工作流手动触发。
 
 在本机直接运行 Uvicorn 做 Ward 答疑联调时，异步求解由使用同一份 `.env` 的独立 worker 消费。在调试 Mac 的 `duxue-server` 运行 `MATH_ENGINE_MODE=subprocess .venv/bin/python -m celery -A app.workers.celery_tasks worker -Q solving --pool=solo -n solving-test@%h -l info`。启动后会消费现存队列。排查单个 pending 档案时，先对照 `problem_dossiers.id`、Redis 消息中的 dossier ID 及 Celery 的 `inspect active_queues`；建档的租约时间无法证明 worker 已经取走任务。
 
-本地 Compose 使用相同的测试 PostgreSQL 和调试 Redis 隧道，连接要求见[调试环境配置](../docs/deployment.md#本地调试共用-ecs-redis)。启动命令如下。
+本地 Compose 使用测试 PostgreSQL 和本机独立 Redis，先按[调试环境配置](../docs/deployment.md#本地调试与测试环境约定)启动 Redis。启动命令如下。
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local.yml --profile tools run --rm migrate
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile api --profile worker --profile beat up -d
 ```

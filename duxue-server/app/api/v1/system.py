@@ -1,5 +1,12 @@
 from contextlib import suppress
 
+from redis import Redis
+from redis.backoff import NoBackoff
+from redis.exceptions import RedisError
+from redis.retry import Retry
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.agent_specs import release_runtime
 from app.infrastructure.ai.asr import DisplayTranscript, MessageAsr
 from app.infrastructure.ai.asr_context import (
     correct_k12_transcript,
@@ -20,6 +27,25 @@ def startup() -> None:
 @router.get("/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@router.get("/readyz")
+def readiness() -> dict:
+    runtime = release_runtime.runtime
+    if runtime is None or runtime.current is None:
+        raise HTTPException(503, "not ready")
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+        with Redis.from_url(
+            settings.redis_url, socket_connect_timeout=1, socket_timeout=1,
+            retry=Retry(NoBackoff(), 0),
+        ) as client:
+            if not client.ping():
+                raise HTTPException(503, "not ready")
+    except (SQLAlchemyError, RedisError, OSError) as exc:
+        raise HTTPException(503, "not ready") from exc
+    return {"status": "ready"}
 
 
 @router.post("/telemetry/client-events", status_code=202)
