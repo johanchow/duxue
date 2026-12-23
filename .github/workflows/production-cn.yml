@@ -2,15 +2,11 @@ name: Deploy CN
 on:
   workflow_dispatch:
     inputs:
-      confirm:
-        description: "check-cn 仅预检候选配置；deploy-cn 确认已备份、首次旧机已排空，允许停服迁移"
-        required: true
-        type: string
-      rebuild:
-        description: "强制重跑三端测试并重构建镜像（默认 false，直接复用 main 已构建通过的 GHCR 镜像）"
+      version:
+        description: "留空部署 main 最新版本；填写 main 历史 commit SHA（如 26edb3ee）可回滚到指定版本"
         required: false
-        default: false
-        type: boolean
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -21,22 +17,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  gate:
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          case "$CONFIRM" in check-cn|deploy-cn) ;; *) exit 1 ;; esac
-
   resolve:
-    needs: gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
     outputs:
+      target_sha: ${{ steps.resolve.outputs.target_sha }}
       need_server: ${{ steps.resolve.outputs.need_server }}
       need_admin: ${{ steps.resolve.outputs.need_admin }}
       need_web: ${{ steps.resolve.outputs.need_web }}
@@ -47,6 +34,8 @@ jobs:
       executor: ${{ steps.resolve.outputs.executor }}
       web: ${{ steps.resolve.outputs.web }}
     steps:
+      - name: Verify main branch
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -57,9 +46,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: resolve
-        name: Resolve prebuilt GHCR release digests
+        name: Resolve target revision and GHCR release digests
         env:
-          REBUILD: ${{ inputs.rebuild }}
+          TARGET_VERSION: ${{ inputs.version }}
         run: bash scripts/resolve-ghcr-images.sh
 
   server:
@@ -92,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.resolve.outputs.target_sha }}
           persist-credentials: false
       - name: Sync release images to CN ACR
         env:
@@ -115,5 +105,6 @@ jobs:
           IMAGE_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
           IMAGE_REGISTRY_USERNAME: ${{ secrets.ACR_USERNAME }}
           IMAGE_REGISTRY_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-          DEPLOY_MODE: ${{ inputs.confirm }}
+          DEPLOY_MODE: deploy-cn
+          TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
         run: bash scripts/deploy-cn.sh

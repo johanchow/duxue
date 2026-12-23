@@ -7,7 +7,8 @@ case "${DEPLOY_MODE:-}" in
     deploy-cn) prepare=prepare ;;
     *) echo "Expected check-cn or deploy-cn" >&2; exit 2 ;;
 esac
-[[ $GITHUB_REF == refs/heads/main && $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+release_sha=${TARGET_SHA:-$GITHUB_SHA}
+[[ $GITHUB_REF == refs/heads/main && $release_sha =~ ^[0-9a-f]{40}$ ]]
 registry=${IMAGE_REGISTRY:-ghcr.io}
 registry_user=${IMAGE_REGISTRY_USERNAME:-${GITHUB_ACTOR:-}}
 registry_password=${IMAGE_REGISTRY_PASSWORD:-${GHCR_TOKEN:-}}
@@ -15,7 +16,7 @@ registry_password=${IMAGE_REGISTRY_PASSWORD:-${GHCR_TOKEN:-}}
     { echo "Invalid IMAGE_REGISTRY: $registry" >&2; exit 1; }
 [[ $registry_user =~ ^[a-zA-Z0-9_.@+-]+$ && -n $registry_password ]] ||
     { echo "Missing or invalid image registry credentials" >&2; exit 1; }
-release="/home/duxue/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+release="/home/duxue/releases/$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "${DEPLOY_SSH_PRIVATE_KEY:?}" > "$tmp/key"
