@@ -304,3 +304,23 @@ def test_missing_row_recheck_preserves_requested_scope_without_phantom_position(
     assert [q.location for q in reduced.questions] == ["a"]
     assert reduced.coverage_summary()["uncovered"] == 1
     assert len(draft.questions) == 2
+
+
+def test_timeout_summary_uses_only_independently_verified_counts():
+    from app.application.capabilities.tutoring.image_review import ImageReview, QuestionReview
+
+    rows = [
+        QuestionReview(
+            image_ref="img_" + "a" * 24, kind="other" if i < 10 else "unreadable",
+            location=f"绝密{i}", task="不要输出", student_answer="A" if i < 10 else None,
+            verdict="correct" if i < 10 else "uncertain", basis="不可引用",
+        ) for i in range(12)
+    ]
+    report = ImageReview(conclusion="uncertain", expected_count=15, questions=rows)
+    assert report.delivery_status() is None
+    report._visual_review_passed = True
+    assert report.delivery_status() == "已核验 10 项，另有 3 项尚未核验，2 项看不清，请补拍。"
+    report.questions[0].student_answer = None
+    assert report.delivery_status().startswith("已核验 9 项，另有 4 项尚未核验")
+    report.expected_count = 5
+    assert report.delivery_status() is None

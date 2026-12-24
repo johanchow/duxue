@@ -2,18 +2,15 @@
 
 from jsonschema import Draft202012Validator
 
-from app.agent_specs.catalog import executing_node, load_catalog
+from app.agent_specs.definitions import load_definitions
 from app.agent_specs.contexts import build_context
 from app.agent_specs.guardian_contracts import (
-    MENTOR_BRANCHES,
-    MENTOR_DELIVER_ID,
-    MENTOR_EXPLAIN_ID,
     MENTOR_REPAIR_ID,
     MENTOR_REVIEW_ID,
     MENTOR_WORKFLOW_ID,
     _sections_schema,
 )
-from app.agent_specs.runtime import GateDecision, execute_workflow
+from app.agent_specs.runtime import GateDecision, run_operation
 from app.infrastructure.ai import components
 from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
@@ -35,8 +32,7 @@ def _sections(raw):
 def run_mentor_review(
     *, explain, needs_review, question, images, solution, settings_obj=None
 ):
-    spec = load_catalog().spec(MENTOR_WORKFLOW_ID)
-    repair_enabled = any(node.ref == MENTOR_REPAIR_ID for node in spec.nodes)
+    repair_enabled = MENTOR_REPAIR_ID in load_definitions().units
     candidate = None
     sections = {}
     approved = {}
@@ -82,9 +78,8 @@ def run_mentor_review(
             "part_ids": list(sections),
         }
 
-    def review(state):
+    def review(state, *, recheck=False):
         nonlocal coverage_complete
-        recheck = executing_node.get()[1] == "guardian-mentor.recheck"
         current = repaired if recheck else sections
         raw = model(
             MENTOR_REVIEW_ID,
@@ -190,17 +185,13 @@ def run_mentor_review(
             "approved_ids": list(approved),
         }
 
-    execute_workflow(
-        spec,
-        handlers={
-            MENTOR_EXPLAIN_ID: generate,
-            MENTOR_REVIEW_ID: review,
-            MENTOR_REPAIR_ID: repair,
-            MENTOR_DELIVER_ID: deliver,
-        },
-        conditions={
-            branch: (lambda state, expected=branch: state.get("branch") == expected)
-            for branch in MENTOR_BRANCHES
-        },
-    )
+    state = {}
+    run_operation(MENTOR_WORKFLOW_ID, "explain", lambda: generate(state), kind="agent")
+    if state["branch"] == "review":
+        run_operation(MENTOR_WORKFLOW_ID, "review", lambda: review(state), kind="gate")
+        if state["branch"] == "repair":
+            run_operation(MENTOR_WORKFLOW_ID, "repair", lambda: repair(state), kind="agent")
+            if state["branch"] == "review":
+                run_operation(MENTOR_WORKFLOW_ID, "recheck", lambda: review(state, recheck=True), kind="gate")
+    run_operation(MENTOR_WORKFLOW_ID, "deliver", lambda: deliver(state))
     return candidate, partial

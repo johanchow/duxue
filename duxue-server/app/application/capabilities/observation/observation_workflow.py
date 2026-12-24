@@ -1,41 +1,22 @@
-"""Execute the Admin-owned topology against reviewed observation handlers."""
+"""Run authorized observation operations in the domain-defined phase order."""
 
 from functools import wraps
 
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.release_runtime import pin_release
-from app.agent_specs.runtime import execute_workflow
+from app.agent_specs.runtime import run_operation
 
 
 def execute_observation(workflow_id, handlers):
-    from app.agent_specs.observation_contracts import PHASES
+    from app.agent_specs.observation_contracts import MAIN_NODES, PHASES
 
     with pin_release():
         if workflow_id == "behavior-report":
-            return execute_workflow(load_catalog().spec(workflow_id), handlers=handlers)
-        phase = PHASES[workflow_id]
-        spec = load_catalog().spec("behavior-observation")
-        keys = ["behavior-observation." + key for key in phase]
-        boundary = {
-            edge.target
-            for edge in spec.edges
-            if edge.source == keys[-1] and edge.target != "END"
-        }
-
-        def eligible(state):
-            result = state["results"].get("behavior-observation.eligibility")
-            return bool(result and result.unwrap().get("eligible"))
-
-        return execute_workflow(
-            spec,
-            handlers=handlers,
-            entry_node=keys[0],
-            pause_before=boundary,
-            conditions={
-                "eligible": eligible,
-                "ineligible": lambda state: not eligible(state),
-            },
-        )
+            label = load_catalog().spec(workflow_id).entry.removeprefix("behavior-report.")
+            return run_operation(workflow_id, label, lambda: handlers["behavior.report"]({}), kind="agent")
+        for name in PHASES[workflow_id]:
+            handler = handlers[MAIN_NODES[name]]
+            run_operation("behavior-observation", name, lambda handler=handler: handler({}), kind="agent")
 
 
 def check_eligibility(eligible):

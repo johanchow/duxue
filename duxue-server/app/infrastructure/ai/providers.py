@@ -50,6 +50,7 @@ class ProviderAdapter(Protocol):
         reasoning_effort: str | None = None,
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
+        native_tools: tuple = (),
     ) -> Any: ...
 
 
@@ -156,6 +157,7 @@ class DashScopeAdapter:
         reasoning_effort: str | None = None,
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
+        native_tools: tuple = (),
     ) -> Any:
         from app.infrastructure.ai import components as _components
         from app.infrastructure.ai.components import (
@@ -191,9 +193,16 @@ class DashScopeAdapter:
                     thinking_budget=thinking_budget,
                     reasoning_effort=reasoning_effort,
                     thinking_effort=None,
-                    telemetry=telemetry,
+                    telemetry=telemetry, native_tools=native_tools,
                 )
 
+        if native_tools:
+            return _execute_openai_chat(
+                client=client, timeout=timeout, unwrap_fence=True, telemetry=telemetry,
+                request_kwargs=dict(model=model, messages=messages, temperature=temperature,
+                                    max_tokens=max_tokens, tools=list(native_tools),
+                                    extra_body={"enable_thinking": False}),
+            )
         use_stream = enable_thinking or max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD
         if not use_stream:
             response = client.chat.completions.create(
@@ -336,10 +345,13 @@ class BedrockAdapter:
         reasoning_effort: str | None = None,
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
+        native_tools: tuple = (),
     ) -> Any:
         from app.infrastructure.ai import components as _components
         from app.infrastructure.ai.components import ChatCompletionResult
 
+        if native_tools:
+            raise ValueError("native tools not supported by this adapter")
         resolved_thinking = resolve_provider_thinking(
             model,
             provider=self.name,
@@ -601,6 +613,7 @@ class OpenAICompatAdapter:
         reasoning_effort: str | None = None,
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
+        native_tools: tuple = (),
     ) -> Any:
         from openai import OpenAI
 
@@ -635,7 +648,7 @@ class OpenAICompatAdapter:
                     thinking_budget=thinking_budget,
                     reasoning_effort=reasoning_effort,
                     thinking_effort=None,
-                    telemetry=telemetry,
+                    telemetry=telemetry, native_tools=native_tools,
                 )
 
         use_stream = max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD or (
@@ -647,7 +660,10 @@ class OpenAICompatAdapter:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if self.json_mode == "json_object":
+        if native_tools:
+            request_kwargs["tools"] = list(native_tools)
+            use_stream = False
+        elif self.json_mode == "json_object":
             request_kwargs["response_format"] = {"type": "json_object"}
         if use_stream:
             request_kwargs["stream"] = True

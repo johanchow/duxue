@@ -11,7 +11,7 @@ from tests.support.factories import create_guardian
     "kind,skill",
     [
         ("lesson_pack", "edu.lesson_pack"),
-        ("grading_report", "edu.worksheet_grading"),
+        ("grading_report", "edu.worksheet_review"),
     ],
 )
 def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
@@ -407,11 +407,11 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
         if len(completed) == 0:
             return SkillChoice(
                 action="run_skill",
-                skill="edu.worksheet_grading",
+                skill="edu.worksheet_review",
                 sub_goal="逐题批改这页数学作业",
             )
         if len(completed) == 1:
-            assert completed[0]["skill_id"] == "edu.worksheet_grading"
+            assert completed[0]["skill_id"] == "edu.worksheet_review"
             assert completed[0]["summary"]["wrong_count"] == 1
             return SkillChoice(
                 action="run_skill",
@@ -537,7 +537,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     def choose_early(**kwargs):
         completed = kwargs.get("completed_steps") or []
         if not completed:
-            return SkillChoice(action="run_skill", skill="edu.worksheet_grading")
+            return SkillChoice(action="run_skill", skill="edu.worksheet_review")
         assert completed[0]["summary"]["wrong_count"] == 0
         return SkillChoice(
             action="finish",
@@ -567,7 +567,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     monkeypatch.setattr(
         ws,
         "choose_skill",
-        lambda **kwargs: SkillChoice(action="run_skill", skill="edu.worksheet_grading"),
+        lambda **kwargs: SkillChoice(action="run_skill", skill="edu.worksheet_review"),
     )
     r2 = client.post(
         "/v1/agent/turns",
@@ -587,7 +587,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     def choose_partial(**kwargs):
         completed = kwargs.get("completed_steps") or []
         if not completed:
-            return SkillChoice(action="run_skill", skill="edu.worksheet_grading")
+            return SkillChoice(action="run_skill", skill="edu.worksheet_review")
         return SkillChoice(action="run_skill", skill="edu.lesson_pack")
 
     monkeypatch.setattr(ws, "choose_skill", choose_partial)

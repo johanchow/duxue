@@ -45,8 +45,8 @@ def test_default_registries_validate_adult_and_ward_skill_catalogs():
         "edu.homework_tutoring",
         "edu.interactive_courseware",
         "edu.creative_studio",
+        "edu.worksheet_review",
     }
-    assert "edu.worksheet_grading" not in ward_skill_ids
     assert "edu.lesson_pack" not in ward_skill_ids
 
 
@@ -55,12 +55,12 @@ def test_role_ceiling_rejects_widening_ward_access():
     with pytest.raises(ValueError, match="exceed code ceiling"):
         skill_reg.register_skill(
             {
-                "id": "edu.worksheet_grading",
+                "id": "edu.lesson_pack",
                 "kind": "skill",
                 "display_name": "批改",
                 "description": "批改",
                 "allowed_roles": ["guardian", "ward"],
-                "tools": ["problem_solving.solve_and_verify"],
+                "tools": ["problem.solve_and_verify"],
                 "required_gates": ["artifact.verification_honesty"],
                 "instructions": "test",
             }
@@ -68,7 +68,7 @@ def test_role_ceiling_rejects_widening_ward_access():
     with pytest.raises(ValueError, match="exceed code ceiling"):
         tool_reg.register_spec(
             {
-                "id": "problem_solving.solve_and_verify",
+                "id": "problem.solve_and_verify",
                 "kind": "tool",
                 "owner_domain": "problem_solving",
                 "description": "solve",
@@ -77,7 +77,7 @@ def test_role_ceiling_rejects_widening_ward_access():
                 "input_schema": {"type": "object"},
                 "output_schema": {"type": "object"},
                 "timeout_ms": 5000,
-                "handler_id": "problem_solving.solve_and_verify",
+                "handler_id": "problem.solve_and_verify",
             }
         )
 
@@ -287,9 +287,9 @@ def test_admin_declarative_skills_keep_code_gate_and_tool_ceilings():
     from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
 
     catalog = deepcopy(bootstrap_skills())
-    grading = catalog["skills/edu.worksheet_grading.json"]
+    grading = catalog["skills/edu.worksheet_review.json"]
     grading["instructions"] = "逐页核验，并说明存疑题。"
-    assert configured_skills(catalog)["skills/edu.worksheet_grading.json"]["instructions"] == grading["instructions"]
+    assert configured_skills(catalog)["skills/edu.worksheet_review.json"]["instructions"] == grading["instructions"]
     grading["required_gates"] = []
     with pytest.raises(ValueError):
         configured_skills(catalog)
@@ -317,14 +317,14 @@ def test_orchestrator_accumulates_required_gates_across_multiple_skills():
 
     def planner(state):
         if state["step_index"] == 0:
-            return OrchestratorStep(action="load_skill", skill_id="edu.worksheet_grading")
+            return OrchestratorStep(action="load_skill", skill_id="edu.worksheet_review")
         if state["step_index"] == 1:
             return OrchestratorStep(action="load_skill", skill_id="edu.interactive_courseware")
         return OrchestratorStep(action="respond", content="复合任务完成")
 
     outcome = orch.run(ctx=ctx, message="批改并制作动态课件", planner=planner)
     assert outcome.status == "completed"
-    assert outcome.loaded_skills == ("edu.worksheet_grading", "edu.interactive_courseware")
+    assert outcome.loaded_skills == ("edu.worksheet_review", "edu.interactive_courseware")
     assert {
         "artifact.verification_honesty",
         "media.script_sandbox_prerun",

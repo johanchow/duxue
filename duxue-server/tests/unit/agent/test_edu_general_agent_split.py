@@ -292,22 +292,13 @@ def test_edu_main_agent_runs_read_tool_and_dispatches_creative_studio(monkeypatc
     assert outcome.completed_skills == ("edu.creative_studio",)
 
 
-def test_homework_turn_tool_timeout_and_friendly_fallback():
-    import json
-    from pathlib import Path
-
+def test_homework_turn_has_no_nested_command_and_friendly_fallback():
+    from app.application.capabilities.shared_tools.core_tools import build_default_registries
     from app.application.capabilities.tutoring.tutor_turn import fallback_text
 
-    tool_path = (
-        Path(__file__).resolve().parents[3]
-        / "app"
-        / "agent_runtime"
-        / "tools"
-        / "tutoring.run_homework_turn.json"
-    )
-    tool_doc = json.loads(tool_path.read_text(encoding="utf-8"))
-    assert tool_doc["timeout_ms"] == 90000
-
+    tools, skills = build_default_registries()
+    assert tools.get_spec("tutoring.run_homework_turn") is None
+    assert "tutoring.run_homework_turn" not in skills.get("edu.homework_tutoring").tools
     msg = fallback_text("model_time_budget_exhausted")
     assert "超时" in msg
     assert "3～5 道题" in msg
@@ -353,7 +344,7 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
         # 1. Guardian: LLM mistakenly outputs teaching_policy="homework" -> stripped to None.
         MainAgentStep(action="respond", answer="这道题答案是 42", teaching_policy="homework"),
         # 2. Ward homework: LLM tries to respond directly -> hard-locked to edu.homework_tutoring.
-        MainAgentStep(action="respond", answer="答案是 42", teaching_policy="homework"),
+        MainAgentStep(action="respond", answer="答案是 42", teaching_policy="homework", problem_complexity="complex"),
         # 3. Ward standard: pure concept question -> allowed to respond directly.
         MainAgentStep(action="respond", answer="天空呈蓝色是因为瑞利散射。", teaching_policy="standard"),
     ]
@@ -371,6 +362,7 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
     assert g_res.answer == "这道题答案是 42"
     assert captured[0][0]["actor_role"] == "guardian"
     assert "ward_policy_instruction" not in captured[0][0]
+    assert "ward_response_contract" not in captured[0][0]
 
     w_hw = ws.run_main_step(
         content="这道数学题选什么",
@@ -383,8 +375,10 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
     assert w_hw.skill == "edu.homework_tutoring"
     assert w_hw.teaching_policy == "homework"
     assert w_hw.answer is None
+    assert w_hw.problem_complexity == "complex"
     assert captured[1][0]["actor_role"] == "ward"
     assert "ward_policy_instruction" in captured[1][0]
+    assert captured[1][0]["ward_response_contract"]["required"] == ["teaching_policy", "action"]
     assert captured[1][1] == ["data:image/jpeg;base64,ward-img"]
 
     w_std = ws.run_main_step(content="天空为什么是蓝色的？", keys=[], owner="w1", role="ward")
@@ -501,7 +495,7 @@ def test_invalid_locked_skill_rejected_before_model(monkeypatch):
     monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
     monkeypatch.setattr(ws, "proposal", lambda *a, **kw: pytest.fail("must reject before calling model"))
     with pytest.raises(PermissionError):
-        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.worksheet_grading")
+        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.lesson_pack")
 
 
 def test_ward_crop_direct_reply_fails_closed(monkeypatch):

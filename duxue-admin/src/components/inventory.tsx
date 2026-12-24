@@ -24,6 +24,7 @@ import {
 } from '../lib/tutoring-hierarchy';
 import { actionLogic, edgeConditionDetail, gateLogic } from '../lib/workflow-code';
 import { componentTypes } from '../lib/component-types';
+import { solveSlots } from '../lib/solve-policy';
 import { filterAgents } from '../lib/agent-filter';
 import {
   nodeExecutions,
@@ -334,7 +335,9 @@ export function WorkflowInventory({
         <span className="badge">共 {catalog.counts.workflows} 个</span>
       </h2>
       <p>
-        按当前代码登记的流程展示。Node包含模型/代码Agent、Gate以及固定代码Action；重试回路按原配置保留。
+        {catalog.code_workflows?.length
+          ? `${catalog.code_workflows.length} 个专业流程由代码定义。其他能力的实际调用顺序可在请求 Trace 中查看。`
+          : '按所选配置快照展示流程与组件绑定。'}
       </p>
       <label>
         搜索 Workflow
@@ -369,6 +372,9 @@ export function WorkflowInventory({
                   >
                     {flow.id}
                   </a>
+                  {catalog.code_workflows?.includes(flow.id) && (
+                    <span className="badge">专业流程</span>
+                  )}
                 </td>
                 <td>
                   {catalog.workflow_descriptions?.[flow.id] || '暂无简介'}
@@ -810,6 +816,7 @@ export function WorkflowExplorer({
   const [showWhole, setShowWhole] = useState(false);
   const [showRelationships, setShowRelationships] = useState(Boolean(replay));
   const flow = catalog.workflows?.[workflowId];
+  const slots = !replay && workflowId === 'tutoring-blueprint' ? solveSlots(catalog) : [];
   const hierarchy = tutoringHierarchy(catalog.workflows);
   const detailHref = (node?: Json) =>
     workflowDetailHref(
@@ -959,6 +966,8 @@ export function WorkflowExplorer({
             <p className="compact-meta">
               {flow.id} · {flow.nodes.length} 个 Node · {flow.edges.length} 条
               Edge · 入口 {flow.entry}
+              {catalog.code_workflows?.includes(flow.id) &&
+                ' · 流程由服务端代码定义，已校验当前快照'}
             </p>
           </div>
           <div className="page-actions">
@@ -976,6 +985,30 @@ export function WorkflowExplorer({
             ? '点击节点查看输入、输出和本次调用的子流程。'
             : '点击节点链接查看详情，点击连线查看分支配置。'}
         </p>
+        {slots.length > 0 && (
+          <details open>
+            <summary>解题分档与模型配置</summary>
+            <p>T0 直接处理或计算。T1 核验失败时按条件启用备选。T2 两路独立求解后比较证据。表中列出配置槽位，实际调用以 Trace 为准。</p>
+            <div className="table-scroll">
+              <table className="inventory-table" aria-label="解题分档与模型配置">
+                <thead><tr><th>用途</th><th>绑定组件</th><th>模型 · 推理 · 超时上限</th></tr></thead>
+                <tbody>
+                  {slots.map(({ role, node, models }) => (
+                    <tr key={node.id}>
+                      <td>{role}</td>
+                      <td><a href={detailHref(node)}>{node.ref}</a></td>
+                      <td>{models.length ? models.map((m) => (
+                        <div key={m.component_id}>
+                          {m.name} · {m.thinking_effort ?? '按模型策略'} · {m.timeout_ms} ms
+                        </div>
+                      )) : '当前快照未提供模型配置'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
         {!replay && hierarchy && workflowId === hierarchy.loop.ref && (
           <div
             className="notice"

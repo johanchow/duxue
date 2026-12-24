@@ -216,7 +216,7 @@ def test_saved_courseware_survives_source_thread_deletion(migrated_engine, monke
     assert client.get("/guardian/courseware/" + courseware).json()["retention_status"] == "saved"
 
 
-def test_story_source_thread_is_id_only(migrated_engine):
+def test_story_source_thread_is_id_only(migrated_engine):  # noqa: F811
     from sqlalchemy import inspect
     from app.infrastructure.persistence.models import CreativeWork
 
@@ -227,7 +227,7 @@ def test_story_source_thread_is_id_only(migrated_engine):
     assert any(key["column_names"] == ["source_thread_id"] for key in inspector.get_indexes("edu_artifacts"))
 
 
-def test_late_ward_reply_cannot_reappear_after_an_independent_clear(migrated_engine):
+def test_late_ward_reply_cannot_reappear_after_an_independent_clear(migrated_engine):  # noqa: F811
     from fastapi import HTTPException
     from sqlalchemy.orm import Session
     from app.application.commands.companion_history import clear_history
@@ -260,7 +260,7 @@ def test_late_ward_reply_cannot_reappear_after_an_independent_clear(migrated_eng
 
 
 def test_paid_illustration_claim_survives_redelivery_and_concurrent_revision(
-    migrated_engine, monkeypatch
+    migrated_engine, monkeypatch  # noqa: F811
 ):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
@@ -355,3 +355,57 @@ def test_paid_illustration_claim_survives_redelivery_and_concurrent_revision(
         row = db.get(CreativeWork, identity)
         assert row.branch == [1, 2]
         assert artifact_workspace.view(db, row)["pages"]["title"] == "用户新版"
+
+
+def test_courseware_outbox_recovers_initial_and_revision(migrated_engine, monkeypatch):  # noqa: F811
+    from uuid import UUID
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.v1 import guardian_courseware as api
+    from app.infrastructure.persistence.models import OutboxEvent, now
+    from app.workers import courseware_tasks as tasks
+
+    owner = uuid4()
+    repo = PgCoursewareRepository(migrated_engine)
+    client = _make_client([owner], repo)
+    commands, queries, orch = client.app.dependency_overrides[api.get_courseware_services]()
+    monkeypatch.setattr(api, "_commands", commands)
+    monkeypatch.setattr(api, "_orchestrator", orch)
+    monkeypatch.setattr(api, "_queries", queries)
+    monkeypatch.setattr(api, "_should_use_celery", lambda _: True)
+    sessions = sessionmaker(migrated_engine)
+    monkeypatch.setattr(tasks, "SessionLocal", sessions)
+
+    payload = {"command_id": "job-1", "prompt_text": "三角形演示"}
+    response = client.post("/guardian/courseware", json=payload)
+    assert response.status_code == 202, response.text
+    cid = UUID(response.json()["courseware_id"])
+    assert repo.get(cid).status == "drafting"
+    assert UUID(client.post("/guardian/courseware", json=payload).json()["courseware_id"]) == cid
+    with sessions() as db:
+        job_id, attempt, target, metadata = tasks.claim(db)
+        assert target == cid and attempt == 1 and "prompt_text" not in metadata
+        assert tasks.claim(db) is None
+        db.get(OutboxEvent, job_id).available_at = now() - timedelta(seconds=1)
+        db.commit()
+    assert tasks.produce_pending_courseware() == "published"
+    initial = repo.get(cid)
+    assert initial.current_version.version_no == 1
+    path = f"/guardian/courseware/{cid}/revisions"
+    response = client.post(path, json={
+        "command_id": "job-2", "instruction": "拆细第一步", "base_version_no": 1,
+        "expected_state_revision": initial.state_revision,
+    })
+    assert response.status_code == 202, response.text
+    assert repo.get(cid).active_revision is not None
+    assert tasks.produce_pending_courseware() == "published"
+    assert repo.get(cid).current_version.version_no == 2
+    assert tasks.produce_pending_courseware() == "idle"
+    # Simulate a crash after the publication CAS but before acknowledging the job.
+    with sessions() as db:
+        job = db.get(OutboxEvent, job_id)
+        job.status, job.available_at = "running", now() - timedelta(seconds=1)
+        db.commit()
+    assert tasks.produce_pending_courseware() == "obsolete"
+    assert repo.get(cid).current_version.version_no == 2

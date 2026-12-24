@@ -162,6 +162,7 @@ _OPTIONAL_SYSTEM_FRAGMENTS: dict[str, tuple[str, ...]] = {
         "math_review",
         "image_review",
         "worksheet_evidence",
+        "worksheet_rows",
         "visual_svg_geometry",
         "web_photo",
     ),
@@ -201,7 +202,20 @@ def _system_fragment_contracts(files: dict, base_files: dict) -> dict:
     return overrides
 
 
+def _review_slots(files, contracts):
+    if "skills/edu.worksheet_review.json" in files:
+        name = "gates/tutoring.leak-judge.json"
+        gate = copy.deepcopy(contracts[name])
+        gate["models"] = [{"component_id": "tutoring.leak-judge"}, {"component_id": "tutoring.text-review"}]
+        contracts[name] = gate
+
+
 def contract_compatibility(files: dict) -> str:
+    from app.agent_specs.solve_policy import FILE, SolvePolicy, expand
+
+    if FILE in files:
+        return digest({"policy": SolvePolicy.model_json_schema(), "bindings": contract_compatibility(expand(files))})
+
     # The envelope binds code contracts and the topology supplied by Admin.
     # Never reconstruct topology from a repository baseline. Keeping the same
     # fingerprint algorithm preserves already-published immutable artifacts.
@@ -219,6 +233,7 @@ def contract_compatibility(files: dict) -> str:
         **(web_search.upgraded_contracts(code_contract()["files"]) if web_search.FILE in files else {}),
     }
     base_with_extensions.update(_system_fragment_contracts(files, base_with_extensions))
+    _review_slots(files, base_with_extensions)
     reminder_contracts = reminder_policy.upgraded_contracts({**code_contract()["files"], **observation_contracts()}) if reminder_policy.FILE in files else {}
     return digest({
         "files": {**base_with_extensions,
@@ -314,6 +329,16 @@ def _resolve_models_for_region(
 
 
 def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle:
+    from app.agent_specs.solve_policy import FILE, SolvePolicy, expand
+
+    source_bundle = bundle
+    policy_doc = None
+    if isinstance(bundle, dict) and isinstance(bundle.get("files"), dict) and FILE in bundle["files"]:
+        policy_doc = SolvePolicy.model_validate(bundle["files"][FILE])
+        if bundle.get("compatibility") != contract_compatibility(bundle["files"]):
+            raise ValueError("code compatibility mismatch; validate the complete Admin snapshot")
+        expanded = expand(bundle["files"])
+        bundle = {**bundle, "files": expanded, "compatibility": contract_compatibility(expanded)}
     contracts = copy.deepcopy(code_contract())
     file_names = set(bundle.get("files", {})) if isinstance(bundle, dict) else set()
     if isinstance(bundle, dict) and isinstance(bundle.get("files"), dict):
@@ -385,6 +410,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         contracts["files"].update(reminder_policy.upgraded_contracts(contracts["files"]))
     from app.agent_runtime.skill_catalog import configured_skills
     education_skills = configured_skills(bundle.get("files", {}))
+    _review_slots(bundle["files"], contracts["files"])
     from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools, configured_tools
 
     audio_tool = bundle["files"].get(CREATIVE_AUDIO_TOOL)
@@ -454,6 +480,13 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         if "models" in doc and not set(doc["tools"]).issubset(contracts["tool_authority"][doc["id"]]):
             raise ValueError(f"{name}: tool authority cannot expand")
     judge_doc = bundle["files"]["gates/tutoring.leak-judge.json"]
+    if "skills/edu.worksheet_review.json" in bundle["files"]:
+        rows = judge_doc["prompt"].get("fragments", {}).get("worksheet_rows")
+        if not rows or not str(rows.get("template") or "").strip():
+            raise ValueError("worksheet_rows review prompt is required")
+        text_slot = judge_doc["models"][1]
+        if text_slot.get("thinking_effort") != "off" or not 1000 <= text_slot["timeout_ms"] <= 4000:
+            raise ValueError("text review requires thinking off and a 1-4 second deadline")
     judge_schema = judge_doc.get("provider_output_schema") or {}
     judge_props = set((judge_schema.get("properties") or {}).keys())
     required_text_fields = {
@@ -481,13 +514,15 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         )
         if "math_consistent" not in judge_full_prompt or "math_consistent" not in judge_props:
             raise ValueError("math tool requires leak-judge prompt and schema to declare math_consistent")
-    bundle_id = digest(bundle)
+    bundle_id = digest(source_bundle)
     with tempfile.TemporaryDirectory(prefix="duxue-config-") as directory:
         root = Path(directory)
+        from app.agent_specs.professional import bind_topology, code_workflows
+        graphs = code_workflows(bundle["files"])
         for name, raw in bundle["files"].items():
             if name in {CREATIVE_AUDIO_TOOL, MODEL_PROFILES_FILE}:
                 continue  # Loaded separately, not part of the legacy ToolDefinition/Unit catalog.
-            doc = copy.deepcopy(raw)
+            doc = bind_topology(raw, graphs[name]) if name in graphs else copy.deepcopy(raw)
             if doc.get("kind") in {"agent", "gate", "tool", "workflow"}:
                 doc["version"] = bundle_id
             if "prompt" in doc:
@@ -501,6 +536,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(doc, ensure_ascii=False))
         catalog = DefinitionCatalog(root)
+        catalog.solve_policy = policy_doc
         catalog.education_skills = education_skills
         if education_tools is not None:
             catalog.education_tools = education_tools
@@ -519,9 +555,13 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
                         {m.name for uid in (MENTOR_EXPLAIN_ID, MENTOR_REPAIR_ID) if uid in catalog.units for m in catalog.units[uid].models}):
         raise ValueError("Guardian Judge must be independent from generation models")
     main = catalog.units["tutoring.turn"].models[0].name
+    if "skills/edu.worksheet_review.json" in bundle["files"]:
+        reviewer = catalog.units["tutoring.leak-judge"].models[1]
+        if reviewer.name in {main, catalog.units["edu.main-agent"].models[0].name}:
+            raise ValueError("text review requires an independent model")
     if any(
         catalog.units[name].models[0].name == main
         for name in ("tutoring.leak-judge", "tutoring.visual-leak-judge")
     ):
         raise ValueError("independent Judges must not share the primary tutor model")
-    return CompiledBundle(bundle_id, catalog, copy.deepcopy(bundle))
+    return CompiledBundle(bundle_id, catalog, copy.deepcopy(source_bundle))

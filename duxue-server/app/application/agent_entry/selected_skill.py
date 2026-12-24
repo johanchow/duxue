@@ -7,6 +7,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.agent_runtime.budget import TurnBudget
+from app.infrastructure.ai.native_tools import ReadBatch
 from app.agent_runtime.gates import GateRunner
 from app.agent_runtime.loop import EduAgentOrchestrator, OrchestratorStep
 from app.agent_runtime.registry import ToolContext
@@ -20,6 +22,7 @@ _COURSEWARE_REVISED_TEXT = "已开始修订当前交互课件，完成后会自�
 
 @dataclass(frozen=True)
 class CompositeTurnOutcome:
+    grading_request: str | None = None
     documents: tuple[Any, ...] = ()
     document_targets: tuple[str | None, ...] = ()
     reply: dict[str, Any] | None = None
@@ -45,32 +48,77 @@ def _read_step(choice):
 @dataclass
 class WardReadResults:
     """Only server-resolved tool results, kept outside the model and transcript."""
+    reviewed_page: str | None = None
+    worksheet_counts: list[int | None] | None = None
     cropped: bool = False
     searcher: Any = None
     photo_ref: str | None = None
 
 
+def _read_observations(state, preloaded_images):
+    observations, images = [], list(preloaded_images)
+    for result in state["tool_results"]:
+        data = dict(result["data"])
+        if result["tool_id"] == "image.inspect_crop" and (crop := data.pop("data_url", None)):
+            images.append(crop)
+        observations.append({**result, "data": data})
+    return observations, images
+
+
 def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None, reads=None):
     """Only read tools may run during routing. The coordinator owns all writes."""
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.capabilities.workspace.education_workspace import run_main_step
+    from app.application.capabilities.workspace.education_workspace import WorksheetSubmissionUnavailable, run_main_step
 
     tools, skills = build_default_registries()
     calls = []
     choice = None
+    page = None
+    from app.application.capabilities.tutoring.worksheet_delivery import VISUAL_REVIEW_SECONDS
+
+    reserve = VISUAL_REVIEW_SECONDS if len(preloaded_images) == 1 else 5
+    budget = TurnBudget.start(20 + reserve, reserve)
 
     def plan(state):
-        nonlocal choice
-        observations, images = [], list(preloaded_images)
-        for result in state["tool_results"]:
-            data = dict(result["data"])
-            if result["tool_id"] == "image.inspect_crop" and (crop := data.pop("data_url", None)):
-                images.append(crop)
-            observations.append({**result, "data": data})
-        choice = run_main_step(
-            content=content, keys=keys, previous=previous, role="ward", owner=owner,
-            preloaded_images=images, locked_skill=locked_skill, tool_results=observations,
-        )
+        nonlocal choice, page
+        if state["force_respond"]:
+            from app.application.agent_entry.delivery import UNVERIFIED
+            choice = MainAgentStep(action="respond", teaching_policy="standard", answer=UNVERIFIED)
+            return OrchestratorStep(action="respond", content=choice.action)
+        observations, images = _read_observations(state, preloaded_images)
+        try:
+            choice = run_main_step(
+                content=content, keys=keys, previous=previous, role="ward", owner=owner,
+                preloaded_images=images, locked_skill=locked_skill, tool_results=observations,
+            )
+        except WorksheetSubmissionUnavailable:
+            from app.application.agent_entry.delivery import UNVERIFIED
+
+            if reads is None:
+                raise
+            reads.reviewed_page = UNVERIFIED
+            choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
+        if isinstance(choice, ReadBatch):
+            if len(choice.calls) == 1 and choice.calls[0].tool_id == "recall_worksheet_review":
+                from app.application.capabilities.tutoring.worksheet_delivery import recall_counts
+
+                window = (previous or {}).get("window") or []
+                if reads is not None and not keys and not locked_skill and window and window[-1].get("role") == "assistant":
+                    reads.reviewed_page = recall_counts(window[-1].get("worksheet_counts"))
+                if not reads or not reads.reviewed_page:
+                    raise ValueError("no approved worksheet in previous turn")
+                choice = MainAgentStep(action="respond", teaching_policy="homework", answer=reads.reviewed_page)
+                return OrchestratorStep(action="respond", content=choice.action)
+            if len(choice.calls) == 1 and choice.calls[0].tool_id in {"check_written_arithmetic", "check_written_page"}:
+                from app.agent_specs.worksheet_review import ArithmeticPage, MixedPage
+                from app.application.agent_entry.delivery import UNVERIFIED
+
+                if reads is not None and len(keys) == len(preloaded_images) == 1 and preloaded_images[0]:
+                    schema = MixedPage if choice.calls[0].tool_id == "check_written_page" else ArithmeticPage
+                    page = schema.model_validate(choice.calls[0].arguments)
+                choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
+                return OrchestratorStep(action="respond", content=choice.action)
+            return OrchestratorStep(action="read_batch", read_calls=choice.calls)
         if choice.action == "call_read_tool":
             step = _read_step(choice)
             spec = tools.get_spec(step.tool_id) if step else None
@@ -86,6 +134,8 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
     def protected_route(phase, candidate):
         if phase != "respond" or not choice or candidate.content != choice.action:
             return False
+        if (page is not None or (reads and reads.reviewed_page)) and choice.action == "respond":
+            return True
         return choice.teaching_policy == "standard" or (
             choice.action == "run_skill" and choice.skill == "edu.homework_tutoring"
         )
@@ -97,10 +147,31 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
     ctx = ToolContext(actor_id=owner, actor_role="ward", extras={"source_images": preloaded_images})
     outcome = engine.run(
         ctx=ctx,
-        message=content, attachments=keys, planner=plan,
+        message=content, attachments=keys, planner=plan, budget=budget,
     )
     if outcome.status != "completed" or not choice:
         return MainAgentStep(action="run_skill", skill="edu.homework_tutoring", teaching_policy="homework")
+    if page is not None and reads is not None:
+        from app.application.agent_entry.delivery import UNVERIFIED
+        from app.application.capabilities.tutoring.worksheet_delivery import review_page
+        from app.bootstrap.math_engine import math_engine
+        from app.infrastructure.ai.client import model_time_budget
+        from app.infrastructure.ai.errors import ModelGatewayError
+        from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+
+        receipt = []
+        # Work stops before the reserve. Only the independent gate may spend it.
+        try:
+            with model_time_budget(budget.remaining(delivery=True)):
+                approved = review_page(
+                    page, image=preloaded_images[0], question=content, previous=previous or {},
+                    engine=math_engine(), judge=QwenLeakJudge(bounded_review=True), receipt=receipt,
+                )
+        except (ValueError, TimeoutError, OSError, ModelGatewayError):
+            approved = None
+        reads.worksheet_counts = receipt if approved else None
+        reads.reviewed_page = approved or UNVERIFIED
+        return choice.model_copy(update={"answer": reads.reviewed_page})
     if reads is not None and choice.action == "respond" and choice.teaching_policy == "standard":
         for result in outcome.tool_results:
             if result.status != "ok":
@@ -308,23 +379,10 @@ def adult_reply(
     if role not in ADULT_ROLES:
         raise ValueError("adult identity required")
     if skill == "edu.homework_tutoring":
-        return execute_selected_skill(
-            role=role,
-            owner=owner,
-            thread_id=thread_id,
-            message=message,
-            attachments=attachments,
-            skill=skill,
-            tool="tutoring.run_homework_turn",
-            arguments={"content": message},
-            invoke=invoke,
-            gates={
-                "tutoring.answer_protection": lambda phase, reply: (
-                    phase == "write" or bool(reply.get("content"))
-                )
-            },
-            summarize=lambda reply: reply["content"],
-        )
+        reply = invoke()
+        if not reply or not reply.get("content"):
+            raise ValueError("adult explanation produced no content")
+        return reply
     action_text = "打开课件编辑器，生成并核验这份交互课件。"
     is_courseware = skill == "edu.interactive_courseware"
     if not is_courseware and skill != "general":
@@ -435,6 +493,7 @@ def run_adult_composite_turn(
     authorized_history_images=None,
     max_skills: int = MAX_SKILLS_PER_TURN,
     command_scope: str | None = None,
+    allow_batch_grading: bool = False,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
     from app.application.agent_entry.handoff_context import effective_attachments_for_step
@@ -464,6 +523,7 @@ def run_adult_composite_turn(
     courseware_prompt: str | None = None
     courseware_id: str | None = None
     courseware_revision_id: str | None = None
+    grading_request = None
     domain_reply: dict[str, Any] | None = None
     summary_content: str | None = None
     partial_failure_note: str | None = None
@@ -550,7 +610,7 @@ def run_adult_composite_turn(
 
     def _artifact_command(args, _context):
         nonlocal first_failure, partial_failure_note, courseware_id, courseware_revision_id, courseware_prompt
-        nonlocal domain_reply, summary_content
+        nonlocal domain_reply, summary_content, grading_request
         target_skill = args["skill_id"]
         sub_goal = args.get("sub_goal") or message
         if materials is not None and target_skill != "edu.interactive_courseware":
@@ -663,6 +723,14 @@ def run_adult_composite_turn(
                             active_artifact, bool(args.get("intermediate_only"))]
                 step_id = sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
                 _context = replace(_context, extras={**_context.extras, "step_id": step_id})
+            if (allow_batch_grading and target_skill == "edu.worksheet_review"
+                    and len(step_attachments) >= 3 and step_attachments == list(attachments)
+                    and not args.get("target_artifact_id") and not args.get("intermediate_only")
+                    and not documents and not courseware_id and len(requested_skills) <= 1):
+                grading_request = sub_goal
+                summary_content = f"已收到 {len(step_attachments)} 页作业，正在逐页批改。"
+                domain_reply = {"content": summary_content, "grading_status": "pending"}
+                return {"completed": False, "delivery_status": "pending"}
             doc = ws.build_document(
                 owner=owner,
                 content=sub_goal,
@@ -706,23 +774,6 @@ def run_adult_composite_turn(
             }
         )
         return {"completed": True, "summary": summary}
-
-    def _tutoring_command(_args, _context):
-        nonlocal domain_reply, first_failure
-        try:
-            domain_reply = invoke_domain()
-        except Exception as exc:
-            first_failure = exc
-            raise
-        executed_skills.append("edu.homework_tutoring")
-        completed_steps.append(
-            {
-                "step": len(completed_steps) + 1,
-                "skill_id": "edu.homework_tutoring",
-                "status": "completed",
-            }
-        )
-        return {"completed": True}
 
     def planner(state):
         nonlocal pending_choice, in_general_mode, search_count, recommend_courseware, courseware_prompt
@@ -814,11 +865,19 @@ def run_adult_composite_turn(
                     "owner": owner,
                     "tool_results": state["tool_results"] if not completed_steps else None,
                 }
+                if "source_images" in composite_extras and not completed_steps:
+                    observations, images = _read_observations(state, composite_extras["source_images"])
+                    main_kwargs.update(tool_results=observations, preloaded_images=images)
                 if completed_steps:
                     main_kwargs["completed_steps"] = list(completed_steps)
                     main_kwargs["remaining_skill_budget"] = max_skills - len(executed_skills)
                 main_step = ws.run_main_step(**main_kwargs)
 
+                if isinstance(main_step, ReadBatch):
+                    if attachments and "source_images" not in composite_extras:
+                        composite_extras["source_images"] = ws._load_turn_images(owner, attachments)
+                    search_count += 1
+                    return OrchestratorStep(action="read_batch", read_calls=main_step.calls)
                 if main_step.action == "call_read_tool" and search_count < 2:
                     read = _read_step(main_step)
                     if read:
@@ -965,7 +1024,7 @@ def run_adult_composite_turn(
             attachments, step_image_refs, authorized_history_images
         )
 
-        if target == "edu.worksheet_grading" and not step_attachments:
+        if target == "edu.worksheet_review" and not step_attachments:
             if completed_steps:
                 partial_failure_note = "批改作业需要上传作业照片，已先交付其他已完成内容。"
                 summary_content = _default_summary()
@@ -989,7 +1048,7 @@ def run_adult_composite_turn(
         dispatched.add(step_key)
         pending_choice = None
 
-        if target in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
+        if target in {"edu.worksheet_review", "edu.lesson_pack", "edu.creative_studio"}:
             kind = (
                 "lesson_pack"
                 if target == "edu.lesson_pack"
@@ -1021,7 +1080,7 @@ def run_adult_composite_turn(
             if create_courseware is not None or revise_courseware is not None:
                 return OrchestratorStep(
                     action="call_tool",
-                    tool_id="artifact.create_or_revise",
+                    tool_id="courseware.create_or_revise",
                     tool_args={
                         "artifact_type": "interactive_courseware",
                         "skill_id": target,
@@ -1067,11 +1126,13 @@ def run_adult_composite_turn(
             return OrchestratorStep(action="load_skill", skill_id=next_target)
 
         if target == "edu.homework_tutoring":
-            return OrchestratorStep(
-                action="call_tool",
-                tool_id="tutoring.run_homework_turn",
-                tool_args={"content": sub_goal},
-            )
+            domain_reply = invoke_domain()
+            if not domain_reply or not domain_reply.get("content"):
+                raise ValueError("adult explanation produced no content")
+            executed_skills.append(target)
+            completed_steps.append({"step": len(completed_steps) + 1, "skill_id": target, "status": "completed"})
+            summary_content = domain_reply["content"]
+            return _respond()
 
         summary_content = _default_summary()
         return _respond()
@@ -1080,6 +1141,13 @@ def run_adult_composite_turn(
         from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 
         nonlocal partial_failure_note
+        if grading_request:
+            return _respond()
+        if state["force_respond"]:
+            partial_failure_note = "已达到本轮执行上限，剩余工作尚未完成。"
+            return _respond() if documents or courseware_id else OrchestratorStep(
+                action="respond", content=partial_failure_note
+            )
         try:
             return planner(state)
         except (ModelGatewayError, ModelTimeBudgetExceeded):
@@ -1091,6 +1159,8 @@ def run_adult_composite_turn(
     def _honesty_gate(phase, candidate):
         if phase == "write":
             return True
+        if grading_request:
+            return candidate.artifact_id is None and candidate.content == summary_content
         if documents:
             return all(honest("respond", doc) for doc in documents)
         if domain_reply and domain_reply.get("delivery_status") == "not_completed":
@@ -1126,7 +1196,7 @@ def run_adult_composite_turn(
     )
     composite_extras: dict[str, Any] = {
         "artifact.create_or_revise": _artifact_command,
-        "tutoring.run_homework_turn": _tutoring_command,
+        "courseware.create_or_revise": _artifact_command,
         "attachment_keys": list(attachments),
     }
     run = orchestrator.run(
@@ -1160,6 +1230,7 @@ def run_adult_composite_turn(
     if run.status != "completed":
         raise RuntimeError("adult composite turn did not pass its execution gates")
     return CompositeTurnOutcome(
+        grading_request=grading_request,
         documents=tuple(documents),
         document_targets=tuple(document_targets),
         reply=domain_reply,

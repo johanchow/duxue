@@ -232,3 +232,15 @@ def test_redis_courseware_stores_apply_test_acl_key_prefix():
     assert repo._key(cid) == f"duxue:test:mentor_courseware:{cid}"
     assert repo._cmd_key(gid, "cmd-1") == f"duxue:test:mentor_courseware_cmd:{gid}:cmd-1"
     assert status_store._key(cid) == f"duxue:test:mentor_courseware_status:{cid}"
+
+
+def test_local_delivery_scheduler_only_polls_agent_outboxes():
+    from scripts.dev_agent_beat import delivery_schedule
+
+    schedule = celery_tasks.celery_app.conf.beat_schedule
+    selected = delivery_schedule(schedule)
+    assert {entry["task"] for entry in selected.values()} == {
+        "duxue.produce_pending_courseware", "duxue.solve_problem_dossier", "duxue.grade_pending_page",
+    }
+    assert selected["dispatch-pending-solves"]["options"]["queue"] == "solving"
+    assert set(delivery_schedule(schedule, skip_solving=True)) == {"dispatch-pending-courseware", "dispatch-pending-grading"}

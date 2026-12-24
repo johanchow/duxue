@@ -4,17 +4,18 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any
 from fastapi import HTTPException
 
+from app.infrastructure.ai.native_tools import ReadBatch, declarations
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.contexts import build_context
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.education_workspace import MainAgentStep, SkillChoice, UNITS
 from app.agent_specs.release_runtime import configured_call
-from app.agent_specs.runtime import GateDecision, execute_workflow
+from app.agent_specs.runtime import run_operation
 from app.application.ports.problem_solving import QwenProblemSolverGateway
 from app.application.capabilities.workspace.guardian_experience import _image
 from app.application.capabilities.workspace.guardian_mentor import _resolve_math_engine
@@ -48,12 +49,30 @@ def _run_talk_plan_search(search_args: dict[str, Any]) -> dict[str, Any]:
     return {"query": query, "status": "ok", "data": raw}
 
 
+class WorksheetSubmissionUnavailable(Exception):
+    """The planner selected an authorized worksheet but supplied no evidence."""
+
+
 def proposal(unit, payload, images=None):
     max_talk_searches = 2
 
     def invoke(state):
         spec = components.COMPONENTS.get(unit)
         turn_payload = dict(payload)
+        if (unit == "edu.main-agent" and (payload.get("general_tools") or payload.get("worksheet_submission") or payload.get("worksheet_recall")) and payload.get("locked_skill") in (None, "edu.worksheet_review")
+                and payload.get("remaining_skill_budget") != 0 and not payload.get("completed_steps")
+                and spec.provider != "bedrock"):
+            allowed = [t for t in payload.get("general_tools", [])
+                       if not payload.get("locked_skill") or t != "web.search"]
+            if "math.compute" not in allowed:
+                allowed = [t for t in allowed if t == "web.search"]
+            if payload.get("worksheet_recall"):
+                allowed.append("recall_worksheet_review")
+            native = declarations(allowed)
+            if payload.get("worksheet_submission") and images:
+                # Submitting evidence remains available after the final read batch.
+                native += declarations(["math.compute"], worksheet=True, submission_only=True)
+            spec = replace(spec, native_tools=native)
         if unit == "edu.talk-plan" and state is not None:
             prior_searches = state.get("search_results") or []
             if prior_searches:
@@ -65,6 +84,8 @@ def proposal(unit, payload, images=None):
             raw = components.invoke_json_component(
                 spec=spec, user=build_context(unit, payload=turn_payload, images=images)
             )
+            if isinstance(raw, ReadBatch):
+                return raw
             return UNITS[unit].model_validate(raw)
         except (ModelGatewayError, ValueError) as error:
             if isinstance(error, ModelGatewayError) and str(error) != "invalid_model_candidate":
@@ -94,67 +115,26 @@ def proposal(unit, payload, images=None):
             raw = components.invoke_json_component(
                 spec=spec, user=build_context(unit, payload=corrected, images=images)
             )
-            return UNITS[unit].model_validate(raw)
+            return raw if isinstance(raw, ReadBatch) else UNITS[unit].model_validate(raw)
 
-    name = unit.replace(".", "-")
-    catalog = load_catalog()
-    if name in catalog.specs:
-        spec = catalog.spec(name)
-        handlers = {unit: invoke}
-        conditions = {}
-        if name == "edu-talk-plan" and len(spec.nodes) > 1:
-            def _do_search(state):
-                current = state["results"][name + ".run"].unwrap()
-                found = _run_talk_plan_search(current.get("search") or {})
-                state.setdefault("search_results", []).append(found)
-                return found
+    if unit != "edu.talk-plan":
+        return invoke({})
 
-            def _need_search(state):
-                current = state["results"][name + ".run"].unwrap()
-                return (
-                    bool(current.get("search"))
-                    and len(state.get("search_results") or []) < max_talk_searches
-                )
-
-            def _is_clarify(state):
-                if _need_search(state):
-                    return False
-                current = state["results"][name + ".run"].unwrap()
-                return bool(current.get("clarification")) or bool(current.get("search"))
-
-            def _is_ready(state):
-                return not _need_search(state) and not _is_clarify(state)
-
-            def _mark_clarify(state):
-                current = dict(state["results"][name + ".run"].unwrap())
-                if not current.get("clarification"):
-                    current["clarification"] = (
-                        "暂未查到足够可靠的参考原文或词表，你可以直接粘贴想考察的词句，"
-                        "或回复确认按常见内容自由练习。"
-                    )
-                    current["search"] = None
-                state["final_plan"] = current
-                return current
-
-            def _freeze_plan(state):
-                current = state["results"][name + ".run"].unwrap()
-                state["final_plan"] = current
-                return current
-
-            handlers.update(
-                {
-                    "talk_plan.mark_clarify": _mark_clarify,
-                    "talk_plan.freeze_plan": _freeze_plan,
-                }
-            )
-            conditions.update({"clarify": _is_clarify, "ready": _is_ready})
-            if any(node.id == name + ".search" for node in spec.nodes):
-                handlers["talk_plan.web_search"] = _do_search
-                conditions["need_search"] = _need_search
-        run = execute_workflow(spec, handlers=handlers, conditions=conditions)
-        final = run.get("final_plan") or run["results"][name + ".run"].unwrap()
-        return UNITS[unit].model_validate(final)
-    return invoke({})
+    state = {"search_results": []}
+    while True:
+        plan = run_operation("edu-talk-plan", "run", lambda: invoke(state), kind="agent")
+        if not plan.search:
+            return plan
+        if len(state["search_results"]) >= max_talk_searches:
+            return plan.model_copy(update={
+                "search": None,
+                "clarification": plan.clarification or "暂未查到足够可靠的参考原文或词表，你可以直接粘贴想考察的词句，或回复确认按常见内容自由练习。",
+            })
+        found = run_operation(
+            "edu-talk-plan", "search",
+            lambda: _run_talk_plan_search(plan.search.model_dump()),
+        )
+        state["search_results"].append(found)
 
 
 @dataclass(frozen=True)
@@ -496,11 +476,18 @@ def executable_catalog(policy, allowed, *, registries=None):
         skill_id = item["id"]
         if skill_id not in allowed:
             continue
+        if policy.role == "ward" and skill_id == "edu.worksheet_review":
+            if {"image.inspect_crop", "math.compute"} <= set(skills.get(skill_id).tools) & policy.base_tools:
+                catalog.append(item)
+            continue
         if policy.role == "ward" and skill_id == "edu.interactive_courseware":
             from app.agent_specs.mathstage import FLOW
             if FLOW not in load_catalog().specs or "edu.main-agent" not in load_definitions().units:
                 continue
-        command = ("tutoring.run_homework_turn" if skill_id == "edu.homework_tutoring"
+        if skill_id == "edu.homework_tutoring":
+            catalog.append(item)
+            continue
+        command = ("courseware.create_or_revise" if skill_id == "edu.interactive_courseware"
                    else "artifact.create_or_revise")
         spec = tools.get_spec(command)
         if (spec and spec.access == "command" and policy.role in spec.allowed_roles
@@ -593,7 +580,7 @@ def run_main_step(
     remaining_skill_budget: int | None = None,
     locked_skill: str | None = None,
     preloaded_images: list[str] | None = None,
-) -> MainAgentStep:
+) -> MainAgentStep | ReadBatch:
     from app.application.agent_entry.role_policy import (
         evaluate_role_policy,
         normalize_role,
@@ -612,8 +599,9 @@ def run_main_step(
         configured_tools=unit.tools,
         allow_tools=len(tool_results or []) < 2,
     )
-    # MainAgentStep currently has only search and inspect_crop argument schemas.
-    general_tools = [tool for tool in general_tools if tool in {"web.search", "image.inspect_crop"}]
+    # Native arithmetic is only advertised in a tool-capable planner pass.
+    if tool_results is None or locked_skill not in (None, "edu.worksheet_review"):
+        general_tools = [tool for tool in general_tools if tool in {"web.search", "image.inspect_crop"}]
     general_tool_specs = [item for item in general_tool_specs if item["id"] in general_tools]
     payload: dict[str, Any] = {
         "actor_role": normalized_role,
@@ -626,9 +614,23 @@ def run_main_step(
         "general_tool_specs": general_tool_specs,
     }
     if normalized_role == "ward":
+        # The shared output schema also serves adults. Make the student-only
+        # requirements explicit on the model wire without changing adult calls.
+        payload["ward_response_contract"] = {
+            "required": ["teaching_policy", "action"],
+            "properties": {
+                "teaching_policy": {"enum": ["standard", "homework", "pronunciation"]},
+                "action": {"enum": ["respond", "run_skill", "call_read_tool"]},
+                "problem_complexity": {"enum": ["direct", "standard", "complex"]},
+                "off_sprint_topic": {"type": "boolean"},
+            },
+            "required_for_single_problem": ["problem_complexity"],
+            "required_with_sprint_topic": ["off_sprint_topic"],
+        }
         payload["ward_policy_instruction"] = (
             "当前用户为学生（ward），必须填写 teaching_policy："
-            "1) homework：面对具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
+            "1) homework：学生要求核对已写答案的整页编号算术作业且提供 check_written_arithmetic 时，优先调用该函数提交原图转写，不输出正文或路由。"
+            "整页混合或语言练习用 check_written_page，不重启单题流程。其他具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
             "2) pronunciation：只想听单词或句子读法，选 action=run_skill 且 skill=edu.homework_tutoring；"
             "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或从 skills 中选择可执行的能力。用户明确要求制作可操作的原理演示时选择 edu.interactive_courseware，仅询问概念时直接解释）。"
         )
@@ -636,6 +638,20 @@ def run_main_step(
         payload["completed_steps"] = completed_steps
     if remaining_skill_budget is not None:
         payload["remaining_skill_budget"] = remaining_skill_budget
+    if normalized_role == "ward" and len(keys) == 1 and any(item["id"] == "edu.worksheet_review" for item in catalog):
+        from app.application.capabilities.shared_tools.core_tools import build_default_registries
+        _, skills = build_default_registries()
+        payload["worksheet_guidance"] = skills.get("edu.worksheet_review").instructions
+        if tool_results is not None and locked_skill in (None, "edu.worksheet_review"):
+            authorized, _ = general_tool_specs_for(normalized_role, keys=keys, configured_tools=unit.tools)
+            payload["worksheet_submission"] = {"math.compute","image.inspect_crop"}.issubset(authorized)
+            if tool_results and payload["worksheet_submission"]:
+                payload["worksheet_guidance"] += " 已提供局部读取结果。如为整页核对，现在直接提交核对函数，未辨明处标注待核验。"
+    if (normalized_role == "ward" and not keys and not locked_skill and tool_results == []
+            and any(item["id"] == "edu.worksheet_review" for item in catalog)
+            and (previous or {}).get("window") and previous["window"][-1].get("worksheet_counts")):
+        payload["worksheet_recall"] = True
+        payload["ward_policy_instruction"] += " 若只追问上一页是否全部做对，必须调用 recall_worksheet_review 复述已核验数量。"
     if locked_skill:
         payload["locked_skill"] = locked_skill
         payload["handoff_instruction"] = (
@@ -646,6 +662,30 @@ def run_main_step(
         )
     images = list(preloaded_images) if preloaded_images is not None else _load_turn_images(owner, keys)
     step = proposal("edu.main-agent", payload, images=images or None)
+    if (payload.get("worksheet_submission") and images and isinstance(step, MainAgentStep)
+            and step.action == "run_skill" and step.skill == "edu.worksheet_review"
+            and step.finish_reason != "needs_clarification"
+            and components.COMPONENTS.get("edu.main-agent").provider != "bedrock"):
+        # Repair only the missing submission within this planner deadline. Keep
+        # original images and crop observations, without starting another skill.
+        correction = {
+            **payload, "skills": [], "general_tools": [], "general_tool_specs": [],
+            "worksheet_guidance": "已选整页核对。只调用 check_written_arithmetic 或 check_written_page 提交可见作答，禁止再次选择技能。",
+        }
+        correction.pop("handoff_instruction", None)
+        try:
+            step = proposal("edu.main-agent", correction, images=images)
+        except (ModelGatewayError, ValueError, TimeoutError) as error:
+            raise WorksheetSubmissionUnavailable from error
+        if (not isinstance(step, ReadBatch) or len(step.calls) != 1
+                or step.calls[0].tool_id not in {"check_written_arithmetic", "check_written_page"}):
+            raise WorksheetSubmissionUnavailable
+    if isinstance(step, ReadBatch):
+        if len(step.calls) != 1 or step.calls[0].tool_id != "web_search":
+            return step
+        arguments = dict(step.calls[0].arguments)
+        policy = arguments.pop("teaching_policy")
+        step = MainAgentStep(action="call_read_tool", search=arguments, teaching_policy=policy)
     effective_policy = resolve_effective_teaching_policy(normalized_role, step.teaching_policy)
     if normalized_role == "ward" and effective_policy in {"homework", "pronunciation"}:
         # Code-locked Ward guardrail: homework/pronunciation can never bypass tutoring via direct respond.
@@ -655,6 +695,8 @@ def run_main_step(
             sub_goal=step.sub_goal or content,
             source_image_refs=list(step.source_image_refs or ()),
             teaching_policy=effective_policy,
+            problem_complexity=step.problem_complexity,
+            off_sprint_topic=step.off_sprint_topic,
             finish_reason=step.finish_reason if step.finish_reason == "needs_clarification" else None,
         )
     if step.action == "call_read_tool" and not locked_skill:
@@ -669,6 +711,7 @@ def run_main_step(
             sub_goal=step.sub_goal or content,
             source_image_refs=list(step.source_image_refs or ()),
             teaching_policy=effective_policy,
+            off_sprint_topic=step.off_sprint_topic,
         )
     if step.action == "run_skill" and step.skill not in {item["id"] for item in catalog}:
         return MainAgentStep(
@@ -789,7 +832,7 @@ def prepare(
         skill_hint
         or choose_skill(content=content, keys=keys, previous=previous, role=role).skill
     )
-    if skill not in {"edu.lesson_pack", "edu.worksheet_grading", "edu.creative_studio"}:
+    if skill not in {"edu.lesson_pack", "edu.worksheet_review", "edu.creative_studio"}:
         return None
     from app.agent_runtime.registry import ToolContext
     from app.application.agent_entry.selected_skill import execute_selected_skill
@@ -1002,83 +1045,23 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
         author_payload["revision_rules"] = _LESSON_REVISION_RULES
 
     image_list = [image for image in images if image]
-    holder: dict[str, object] = {}
-
-    def _run_prepare(state):
-        state["is_revision"] = bool(prev_variants)
-        return {"is_revision": bool(prev_variants), "previous_variant_count": len(prev_variants)}
-
-    def _run_author(_state):
-        notify_node_started("edu.lesson-author")
-        lesson = proposal("edu.lesson-author", author_payload, image_list)
-        holder["lesson"] = lesson
-        return {"title": lesson.title, "variant_count": len(lesson.variants)}
-
-    def _run_solve_verify(state):
-        notify_node_started("edu.verify-variants")
-        lesson = holder["lesson"]
-        blocks, evidence = _reconcile_lesson_variants(lesson.variants, prev_variants)
-        visual_blocks = _materialize_lesson_visuals(
-            list(getattr(lesson, "visuals", None) or []),
-            prev_visuals,
-        )
-        doc = Document(
-            "lesson_pack",
-            lesson.title,
-            [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *visual_blocks, *blocks],
-            images,
-            evidence,
-        )
-        holder["doc"] = doc
-        passed = bool(blocks) or bool(lesson.teaching_notes.strip())
-        state["solve_passed"] = passed
-        return GateDecision("allow" if passed else "deny", "solve_passed" if passed else "solve_failed")
-
-    def _run_honesty(state):
-        doc = holder["doc"]
-        passed = honest("write", doc)
-        state["honesty_passed"] = passed
-        return GateDecision("allow" if passed else "deny", "honesty_passed" if passed else "honesty_failed")
-
-    def _run_publish(_state):
-        doc = holder["doc"]
-        return {"title": doc.title, "block_count": len(doc.blocks)}
-
-    def _run_fail(_state):
-        return {"failed": True}
-
-    catalog = load_catalog()
-    if "edu-lesson-pack" in catalog.specs:
-        execute_workflow(
-            catalog.spec("edu-lesson-pack"),
-            handlers={
-                "lesson.prepare": _run_prepare,
-                "edu.lesson-author": _run_author,
-                "edu.solve_verify": _run_solve_verify,
-                "artifact.verification_honesty": _run_honesty,
-                "lesson.publish": _run_publish,
-                "lesson.fail": _run_fail,
-            },
-            conditions={
-                "solve_passed": lambda s: bool(s.get("solve_passed")),
-                "solve_failed": lambda s: not bool(s.get("solve_passed")),
-                "honesty_passed": lambda s: bool(s.get("honesty_passed")),
-                "honesty_failed": lambda s: not bool(s.get("honesty_passed")),
-                "publishing": lambda _s: True,
-            },
-        )
-    else:
-        state: dict[str, object] = {}
-        _run_prepare(state)
-        _run_author(state)
-        _run_solve_verify(state)
-        _run_honesty(state)
+    notify_node_started("edu.lesson-author")
+    lesson = proposal("edu.lesson-author", author_payload, image_list)
+    notify_node_started("edu.verify-variants")
+    blocks, evidence = _reconcile_lesson_variants(lesson.variants, prev_variants)
+    visuals = _materialize_lesson_visuals(list(getattr(lesson, "visuals", None) or []), prev_visuals)
+    candidate = Document(
+        "lesson_pack", lesson.title,
+        [{"kind": "teaching_notes", "text": lesson.teaching_notes}, *visuals, *blocks],
+        images, evidence,
+    )
+    if not (blocks or lesson.teaching_notes.strip()) or not honest("write", candidate):
+        raise HTTPException(422, "备课内容未通过核验，原稿已保留。")
     if previous.get("revision_target"):
         from app.application.capabilities.creative.creative_studio import (
             review_delivery,
         )
 
-        candidate = holder["doc"]
         reason = review_delivery(
             request["request"], previous, previous["title"], candidate.blocks, images
         )
@@ -1086,7 +1069,7 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
             raise HTTPException(
                 422, "局部修改未通过整体复核，原稿已保留：" + str(reason)[:300]
             )
-    return holder["doc"]  # type: ignore[return-value]
+    return candidate
 
 
 def build_document(*, owner, content, keys, skill, previous, source_images=None, tool_context=None):
@@ -1121,30 +1104,39 @@ def build_document(*, owner, content, keys, skill, previous, source_images=None,
     notify_node_started("edu.worksheet-page")
     items = []
     for page_no, image in enumerate(images, 1):
-        try:
-            page = (
-                proposal("edu.worksheet-page", {**request, "page": page_no}, [image])
-                if image
-                else None
-            )
-        except ModelGatewayError:
-            page = None
-        if page:
-            items.extend(
-                {**q.model_dump(), "kind": "grading_item", "page": page_no}
-                for q in page.questions
-            )
-        if not page or not page.complete or not page.questions:
-            items.append(
-                {
-                    "kind": "grading_item",
-                    "page": page_no,
-                    "label": "未辨明部分",
-                    "stem": "",
-                    "legible": False,
-                    "student_answer": "",
-                }
-            )
+        items.extend(read_grading_page(request, page_no, image))
     notify_node_started("edu.verify-grading")
     blocks, evidence = verified_blocks(items, request=content)
     return Document("grading_report", "作业批改诊断", blocks, images, evidence)
+
+
+
+def read_grading_page(request, page_no, image, *, retry_errors=False):
+    items = []
+    try:
+        page = (
+            proposal("edu.worksheet-page", {**request, "page": page_no}, [image])
+            if image
+            else None
+        )
+    except ModelGatewayError:
+        if retry_errors:
+            raise
+        page = None
+    if page:
+        items.extend(
+            {**q.model_dump(), "kind": "grading_item", "page": page_no}
+            for q in page.questions
+        )
+    if not page or not page.complete or not page.questions:
+        items.append(
+            {
+                "kind": "grading_item",
+                "page": page_no,
+                "label": "未辨明部分",
+                "stem": "",
+                "legible": False,
+                "student_answer": "",
+            }
+        )
+    return items

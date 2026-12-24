@@ -726,7 +726,7 @@ def test_select_gate_handles_worksheet_batch_short_circuit_and_pre_extracted_ban
     ]
 
 
-def test_legacy_12_node_blueprint_snapshot_remains_compatible():
+def test_admin_cannot_replace_blueprint_with_legacy_12_node_topology():
     from app.agent_specs import blueprint_steps as steps
     from app.agent_specs.admin_bundle import contract_compatibility
 
@@ -735,9 +735,8 @@ def test_legacy_12_node_blueprint_snapshot_remains_compatible():
     # Force legacy 12-node edges (single unconditional START -> extract, no worksheet_batch)
     record["bundle"]["files"][steps.FLOW_FILE] = steps.workflow(v2_edges=False)
     record["bundle"]["compatibility"] = contract_compatibility(record["bundle"]["files"])
-    catalog = compile_bundle(record["bundle"]).catalog
-    with use_definitions(catalog):
-        assert load_catalog().spec(steps.WORKFLOW_ID).id == steps.WORKFLOW_ID
+    with pytest.raises(ValueError, match="read-only workflow topology mismatch"):
+        compile_bundle(record["bundle"])
 
 
 def test_text_only_extract_preserves_original_options_while_image_uses_transcription(staged, monkeypatch):

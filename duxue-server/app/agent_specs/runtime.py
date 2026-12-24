@@ -259,3 +259,22 @@ def wire_langgraph(graph, spec: AgentSpec, *, handlers: dict[str, object],
             graph.add_edge(graph_key(edge.source), graph_key(edge.target))
     for (source, via), choices in conditional.items():
         graph.add_conditional_edges(graph_key(source), routers[spec.node(via).handler], choices)
+
+
+def run_operation(group, name, operation, *, kind="action", state=None):
+    """Trace a code-selected business operation without consulting graph edges."""
+    from app.agent_specs.execution_trace import payload, recorder
+
+    node_id = f"{group}.{name}"
+    current = recorder()
+    trace = current.step(kind=kind, node_id=node_id, workflow_id=group, input=state) if current else nullcontext()
+    with trace as event:
+        token = executing_node.set((group, node_id))
+        try:
+            notify_node_started(node_id)
+            result = operation()
+            if event is not None:
+                event["output"] = payload(result)
+            return result
+        finally:
+            executing_node.reset(token)

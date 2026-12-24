@@ -165,3 +165,10 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-21　[讲题与探索的教学形态补充](../../docs/technical/topic-mathstage-interactive.md#四层-互动课件交互范式一种互动课件两种教学形态)已并入现行 MathStage 专题，并删除原独立重构文档与交互提案文档（单一事实源收口）。
 - 2026-12-21　[教育产物架构评审稿](../../docs/technical/proposal-artifact-architecture.md)待评审，非现行契约。核对实现时区分指定版本投影与发卷实例绑定，前者不能证明后者已实现。
 - 2026-12-22　[LiveTalk 整通混音录音与原声回放](../../docs/technical/topic-live-talk.md#75-整通混音录音与鉴权回放)：华东2（上海）新建独立私有录音桶 `johan-duxue-livetalk-sh` 并绑定上海 IMS 存储管理，新增整通录音模板 `duxue-livetalk-omni38-recorded`（`fd4b2c2caff141a6bd45cfff8166b975`，仅开启 `full_audio_record`、关闭逐句回调）；服务端通过 `LIVE_TALK_RECORDED_AGENT_ID` / `LIVE_TALK_UNRECORDED_AGENT_ID` 双模板路由（默认 `recording=False`，未配好录音时要求录音返回 409 不静默降级），`full_audio_record` 回调严格校验 `LIVE_TALK_OSS_BUCKET`+`LIVE_TALK_OSS_ENDPOINT` 白名单并剥离签名只存稳定 `(audio_bucket, audio_object_key)`，通过 `GET /v1/conversations/{tid}/live-talk/{sid}/audio` 重验权限与 `clear_version` 后签发 300s `no-store` 回放地址；Alembic 迁移 `20261222_58` 已落本地测试 PostgreSQL，后端 25/25 集成测试 + Guardian Web `next build` 通过。
+- 2026-12-24　入口评审用内存替身强制新对话首轮纯文本作业返回 standard + respond，接口原样交付答案。已有题状态回归不能覆盖首轮误判，实模发生率未测。另查并发时注意 Coordinator 路由期间持有 Ward 行锁，历史图在主路由窗口中仅传了文字。
+
+- 2026-12-24　统一入口在会话快照提交后规划，回写前重新验证历史代数、线程版本和材料授权。首轮误判、规划中清空和工具进度已有回归。实模曾在普通答疑中漏填教学策略而进入保护路径，现单列 Ward 必填字段，继续缺失时按作业保护处理。见[配置和排查路径](../../docs/technical/design-agent.md#同步答疑的维护入口)。
+
+- 2026-12-24　[成人多页批改](../../docs/technical/design-agent.md#同步答疑的维护入口)复用会话消息和 Outbox。重放同一命令时读取原消息当前状态，报告尚未生成时也需要轮询。领取后先释放数据库事务，页检查点与显示进度一起提交，末页按领取次数和历史代次复核写入资格。
+
+- 2026-12-24　主循环中裁图额度耗尽不应撤销核对提交权限。学生单图已选择整页核对时，只在原预算内补交一次，避免被改派到单题辅导。追问汇总只读取紧邻助手消息的已核验计数。

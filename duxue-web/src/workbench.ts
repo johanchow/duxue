@@ -14,6 +14,13 @@ export function artifactReferences(message: Data): Resource[] {
   });
 }
 
+export function hasPendingDelivery(message: Data): boolean {
+  return message.grading_status === 'pending' || message.grading_status === 'running' ||
+    artifactReferences(message).some(
+      (ref) => ref.delivery_status === 'drafting' || ref.delivery_status === 'revising',
+    );
+}
+
 export const verificationLabels: Record<string, string> = {
   verified: '已核验',
   human_confirmed: '人工已确认',

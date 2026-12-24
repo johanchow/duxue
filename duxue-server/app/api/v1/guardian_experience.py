@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.agent_specs.execution_trace import private_materials
 from app.agent_specs.release_runtime import configured_call
 from app.api.deps import Principal, current_guardian
-from app.api.reply_events import GUIDE_STAGES, stream_reply
+from app.api.reply_events import GUIDE_STAGES, TOOL_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
 from app.application.agent_entry.handoff_context import build_adult_thread_context
@@ -94,6 +94,7 @@ def _state(token: str, principal: Principal, purpose: str) -> dict:
 
 
 _MENTOR_STAGES = {
+    **TOOL_STAGES,
     "tutoring-blueprint.extract": "read",
     "tutoring-blueprint.reread": "read",
     "tutoring-blueprint.primary": "solve",
@@ -318,6 +319,7 @@ def execute_turn(
                     skill_hint=skill_hint,
                     requested_skills=requested_skills,
                     command_scope=command_scope,
+                    allow_batch_grading=not body.material_refs and not active_artifact_ctx,
                 )
                 documents = composite.documents
                 if not documents:
@@ -344,7 +346,7 @@ def execute_turn(
                         answer["partial_failure"] = True
             else:
                 skill = skill_hint or "edu.homework_tutoring"
-                if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
+                if skill in {"edu.worksheet_review", "edu.lesson_pack", "edu.creative_studio"}:
                     from app.application.capabilities.creative.creative_photos import (
                         PhotoUnavailable,
                     )
@@ -510,6 +512,10 @@ def execute_turn(
                             continuation={**continuation, "_request_digest": request_digest},
                         )
                     )
+                    if composite and composite.grading_request:
+                        from app.application.commands.grading_jobs import enqueue
+
+                        enqueue(writer, row, message_id, composite.grading_request, role)
                     if row.title == "新对话" and body.content:
                         row.title = body.content[:40]
                     writer.commit()

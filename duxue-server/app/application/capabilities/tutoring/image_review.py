@@ -116,7 +116,22 @@ class QuestionReview(BaseModel):
         first, sep, rest = written.partition("=")
         if sep and _notation(first) == _notation(calc.expression):
             written = rest
+        # Only a chain in the executor's arithmetic alphabet can extend the
+        # structured calculation. Preserve annotations verbatim for visual review.
         submitted = calc.submitted.strip().removeprefix("=")
+        if any(not c.isspace() and c not in "0123456789.+-*/×÷()=" for c in written):
+            # A standalone result with a unit followed by a repeated vertical
+            # equality is display evidence. Check both copies against the
+            # structured result; never strip a unit from an intermediate step.
+            head, _, note = written.replace("；", ";").partition(";")
+            value = _notation(submitted)
+            raw = _notation(head)
+            unit = raw.removeprefix(value)
+            if (value and raw.startswith(value) and (not unit or unit.isalpha())
+                    and ("=" not in note or (note.count("=") == 1
+                         and _notation(note.partition("=")[2]) == value))):
+                return self
+            return self.uncertain_copy("转写步骤无法对齐")
         if _notation(written) == _notation(submitted):
             return self
         # Only combine consistent suffixes. A conflict requires rereading the pixels.
@@ -220,6 +235,28 @@ class ImageReview(BaseModel):
             if self.expected_count is not None and self.expected_count >= count else None,
         }
 
+    def delivery_status(self) -> str | None:
+        """Status only. Never interpolate a model-generated location, answer or basis."""
+        if not self._visual_review_passed or self._duplicate_position:
+            return None
+        total = self.expected_count if self.expected_count is not None else len(self.questions)
+        if total < len(self.questions):
+            return None
+        checked = sum(
+            q.kind != "unreadable" and q.verdict != "uncertain" and bool((q.student_answer or "").strip())
+            for q in self.questions
+        )
+        if not checked:
+            return None
+        unreadable = sum(q.kind == "unreadable" for q in self.questions)
+        pending = total - checked - unreadable
+        parts = [f"已核验 {checked} 项"]
+        if pending:
+            parts.append(f"另有 {pending} 项尚未核验")
+        if unreadable:
+            parts.append(f"{unreadable} 项看不清，请补拍")
+        return "，".join(parts) + "。"
+
     def disclose_gap(self, content: str) -> str:
         counts = self.coverage_summary()
         if not self._visual_review_passed or not counts["uncovered"]:
@@ -247,8 +284,14 @@ class ImageReview(BaseModel):
             or q._needs_reread
         ]
         missing = self.expected_count is not None and len(self.questions) != self.expected_count
-        if not missing and not invalid:
-            return None
+        if not missing:
+            if not invalid:
+                return None
+            # A whole-page regeneration for a minority of unsupported rows is
+            # expensive and may change unrelated answers. Keep them uncertain.
+            checked = sum(q.verdict != "uncertain" for q in self.questions)
+            if checked > len(invalid):
+                return None
         return json.dumps({
             "kind": "image_coverage_gap" if missing else "invalid_calculation",
             "transcribed": len(self.questions),
@@ -364,7 +407,10 @@ def review_problem(summary: str | None, candidate, images: list[str]) -> str | N
     report = candidate.image_review
     body['image_review'] = report.model_dump(mode='json') if report else None
     if report:
-        for row, question in zip(body['image_review']['questions'], report.questions, strict=True):
+        rows = body['image_review']['questions']
+        for index, (row, question) in enumerate(zip(rows, report.questions, strict=True), 1):
+            if body.get("image_review_phase") == "evidence_only":
+                row["row"] = index
             if question._calculation_status:
                 row["calculation_status"] = question._calculation_status
                 if question._calculation_status in {"equal", "not_equal"}:

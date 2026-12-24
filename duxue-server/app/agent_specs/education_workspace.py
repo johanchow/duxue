@@ -10,7 +10,7 @@ from app.agent_specs.learning_assessment import ASSESSOR, Assessment
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
-    "edu.worksheet_grading",
+    "edu.worksheet_review",
     "edu.lesson_pack",
     "edu.interactive_courseware",
 )
@@ -29,7 +29,7 @@ class SkillSelection(Proposal):
     skill: Literal[
         "general",
         "edu.homework_tutoring",
-        "edu.worksheet_grading",
+        "edu.worksheet_review",
         "edu.lesson_pack",
         "edu.interactive_courseware",
         "edu.creative_studio",
@@ -211,7 +211,7 @@ class MainAgentStep(Proposal):
     skill: (
         Literal[
             "edu.homework_tutoring",
-            "edu.worksheet_grading",
+            "edu.worksheet_review",
             "edu.lesson_pack",
             "edu.interactive_courseware",
             "edu.creative_studio",
@@ -234,6 +234,10 @@ class MainAgentStep(Proposal):
     finish_reason: (
         Literal["all_done", "precondition_unmet", "needs_clarification"] | None
     ) = None
+    problem_complexity: Literal["direct", "standard", "complex"] | None = Field(
+        default=None, description="仅针对单题估计推理复杂度。直接事实或算术 direct，常规推导 standard，需多路核验的综合难题 complex。不授予工具权限。",
+    )
+    off_sprint_topic: bool = Field(default=False, strict=True, description="有专注主题时，判断当前请求是否偏离主题")
     teaching_policy: Literal["homework", "pronunciation", "standard"] | None = Field(
         default=None,
         description="仅 Ward 角色生效：homework（具体习题/作业/待交创作启发引导）、pronunciation（单词/句子发音）、standard（独立科普/概念/自由探索）",

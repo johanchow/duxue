@@ -97,7 +97,7 @@ def test_requested_courseware_resolves_prior_problem_and_image_instead_of_bare_m
 @pytest.mark.parametrize(
     "skill_id,expected_kind",
     [
-        ("edu.worksheet_grading", "grading_report"),
+        ("edu.worksheet_review", "grading_report"),
         ("edu.lesson_pack", "lesson_pack"),
         ("edu.creative_studio", "creative_work"),
     ],

@@ -2,10 +2,10 @@
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agent_specs.catalog import load_catalog
+from app.agent_specs.execution_trace import transition
 from app.agent_specs.contexts import build_context
 from app.agent_specs.release_runtime import configured_call
-from app.agent_specs.runtime import execute_workflow
+from app.agent_specs.runtime import run_operation
 
 from app.infrastructure.ai import components
 from app.infrastructure.ai.errors import ModelGatewayError
@@ -34,20 +34,18 @@ class SprintVoiceCandidate(SprintSpokenDraft):
 
 @configured_call
 def preview_spoken_sprint(request: SprintPreviewRequest) -> dict:
-    catalog = load_catalog()
     try:
-        state = execute_workflow(
-            catalog.spec("sprint-intake"),
-            handlers={
-                "study.sprint-intake": lambda _state: components.invoke_agent_component(
-                    spec=catalog.component("sprint-intake", "run"),
-                    user=build_context("study.sprint-intake", request=request),
-                ),
-            },
+        transition("sprint-intake", "START", "sprint-intake.run")
+        result = run_operation(
+            "sprint-intake", "run",
+            lambda: components.invoke_agent_component(
+                spec=components.COMPONENTS.get("study.sprint-intake"),
+                user=build_context("study.sprint-intake", request=request),
+            ),
+            kind="agent", state={"results": {}, "visited_gates": []},
         )
-        proposal = SprintVoiceCandidate.model_validate(
-            state["results"]["sprint-intake.run"].unwrap()
-        )
+        proposal = SprintVoiceCandidate.model_validate(result.unwrap())
+        transition("sprint-intake", "sprint-intake.run", "END")
     except (ModelGatewayError, ValidationError) as error:
         raise SprintPreviewError("挑战整理暂不可用，请再说一次") from error
     if proposal.cancelled:

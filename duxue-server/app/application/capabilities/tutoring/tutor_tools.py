@@ -38,6 +38,7 @@ class TutorToolbox:
         self.web_search = LearningSearch()
         self.math_engine = math_engine
         self.math_verification = None
+        self.verified_feedback: str | None = None
         self.worksheet_verification = None
         self.image_inspector = image_inspector
         self.authorized_images: dict[str, str] = {}
@@ -88,6 +89,11 @@ class TutorToolbox:
                 set_observation_payload(span, output=result)
                 return result
             try:
+                from app.agent_specs.runtime import notify_node_started
+                stage = {"math": "math.compute", "science": "math.compute",
+                         "web_search": "web.search", "inspect_image": "image.inspect_crop"}.get(name)
+                if stage:
+                    notify_node_started("tool." + stage)
                 result = {"tool": name, **handler(args)}
             except Exception:
                 result = {"tool": name, "status": "tool_error"}

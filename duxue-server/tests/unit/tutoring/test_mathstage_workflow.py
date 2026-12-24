@@ -1,10 +1,12 @@
-"""Admin owns topology, while mandatory gates and execution budgets remain code-owned."""
+"""Verify current code-owned topology and historical Admin migrations."""
 
 import copy
 import json
 from pathlib import Path
 
 import pytest
+
+from tests.support.mathstage import previous_mathstage_record
 
 from app.agent_specs.admin_bundle import compile_bundle
 from app.agent_specs.catalog import AgentSpec
@@ -24,7 +26,7 @@ def test_admin_export_compiles_with_real_courseware_workflow():
     spec = compiled.catalog.workflow_catalog.spec(FLOW)
     assert spec.node("sandbox").ref == "media.script_sandbox_prerun"
     assert spec.node("review").ref == "courseware.review"
-    assert spec.limits["model_calls"] == 6
+    assert spec.limits["model_calls"] == 8
 
 
 @pytest.mark.parametrize("workflow,budget,allowed", [(FLOW, 8, True), (FLOW, 9, False), ("other", 5, False)])
@@ -101,7 +103,7 @@ def test_action_plan_upgrade_preserves_legacy_bundle_and_rejects_empty_v3_plan()
     from app.agent_specs.mathstage import PLAN, ActionCoursewarePlan
     from scripts.upgrade_mathstage import upgrade_learning_actions
 
-    original = snapshot()
+    original = previous_mathstage_record()
     revised = upgrade_learning_actions(original)
     assert compile_bundle(original["bundle"]).digest == original["digest"]
     assert compile_bundle(revised["bundle"]).digest == revised["digest"]
@@ -155,7 +157,7 @@ def test_upgrade_mathstage_plan_contract_matches_prompt_and_fast_path_guard(monk
     from app.infrastructure.media.html_sandbox import primitive_docs_for
     from scripts.upgrade_mathstage import upgrade
 
-    upgraded = upgrade(snapshot())
+    upgraded = upgrade(previous_mathstage_record())
     compile_bundle(upgraded["bundle"])
 
     plan_doc = upgraded["bundle"]["files"][f"agents/{PLAN}.json"]
@@ -207,7 +209,7 @@ def test_plan_primitives_falls_back_to_complex_even_on_legacy_v3_contract_error(
     from app.infrastructure.ai.mentor_courseware_adapters import ModelDirectorAdapter
     from scripts.upgrade_mathstage import upgrade_learning_actions
 
-    legacy_v3 = upgrade_learning_actions(snapshot())
+    legacy_v3 = upgrade_learning_actions(previous_mathstage_record())
     monkeypatch.setattr(
         "app.agent_specs.definitions.load_definitions",
         lambda: compile_bundle(legacy_v3["bundle"]).catalog,
@@ -650,7 +652,7 @@ def test_lightweight_interaction_plan_reaches_author(monkeypatch):
     from app.infrastructure.ai import mentor_courseware_adapters as adapters
     from scripts.upgrade_mathstage import upgrade_interactions
 
-    record = upgrade_interactions(snapshot())
+    record = upgrade_interactions(previous_mathstage_record())
     catalog = compile_bundle(record["bundle"]).catalog
     monkeypatch.setattr("app.agent_specs.definitions.load_definitions", lambda: catalog)
     intent = {"composition": "single_stage", "stages": [
@@ -726,10 +728,10 @@ def test_v4_contract_is_opt_in_and_does_not_accept_dom_bindings():
     from app.agent_specs.contracts import validate_output
     from scripts.upgrade_mathstage import upgrade_interactions
 
-    original = snapshot()
+    original = previous_mathstage_record()
     upgraded = upgrade_interactions(original)
     assert upgrade_interactions(upgraded)["digest"] == upgraded["digest"]
-    assert original == snapshot()
+    assert original == previous_mathstage_record()
     unit = compile_bundle(upgraded["bundle"]).catalog.units["courseware.plan"]
     assert unit.output_contract == "courseware.plan.output.v4"
     payload = {"complexity": "complex", "recommended_primitives": [],
@@ -751,7 +753,7 @@ def test_truncated_v4_plan_falls_back_without_legacy_player(monkeypatch):
     from app.infrastructure.ai.errors import ModelGatewayError
     from scripts.upgrade_mathstage import upgrade_interactions
 
-    catalog = compile_bundle(upgrade_interactions(snapshot())["bundle"]).catalog
+    catalog = compile_bundle(upgrade_interactions(previous_mathstage_record())["bundle"]).catalog
     monkeypatch.setattr("app.agent_specs.definitions.load_definitions", lambda: catalog)
     calls = []
 
@@ -776,7 +778,7 @@ def test_v5_grounding_upgrade_compiles_and_validates_contract():
     from app.agent_specs.definitions import use_definitions
     from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
 
-    v4 = upgrade_interactions(snapshot())
+    v4 = upgrade_interactions(previous_mathstage_record())
     v5 = upgrade_grounding(v4)
     assert upgrade_grounding(v5)["digest"] == v5["digest"]
     compiled = compile_bundle(v5["bundle"])
@@ -806,7 +808,7 @@ def test_v5_principle_demo_skips_problem_solving_and_publishes():
     from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
     from tests.unit.tutoring.test_html_courseware_gates import _setup
 
-    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(snapshot()))["bundle"])
+    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(previous_mathstage_record()))["bundle"])
     with use_definitions(compiled.catalog):
         cid, repo, _, _, director, _, _, verifier, orch = _setup()
         intent = {"composition": "single_stage", "stages": [{"mode": "sandbox_lab", "goal": "曹冲称象"}]}
@@ -831,7 +833,7 @@ def test_v5_problem_solving_and_attachments_run_grounding_node():
     from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
     from tests.unit.tutoring.test_html_courseware_gates import _setup
 
-    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(snapshot()))["bundle"])
+    compiled = compile_bundle(upgrade_grounding(upgrade_interactions(previous_mathstage_record()))["bundle"])
     with use_definitions(compiled.catalog):
         # Case 1: explicit problem_solving runs grounding
         cid, repo, _, cmds, director, _, _, verifier, orch = _setup()
@@ -865,7 +867,7 @@ def test_v5_problem_solving_and_attachments_run_grounding_node():
 def test_combined_upgrade_preserves_grounding_in_both_orders():
     from scripts.upgrade_mathstage import upgrade_grounding, upgrade_interactions
 
-    base = snapshot()
+    base = previous_mathstage_record()
     grounded = upgrade_grounding(base)
     combined = upgrade_interactions(grounded)
     assert combined["digest"] == upgrade_grounding(upgrade_interactions(base))["digest"]

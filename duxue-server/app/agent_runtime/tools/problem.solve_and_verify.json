@@ -1,5 +1,5 @@
 {
-  "id": "problem_solving.solve_and_verify",
+  "id": "problem.solve_and_verify",
   "kind": "tool",
   "owner_domain": "problem_solving",
   "description": "调用多路求解与确定性核验内核，用于单题求解、批改核验与出题自验。",
@@ -21,5 +21,5 @@
     "type": "object"
   },
   "timeout_ms": 60000,
-  "handler_id": "problem_solving.solve_and_verify"
+  "handler_id": "problem.solve_and_verify"
 }

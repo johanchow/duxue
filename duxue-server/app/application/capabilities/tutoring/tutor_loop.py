@@ -9,10 +9,12 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 
 from pydantic import ValidationError
 
+from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.execution_trace import transition
 from app.agent_specs.static_tools import static_tool_result
@@ -25,6 +27,11 @@ from app.agent_specs.subworkflows import (
     review_workflow_id,
 )
 from app.agent_specs.worksheet_review import ISSUES, EvidenceIssue
+from app.application.capabilities.tutoring.exit_checks import (
+    _check_text_leak,
+    _check_visual_leak,
+    _text_leak_result,
+)
 from app.application.capabilities.tutoring.tutor_shape import lint_shape
 from app.application.capabilities.tutoring.tutor_tools import (
     TutorToolbox,
@@ -92,6 +99,7 @@ class ModelCall:
     candidate: TutorTurnCandidate | None
     failure: str | None = None
     used_calls: int = 0
+    used_tools: int = 0
 
 
 @dataclass(frozen=True)
@@ -203,6 +211,7 @@ def call_tutor_model(
     model: TutorModelPort, envelope: dict, instruction: str, window: list[dict],
     images: list, tools: TutorToolbox, *, repair_error: str | None = None,
     preload_svg_guidelines: bool = False, review_evidence=None, call_budget: int | None = None,
+    tool_budget: int | None = None,
 ) -> ModelCall:
     """有界循环：模型要工具就执行，直到返回候选。
 
@@ -235,13 +244,15 @@ def call_tutor_model(
     last_protocol_error: str | None = None
     limits = load_catalog().spec("tutoring").limits
     max_model_calls, max_tool_calls = limits["model_calls"], limits["tool_calls"]
+    if tool_budget is not None:
+        max_tool_calls = min(max_tool_calls, tool_budget)
     call_limit = min(max_model_calls, call_budget) if call_budget is not None else max_model_calls
     used_calls = 0
 
     def result(candidate, failure=None):
         if worksheet is not None and candidate is partial_candidate and candidate is not None:
             worksheet.select_worksheet(candidate.image_review)
-        return ModelCall(candidate, failure, used_calls)
+        return ModelCall(candidate, failure, used_calls, tool_calls)
 
     for _ in range(call_limit):
         # The last call expresses the independently checked evidence, even if
@@ -253,12 +264,18 @@ def call_tutor_model(
         if getattr(tools, "inspected_crops", None) and review_evidence is None:
             call_envelope["inspected_crops"] = list(tools.inspected_crops)
         try:
-            raw = model.complete(
-                envelope=call_envelope, instruction=instruction,
-                recent_utterances=[] if review_evidence is not None else window,
-                current_images=[] if review_evidence is not None else images,
-                repair_error=repair, observations=observations,
-            )
+            remaining = remaining_model_time()
+            # Leave the exit gate time even when the provider consumes its entire allowance.
+            work = model_time_budget(max(0.0, remaining - 5)) if remaining is not None else nullcontext()
+            with work:
+                remaining_model_time()
+                raw = model.complete(
+                    envelope=call_envelope, instruction=instruction,
+                    recent_utterances=[] if review_evidence is not None else window,
+                    current_images=[] if review_evidence is not None else images,
+                    repair_error=repair, observations=observations,
+                )
+                remaining_model_time()
         except ModelGatewayError as error:
             # json.loads() lives in the provider adapter.  An empty string
             # or malformed JSON gets here before Pydantic can issue its
@@ -418,44 +435,6 @@ def call_tutor_model(
     return result(partial_candidate, None if partial_candidate else (last_protocol_error or INVALID_CANDIDATE))
 
 
-def _check_visual_leak(leak_judge: LeakJudgePort, text: str, task_title, problem_summary, *, photo=None) -> bool | None:
-    """图泄露判官。任何异常都按"判不准"处理：图判不准只丢图，不影响文字。"""
-    judge = getattr(leak_judge, "visual_leaks", None)
-    if judge is None:
-        return None
-    with agent_step_span("check", "tutoring.visual_leak") as span:
-        set_observation_payload(span, input={
-            "visual": text, "task_title": task_title, "problem": problem_summary,
-        })
-        try:
-            result = judge(text=text, task_title=task_title, problem_summary=problem_summary,
-                           **({"image": photo.judge_image()} if photo else {}))
-        except Exception:  # noqa: BLE001 - unavailable optional judge drops the visual
-            result = None
-        span.set_attribute("agent.check.result", "unknown" if result is None else "leak" if result else "pass")
-        set_observation_payload(span, output={"leaks": result})
-        return result
-
-
-def _check_text_leak(leak_judge: LeakJudgePort, text: str, task_title, problem_summary, judge_images: list[str], *, phase="response"):
-    with agent_step_span("check", "tutoring.text_leak", **{"image.review.phase": phase}) as span:
-        set_observation_payload(span, input={
-            "reply": text, "task_title": task_title, "problem": problem_summary, "review_phase": phase,
-            # Keep image bytes out of trace payloads. The model call itself uses the
-            # shared telemetry scrubber for its multimodal message.
-            "judge_image_count": len(judge_images),
-        })
-        result = leak_judge.leaks(
-            text=text, task_title=task_title, problem_summary=problem_summary, images=judge_images,
-        )
-        leaks, reason = _text_leak_result(result)
-        span.set_attribute("agent.check.result", "unknown" if leaks is None else "leak" if leaks else "pass")
-        if reason:
-            span.set_attribute("tutor.leak.reason", reason)
-        set_observation_payload(span, output={"leaks": leaks, "reason": reason})
-        return result
-
-
 # 短事实分类的长度上限（字）；受保护题目的正文无论分类结果都交独立审核。
 FACT_REPLY_MAX_CHARS = 120
 # 判官看到本答疑会话最近这么多道题：`relation=new` 放弃的题不受保护，但孩子随后追问它的答案时，
@@ -493,21 +472,6 @@ def judge_problem_summary(
     if verified_final_answers:
         payload["verified_final_answers"] = dict(verified_final_answers)
     return json.dumps(payload, ensure_ascii=False)
-
-
-LEAK_REASONS = frozenset({
-    "final_answer", "complete_solution", "choice_verdict", "incorrect_confirmation",
-    "premature_conclusion",
-})
-
-
-def _text_leak_result(result: bool | dict | None) -> tuple[bool | None, str | None]:
-    if isinstance(result, bool):
-        return result, None
-    if isinstance(result, dict) and isinstance(result.get("leaks"), bool):
-        reason = result.get("reason")
-        return result["leaks"], reason if result["leaks"] and isinstance(reason, str) and reason in LEAK_REASONS else None
-    return None, None
 
 
 def _leak_repair(vetting: Vetting) -> str:
@@ -643,7 +607,7 @@ def vet_candidate(
     reused_text_vetting: Vetting | None = None,
 ) -> Vetting:
     """Run the configured authority, math, text and optional visual Gates via tutoring-vet."""
-    from app.agent_specs.runtime import GateDecision, execute_tutoring_child
+    from app.agent_specs.runtime import GateDecision, run_operation
 
     images_list = list(judge_images or [])
     effective_summary = _prepare_vet_problem_summary(candidate, problem_summary, images_list)
@@ -854,60 +818,55 @@ def vet_candidate(
             visual_feedback=visual_feedback,
         )
 
-    conditions = {
-        "always": lambda state: True,
-        "authority_denied": lambda state: not state["authority"].ok or bool(state.get("local_math_failed")),
-        "authority_allowed_no_review": lambda state: (
-            state["authority"].ok
-            and not state.get("local_math_failed")
-            and not state.get("needs_math_review")
-            and not state.get("needs_text_review")
-            and not state.get("needs_visual_review")
-        ),
-        "needs_math_review": lambda state: (
-            state["authority"].ok and not state.get("local_math_failed") and bool(state.get("needs_math_review"))
-        ),
-        "needs_text_review": lambda state: (
-            state["authority"].ok and not state.get("local_math_failed") and bool(state.get("needs_text_review"))
-        ),
-        "needs_visual_review": lambda state: (
-            state["authority"].ok and not state.get("local_math_failed") and bool(state.get("needs_visual_review"))
-        ),
-        # Legacy serial tutoring-vet conditions (retained for backward compatibility with older snapshots)
-        "authority_allowed_needs_leak_check": lambda state: state["authority"].ok and state["authority"].needs_leak_check,
-        "authority_allowed_no_leak_check": lambda state: state["authority"].ok and not state["authority"].needs_leak_check,
-        "text_denied": lambda state: state.get("text_leaks") is not False,
-        "text_allowed_with_visual": lambda state: state.get("text_leaks") is False and state["visual_text"] is not None,
-        "text_allowed_no_visual": lambda state: state.get("text_leaks") is False and state["visual_text"] is None,
-        "requires_text_leak": lambda state: (
-            state["authority"].ok and not state.get("local_math_failed")
-            and state["authority"].needs_leak_check and reused_text_vetting is None
-        ),
-        "requires_visual_leak": lambda state: (
-            state["authority"].ok and not state.get("local_math_failed")
-            and state["authority"].needs_leak_check and visual_text_init is not None
-            and (parallel_topology or (state.get("text_leaks") is False and state["visual_text"] is not None))
-        ),
+    state = {
+        "visual": candidate.visual, "visual_text": visual_text_init,
+        "dropped": candidate.visual_dropped, "text_leaks": False,
     }
-    state = execute_tutoring_child(
-        VET_NODE,
-        handlers={
-            "tutoring.authority": authority,
-            f"{review_id}.math_consistency": math_consistency,
-            f"{review_id}.text_leak": text_leak,
-            "tutoring.leak-judge": text_leak,
-            "tutoring.visual-leak-judge": visual_leak,
-            "tutoring.complete_vetting": complete,
-        },
-        conditions=conditions,
-        initial_state={
-            "visual": candidate.visual,
-            "visual_text": visual_text_init,
-            "dropped": candidate.visual_dropped,
-            "text_leaks": False,
-        },
-    )
-    return state["results"][f"{review_id}.complete"]
+    allowed = run_operation(review_id, "authority", lambda: authority(state), kind="gate")
+    if allowed.verdict == "allow":
+        checks = {}
+        if state["needs_math_review"]:
+            checks["math_consistency"] = math_consistency
+        if state["needs_text_review"]:
+            checks["text_leak"] = text_leak
+        if state["needs_visual_review"]:
+            checks["visual_leak"] = visual_leak
+        if parallel_topology and len(checks) > 1:
+            _review_in_parallel(review_id, state, checks)
+        else:
+            for name, check in checks.items():
+                if name == "visual_leak" and (state["text_leaks"] is not False or not state["visual_text"]):
+                    continue
+                run_operation(review_id, name, lambda check=check: check(state), kind="gate")
+    return run_operation(review_id, "complete", lambda: complete(state))
+
+
+def _review_in_parallel(review_id, state, checks):
+    """Each reviewer sees the same input. Only its own verdict fields are merged."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+    from contextvars import copy_context
+
+    from app.agent_specs.execution_trace import Recorder, recorder
+    from app.agent_specs.runtime import run_operation
+
+    parent = recorder()
+    initial = dict(state)
+
+    def review(name, check):
+        local = dict(initial)
+        child = Recorder() if parent else None
+        with child.capture() if child else nullcontext():
+            run_operation(review_id, name, lambda: check(local), kind="gate")
+        return child, {k: v for k, v in local.items() if k not in initial or v is not initial[k]}
+
+    with ThreadPoolExecutor(max_workers=len(checks), thread_name_prefix="tutor-review") as pool:
+        jobs = [pool.submit(copy_context().run, review, name, check) for name, check in checks.items()]
+        for job in jobs:
+            child, updates = job.result()
+            if child:
+                parent.merge_child(child)
+            state.update(updates)
 
 
 @dataclass(frozen=True)
@@ -937,7 +896,27 @@ def run_tutor_turn(
     except ValueError:
         turn_deadline_seconds = 55.0
 
+    limits = load_catalog().spec("tutoring").limits
+    remaining_calls, remaining_tools = limits["model_calls"], limits["tool_calls"]
+
+    def generate(*args, **kwargs) -> ModelCall:
+        nonlocal remaining_calls, remaining_tools
+        if remaining_calls <= 0:
+            return ModelCall(None, "model_time_budget_exhausted")
+        result = call_tutor_model(*args, call_budget=remaining_calls, tool_budget=remaining_tools, **kwargs)
+        remaining_tools -= result.used_tools
+        remaining_calls -= result.used_calls
+        return result
+
     def _within_deadline() -> bool:
+        if remaining_calls <= 0:
+            return False
+        try:
+            remaining = remaining_model_time()
+        except ModelTimeBudgetExceeded:
+            return False
+        if remaining is not None and remaining <= 5:
+            return False
         return turn_deadline_seconds <= 0 or (time.monotonic() - turn_started) < turn_deadline_seconds
 
     if hasattr(tools, "begin_math"):
@@ -1096,7 +1075,7 @@ def run_tutor_turn(
                     worksheet.select_worksheet(narrowed)
                 proposal = ModelCall(disputed.candidate.model_copy(update={"image_review": narrowed}), None, 0)
             else:
-                proposal = call_tutor_model(
+                proposal = generate(
                     current_model, attempt_envelope, instruction, window, images, tools,
                     repair_error=repair_error, preload_svg_guidelines=preload_svg_guidelines,
                     review_evidence=redraw_evidence,
@@ -1124,6 +1103,7 @@ def run_tutor_turn(
             evidence = candidate.image_review if candidate is not None else None
             if judge_images and evidence is not None and redraw_evidence is None:
                 if evidence.conclusion != "not_checking":
+                    tools.verified_feedback = None
                     statuses = [q._calculation_status for q in evidence.questions if q.calculation]
                     if statuses and all(status in ("unavailable", "timeout", "resource_limit") for status in statuses):
                         if len(statuses) == len(evidence.questions):
@@ -1159,16 +1139,17 @@ def run_tutor_turn(
                         })
                         return proposal, review
                     evidence._visual_review_passed = True
-                    remaining = load_catalog().spec('tutoring').limits['model_calls'] - proposal.used_calls
+                    if (isinstance(evidence_result, dict) and evidence_result.get("leaks") is False
+                            and not evidence_result.get("evidence_issues")):
+                        tools.verified_feedback = evidence.delivery_status()
                     notify_node_started("tutoring.revise")
-                    polished = call_tutor_model(current_model, envelope, instruction, window, images, tools,
-                                                review_evidence=evidence, call_budget=remaining)
+                    polished = generate(current_model, envelope, instruction, window, images, tools,
+                                                review_evidence=evidence)
                     proposal = ModelCall(polished.candidate, polished.failure, proposal.used_calls + polished.used_calls)
                 elif candidate.content.strip() == "待核验":
-                    remaining = load_catalog().spec('tutoring').limits['model_calls'] - proposal.used_calls
-                    if remaining > 0:
-                        polished = call_tutor_model(current_model, envelope, instruction, window, images, tools,
-                                                    review_evidence=evidence, call_budget=remaining)
+                    if remaining_calls > 0:
+                        polished = generate(current_model, envelope, instruction, window, images, tools,
+                                                    review_evidence=evidence)
                         proposal = ModelCall(polished.candidate, polished.failure, proposal.used_calls + polished.used_calls)
                     else:
                         return proposal, Vetting(candidate, None, INVALID_CANDIDATE)
@@ -1186,16 +1167,10 @@ def run_tutor_turn(
             })
             return proposal, review
 
-    from app.agent_specs.catalog import load_catalog
-    from app.agent_specs.runtime import execute_tutoring_child
+    from app.agent_specs.runtime import run_operation
     from app.agent_specs.subworkflows import call_targets
 
-    catalog = load_catalog()
-    loop_spec_id = call_targets(catalog.specs).get(RETRY_NODE)
-    loop_spec = catalog.specs.get(loop_spec_id) if loop_spec_id else None
-    is_compact_loop = bool(
-        loop_spec is not None and not any(node.handler == "visual_decision" for node in loop_spec.nodes)
-    )
+    loop_id = call_targets(load_catalog().specs)[RETRY_NODE]
 
     def primary(state):
         proposal, review = attempt(model, "primary")
@@ -1227,16 +1202,6 @@ def run_tutor_turn(
 
     def repair(state):
         review = state["vetting"]
-        if not is_compact_loop:
-            state["original_failure"], state["original_reason"] = review.failure, review.leak_reason
-            state["retried"] = True
-            record_tutor_leak_retry(reason=review.failure)
-            proposal, checked = attempt(model, "repair", repair_error=_leak_repair(review), disputed=review)
-            if checked is not None:
-                state["call"], state["vetting"] = proposal, checked
-            return
-
-        # Compact 3-action loop unified repair:
         # 1) Pure visual leak (approved text) -> lock approved act/content/turn and redraw only visual
         if review.failure is None and needs_redraw(state):
             proposal, checked = attempt(
@@ -1331,46 +1296,6 @@ def run_tutor_turn(
                 if checked_b is not None:
                     state["call"], state["vetting"] = proposal_b, checked_b
 
-    def backup(state):
-        proposal, checked = attempt(backup_model, "backup", repair_error=_leak_repair(state["vetting"]))
-        if checked is not None:
-            state["call"], state["vetting"] = proposal, checked
-
-    def redraw(state):
-        review = state["vetting"]
-        proposal, checked = attempt(
-            model,
-            "visual_redraw",
-            repair_error=_visual_leak_repair(review),
-            approved_text_vetting=review,
-        )
-        if (checked is not None and checked.failure is None and checked.visual is not None
-                and checked.candidate.act == review.candidate.act
-                and checked.candidate.content == review.candidate.content
-                and checked.candidate.turn == review.candidate.turn):
-            state["call"], state["vetting"] = proposal, checked
-
-    def missing(state, current_model):
-        if not _within_deadline():
-            state["missing_fixed"] = False
-            return
-        proposal, checked = attempt(
-            current_model, "missing_visual_redraw", repair_error=state["missing_repair"],
-            presentation_vetting=state["vetting"],
-            preload_svg_guidelines=True,
-        )
-        state["missing_fixed"] = bool(
-            checked is not None and checked.failure is None and checked.visual is not None
-            and (state["vetting"].visual_need in {"requested", "helpful"} or checked.visual.kind == "svg")
-            and _TEXT_DIAGRAM_TEX not in checked.candidate.content
-        )
-        if state["missing_fixed"]:
-            state["call"], state["vetting"] = proposal, checked
-
-    def missing_decision(state):
-        if state["vetting"] is not None:
-            state["missing_repair"] = _missing_visual_repair(state["vetting"])
-
     def visual_required(review):
         return (review.visual_need == "requested" or review.candidate.rejected_svg
                 or (review.visual_need == "helpful" and review.candidate.visual is not None)
@@ -1395,11 +1320,6 @@ def run_tutor_turn(
         state["turn_result"] = TurnResult(call, review, state["retried"])
         return state["turn_result"]
 
-    def same_leak(state):
-        review = state["vetting"]
-        return (backup_model is not None and _within_deadline() and review.leak_reason != "math_inconsistent" and review.failure == state["original_failure"] == "leak_detected"
-                and review.leak_reason == state["original_reason"])
-
     def needs_redraw(state):
         review = state["vetting"]
         return not tools.web_search.image_requested and review.failure is None and review.visual_dropped == "visual_leak_detected"
@@ -1417,26 +1337,8 @@ def run_tutor_turn(
             or needs_missing(state)
         )
 
-    state = execute_tutoring_child(
-        RETRY_NODE, initial_state={"retried": False},
-        handlers={
-            "primary": primary, "repair": repair, "backup": backup,
-            "visual_decision": lambda state: None, "visual_redraw": redraw,
-            "missing_decision": missing_decision,
-            "missing_primary": lambda state: missing(state, model),
-            "missing_backup": lambda state: missing(state, backup_model), "finish": finish,
-        },
-        conditions={
-            "no_candidate": lambda state: state["call"].candidate is None,
-            "retry_leak": lambda state: _is_retryable_text_failure(state["vetting"]),
-            "candidate_without_retry": lambda state: state["vetting"] is not None and not _is_retryable_text_failure(state["vetting"]),
-            "same_leak_with_backup": same_leak, "no_backup_needed": lambda state: not same_leak(state),
-            "needs_visual_redraw": needs_redraw, "no_visual_redraw": lambda state: not needs_redraw(state),
-            "needs_missing_visual": needs_missing, "no_missing_visual": lambda state: not needs_missing(state),
-            "retry_missing_with_backup": lambda state: not state["missing_fixed"] and backup_model is not None,
-            "missing_attempt_done": lambda state: state["missing_fixed"] or backup_model is None,
-            "needs_repair": needs_repair,
-            "accepted_or_terminal": lambda state: not needs_repair(state),
-        },
-    )
-    return state["turn_result"]
+    state = {"retried": False}
+    run_operation(loop_id, "primary", lambda: primary(state))
+    if needs_repair(state) and _within_deadline():
+        run_operation(loop_id, "repair", lambda: repair(state))
+    return run_operation(loop_id, "finish", lambda: finish(state))

@@ -16,9 +16,9 @@ from app.application.capabilities.workspace import education_workspace as worksp
     [
         (
             "ward",
-            "problem_solving.solve_and_verify",
+            "problem.solve_and_verify",
             {"prompt": "直接给答案"},
-            {"problem_solving.solve_and_verify"},
+            {"problem.solve_and_verify"},
             "tool_not_permitted",
         ),
         (

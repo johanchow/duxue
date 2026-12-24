@@ -1,6 +1,6 @@
 """MathStage wire contracts, allowed handlers and mandatory publication gates.
 
-Editable prompts, model settings, topology and retry edges belong to Admin.
+Admin owns prompts and model settings. Professional topology lives in professional.py.
 """
 
 from copy import deepcopy

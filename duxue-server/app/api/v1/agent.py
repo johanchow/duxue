@@ -118,7 +118,7 @@ def run_turn(
         return prepare(tid, preview, actor, db)
     requested = payload.pop("requested_artifacts", [])
     artifact_skills = {
-        "grading_report": "edu.worksheet_grading",
+        "grading_report": "edu.worksheet_review",
         "lesson_pack": "edu.lesson_pack",
         "interactive_courseware": "edu.interactive_courseware",
         "creative_work": "edu.creative_studio",
@@ -163,14 +163,14 @@ def run_turn(
             raise HTTPException(403, "skill not permitted")
         if actor.role != "ward" and hint in {
             "edu.lesson_pack",
-            "edu.worksheet_grading",
+            "edu.worksheet_review",
             "edu.creative_studio",
         } and not payload.get("thread_id"):
             raise HTTPException(422, "生成资源需要来源对话")
         if hint not in {
             "edu.homework_tutoring",
             "edu.lesson_pack",
-            "edu.worksheet_grading",
+            "edu.worksheet_review",
             "edu.creative_studio",
             "edu.interactive_courseware",
         }:

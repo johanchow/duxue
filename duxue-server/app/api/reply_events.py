@@ -13,7 +13,14 @@ from app.agent_specs.runtime import node_started
 
 logger = logging.getLogger(__name__)
 
+TOOL_STAGES = {
+    "tool.image.inspect_crop": "inspect_regions",
+    "tool.math.compute": "compute_batch",
+    "tool.web.search": "search_sources",
+}
+
 GUIDE_STAGES = {
+    **TOOL_STAGES,
     "companion.route": "route",
     "interactive-courseware.plan": "plan_stage",
     "interactive-courseware.author": "author_stage",

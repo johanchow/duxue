@@ -1,12 +1,12 @@
 # Agent 与 Workflow 配置设计
 
-> 状态：配置与运行适配迁移已实现；领域 Port 通过解包适配保持原调用协议。配置入口见[目录说明](../../duxue-server/agent_specs/README.md)，当前运行图见[现状流程图](agent-flow-current.md)。
-> **教育通用 Agent 演进衔接**：演进至双端统一教育通用 Agent（[topic-edu-agent.md](domain-conversation.md)）时，新增 `EduSkill` / `Tool` 的 Prompt、JSON Schema、模型槽位与调用预算继续唯一归属 Admin 快照配置；`RolePolicy` 的角色工具白名单与安全/防泄题/防代写硬红线由服务端代码强制锁定，不可通过 Admin 配置放宽。
+> 统一运行时正在实施。目标架构与逐项迁移清单见[重构方案](proposal-edu-agent-runtime.md)，配置入口见[目录说明](../../duxue-server/agent_specs/README.md)。[静态导出](agent-flow-current.md)保留迁移前的结构供对照。
+> 服务端锁定 Schema、角色授权、强制门禁与专业流程拓扑。Admin 管理 Skill 文本、模型槽位的参数、Prompt、允许的工具绑定和受限预算。
 > 关联：[项目 DDD 约定](../../.cursor/skills/domain-driven-design/SKILL.md) · [教育通用 Agent 架构](domain-conversation.md) · [Companion 编排](domain-conversation.md) · [当前模型组件注册表](../../duxue-server/app/infrastructure/ai/components.py)
 
 ## 配置铁律
 
-**Admin 数据库是 Workflow、Agent、Gate 和 Tool 可编辑配置的唯一事实源。** 流程节点、条件边、Prompt、模型参数和工具绑定都在当前工作草稿 `agent_drafts.bundle` 中修改。发布时固化为 `agent_releases.bundle`，各环境通过 `agent_environments.release_id` 选择生效版本。包内的 `workflows/<id>.json`、`agents/<id>.json` 等名称是逻辑路径。
+**Admin 数据库是 Workflow、Agent、Gate 和 Tool 可编辑配置的唯一事实源。** Prompt、模型参数、Skill 文本和受限工具绑定都在当前工作草稿 `agent_drafts.bundle` 中修改。发布时固化为 `agent_releases.bundle`，各环境通过 `agent_environments.release_id` 选择生效版本。包内的 `workflows/<id>.json`、`agents/<id>.json` 等名称是逻辑路径。
 
 - **改配置**：从 Admin 读取当前草稿和 revision，基于该版本保存增量，再从 Admin 回读并核对变更。修改本地 JSON 不能交付流程或 Agent 配置。
 - **本地联调、隔离调试与本地离线评测**：一律直接通过 Admin 内部接口读取配置（`working-draft` 或 `release`）。本机联调自动轮询测试工作草稿；本地离线评测在启动时一次性从 Admin 拉取所选渠道（`--config-channel working-draft|release`）并冻结到当次评测进程，不再依赖本地 `--config-snapshot` JSON 文件作为输入源。验收时将实际加载的 draft/release ID、revision 和摘要与 Admin 回读结果对齐。
@@ -16,7 +16,28 @@
 
 ## 一、目标与边界
 
-**Workflow 由 JSON 驱动。** 每轮固定一个配置快照，从中读取当前流程的节点、条件边、子流程引用和预算。运行时解析同一快照中的引用，代码提供已注册的处理器、条件判断、授权和事务。Admin 直接画出所选快照中当前流程的全部节点与控制边，点击 Workflow 节点进入它引用的定义。一次请求实际走过哪些分支，以该次 Trace 为准。
+**业务代码决定执行顺序，每轮固定一个配置快照。** [专业流程定义](../../duxue-server/app/agent_specs/professional.py)生成解题和互动课件两张只读图。编译时对照入口、节点、条件边和强制门禁，拓扑冲突直接拒绝。两个入口分别见 [problem_solving.py](../../duxue-server/app/application/commands/problem_solving.py) 和 [mathstage_workflow.py](../../duxue-server/app/application/capabilities/courseware/mathstage_workflow.py)。其他业务按应用代码调用，快照暂时仍携带原有分组、门禁绑定和调试元数据。判断一次请求实际执行了哪些步骤，请查看该次 Trace。
+
+### 同步答疑的维护入口
+
+| 要检查的问题 | 代码和配置 |
+| --- | --- |
+| 主模型为什么选了某条路径 | 从 `edu.main-agent` 的 action、teaching_policy、problem_complexity 和当前会话保护状态开始。查看 [学生入口](../../duxue-server/app/application/agent_entry/companion_coordinator.py) 和 [角色约束](../../duxue-server/app/application/agent_entry/role_policy.py)。缺失教学授权按作业保护处理 |
+| 哪些工具能并发 | [原生参数契约](../../duxue-server/app/infrastructure/ai/native_tools.py)和[只读执行器](../../duxue-server/app/agent_runtime/read_batch.py)。单批最多 4 个区域和 20 个表达式，执行前逐项检查权限。当前原生调用适用于支持该协议的模型入口 |
+| 为什么部分题没有结论 | [编号算术页](../../duxue-server/app/application/capabilities/tutoring/worksheet_delivery.py)只汇总已复算且通过原图审核的结论。未核对与补拍分开，审核未知时禁止展示未经批准的题项。连续编号的混合页通过 check_written_page 提交可见作答和初判，算术项复算，其余题项保留核对依据供视觉审核。单题、多页歧义和受保护追问仍走教学能力 |
+| 审核慢在哪一层 | 直接文本回复用 `tutoring.text-review`，禁用 Thinking，模型超时可配 1–4 秒，应用层最多 4 秒。单张编号页用 `tutoring.leak-judge` 的 `worksheet_rows` 核实原图，关闭 Thinking，最多 16 秒，单次审核。主循环工作预算 20 秒，单图预留 16 秒，其他预留 5 秒，均服从更早的上级截止时间。存储与传输另计 |
+| 如何避免整页重跑 | `check_written_arithmetic` 和 `check_written_page` 提交后只核验原图证据。分区重号可按阅读顺序编号。审核返回图片是否匹配和明确获准的行号列表。只交付列表内有作答且本地判定明确的题项，行号重复或越界时整份裁决无效。全局冲突、超时或未知裁决不交付结论。代码仅输出经验证的整数、固定标签和提示。任何开放文本仍须独立审核。上一条助手消息的已核验计数可由 `recall_worksheet_review` 复述，不携带答案 |
+| 哪些流程归配置管理 | [两个专业流程](../../duxue-server/app/agent_specs/professional.py)随代码生成，发布时逐项比对拓扑。其他 17 组的[内部绑定](../../duxue-server/app/agent_specs/operation_bindings.py)由编译器提供，禁止在新草稿中再次添加同名图。升级遇到自定义旧图时停止，先人工核对差异 |
+| 如何调整解题策略 | 在 Admin 的 `tutoring-blueprint` 详情选择编辑解题策略，保存到当前草稿。`policies/solve-tiers.json` 的[字段与范围](../../duxue-server/app/agent_specs/solve_policy.py)按版本校验。前台秒数限制单次调用，求解秒数在同一分支内包括重试，二者均受上级截止时间约束。调低推理强度不会关闭异步派发或双路核验。T1 可禁止备用求解。各槽位模型和 Prompt 在对应组件编辑 |
+| 检索与发音如何授权 | `web_search` 仅在本轮允许检索时声明，学生须携带教学策略，作业和发音重新进入对应受保护路径。`pronounce` 仅在明确授权的发音请求中声明，返回教学卡后走候选校验、原文核对与投影。两者都禁止与其他调用混批 |
+| 异步解题如何恢复 | [派发逻辑](../../duxue-server/app/application/commands/solve_dispatch.py)用现有 Outbox 与档案同事务写入。Celery Beat 每 5 秒向 solving 队列投递一次扫描，Worker 每次锁定一个可领取任务，运行租约 6 分钟，硬超时 330 秒，最多领取 3 次。题面版本变化后丢弃旧任务。图片只记录受权对象键。同步对话不产生逐题事件 |
+| 课件发布中断如何处理 | [课件仓储](../../duxue-server/app/infrastructure/persistence/pg_courseware.py)将创建或修订与派发记录一起提交。[Worker](../../duxue-server/app/workers/courseware_tasks.py)按当前草稿或修订槽判断任务是否有效。租约 7 分钟，硬超时 360 秒，最多执行 3 次。进程在发布后、确认前退出时，下一次读取已发布版本并跳过重复生产 |
+
+**多页批改恢复**　成人工作台在同一会话直接上传 3–8 张图片，单独新建批改报告时使用[批改任务](../../duxue-server/app/application/commands/grading_jobs.py)。初始回复和 Outbox 同事务提交。材料引用、修改既有产物、跨技能组合和少于 3 页的请求沿用同步处理。Web 轮询原消息，按 `grading_status` 展示等待、进度、就绪或失败。重复 command 返回同一消息当前状态。
+
+Beat 每 5 秒扫描一次，每次领取一页，租约 6 分钟，Worker 硬超时 300 秒。模型调用前释放事务。写入前核对任务领取次数、会话所有者、历史代次和消息归属。每页结果与可见进度同事务保存，末页连同报告和原消息一次提交。图片不可读或模型异常优先重试，第三次仍缺少来源或模型网关不可用时标注人工复核。持续进程崩溃、无法提交或跨配置摘要时停止并提示重新提交。清空、删除会话或丢失租约的执行者不能发布。终态清除任务明细。
+
+**测试环境升级**　从 Admin 导出基线，使用 [upgrade_edu_runtime](../../duxue-server/scripts/upgrade_edu_runtime.py) 生成升级包，经 Admin 的 `config:import-upgrade` 写入对应 revision 的草稿。重新导出核对完整 bundle 和摘要，再用 `AGENT_PREFLIGHT_REQUIRE_LIVE=1 python -m app.agent_specs preflight` 检查实际加载结果。草稿验证与发布分开进行。新旧 Skill、Tool 和审核槽位契约不同，回滚要同步还原代码与配置。解题 Worker 和 Beat 需同步升级，切换前先处理完已有队列中的旧签名任务。
 
 设计与验收遵循以下优先级：
 
@@ -31,7 +52,7 @@ Agent可编辑配置只在Admin维护；全部Agent/Gate/Tool通过[配置管理
 
 | 概念 | 定义 | 引用关系与边界 |
 | --- | --- | --- |
-| Workflow | 一项入口业务流程的编排，声明节点、条件边、重试上限与出口；例如 Companion 路由或 Tutoring Turn | 引用 Agent、Gate、同一快照的子 Workflow 和必要的代码步骤；不直接引用 Tool，不代替领域 Use Case |
+| Workflow | 显式专业流程，含条件边、重试上限与出口 | 仅解题核验和互动课件通过通用图执行器运行，其他业务用应用层代码组织 |
 | Agent | 承担一个明确任务、遵守类型化输入输出契约的可调用单元 | 由模型或固定代码实现；模型 Agent 声明可用 Tool，Prompt 属于使用它的 Agent |
 | Gate | 决定候选能否继续、重试、降级或退出的裁决点 | 由固定代码或独立模型 Judge 实现；多个 Gate 的顺序和条件由 Workflow 编排 |
 | Tool | 模型 Agent 或 Judge Gate 在受限执行期间可调用的能力 | 定义名称、用途和参数契约；执行函数、数据授权与副作用边界由代码持有 |
@@ -43,8 +64,8 @@ Agent可编辑配置只在Admin维护；全部Agent/Gate/Tool通过[配置管理
 
 为避免两代运行时（静态 DAG 与动态 Agent Loop）割裂，以及“按技术形态拆目录”导致的跨目录跳转，服务端 Agent 与 Workflow 编排严格按**引擎、图纸、总控台、业务积木、领域模型**五种角色分层（物理目录映射见 [design-server.md](design-server.md#一系统分层架构与目录结构)）：
 
-- **`agent_runtime/`（纯引擎 · 零业务逻辑）**：持有跨所有 Domain 共享的唯一原语与执行器——`primitives.py`（`AgentResult`、`ToolResult` + `ToolErrorCode`、`GateVerdict` + `GatePolicy`）、`loop.py`（动态 Agent Loop，含错误回流与保底收敛）、`graph.py`（静态 DAG Workflow 引擎）、`gates.py`（统一 Gate 执行器）、`registry.py`（Tool/Skill 注册与执行管道）及 `config_plane/`（Admin 快照加载、Schema 校验与隔离调试沙箱）。**禁止 import 任何业务 Domain 或能力包**。
-- **Admin Config Plane（声明式图纸 · 纯 JSON 配置）**：维护 `skills/*.json`、`tools/*.json`、`gates/*.json`、`workflows/*.json` 的拓扑、Prompt、模型参数与预算；不包含可执行代码。
+- **`agent_runtime/`** 持有通用循环、Tool 和 Skill 注册、并发读工具、预算与门禁。配置编译和专业图执行器位于 `agent_specs/`。
+- **Admin 配置** 维护可编辑策略并展示代码导出的流程，发布快照不携带可执行代码。
 - **`application/agent_entry/`（驾驶舱 · 总控台）**：负责对话接入、FocusGuard、代码锁定的 `RolePolicy` 裁剪、装配本轮允许的 Skills/Tools/Gates 交给 `agent_runtime/loop.py`，以及结果落库与 SSE 推送。
 - **`application/capabilities/<业务>/`（业务积木 · 懂业务）**：按业务能力垂直内聚（如 `tutoring/`、`courseware/`、`creative/`、`workspace/`、`observation/`、`shared_tools/`），为 Admin 里的 `*.json` 提供具体可执行的 Python 积木——包括 Tool Handlers、Workflow 节点 Handlers/Conditions、业务线缆校验 Schema，并经 `application/commands/` 调用领域写命令。
 - **`contexts/*/domain/`（纯业务领域 · 零 AI 依赖）**：持有业务聚合根、不变量与领域值对象（如 `ArtifactWorkspace` 的 `DeliveryGrade` / `ReviewWarningCode` / `ProductionFailureReason`、`Tutoring` 的 `TutorPermit`），不感知模型、Prompt 或运行原语。
@@ -60,7 +81,7 @@ flowchart TD
     subgraph L1_Runtime["agent_runtime/ (纯引擎 · 零业务逻辑)"]
         Loop["loop.py: 动态 Agent Loop (错误回流 + 保底收敛)"]
         Gates["gates.py: 统一 Gate 执行器 (protected 硬拦截 / standard 软警示)"]
-        Graph["graph.py: 静态 DAG Workflow 引擎"]
+        Graph["agent_specs/runtime.py · 专业流程执行器"]
         Prim["primitives.py: AgentResult / ToolResult / GateVerdict"]
     end
 
@@ -70,7 +91,7 @@ flowchart TD
 
     subgraph L2_Cap["application/capabilities/<业务>/ (业务积木 · 懂业务)"]
         Tools["Tool Handlers (如 creative / workspace / shared_tools)"]
-        WfNodes["Workflow 节点 Handlers & Conditions (如 courseware / tutoring)"]
+        WfNodes["Workflow 节点 Handlers & Conditions (如课件与解题)"]
     end
 
     subgraph L3_Domain["contexts/*/domain/ (纯业务领域 · 零 AI 依赖)"]
@@ -81,7 +102,7 @@ flowchart TD
     Spec -.->|"加载不可变配置快照"| L1_Runtime
     Loop -->|"直接调用轻量 Tool"| Tools
     Loop -->|"调用复杂 Skill 入口 Tool"| WfNodes
-    WfNodes -->|"绑定业务 handlers + 读取 workflow.json"| Graph
+    WfNodes -->|"绑定处理器和已校验拓扑"| Graph
     Loop --> Gates
     Graph --> Gates
     Tools -->|"经 commands/ 写业务事实"| Domain
@@ -122,16 +143,9 @@ Tool 由模型 Agent 或 Judge 在各自的工具权限和预算内调用。节�
 
 `edges[]` 声明 `from`、`to` 和可选 `condition_id`；条件 ID 由受控代码计算，不能写表达式。通用执行器读取节点和边、维护状态与重试预算，调用代码注册的处理器和条件函数，并按条件选择下一节点；JSON 不包含任意表达式。多个 Gate 各占一个 Workflow 节点，由边声明先后、条件分支和出口，不在 Gate 内嵌套子 Gate。`entry` 与所有出口必须可达；`required_gates[]` 的每项声明 Gate ID 和适用条件 `when`（代码注册的条件 ID），启动时与代码安全基线核对，运行时只在条件成立的路径上强制执行。
 
-独立 API 调用也有自己的入口 Workflow：只有一次 Agent 调用时，可定义 `START → Agent → END`。例如 Guardian 任务整理与复盘维度提取分别有独立 Workflow，不把它们假接到 Planning Graph 或 Reflection 会话流程中。
+独立 API 和单次 Agent 调用直接绑定组件。只有解题核验和互动课件进入专业流程执行器。
 
-`limits` 属于 Workflow，是**执行次数上限**，不表示模型费用或金额预算。本次迁移保留原实现：`workflows/tutoring.json` 的 `limits.model_calls=4`、`limits.tool_calls=3`。具体语义如下：
-
-| 字段 | 计数范围 | 到达上限后的行为 |
-| --- | --- | --- |
-| `model_calls` | 每次 `call_tutor_model` 生成尝试内的模型调用；包括返回工具请求的调用和结构修复调用 | 停止当前生成循环；已有可用候选时保留，否则进入原有失败回退 |
-| `tool_calls` | 同一次生成尝试内执行的模型工具请求；未知工具请求同样计数，预加载 SVG 规范不计入 | 后续请求不执行工具，返回 `budget_exhausted` 观察结果；仍受模型调用上限约束 |
-
-计数不会跨生成尝试累计。外层泄露修复、备用模型切换、配图修复的触发与次数由 `tutoring.model_loop` Workflow 条件路径控制，每个新尝试重新计数。配置只能降低代码允许的上限，不得提高；无效配置在启动时拒绝。通用执行器自身另有 32 步执行上限。模型输出 Token 上限、单次超时分别由 `models[].max_output_tokens`、`models[].timeout_ms` 表达，与这些循环次数分开。
+[受保护单题](../../duxue-server/app/application/capabilities/tutoring/tutor_loop.py)在一次答疑内共享 [代码上限](../../duxue-server/app/agent_specs/operation_bindings.py)。首次生成、格式修复、润色、审核后重试及备用模型合计至多调用模型 4 次。模型提出的工具请求至多执行 3 次，包括未知工具，不含预加载 SVG 规范。到达工具上限后返回 `budget_exhausted` 观察结果。模型额度耗尽后只可交付已通过独立核验的内容。审核本身单独限时，调用次数与模型输出 Token 上限分别计算。
 
 例如两个 Gate 的连线在 Workflow 中这样表达（JSON 节选，省略入口和其他节点；`END` 的成功或拒绝状态由已执行 Gate 的裁决确定）：
 
@@ -172,7 +186,7 @@ Agent 文件的 `kind` 固定为 `agent`。每个 Agent 均声明 `id`、`implem
 
 对话路由使用 `thinking_effort=off|low|medium|high`，兼容旧 `thinking=off|default`。统一适配在 [thinking_policy.py](../../duxue-server/app/infrastructure/ai/thinking_policy.py)：DeepSeek 的 low/medium 映射为 API low、high 映射 high，不发送该型号不支持的 thinking_budget；Qwen 的 low/medium/high 分别映射 1024/2560/8192 token 预算。文字和配图 leak-judge 当前配置为 off。Tutoring 的 high 请求进入异步 blueprint 求解，首轮同步回复最多 medium，repair/response 最多 low，保留 off；思考强度不授予答案确认权限。内部 `_thinking_effort` 等字段只控制运行，不进入模型 context。实际参数、token 与耗时仍须在 trace 核对，档位不是整轮时间硬上限。
 
-`tutoring.leak-judge` 可单独配置 `worksheet_thinking_effort`。在 Admin 的“模型与预算”选择图片逐项核验思考强度，未设置时继承当前模型配置。该值只作用于图片证据审核和对应的反馈审核。普通文字答疑、未批改的看图讲解继续沿用原配置。可选的 `worksheet_evidence` 片段独立承担证据阶段的提示，正文审核仍使用原答案保护提示。两者共用审核模型，拒绝与重试边界见[逐题核验](domain-tutoring.md#连续图片与逐题核验)。
+`tutoring.leak-judge` 可单独配置 `worksheet_thinking_effort`。在 Admin 的“模型与预算”选择图片逐项核验思考强度，未设置时继承当前模型配置。该值只作用于图片证据审核和对应的反馈审核。直接文本和编号整页快路径使用[独立预算](#同步答疑的维护入口)，两条快路径均关闭 Thinking。可选的 `worksheet_evidence` 片段独立承担证据阶段的提示，正文审核仍使用原答案保护提示。两者共用审核模型，拒绝与重试边界见[逐题核验](domain-tutoring.md#连续图片与逐题核验)。
 
 `context_builder_id` 对 `llm` Agent **必填**。它是代码注册表中的稳定 ID，指定本次模型调用如何从已授权的输入构造上下文：选取近期对话、筛选 profile/memory、确定图片范围并执行预算与脱敏。运行时先按 ID 调用构造器，再将其类型化结果交给 Prompt 渲染。可复用同一个构造器 ID，但只有在输入范围和授权策略确实相同时才共享；公共的 Thread 窗口选择逻辑可由多个构造器复用，不代表每个模型收到同一包数据。省略或引用未知 ID 在启动时失败；配置不能凭 ID 扩大授权范围。
 
@@ -294,22 +308,22 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 | `output_artifact_type` | 否 | 期望产出的 `EduArtifact` 类型（`interactive_courseware \| grading_report \| lesson_pack \| creative_work`） |
 | `instructions` | 是 | Markdown 教学/执行 SOP 正文：描述步骤方法论、工具配合顺序，以及**关键条件缺失/歧义时先向用户提出 1–2 个简短澄清问题（不盲猜、不强行生成产物）**的规则 |
 
-- **Skill 定位与多阶段 Harness 归属**：Skill 聚焦高频、高风险、需要专家 SOP 或多阶段 Harness 的核心教育闭环（整页批改、自验变式卷、深度动态课件、高考题启发答疑等），**不是穷举所有生产/编辑动作的准入门锁**。凡包含多阶段状态流转、内部审稿与重试回边的 Harness（如 `tutoring` 答疑主循环、`interactive_courseware` 的求解→编排→沙箱预运行→异构审稿 4 阶段流程），一律收编为 Admin 中的 `Workflow`（及其 `Agent` / `Gate` 节点），严禁把 Prompt 与多阶段控制流长期硬编码在 Python 适配器中；Skill 的 `instructions` 与 `tools[]` 负责顶层触发与交接，真正执行时由受控 Tool 调起对应 Admin Workflow。
-- **渐进式加载与契约同源约束**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/application/agent/`）管理——首轮规划仅注入 `RolePolicy` 与当前端实际可执行集合共同过滤后的极简 Skill 目录（`id + description`），**严禁向 Planner 暴露输出 Schema 不接受或当前端未接入执行分支的 Skill ID**（同源集合与契约守卫详见 [domain-conversation.md](domain-conversation.md)）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Workflow。
+- **Skill 边界**　Skill 提供场景方法、工具范围和门禁要求。业务用例和两张代码定义的专业流程负责执行。详见[迁移表](proposal-edu-agent-runtime.md#migration)。
+- **渐进式加载与契约同源约束**：`instructions` 不由业务 Domain 解析，而是由 Application 层 `EduAgentOrchestrator`（`app/agent_runtime/loop.py`）管理——首轮规划仅注入 `RolePolicy` 与当前端实际可执行集合共同过滤后的极简 Skill 目录（`id + description`），**严禁向 Planner 暴露输出 Schema 不接受或当前端未接入执行分支的 Skill ID**（同源集合与契约守卫详见 [domain-conversation.md](domain-conversation.md)）；当模型调用元工具 `agent.load_skill(skill_id)` 时，确定性注入 `instructions`、挂载 `tools[]` 并登记 `required_gates[]`；模型随后自主决定追问澄清或依次调用具体业务 Tool，进入对应 Domain 的 Command / Workflow。
 - **不命中已有 Skill 时的默认对话模式（Default General Mode / L1）与双端统一目标**：
-  - 纳入 Admin 顶层通用编排 Workflow **`edu-skill-runner`**，由单一主入口 Agent **`edu.main-agent`**（取代历史拆分的 `edu.skill-planner` + `edu.general-agent`）统一承担路由规划、通用只读工具问答与复合技能编排，受 `RolePolicy.base_tools` 代码上限约束，采用**有界轻量 Loop**（纯问答 1 步直出，需检索/看图时 2–3 步收口，检索到的图片等媒体通过 `reply.media[]` 直接内联展示在聊天气泡中）；
-  - **双端统一目标与 Ward 端特殊边界**：Ward 与 Guardian 目标态**共用同一套 `edu-skill-runner`（`edu.main-agent`）+ `EduAgentOrchestrator` + 代码级 `RolePolicy` 架构**，不再为 Ward 单独维护平行路由或独立 LLM Planner Loop。绝大多数 Skill 与工具（`edu.homework_tutoring`、`edu.interactive_courseware`、`edu.creative_studio` 及 `web.search`、`math.compute`、`image.inspect_crop`、`media.generate_image`、`diagram.render_and_verify`、`artifact.*` 等）两端无差别共用；**`edu.main-agent` 契约保持极简，仅在 Ward 端增加唯一可选控制字段 `teaching_policy`（`homework | pronunciation | standard`）**（Sprint 控制后续收编为独立 Tool，推理深度 `thinking_effort` 由下游各专业 Workflow/Skill 自主决定），Ward 端特殊边界全部由代码级硬锁保障：
+  - `edu.main-agent` 统一承担对话、只读工具规划与技能选择。快照中的 `edu-skill-runner` 保留调试绑定。
+  - **双端边界**　学生和成人共用主模型，应用层根据角色、题目状态和证据执行授权。
     1. **代码确定性角色隔离**：服务端根据鉴权身份 `actor_role` 确定性裁决 `effective_policy = step.teaching_policy if actor_role == "ward" else None`；成人角色（`ADULT_ROLES`）无论模型输出什么都绝不进入 Ward 作业保护链路；
-    2. **苏格拉底启发引导与防泄题/防代写红线**：Ward 端 `teaching_policy == "homework"`（面对具体待完成习题、作业或待交创作）时，代码硬锁禁止 `action="respond"` 直出，强制路由 `edu.homework_tutoring`（走 `tutoring.run_homework_turn` + `tutoring.answer_protection` 闭环）；作业创作强制过 `ward.anti_ghostwriting`；纯文字无活跃答疑会话的 `standard`（科普/概念/自由探索）允许直接回答，带图或活跃答疑会话续聊仍保留出口防泄题兜底；
-    3. **防泄题与数据归属权限收口**：仅直接输出整卷标准答案/红笔批改或跨账号读学情的能力限定在 `ADULT_ROLES`（`edu.worksheet_grading`、`edu.lesson_pack`、`problem_solving.solve_and_verify`、`image.annotate_overlay`、`ward_context.read_summary`）；
+    2. **作业保护**　学生问具体习题时，入口直接委派受保护的 Tutoring 用例。整页核对只交付已作答且获准反馈的题项。
+    3. **角色限制**　成人可获得完整批改报告和解题结论。学生不可直接调用解题工具、读取他人学情或索取完整改写。
     4. **专注态护栏**：Ward 处于主动 Sprint 时叠加 `study.get_focus_state` / `FocusGuard` 偏题软提醒。
-  - **当前实现**　主 Agent 和旧快照的兼容边界见 [Conversation 第一阶段实现边界](domain-conversation.md#第一阶段实现边界)。
+  - 运行时与测试草稿升级见[维护入口](#同步答疑的维护入口)。
   - 默认路径**仅暴露安全只读基础工具 + 元工具**（`agent.load_skill`、`web.search`、`math.compute`，及成人显式绑定 Ward 时的 `ward_context.read_summary`），**严禁在默认路径直接挂接或调用创作类/产物写工具**；非强学科核验的长尾创作与多模态编辑统一经 `agent.load_skill("edu.creative_studio")`（L2）按需解锁正交原子工具，角色权限、教学核验责任与输出形态的正交解耦规则唯一归属 [domain-conversation.md](domain-conversation.md)；
   - 通用内容过滤沿用模型接口的过滤与拒答机制。每个 Ward turn 的第一次意图/规划调用同时判断当前请求和作业保护策略，输入为本轮原话、附件与解释指代所需的历史。先取得结构化决定，再允许文本流出或执行工具；判定缺失时澄清或进入保护路径。每个新 turn 重新判定，包括正在使用某个 Skill 的续聊；新线程首轮同样适用。
 
 - **初始 MVP 最小内置清单（5 Skills / 11 Tools / 4 Gates）**：
-  - **5 Skills**：`edu.homework_tutoring`、`edu.worksheet_grading`、`edu.interactive_courseware`、`edu.lesson_pack`、`edu.creative_studio`；
-  - **11 Tools**：`agent.load_skill`（元工具）、`problem_solving.solve_and_verify` / `math.compute`（`ProblemSolving`）、`tutoring.run_homework_turn`（`Tutoring` 强护栏状态机封装）、`artifact.create_or_revise` / `artifact.get_view`（`ArtifactWorkspace`）、`ward_context.read_summary` / `study.get_focus_state`（只读 ACL）、`image.inspect_crop` / `web.search` / `media.generate_image`（`Infrastructure`）；
+  - **5 Skills**：`edu.homework_tutoring`、`edu.worksheet_review`、`edu.interactive_courseware`、`edu.lesson_pack`、`edu.creative_studio`；
+  - 工具清单及各角色的上限以[工具注册目录](../../duxue-server/app/agent_runtime/tools/)和[角色策略](../../duxue-server/app/application/agent_entry/role_policy.py)为准。
   - **4 Gates**：`tutoring.answer_protection`、`ward.anti_ghostwriting`、`artifact.verification_honesty`、`media.script_sandbox_prerun`。
 
 ### 4.6 双端能力注册与发布检查（目标设计）
@@ -331,7 +345,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 
 ### 教学闭环的配置与迁移
 
-**目标设计。** [跨轮教学判断](domain-tutoring.md#以学生理解证据为驱动的教学闭环)由 Tutoring 负责。Ward 经 `companion` 使用双端共享的 `edu-skill-runner` 主决策能力，保护路径派发 `edu.homework_tutoring`。Guardian 制作继续走各自 Skill。共用主 Agent 和执行引擎不要求两端共用教学流程。
+**目标设计。** [跨轮教学判断](domain-tutoring.md#以学生理解证据为驱动的教学闭环)由 Tutoring 负责。Ward 使用双端共享的 `edu.main-agent`，保护路径派发 `edu.homework_tutoring`。Guardian 制作继续走各自 Skill。共用主 Agent 和执行引擎不要求两端共用教学流程。
 
 **实时主图保持现有路径。** 上下文组装只读已完成且仍有效的评估。主图不增加同步评估节点，不改用 `self_review` 等待评估。评估、教学和审核分别负责后置分析、实时帮助和交付前把关。
 

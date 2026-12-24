@@ -8,6 +8,7 @@ import {
   WorkflowExplorer,
   WorkflowActionDetail,
 } from './inventory';
+import { SolveTiers } from './solve-tiers';
 import { ObservationRules } from './observation-rules';
 import { workflowNodeTitle } from '../lib/workflow-graph';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -1599,7 +1600,10 @@ export default function Studio() {
           />
         )}
         {tab === 'flows' && state?.catalog && (
-          <WorkflowInventory catalog={state.catalog} navigate={navigate} />
+          <>
+            <button onClick={() => navigate('/workflows/behavior-observation')}>摄像头提醒规则</button>
+            <WorkflowInventory catalog={state.catalog} navigate={navigate} />
+          </>
         )}
         {tab === 'flow-node-detail' &&
           (actionNode ? (
@@ -1624,6 +1628,19 @@ export default function Studio() {
               </p>
             </section>
           ))}
+        {tab === 'flow-detail' && entityId === 'tutoring-blueprint' && (() => {
+          const file = 'policies/solve-tiers.json';
+          const policy = (graphSnapshot?.bundle || (!draftId && !pinnedReleaseId && state?.catalog?.bundle))?.files?.[file];
+          const editable = policy && draftId && draft?.id === draftId && canEdit;
+          return <>
+            {policy && <SolveTiers policy={policy} change={editable ? next => edit(next, file) : undefined}/>}
+            {editable && <button disabled={busy || !dirty} onClick={() => action(save)}>保存解题策略草稿</button>}
+            {!draftId && !pinnedReleaseId && canEdit && <button onClick={() => action(async () => {
+              const current = await api('drafts', 'POST', {});
+              navigate('/workflows/tutoring-blueprint?draft=' + current.id);
+            })}>编辑解题策略</button>}
+          </>;
+        })()}
         {tab === 'flow-detail' && entityId === 'behavior-observation' && (() => {
           const file = 'policies/observation-support.json';
           const policy = (graphSnapshot?.bundle || (!draftId && !pinnedReleaseId && state?.catalog?.bundle))?.files?.[file];
@@ -1767,6 +1784,7 @@ export default function Studio() {
           (tab === 'flow-detail' &&
             state?.catalog &&
             (!(pinnedReleaseId || draftId) || graphSnapshot) &&
+            entityId !== 'behavior-observation' &&
             !workflowCatalog?.workflows[entityId!])) && (
           <section>
             <h2>未找到此配置</h2>

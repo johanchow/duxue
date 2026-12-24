@@ -547,8 +547,9 @@ def test_convex_lens_walkthrough_focal_boundary_and_student_protection():
 
 
 def test_upgrade_v4_phase3_cleans_conflicting_prompts_and_is_idempotent():
-    fixture_path = Path(__file__).parents[2] / "fixtures" / "mathstage-admin.json"
-    record = json.loads(fixture_path.read_text(encoding="utf-8"))
+    from tests.support.mathstage import previous_mathstage_record
+
+    record = previous_mathstage_record()
     base = {**record, "environment": "test", "kind": "draft"}
     # Simulate a rev 37 draft that already ran --interactions + --grounding
     rev37 = upgrader.upgrade_interactions(upgrader.upgrade_grounding(base))
@@ -651,8 +652,9 @@ def test_detect_contract_drift_and_release_runtime_warning(tmp_path, caplog):
     from app.agent_specs.mathstage import LATEST_CONTRACTS, detect_contract_drift
     from app.agent_specs.release_runtime import ReleaseRuntime
 
-    fixture_path = Path(__file__).parents[2] / "fixtures" / "mathstage-admin.json"
-    record = json.loads(fixture_path.read_text(encoding="utf-8"))
+    from tests.support.mathstage import previous_mathstage_record
+
+    record = previous_mathstage_record()
 
     # Legacy fixture must report drift for all lagging MathStage units
     legacy_drifts = detect_contract_drift(record["bundle"]["files"])

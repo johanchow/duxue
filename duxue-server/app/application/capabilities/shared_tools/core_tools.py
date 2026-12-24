@@ -120,11 +120,11 @@ def handle_web_search(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 def handle_problem_solving_solve_and_verify(
     args: dict[str, Any], ctx: ToolContext
 ) -> dict[str, Any]:
-    delegate = ctx.extras.get("problem_solving.solve_and_verify")
+    delegate = ctx.extras.get("problem.solve_and_verify")
     if callable(delegate):
         return delegate(args, ctx)
     if ctx.actor_role not in ADULT_ROLES:
-        raise PermissionError("problem_solving.solve_and_verify requires adult role")
+        raise PermissionError("problem.solve_and_verify requires adult role")
     prompt = str(args.get("prompt") or "").strip()
     if not prompt:
         raise ValueError("求解题面 prompt 不能为空")
@@ -206,13 +206,11 @@ def handle_artifact_create_or_revise(
     raise ValueError("新建产物请通过所属 Skill 编排或提供 artifact_id 与修订要求")
 
 
-def handle_tutoring_run_homework_turn(
-    args: dict[str, Any], ctx: ToolContext
-) -> dict[str, Any]:
-    delegate = ctx.extras.get("tutoring.run_homework_turn")
-    if callable(delegate):
-        return delegate(args, ctx)
-    raise ValueError("tutoring.run_homework_turn requires session turn dispatcher context")
+def handle_courseware(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    delegate = ctx.extras.get("courseware.create_or_revise")
+    if not callable(delegate) or args.get("artifact_type") != "interactive_courseware":
+        raise PermissionError("courseware requires a scoped workspace command")
+    return delegate(args, ctx)
 
 
 def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
@@ -253,15 +251,13 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
     tool_reg.register_handler("image.crop_region", handle_image_crop_region)
     tool_reg.register_handler("image.annotate_overlay", handle_image_annotate_overlay)
     tool_reg.register_handler(
-        "problem_solving.solve_and_verify", handle_problem_solving_solve_and_verify
-    )
-    tool_reg.register_handler(
-        "tutoring.run_homework_turn", handle_tutoring_run_homework_turn
+        "problem.solve_and_verify", handle_problem_solving_solve_and_verify
     )
     tool_reg.register_handler(
         "artifact.create_or_revise", handle_artifact_create_or_revise
     )
     tool_reg.register_handler("artifact.get_view", handle_artifact_get_view)
+    tool_reg.register_handler("courseware.create_or_revise", handle_courseware)
     tool_reg.validate_alignment()
 
     skill_reg = SkillRegistry()

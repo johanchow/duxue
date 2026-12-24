@@ -300,3 +300,38 @@ def test_written_chain_appears_once_in_review_and_retains_wrong_middle_step():
     question = json.loads(review_problem(None, checked, ["image"]))["image_review"]["questions"][0]
     assert question["written_chain"] == "72-14*5=72-71=2"
     assert question["calculation_status"] == "not_equal"
+
+
+def test_descriptive_vertical_work_keeps_separate_arithmetic_without_rereading_page():
+    report = probe_b(written="=2元；竖式 72-14×5=2").image_review
+    item = report.questions[0]
+    assert item.calculation and item.calculation.submitted == "2"
+    assert item.student_answer == "=2元；竖式 72-14×5=2"
+    assert report.reread_request() is None
+
+
+def test_ambiguous_or_inconsistent_numeric_steps_never_authorize_a_grade():
+    for answer in ("72-14×5=3", "72-14×5==2"):
+        report = probe_b(written=answer).image_review
+        assert report.questions[0].verdict == "uncertain"
+        assert report.reread_request()
+
+
+def test_resolved_rows_are_not_regenerated_for_a_single_unsupported_calculation():
+    ledger = MathVerification(SubprocessMathEngineAdapter(), {}, {REF})
+    report = ledger.reconcile_image(probe_b(rows=[
+        [str(n), "1+1", "2"] for n in range(3, 10)
+    ] + [["10", "3+1", "4元"]])).image_review
+    assert report.questions[-1].verdict == "uncertain"
+    assert report.reread_request() is None
+    assert report.coverage == "partial"
+
+
+def test_unit_annotation_must_not_erase_a_wrong_intermediate_step():
+    report = probe_b(written="72-14×5=72-71=2元").image_review
+    assert report.questions[0].verdict == "uncertain"
+
+
+def test_structured_value_conflicting_with_vertical_result_never_gets_a_grade():
+    report = probe_b(written="=3元；竖式 72-14×5=2").image_review
+    assert report.questions[0].verdict == "uncertain"

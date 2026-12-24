@@ -31,7 +31,7 @@
 
 ## 配置和代码各管什么
 
-流程和可编辑配置的修改以 [design-agent.md](../docs/technical/design-agent.md) 为准，尤其是文首[配置铁律](../docs/technical/design-agent.md#配置铁律)。Admin 数据库是 Workflow、Agent、Gate、Tool 的唯一编辑入口。改本地 JSON、仓库夹具或运行缓存，都不能当作配置已交付。
+流程和可编辑配置的修改以 [design-agent.md](../docs/technical/design-agent.md) 为准，尤其是文首[配置铁律](../docs/technical/design-agent.md#配置铁律)。Admin 数据库是可编辑策略的唯一入口。解题和互动课件拓扑由 [professional.py](app/agent_specs/professional.py) 导出，Admin 只读。改本地 JSON、仓库夹具或运行缓存，都不能当作配置已交付。
 
 代码继续持有这些，不能放进可编辑配置：
 

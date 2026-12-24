@@ -455,6 +455,8 @@ export async function handle(request: Request, parts: string[]) {
           (draft.base_bundle?.files?.['workflows/tutoring.json']?.execution === 'turn_graph' &&
            JSON.stringify(data.bundle.files['workflows/tutoring.json']) !==
              JSON.stringify(draft.bundle.files['workflows/tutoring.json'])) ||
+          JSON.stringify(data.bundle.files['policies/solve-tiers.json']) !==
+            JSON.stringify(draft.bundle.files['policies/solve-tiers.json']) ||
           JSON.stringify(data.bundle.files['policies/observation-support.json']) !==
             JSON.stringify(draft.bundle.files['policies/observation-support.json'])
         ) {

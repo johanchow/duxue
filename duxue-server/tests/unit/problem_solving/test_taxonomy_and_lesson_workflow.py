@@ -5,7 +5,6 @@ lesson_pack revision block preservation.
 
 from __future__ import annotations
 
-import pytest
 
 from app.agent_specs.education_workspace import Lesson, LessonVisual
 from app.application.commands import problem_solving as ps_cmd
@@ -286,12 +285,13 @@ def test_lesson_pack_materializes_svg_diagram_and_illustration_and_reuses_on_rev
             {
                 **it,
                 "status": "not_applicable",
+                "profile": {"verifiability": "open_rubric"},
                 "needs_manual_review": False,
                 "reference_answers": {},
             }
             for it in items
         ]
-        return out, ()
+        return out, tuple(ws.evidence_digest(item) for item in out)
 
     monkeypatch.setattr(image_tools, "call_image_model", fake_call_image_model)
     monkeypatch.setattr(ws, "verified_blocks", fake_verified_blocks)

@@ -5,6 +5,43 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
+class WrittenSum(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    number: int = Field(ge=1, le=100)
+    expression: str = Field(min_length=1, max_length=120)
+    submitted: str = Field(min_length=1, max_length=120)
+
+
+class ArithmeticPage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    numbering: Literal["printed", "reading_order"] = "printed"
+    total: int = Field(ge=1, le=100)
+    written: list[WrittenSum] = Field(min_length=1, max_length=40)
+    unreadable: list[int] = Field(default_factory=list, max_length=100)
+
+
+class WrittenResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    number: int = Field(ge=1, le=100)
+    task: str = Field(min_length=1, max_length=300)
+    submitted: str = Field(min_length=1, max_length=300)
+    verdict: Literal["correct", "incorrect", "uncertain"]
+    basis: str = Field(min_length=1, max_length=300)
+
+
+class MixedPage(ArithmeticPage):
+    written: list[WrittenSum] = Field(default_factory=list, max_length=40)
+    responses: list[WrittenResponse] = Field(min_length=1, max_length=40)
+
+
+class RowApproval(BaseModel):
+    """Only named rows are approved for server-rendered verdicts."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    image_matches: bool
+    approved_rows: list[int] = Field(max_length=100)
+
+
 class EvidenceIssue(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     row: int = Field(ge=0)

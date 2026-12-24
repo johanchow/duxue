@@ -198,14 +198,8 @@ def test_expiry_removes_only_temporary_story_versions(db):
 
 
 def test_independent_authorship_gate_stops_before_drawing(monkeypatch):
-    from types import SimpleNamespace
-    from app.agent_specs.catalog import AgentSpec
-    from app.agent_specs.creative_work import GATE, workflow
+    from app.agent_specs.creative_work import GATE
 
-    spec = AgentSpec.model_validate({**workflow(), "version": "test"})
-    monkeypatch.setattr(
-        creative_works, "load_catalog", lambda: SimpleNamespace(spec=lambda name: spec)
-    )
     monkeypatch.setattr(creative_works.components.COMPONENTS, "get", lambda name: name)
     monkeypatch.setattr(creative_works, "build_context", lambda name, payload: payload)
     calls = []
@@ -400,10 +394,14 @@ def test_ward_image_creation_checks_focus_and_passes_picture(
     else:
         units.pop("edu.main-agent", None)
     monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
-    monkeypatch.setattr(ws, "run_main_step", lambda **kw: MainAgentStep(
-        action="run_skill", skill="edu.creative_studio", teaching_policy="standard"))
     topics = []
+    def plan(**kwargs):
+        topics.append(kwargs["previous"].get("sprint_topic"))
+        return MainAgentStep(action="run_skill", skill="edu.creative_studio",
+                             teaching_policy="standard", off_sprint_topic=off_topic)
+    monkeypatch.setattr(ws, "run_main_step", plan)
     def classify(self, **kwargs):
+        assert not main, "the main agent already evaluated Sprint relevance"
         topics.append(kwargs.get("sprint_topic"))
         return IntentProposal(intent="tutoring", teaching_policy="standard",
                               creative_work=True, off_sprint_topic=off_topic)
@@ -473,7 +471,7 @@ def test_ward_catalog_and_explicit_requests_never_enter_adult_courseware(client,
     listing = client.get("/v1/agent/catalog", headers=headers)
     assert listing.status_code == 200
     assert {item["id"] for item in listing.json()["skills"]} == {
-        "edu.homework_tutoring", "edu.creative_studio",
+        "edu.homework_tutoring", "edu.creative_studio", "edu.worksheet_review",
     }
     response = client.post("/v1/agent/turns", headers=headers, json={
         "skill_hint": "edu.interactive_courseware", "content": "演示月相变化",
@@ -605,6 +603,8 @@ def test_ward_main_receives_previous_speaker_and_words(client, db, monkeypatch):
         user_id=ward.id, role="ward", ward_session_version=1)}
     units = {**entry.load_definitions().units, "edu.main-agent": object()}
     monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+    monkeypatch.setattr(QwenLeakJudge, "leaks", lambda self, **kw: {"leaks": False, "answer_protected": False})
     windows = []
 
     def choose(**kw):

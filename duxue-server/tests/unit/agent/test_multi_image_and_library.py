@@ -57,7 +57,7 @@ def test_worksheet_grading_handles_six_pages_in_order():
             owner="u1",
             content="批改全部六页作业",
             keys=keys,
-            skill="edu.worksheet_grading",
+            skill="edu.worksheet_review",
             previous={},
             source_images=fake_images,
         )

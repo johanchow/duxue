@@ -470,3 +470,76 @@ def test_execute_dossier_solve_rejects_stale_stem_version_overwrite(db):
     assert result.stem.raw_text == "更正后 2x = 10"
     assert result.status == "pending"
     assert result.final_answers == {}
+
+
+def test_solve_outbox_commit_reclaim_and_stale_ack(db):
+    from datetime import timedelta
+
+    from app.application.commands.solve_dispatch import claim_solve, finish_solve, schedule_solve
+    from app.infrastructure.persistence.models import OutboxEvent, now
+
+    ward, _ = _seed_wards(db)
+    db.commit()
+    cmd = RequestSolveCommand(db, attachment_keys=["page-1"])
+    cmd.execute(ward_id=ward.id, text="撤销", initial_tier="T2")
+    db.rollback()
+    assert claim_solve(db) is None
+
+    dossier = cmd.execute(ward_id=ward.id, text="核验", images=["private-image"], initial_tier="T2")
+    db.commit()
+    schedule_solve(db, dossier, ["page-1"])
+    db.commit()
+    event_id, attempt, did, keys, version = claim_solve(db)
+    assert (attempt, did, keys, version) == (1, dossier.dossier_id, ["page-1"], 1)
+    assert claim_solve(db) is None
+    row = db.get(OutboxEvent, event_id)
+    assert row.payload == {"stem_version": 1, "attachment_keys": ["page-1"]}
+    row.available_at = now() - timedelta(seconds=1)
+    db.commit()
+    assert claim_solve(db) == (event_id, 2, did, keys, 1)
+    assert not finish_solve(db, event_id, 1)
+    assert finish_solve(db, event_id, 2)
+    assert claim_solve(db) is None
+
+
+def test_solve_outbox_superseded_stem_is_never_executed(db):
+    from app.application.commands.solve_dispatch import claim_solve
+
+    ward, _ = _seed_wards(db)
+    first = RequestSolveCommand(db).execute(ward_id=ward.id, text="原题")
+    db.commit()
+    updated = ConfirmStemCommand(db).execute(
+        ward_id=ward.id, dossier_id=first.dossier_id, confirmed_text="修订题面",
+    )
+    db.commit()
+    assert claim_solve(db) is None
+    assert claim_solve(db)[-1] == updated.stem.stem_version == 2
+
+
+def test_outbox_worker_settles_once_and_releases_transaction_before_inference(db, monkeypatch):
+    from contextlib import nullcontext
+
+    from app.agent_specs import release_runtime
+    from app.application.commands import problem_solving
+    from app.infrastructure.persistence.models import OutboxEvent, ProblemDossierRecord
+    from app.workers import solving_tasks
+
+    ward, _ = _seed_wards(db)
+    dossier = RequestSolveCommand(db).execute(ward_id=ward.id, text="需要核验的综合题", initial_tier="T2")
+    db.commit()
+    calls = []
+
+    def solve(**kwargs):
+        assert not db.in_transaction()
+        calls.append(kwargs["initial_tier"])
+        return VerifiedSolution(stem=kwargs["stem"], tier="T2", status="low_confidence", confidence="low")
+
+    monkeypatch.setattr(solving_tasks, "SessionLocal", lambda: nullcontext(db))
+    monkeypatch.setattr(solving_tasks, "math_engine", lambda: None)
+    monkeypatch.setattr(release_runtime, "pin_release", nullcontext)
+    monkeypatch.setattr(problem_solving, "solve_and_verify_problem", solve)
+    assert solving_tasks.solve_problem_dossier()["status"] == "low_confidence"
+    assert solving_tasks.solve_problem_dossier()["status"] == "idle"
+    assert calls == ["T2"]
+    assert db.get(ProblemDossierRecord, dossier.dossier_id).status == "low_confidence"
+    assert db.query(OutboxEvent).filter_by(aggregate_id=dossier.dossier_id).one().status == "published"

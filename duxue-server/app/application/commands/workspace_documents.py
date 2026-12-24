@@ -572,7 +572,7 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
                     if original["artifact_type"] == "lesson_pack"
                     else "edu.creative_studio"
                     if original["artifact_type"] == "creative_work"
-                    else "edu.worksheet_grading",
+                    else "edu.worksheet_review",
                     previous=deepcopy(original),
                     source_images=images,
                     thread_id=thread_id,

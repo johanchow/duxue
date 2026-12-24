@@ -379,7 +379,7 @@ def test_new_image_tools_registered_and_legacy_catalog_compatible():
     for tid in ("image.inspect_crop", "image.crop_region", "image.annotate_overlay", "media.edit_image"):
         assert tid in tools._handlers
         assert tid in skills._skills["edu.creative_studio"].tools
-    assert "image.annotate_overlay" in skills._skills["edu.worksheet_grading"].tools
+    assert "image.annotate_overlay" in skills._skills["edu.worksheet_review"].tools
     assert "image.inspect_crop" in SAFE_BASE_TOOLS
     assert "image.inspect_crop" in evaluate_role_policy(role="guardian").base_tools
 

@@ -153,7 +153,7 @@ def test_parse_attachment_tool_registered_and_validates_errors():
     tool_reg, skill_reg = build_default_registries()
     assert tool_reg.get_spec("media.parse_attachment") is not None
     assert "media.parse_attachment" in skill_reg.get("edu.lesson_pack").tools
-    assert "media.parse_attachment" in skill_reg.get("edu.worksheet_grading").tools
+    assert "media.parse_attachment" in skill_reg.get("edu.worksheet_review").tools
 
     docx_bytes, _ = compile_artifact_bytes(
         title="快速测试", blocks=[{"kind": "text", "text": "Hello K12"}], fmt="docx"

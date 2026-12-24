@@ -16,10 +16,10 @@ def test_no_unimplemented_placeholder_in_core_tools():
     assert not hasattr(core_tools, "_unimplemented_placeholder")
     tool_reg, _ = core_tools.build_default_registries()
     for tool_id in (
-        "problem_solving.solve_and_verify",
+        "problem.solve_and_verify",
         "artifact.get_view",
         "artifact.create_or_revise",
-        "tutoring.run_homework_turn",
+        "courseware.create_or_revise",
         "math.compute",
         "media.parse_attachment",
     ):

@@ -141,6 +141,9 @@ class QwenTutorTurnGateway:
         if isinstance(envelope, dict):
             from app.infrastructure.ai.thinking_policy import VALID_THINKING_EFFORTS
 
+            if envelope.get("_foreground_seconds"):
+                limit = envelope["_foreground_seconds"]
+                spec = replace(spec, timeout_seconds=min(limit, spec.timeout_seconds or limit))
             requested_effort = envelope.get("_thinking_effort")
             if envelope.get("_disable_thinking"):
                 requested_effort = "off"  # Historical envelopes only.
@@ -177,6 +180,15 @@ class QwenTutorTurnGateway:
             fragment_names = tuple(name for name in fragment_names if name != "image_review")
         if fragment_names:
             spec = _with_system_fragments(spec, "tutoring.turn", fragment_names)
+        try:
+            request = json.loads(instruction)
+        except (ValueError, TypeError):
+            request = None
+        if (isinstance(request, dict) and request.get("expected_act") == "pronounce"
+                and getattr(spec, "provider", "bedrock") != "bedrock"):
+            from app.infrastructure.ai.native_tools import declarations
+
+            spec = replace(spec, native_tools=declarations(["pronounce"]))
         return components.invoke_agent_component(
             spec=spec, user=user,
             settings_obj=self._settings,
@@ -191,8 +203,9 @@ class QwenLeakJudge:
         unit = load_definitions().units["tutoring.leak-judge"]
         return "[submitted-feedback.v1]" in unit.prompt.template and "math_consistent" in unit.provider_output_schema.get("properties", {})
 
-    def __init__(self, settings_obj=None):
-        self._settings = settings_obj  # offline evaluation only; production passes nothing
+    def __init__(self, settings_obj=None, *, bounded_review=False):
+        self._settings = settings_obj
+        self._bounded_review = bounded_review
 
     def leaks(
         self, *, text: str, task_title: str | None, problem_summary: str | None,
@@ -216,11 +229,14 @@ class QwenLeakJudge:
                     worksheet = isinstance(report, dict) and report.get("conclusion") != "not_checking"
                     if not (text or "").strip() and parsed_summary.get("image_review_phase") == "evidence_only":
                         phase = "evidence"
+                        if self._bounded_review and parsed_summary.get("delivery_mode") == "fixed_rows":
+                            phase = "fixed_rows"
             except ValueError:
                 pass
         return self._judge(
             "tutoring.leak-judge", user, with_reason=True,
             system_fragments=fragment_names, phase=phase, worksheet=worksheet,
+            text_only=self._bounded_review and not images,
         )
 
     def check_math(self, *, text: str, context: dict, images: list[str]) -> bool | None:
@@ -266,15 +282,18 @@ class QwenLeakJudge:
     def _judge(
         self, component_id: str, user: str | list[dict], *,
         with_reason: bool = False, photo_review: bool = False,
-        system_fragments: tuple[str, ...] = (), phase: str = "response", worksheet: bool = False,
+        system_fragments: tuple[str, ...] = (), phase: str = "response", worksheet: bool = False, text_only: bool = False,
     ) -> bool | dict | None:
         catalog = load_catalog()
         spec = _with_system_fragments(
-            catalog.component_by_id(review_workflow_id(catalog.specs), component_id),
+            catalog.component_by_id(review_workflow_id(catalog.specs), "tutoring.text-review" if text_only else component_id),
             component_id,
             system_fragments,
         )
-        if worksheet or phase == "evidence":
+        if self._bounded_review:
+            spec = replace(spec, thinking_effort="off", enable_thinking=False,
+                           thinking_budget=None, reasoning_effort=None)
+        elif worksheet or phase == "evidence":
             from app.agent_specs.definitions import load_definitions
 
             unit, index = load_definitions().component(component_id)
@@ -282,7 +301,17 @@ class QwenLeakJudge:
             if effort is not None:
                 spec = replace(spec, thinking_effort=effort, enable_thinking=False,
                                thinking_budget=None, reasoning_effort=None)
-        if phase == "evidence":
+        if phase == "fixed_rows":
+            from app.agent_specs.definitions import load_definitions
+            unit, _ = load_definitions().component(component_id)
+            fragment = unit.prompt.fragments.get("worksheet_rows")
+            if fragment is None:
+                return None
+            spec = replace(spec, operation="tutor_worksheet_rows",
+                           prompt=PromptTemplate(fragment.id, render_fragment(component_id, "worksheet_rows")))
+        elif phase == "evidence":
+            from app.agent_specs.definitions import load_definitions
+            unit, _ = load_definitions().component(component_id)
             spec = replace(spec, operation="tutor_evidence_review")
             fragment = unit.prompt.fragments.get("worksheet_evidence")
             if fragment is not None:
@@ -294,6 +323,10 @@ class QwenLeakJudge:
             )
         except ModelGatewayError:
             return None
+        if phase == "fixed_rows":
+            from app.agent_specs.worksheet_review import RowApproval
+            approval = RowApproval.model_validate(payload)
+            return {"leaks": not approval.image_matches, "approved_rows": approval.approved_rows}
         if photo_review:
             from app.agent_specs.web_search import PHOTO_CHECKS
             review = payload.get("photo_review")
@@ -318,7 +351,7 @@ class QwenLeakJudge:
                     }
                 ),
             }
-            if phase == "evidence" and payload.get("evidence_issues"):
+            if (phase == "evidence" or worksheet) and payload.get("evidence_issues"):
                 out["evidence_issues"] = payload["evidence_issues"]
             if payload.get("affirms_student_answer") is True:
                 out["affirms_student_answer"] = True

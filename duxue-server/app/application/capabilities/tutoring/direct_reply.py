@@ -3,7 +3,7 @@
 from app.application.capabilities.tutoring.pronunciation_guidance import (
     build_interaction,
 )
-from app.application.capabilities.tutoring.tutor_loop import (
+from app.application.capabilities.tutoring.exit_checks import (
     _check_text_leak,
     _check_visual_leak,
 )

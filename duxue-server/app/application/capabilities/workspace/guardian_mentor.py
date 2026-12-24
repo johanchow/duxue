@@ -27,8 +27,6 @@ from app.agent_specs.guardian_contracts import (
     MENTOR_BLUEPRINT,
     MENTOR_CONTENT_MAX_LENGTH,
     MENTOR_EXPLAIN_ID,
-    MENTOR_FINISH,
-    MENTOR_PARENT_BRANCHES,
     MENTOR_PREPARE,
     MENTOR_REVIEW_PROMPT,
     MENTOR_WORKFLOW_ID,
@@ -585,7 +583,7 @@ def explain_for_guardian(
     from app.agent_specs.blueprint_steps import EXTRACT
     from app.agent_specs.catalog import load_catalog
     from app.agent_specs.definitions import load_definitions
-    from app.agent_specs.runtime import execute_workflow
+    from app.agent_specs.runtime import run_operation
 
     catalog = load_catalog()
     spec = catalog.specs.get(MENTOR_WORKFLOW_ID)
@@ -743,24 +741,15 @@ def explain_for_guardian(
             answer = _mentor_answer(guardian_id, candidate, verified_solution, safety)
         return {"act": answer["act"]}
 
-    if parent:
-        execute_workflow(
-            spec,
-            handlers={MENTOR_PREPARE: prepare, MENTOR_BLUEPRINT: solve,
-                      MENTOR_EXPLAIN_ID: explain, MENTOR_FINISH: finish},
-            conditions={branch: (lambda state, expected=branch: state["branch"] == expected)
-                        for branch in MENTOR_PARENT_BRANCHES},
-        )
-    else:
-        # Published snapshots predating the parent graph keep their direct delivery protocol.
-        state = {}
-        prepare(state)
-        if state["branch"] == "solve":
-            solve(state)
-            explain(state)
-            if state["branch"] == "retry":
-                explain(state)
-        finish(state)
+    state = {}
+    run_operation(MENTOR_WORKFLOW_ID, "prepare", lambda: prepare(state))
+    if state["branch"] == "solve":
+        run_operation(MENTOR_WORKFLOW_ID, "blueprint", lambda: solve(state))
+        for _ in range(attempt_limit):
+            run_operation(MENTOR_WORKFLOW_ID, "explain", lambda: explain(state), kind="agent")
+            if state["branch"] != "retry":
+                break
+    run_operation(MENTOR_WORKFLOW_ID, "finish", lambda: finish(state))
 
     relation = candidate.topic_relation if candidate and answer["act"] not in {"safety", "unavailable"} else None
     turn_id = str(uuid4())

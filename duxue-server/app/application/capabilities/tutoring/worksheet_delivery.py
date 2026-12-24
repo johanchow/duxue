@@ -1,0 +1,178 @@
+"""Fixed-format feedback for one numbered worksheet in the main loop."""
+
+import json
+from collections import Counter
+
+from pydantic import BaseModel
+
+from app.agent_specs.image_refs import image_ref
+from app.agent_specs.runtime import notify_node_started
+from app.application.capabilities.tutoring.exit_checks import _check_text_leak
+from app.application.capabilities.tutoring.image_review import (
+    ImageReview,
+    QuestionReview,
+    review_problem,
+)
+from app.application.capabilities.tutoring.math_verification import MathVerification
+from app.infrastructure.ai.client import model_time_budget, remaining_model_time
+
+VISUAL_REVIEW_SECONDS = 16
+
+
+class _Candidate(BaseModel):
+    image_review: ImageReview
+
+
+def recall_counts(counts):
+    if (
+        not isinstance(counts, list)
+        or len(counts) != 3
+        or any(type(n) is not int for n in counts[1:])
+        or counts[0] is not None
+        and type(counts[0]) is not int
+    ):
+        return None
+    total, correct, incorrect = counts
+    if min(correct, incorrect) < 0 or not 0 < correct + incorrect <= 100:
+        return None
+    if total is not None and not correct + incorrect <= total <= 100:
+        return None
+    if total == correct:
+        return f"上一页核对的 {total} 题全部正确。"
+    result = f"上一页有 {correct} 题正确"
+    if incorrect:
+        result += f"，{incorrect} 题有误"
+    if total is None:
+        result += "，未确认整页是否都已核对"
+    elif total > correct + incorrect:
+        result += f"，还有 {total - correct - incorrect} 题未能确认"
+    return result + "。"
+
+
+def review_page(page, *, image, question, previous, engine, judge, receipt=None):
+    responses = getattr(page, "responses", [])
+    numbers = [q.number for q in [*page.written, *responses]] + page.unreadable
+    if any(n < 1 or n > page.total for n in numbers):
+        return None
+    counts = Counter(numbers)
+    unreadable = [n for n in page.unreadable if counts[n] == 1]
+    written = [r for r in page.written if counts[r.number] == 1]
+    responses = [r for r in responses if counts[r.number] == 1]
+    ref = image_ref(image)
+    total = (
+        page.total if page.numbering == "printed" or len(counts) == page.total else None
+    )
+    report = ImageReview(
+        conclusion="uncertain",
+        expected_count=total,
+        scope="all_visible",
+        questions=[
+            QuestionReview(
+                image_ref=ref,
+                location=str(n),
+                kind="unreadable",
+                task="待核对原图",
+                student_answer=None,
+                basis="看不清",
+                verdict="uncertain",
+            )
+            for n in unreadable
+        ]
+        + [
+            QuestionReview(
+                image_ref=ref,
+                location=str(r.number),
+                kind="other",
+                task=r.task,
+                student_answer=r.submitted,
+                verdict=r.verdict,
+                basis=r.basis,
+            )
+            for r in responses
+        ],
+        arithmetic_rows={
+            ref: [(str(r.number), r.expression, r.submitted) for r in written]
+        },
+    )
+    # Native tools separate arithmetic, language and unreadable entries.
+    # Present them in page order so the reviewer can locate each submission.
+    report.questions.sort(key=lambda q: int(q.location))
+    ledger = MathVerification(engine, {}, {ref})
+    if written:
+        notify_node_started("tool.math.compute")
+    candidate = ledger.reconcile_image(_Candidate(image_review=report))
+    if not any(q.verdict != "uncertain" for q in candidate.image_review.questions):
+        return None
+    notify_node_started("tutoring.exit_gate")
+    report = candidate.image_review
+    ledger.select_worksheet(report)
+    summary = review_problem(
+        json.dumps(
+            {
+                "image_review_phase": "evidence_only",
+                "current_request": question,
+                "delivery_mode": "fixed_rows",
+                "numbering": page.numbering,
+                "math_records": list(ledger.records.values()),
+            },
+            ensure_ascii=False,
+        ),
+        candidate,
+        [image],
+    )
+    with model_time_budget(VISUAL_REVIEW_SECONDS):
+        remaining_model_time()
+        result = _check_text_leak(judge, "", None, summary, [image], phase="evidence")
+        remaining_model_time()
+    if (
+        not isinstance(result, dict)
+        or result.get("leaks") is not False
+        or result.get("evidence_issues")
+        or result.get("math_consistent") is False
+    ):
+        return None
+    approved = result.get("approved_rows")
+    if (
+        not isinstance(approved, list)
+        or not approved
+        or any(
+            type(i) is not int or not 1 <= i <= len(report.questions) for i in approved
+        )
+        or len(set(approved)) != len(approved)
+    ):
+        return None
+    rows = [report.questions[i - 1] for i in sorted(approved)]
+    return _render_checked(rows, page, total, unreadable, receipt)
+
+
+def _render_checked(rows, page, total, unreadable, receipt):
+    """Only fixed labels and validated integers may reach the student."""
+    lines = []
+    correct = 0
+    for q in rows:
+        if q.kind == "other" and q.verdict != "uncertain" and q.student_answer:
+            label = "正确" if q.verdict == "correct" else "有误，请对照题目要求再检查"
+            correct += int(q.verdict == "correct")
+            lines.append(f"第 {int(q.location)} 题{label}。")
+        elif q._calculation_status in ("equal", "not_equal"):
+            label = "正确" if q.verdict == "correct" else "有误，请再检查算式和计算步骤"
+            correct += int(q.verdict == "correct")
+            lines.append(f"第 {int(q.location)} 题{label}。")
+    if not lines:
+        return None
+    checked = len(lines)
+    pending = page.total - checked - len(unreadable)
+    # A model-estimated total without matching positions is not evidence of
+    # additional questions. Do not manufacture a pending count on recall either.
+    if total is None:
+        lines.append("只核对了以上作答，未确认整页是否都已覆盖。")
+    elif pending:
+        lines.append(f"另有 {pending} 题还没核验。")
+    if unreadable:
+        lines.append("请补拍第 " + "、".join(map(str, unreadable)) + " 题。")
+    text = "\n".join(lines)
+    if page.numbering == "reading_order":
+        text = "按作答位置从上到下、同行从左到右编号（含空题）：\n" + text
+    if receipt is not None:
+        receipt.extend([total, correct, checked - correct])
+    return text

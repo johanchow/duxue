@@ -20,6 +20,7 @@ import { APP_DOWNLOAD_URL } from './Landing';
 import { FileThumbnail, ImagePreview } from './MaterialPreview';
 import {
   artifactReferences,
+  hasPendingDelivery,
   defaultEditingOnArtifactOpen,
   getArtifactLabels,
   getCoursewareFailureMessages,
@@ -553,9 +554,7 @@ export default function Workspace({
     });
   }
 
-  const refreshingDelivery = messages.some((item) => artifactReferences(item).some(
-    (ref) => ref.delivery_status === 'drafting' || ref.delivery_status === 'revising',
-  ));
+  const refreshingDelivery = messages.some(hasPendingDelivery);
 
   useEffect(() => {
     if (!tid || !refreshingDelivery || section !== 'workbench') return;

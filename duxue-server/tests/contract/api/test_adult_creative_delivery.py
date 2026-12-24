@@ -112,7 +112,7 @@ def test_intermediate_evidence_is_available_but_delivery_is_explicit(
         [
             SkillChoice(
                 action="run_skill",
-                skill="edu.worksheet_grading",
+                skill="edu.worksheet_review",
                 intermediate_only=not show_report,
             ),
             SkillChoice(action="run_skill", skill="edu.creative_studio"),
@@ -123,7 +123,7 @@ def test_intermediate_evidence_is_available_but_delivery_is_explicit(
     original = ws.build_document
 
     def build(**kwargs):
-        if kwargs["skill"] == "edu.worksheet_grading":
+        if kwargs["skill"] == "edu.worksheet_review":
             item = {
                 "kind": "grading_item",
                 "stem": "84/7",

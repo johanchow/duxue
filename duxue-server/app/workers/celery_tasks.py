@@ -303,7 +303,10 @@ from app.workers.solving_tasks import (
     SOLVING_QUEUE,
     solve_problem_dossier,
 )
-celery_app.task(name=SOLVE_TASK_NAME, queue=SOLVING_QUEUE)(_observed_task(solve_problem_dossier))
+celery_app.task(name=SOLVE_TASK_NAME, queue=SOLVING_QUEUE, time_limit=330)(_observed_task(solve_problem_dossier))
+celery_app.conf.beat_schedule["dispatch-pending-solves"] = {
+    "task": SOLVE_TASK_NAME, "schedule": 5.0, "options": {"queue": SOLVING_QUEUE, "expires": 10},
+}
 celery_app.conf.task_routes = {
     **(celery_app.conf.task_routes or {}),
     SOLVE_TASK_NAME: {"queue": SOLVING_QUEUE},
@@ -445,4 +448,27 @@ def recover_live_talk():
 
 celery_app.conf.beat_schedule["recover-live-talk"] = {
     "task": "duxue.recover_live_talk", "schedule": 15.0,
+}
+
+
+from app.workers.courseware_tasks import produce_pending_courseware
+
+celery_app.task(name="duxue.produce_pending_courseware", soft_time_limit=300, time_limit=360)(
+    _observed_task(produce_pending_courseware)
+)
+celery_app.conf.beat_schedule["dispatch-pending-courseware"] = {
+    "task": "duxue.produce_pending_courseware", "schedule": 5.0, "options": {"expires": 10},
+}
+
+
+@celery_app.task(name="duxue.grade_pending_page", soft_time_limit=270, time_limit=300)
+@_observed_task
+def grade_pending_page():
+    from app.application.commands.grading_jobs import grade_next
+
+    return grade_next(SessionLocal)
+
+
+celery_app.conf.beat_schedule["dispatch-pending-grading"] = {
+    "task": "duxue.grade_pending_page", "schedule": 5.0, "options": {"expires": 10},
 }

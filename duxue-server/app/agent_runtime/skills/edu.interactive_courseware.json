@@ -10,9 +10,9 @@
     "ward"
   ],
   "tools": [
-    "problem_solving.solve_and_verify",
+    "problem.solve_and_verify",
     "math.compute",
-    "artifact.create_or_revise",
+    "courseware.create_or_revise",
     "artifact.get_view"
   ],
   "required_gates": [

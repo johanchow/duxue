@@ -13,6 +13,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 from uuid import uuid4
 
+from app.agent_runtime.budget import TurnBudget
+from app.agent_runtime.read_batch import ReadCall, execute_reads
+from app.infrastructure.ai.client import model_time_budget
+from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 from app.agent_runtime.gates import GateRunner
 from app.agent_runtime.registry import (
     SkillRegistry,
@@ -103,7 +107,7 @@ class AgentRunStore:
 class OrchestratorStep:
     """Single step proposed by the planner/model callback."""
 
-    action: Literal["load_skill", "call_tool", "respond"]
+    action: Literal["load_skill", "call_tool", "respond", "read_batch"]
     skill_id: str | None = None
     tool_id: str | None = None
     tool_args: dict[str, Any] = field(default_factory=dict)
@@ -111,6 +115,7 @@ class OrchestratorStep:
     interaction_kind: str = "text"
     artifact_id: str | None = None
     artifacts: tuple[dict[str, Any], ...] = ()
+    read_calls: tuple[ReadCall, ...] = ()
 
 
 PlannerFn = Callable[
@@ -161,6 +166,7 @@ class EduAgentOrchestrator:
         message: str,
         planner: PlannerFn,
         attachments: list[str] | None = None,
+        budget: TurnBudget | None = None,
     ) -> AgentRunOutcome:
         policy: RolePolicyDecision = evaluate_role_policy(
             role=ctx.actor_role,
@@ -271,9 +277,31 @@ class EduAgentOrchestrator:
                 if record.status == "cancelled":
                     return _cancelled()
 
-                step = planner(_planner_state(step_index))
+                if budget and budget.remaining() <= 0:
+                    break
+                try:
+                    with ExitStack() as limits:
+                        if budget:
+                            limits.enter_context(model_time_budget(budget.remaining()))
+                        step = planner(_planner_state(step_index))
+                except ModelTimeBudgetExceeded:
+                    if budget is None:
+                        raise
+                    break
+                if budget and budget.remaining() <= 0 and step.action != "respond":
+                    break
                 if record.status == "cancelled":
                     return _cancelled()
+
+                if step.action == "read_batch":
+                    seconds = min(10.0, budget.remaining()) if budget else 10.0
+                    with model_time_budget(seconds):
+                        tool_results.extend(execute_reads(
+                            step.read_calls, executor=self.executor, ctx=ctx, policy=policy,
+                            active_tools=frozenset(active_tools), timeout=seconds,
+                        ))
+                    self.run_store.push_event(record.run_id, {"event": "reads_completed", "count": len(step.read_calls)})
+                    continue
 
                 if step.action == "load_skill" and step.skill_id:
                     skill = self.skill_registry.get(step.skill_id)
@@ -381,13 +409,18 @@ class EduAgentOrchestrator:
                 if step.action == "call_tool" and step.tool_id:
                     if record.status == "cancelled":
                         return _cancelled()
-                    res = self.executor.execute(
-                        tool_id=step.tool_id,
-                        args=step.tool_args,
-                        ctx=ctx,
-                        policy=policy,
-                        active_tools=frozenset(active_tools),
-                    )
+                    with ExitStack() as limits:
+                        if budget:
+                            if budget.remaining() <= 0:
+                                break
+                            limits.enter_context(model_time_budget(budget.remaining()))
+                        res = self.executor.execute(
+                            tool_id=step.tool_id,
+                            args=step.tool_args,
+                            ctx=ctx,
+                            policy=policy,
+                            active_tools=frozenset(active_tools),
+                        )
                     tool_results.append(res)
                     self.run_store.push_event(
                         record.run_id,
@@ -407,7 +440,18 @@ class EduAgentOrchestrator:
             # respond-only chance to summarize completed work, artifacts, and blockers.
             if record.status == "cancelled":
                 return _cancelled()
-            final_step = planner(_planner_state(self.max_steps, force_respond=True))
+            final_step = OrchestratorStep(action="respond")
+            if not budget or budget.remaining(delivery=True) > 0:
+                try:
+                    with ExitStack() as limits:
+                        if budget:
+                            limits.enter_context(model_time_budget(budget.remaining(delivery=True)))
+                        final_step = planner(_planner_state(self.max_steps, force_respond=True))
+                except ModelTimeBudgetExceeded:
+                    if not budget:
+                        raise
+                if budget and budget.remaining(delivery=True) <= 0:
+                    final_step = OrchestratorStep(action="respond")
             if record.status == "cancelled":
                 return _cancelled()
             if final_step.action == "respond" and final_step.content.strip():

@@ -53,18 +53,21 @@ def test_attempts_have_separate_review_calls(source, outputs):
         "tutoring-retry",
         "tutoring-vet",
     }
-    calls = [event for event in recording.events if event["kind"] == "workflow"]
-    assert [event["node_id"] for event in calls] == [RETRY_NODE] + [VET_NODE] * len(
-        outputs
-    )
-    reviews = calls[1:]
-    assert len({call["parent_id"] for call in reviews}) == len(outputs)
-    for call in reviews:
-        assert any(
-            e["parent_id"] == call["id"] and e["workflow_id"] == "tutoring-vet"
-            for e in recording.events
-        )
-    assert all(e["duration_ms"] >= 0 for e in calls)
+    assert not any(e["kind"] == "workflow" for e in recording.events)
+    attempts = [e for e in recording.events if e.get("node_id") in {
+        "tutoring-retry.primary", "tutoring-retry.repair",
+    }]
+    assert len(attempts) == len(outputs)
+    for attempt in attempts:
+        generation, = [e for e in recording.events if e.get("parent_id") == attempt["id"]
+                       and e.get("node_id") in {"tutoring.attempt", "tutoring.revise"}]
+        review, = [e for e in recording.events if e.get("parent_id") == generation["id"]
+                   and e.get("node_id") == "tutoring.exit_gate"]
+        children = [e for e in recording.events if e.get("parent_id") == review["id"] and e.get("node_id")]
+        assert [e["node_id"] for e in children if e.get("workflow_id") == "tutoring-vet"] == [
+            "tutoring-vet.authority", "tutoring-vet.text_leak", "tutoring-vet.complete",
+        ]
+        assert attempt["duration_ms"] >= 0
     vet_nodes = {n.id for n in compiled.catalog.workflow_catalog.spec("tutoring-vet").nodes}
     assert VET_MATH_NODE in vet_nodes
 
@@ -94,7 +97,7 @@ def test_math_rejection_takes_precedence_in_parallel_vet_workflow(source):
     # concurrently and converges to tutoring-vet.complete with deterministic math precedence.
     assert judge.math_contexts and judge.calls == 2
     assert any(e.get("node_id") == VET_MATH_NODE for e in recording.events)
-    assert any(e.get("node_id") == VET_NODE for e in recording.events)
+    assert any(e.get("node_id") == "tutoring-vet.complete" for e in recording.events)
 
 
 def test_rename_model_loop_preserves_old_release_and_executes_new_trace(source):

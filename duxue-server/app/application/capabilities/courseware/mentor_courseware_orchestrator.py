@@ -204,9 +204,11 @@ class MentorCoursewareOrchestrator:
         from app.application.capabilities.courseware.mathstage_workflow import produce
 
         cw = self._repo.get(courseware_id)
-        if cw is None or (not revision and cw.status != "drafting"):
-            return
         revision_id = revision.get("revision_id")
+        if cw is None or (not revision_id and cw.status != "drafting"):
+            return
+        if revision_id and (not cw.active_revision or cw.active_revision.revision_id != revision_id):
+            return
         try:
             from app.agent_specs.execution_trace import private_materials
 

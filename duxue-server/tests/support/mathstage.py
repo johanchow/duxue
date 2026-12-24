@@ -39,9 +39,23 @@ def mathstage_test_configuration(request):
         request.node.path
     ).name == "test_saved_courseware_postgres.py" and request.node.name not in {
         "test_saved_version_photo_and_expiry_transactions",
+        "test_courseware_outbox_recovers_initial_and_revision",
         "test_saved_courseware_survives_source_thread_deletion",
     }:
         yield
         return
     with use_definitions(_catalog()):
         yield
+
+
+def previous_mathstage_record():
+    """Replay the exported pre-upgrade courseware documents against current peer units."""
+    from app.agent_specs.admin_bundle import contract_compatibility, digest
+
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    record = json.loads((fixtures / "mathstage-admin.json").read_text())
+    bundle = record["bundle"]
+    bundle["files"].update(json.loads((fixtures / "mathstage-before-upgrade.json").read_text()))
+    bundle["compatibility"] = contract_compatibility(bundle["files"])
+    record["digest"] = digest(bundle)
+    return record

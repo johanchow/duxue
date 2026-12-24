@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.application.ports.math_engine import MathEnginePort, MathInput, MathResult
 from app.contexts.tutoring.domain.math_evidence import MathEvidence
+from app.infrastructure.ai.client import remaining_model_time
+from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 
 
 class MathClaim(BaseModel):
@@ -193,6 +195,12 @@ class MathVerification:
         for start in range(0, len(pending), WORKSHEET_BATCH_SIZE):
             chunk = pending[start:start + WORKSHEET_BATCH_SIZE]
             remaining = 16 - self.worksheet_seconds
+            try:
+                turn_remaining = remaining_model_time()
+            except ModelTimeBudgetExceeded:
+                turn_remaining = 0
+            if turn_remaining is not None:
+                remaining = min(remaining, turn_remaining - 5)
             if remaining <= 0:
                 results.update(dict.fromkeys(pending[start:], "timeout"))
                 break
@@ -203,6 +211,8 @@ class MathVerification:
                 outcomes = ["unavailable"] * len(chunk)
             finally:
                 self.worksheet_seconds += time.monotonic() - before
+            if time.monotonic() - before > remaining:
+                outcomes = ["timeout"] * len(chunk)
             for key, status in zip(chunk, outcomes, strict=True):
                 results[key] = status
                 if status in ("equal", "not_equal", "invalid_input"):

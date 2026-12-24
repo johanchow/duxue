@@ -508,3 +508,12 @@
   - **Celery `--pool=solo` 生命周期与代码热重载**：`register_worker_lifecycle()` 补挂 `worker_ready` / `worker_shutdown` 解决 `--pool=solo` 不触发 `worker_process_init` 的盲区；`duxue-server/scripts/dev_local.sh` 用 `.venv` 自带的 `watchfiles` 托管 `celery-default`/`celery-solving`（`--no-reload` 关闭），`duxue-admin/scripts/start_server.py` 为 `8011` 隔离执行器补齐 `--reload --reload-dir app --reload-dir agent_specs`（`ADMIN_EXECUTOR_NO_RELOAD=1` 可关）。
 
 - 2026-12-22　Artifact v2 交付护栏与 MathStage StageShell 体验收口：`workspace_documents._enforce_task_contract` 严格区分硬红线（空交付/泄答/安全 422 阻断）与完成度缺失（题量不足/缺互动舞台诚实标 `draft_needs_review` + `review_warnings` + `repair_actions` 照常交付草稿不造白卷）；`mathstage-kit.js` 新增解析几何纯函数（`ellipsePoint`/`perpendicularBisector`/`intersectLineEllipse`/`angleDeg`）并同步暴露至 `html_sandbox` 与 `rewrite_logic`；`mathstage-shell.js` 动态文本统一走 KaTeX 渲染（`html_sandbox` 对含 `$`/`\(`/`\[` 的 shell 自动兜底注入离线 KaTeX）、未传 `fullSolution` 时自动汇总「完整解题」Tab（尊重 `allowFullSolution: false` 防泄答隐藏）、锁定 `.dx-wt-step-formula` 白底深字 `#0f172a` 与 `formatStepHeading` 步号去重。
+
+- 2026-12-24　[Agent 重构提案](../../docs/technical/proposal-edu-agent-runtime.md)已通过评审。[迁移清单](../../docs/technical/proposal-edu-agent-runtime.md#migration)以测试 Admin 实际发布包为准，旧导出图不完整。现行契约仍见 [Agent 设计](../../docs/technical/design-agent.md)。
+
+- 2026-12-24　统一 Agent 测试工作草稿 revision 5，摘要前缀 `9549338e4856`，已回读，未发布。专业图与配置边界见[维护入口](../../docs/technical/design-agent.md#同步答疑的维护入口)。解题和课件通过现有 Outbox 领取，切换要同时更新 API、两类 Worker 和 Beat。单机调试只启动对应派发调度，避免误跑全站定时任务。
+- 2026-12-24　统一运行时本轮测试收工。服务端全量通过 2224 项，3 项 opt-in 在 PostgreSQL 单跑通过，最后增加的调度和迟到读测试已补跑。Admin 78、Web 42、App 272 通过。后续分档规则编辑、剩余调试元数据、批改恢复及延迟验证见[实施边界](../../docs/technical/proposal-edu-agent-runtime.md#当前落地与验收边界)。
+
+- 2026-12-24　[教育运行时维护入口](../../docs/technical/design-agent.md#同步答疑的维护入口)记录解题策略矩阵与批量任务。测试工作草稿 revision 6 已按 CLI 回读并与实例核对，未发布。编译器展开内部调试绑定时必须保留输入包的原始摘要，不能把某个组件契约或临时展开结果当成发布包。新增策略校验须同时覆盖可编辑草稿、只读快照与执行端。
+
+- 2026-12-24　修改审核预算时同步核对 Admin 槽位、编译校验、调用方截止时间及线上请求的 Thinking 标志。区分 P95 目标和硬超时，回放方法及验收边界见 [运行时方案](../../docs/technical/proposal-edu-agent-runtime.md#当前落地与验收边界)。

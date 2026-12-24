@@ -191,6 +191,8 @@ class ToolExecutor:
         def checked_call():
             remaining_model_time()
             try:
+                from app.agent_specs.runtime import notify_node_started
+                notify_node_started("tool." + spec.id)
                 return handler(args, ctx)
             finally:
                 # Includes swallowed provider timeouts and late successful

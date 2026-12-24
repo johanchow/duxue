@@ -12,7 +12,7 @@
 # 首次安装或依赖更新后
 .venv/bin/python -m pip install -r requirements.txt
 
-# 推荐一键本地调试启动（同时拉起 FastAPI API + Celery celery/solving 双队列 Worker，Ctrl+C 统一退出）
+# 推荐一键本地调试启动（同时拉起 FastAPI、双队列 Worker 与 Agent 派发调度，Ctrl+C 统一退出）
 bash scripts/dev_local.sh
 # 可选参数：--port 8021 / --workers-only / --skip-solving / --no-reload
 
@@ -79,7 +79,7 @@ ENV_FILE=.env.prod docker compose -f docker-compose.yml -f docker-compose.math.y
 
 GitHub Actions 的构建与部署配置见[深圳维护窗口操作](../docs/deployment.md#深圳维护窗口操作)。合入 `main` 只自动构建并推送 GHCR，深圳生产机的迁移和重启由统一工作流手动触发。
 
-在本机直接运行 Uvicorn 做 Ward 答疑联调时，异步求解由使用同一份 `.env` 的独立 worker 消费。在调试 Mac 的 `duxue-server` 运行 `MATH_ENGINE_MODE=subprocess .venv/bin/python -m celery -A app.workers.celery_tasks worker -Q solving --pool=solo -n solving-test@%h -l info`。启动后会消费现存队列。排查单个 pending 档案时，先对照 `problem_dossiers.id`、Redis 消息中的 dossier ID 及 Celery 的 `inspect active_queues`；建档的租约时间无法证明 worker 已经取走任务。
+本机单独运行 Uvicorn 时，用 `bash scripts/dev_local.sh --workers-only` 启动两个 Worker 与只派发解题、课件任务的本地调度。已运行 Compose Beat 时，避免重复启动调度。新 Worker 会消费对应环境中已提交的任务。排查 pending 时，用档案或课件 ID 查看 `outbox_events.aggregate_id`、`status`、`available_at`、`attempts`，再检查 Beat 和 Worker 订阅的队列。队列消息只触发扫描。部署注意事项见[运行配置与恢复](../docs/technical/design-agent.md#同步答疑的维护入口)。
 
 本地 Compose 使用测试 PostgreSQL 和本机独立 Redis，先按[调试环境配置](../docs/deployment.md#本地调试与测试环境约定)启动 Redis。启动命令如下。
 

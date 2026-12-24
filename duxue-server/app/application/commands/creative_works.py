@@ -4,8 +4,7 @@ from uuid import uuid4
 
 from app.application.commands.artifact_workspace import apply as apply, delete_saved as delete_saved, rename_saved as rename_saved, view as view
 
-from app.agent_specs.catalog import load_catalog
-from app.agent_specs.runtime import execute_workflow, GateDecision
+from app.agent_specs.runtime import run_operation
 from app.agent_specs.contexts import build_context
 from app.agent_specs.creative_work import AUTHOR, GATE, Story
 from app.agent_specs.verdicts import normalize_judge
@@ -34,24 +33,14 @@ def generate(payload, *, images=None):
         user = build_context(name, payload=payload, **({"images": images} if images else {}))
         return components.invoke_json_component(spec=spec, user=user)
 
-    def check(state):
-        verdict = normalize_judge(GATE, invoke(GATE))
-        state["permitted"] = verdict.verdict == "allow"
-        return GateDecision(verdict.verdict, verdict.reason_code)
-
-    result = execute_workflow(
-        load_catalog().spec("ward-creative"),
-        handlers={
-            GATE: check,
-            AUTHOR: lambda state: Story.model_validate(invoke(AUTHOR)),
-        },
-        conditions={
-            "permitted": lambda state: state["permitted"],
-            "denied": lambda state: not state["permitted"],
-        },
+    verdict = run_operation(
+        "ward-creative", "check", lambda: normalize_judge(GATE, invoke(GATE)), kind="gate",
     )
-    drawing = result["results"].get("ward-creative.draw")
-    return Story.model_validate(drawing.unwrap()) if drawing else None
+    if verdict.verdict != "allow":
+        return None
+    return run_operation(
+        "ward-creative", "draw", lambda: Story.model_validate(invoke(AUTHOR)), kind="agent",
+    )
 
 
 def focus_reminder(db, invocation):

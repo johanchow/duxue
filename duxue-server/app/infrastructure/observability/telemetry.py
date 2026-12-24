@@ -41,6 +41,7 @@ _agent_turn_span: ContextVar[trace.Span | None] = ContextVar("duxue_agent_turn_s
 _pending_subgoal: ContextVar[dict[str, Any] | None] = ContextVar("duxue_pending_subgoal", default=None)
 _MODEL_PHASE_NAMES = {
     "tutor_feedback": "tutoring.feedback.generate",
+    "tutor_worksheet_rows": "tutoring.worksheet.verify_rows",
     "tutor_evidence_review": "tutoring.image_review.verify",
 }
 _LANGFUSE_SPANS = frozenset({

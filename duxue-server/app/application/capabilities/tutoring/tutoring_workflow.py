@@ -752,6 +752,14 @@ class _TutoringTurn:
                 and model_envelope["actor"].get("grade_stage") == "primary"
             ):
                 model_envelope["_thinking_effort"] = "low"
+        if self.active_dossier is None and raw_intent_effort in {"off", "low", "high"}:
+            from app.agent_specs.solve_policy import current_policy
+
+            policy = current_policy()
+            if policy:
+                tier = {"off": policy.T0, "low": policy.T1, "high": policy.T2}[raw_intent_effort]
+                model_envelope["_thinking_effort"] = tier.foreground
+                model_envelope["_foreground_seconds"] = tier.foreground_seconds
         if self.problem_row is not None and (not self.problem_row.dossier_id or self.active_dossier is not None):
             if self.problem_row.internal_blueprint and "problem_dossier" not in model_envelope:
                 model_envelope["internal_blueprint"] = self.problem_row.internal_blueprint
@@ -778,6 +786,7 @@ class _TutoringTurn:
             ),
             judge_images=self.all_authorized_images,
         )
+        self.verified_feedback = tools.verified_feedback
         self.candidate = self.verdict = self.visual = None
         call_failure = result.call.failure if result and result.call else None
         if tools.web_search.image_requested:
@@ -859,7 +868,10 @@ class _TutoringTurn:
 
     def fallback(self):
         self.open_messages()
-        text = fallback_text(self.failure, self.vetting.leak_reason if self.vetting else None)
+        text = self.verified_feedback if self.failure in {
+            "no_candidate", "model_time_budget_exhausted", "leak_check_failed",
+        } else None
+        text = text or fallback_text(self.failure, self.vetting.leak_reason if self.vetting else None)
         record_tutor_turn_result(
             act=self.candidate.act if self.candidate else None, relation=self.candidate.relation if self.candidate else None,
             leak_retried=self.leak_retried, outcome="fallback", reason=self.failure or "exit_check", shown=text,
@@ -965,23 +977,14 @@ class _TutoringTurn:
                         RequestSolveCommand,
                     )
 
-                    enqueue_cb = self.owner.dossier_enqueue_fn
-                    defer_until_commit = False
-                    if enqueue_cb is None:
-                        from app.workers.solving_tasks import enqueue_solve_dossier
-
-                        enqueue_cb = lambda did, _imgs=None: enqueue_solve_dossier(
-                            did, attachment_keys=self.selected_attachment_keys
-                        )
-                        defer_until_commit = True
                     created_dos = RequestSolveCommand(
-                        self.owner.db,
-                        enqueue_fn=enqueue_cb,
-                        defer_until_commit=defer_until_commit,
+                        self.owner.db, enqueue_fn=self.owner.dossier_enqueue_fn,
+                        attachment_keys=self.selected_attachment_keys,
                     ).execute(
                         ward_id=self.invocation.ward_id,
                         text=self.content,
                         images=self.all_authorized_images,
+                        initial_tier="T2" if intent_effort == "high" else "T1",
                     )
                     target_dossier_id = created_dos.dossier_id
 

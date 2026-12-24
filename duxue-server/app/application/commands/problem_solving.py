@@ -44,12 +44,6 @@ from app.infrastructure.ai.parallel_routes import collect_solve_routes
 from app.infrastructure.persistence.models import now, uid
 
 
-def _default_enqueue(dossier_id: str, images: list[str] | None = None) -> None:
-    from app.workers.solving_tasks import enqueue_solve_dossier
-
-    enqueue_solve_dossier(dossier_id, images=images or [])
-
-
 _AFTER_COMMIT_KEY = "_problem_solving_after_commit_queue"
 _AFTER_COMMIT_REGISTERED = "_problem_solving_after_commit_registered"
 
@@ -91,23 +85,31 @@ class RequestSolveCommand:
         *,
         enqueue_fn: Callable[..., None] | None = None,
         solver_version: str = "dossier.v1",
+        attachment_keys: list[str] | None = None,
         defer_until_commit: bool | None = None,
     ):
         self.db = db
         self.repo = SqlProblemDossierRepository(db)
         self.enqueue_fn = enqueue_fn
         self.solver_version = solver_version
-        # Default to after-commit delivery whenever dispatching to real Celery (`enqueue_fn is None`).
+        self.attachment_keys = list(attachment_keys or [])
+        # Injected transports can also opt into after-commit delivery.
         self.defer_until_commit = (enqueue_fn is None) if defer_until_commit is None else defer_until_commit
 
     def _invoke_enqueue(self, dossier_id: str, images: list[str]) -> None:
-        fn = self.enqueue_fn or _default_enqueue
+        fn = self.enqueue_fn
+        assert fn is not None
         try:
             fn(dossier_id, images)
         except TypeError:
             fn(dossier_id)
 
-    def _dispatch(self, dossier_id: str, images: list[str]) -> None:
+    def _dispatch(self, dossier, images: list[str]) -> None:
+        if self.enqueue_fn is None:
+            from app.application.commands.solve_dispatch import schedule_solve
+            schedule_solve(self.db, dossier, self.attachment_keys)
+            return
+        dossier_id = dossier.dossier_id
         if self.defer_until_commit and self.db.in_transaction():
             schedule_after_commit(
                 self.db,
@@ -146,7 +148,7 @@ class RequestSolveCommand:
             if existing.scope == "ward":
                 renewed = existing.renew_lease(current_time)
                 saved = self.repo.save(renewed)
-                self._dispatch(saved.dossier_id, imgs)
+                self._dispatch(saved, imgs)
                 return saved
 
         # Student uploads are ALWAYS hard-locked to `scope="ward"` to prevent PII/answer contamination!
@@ -162,7 +164,7 @@ class RequestSolveCommand:
         if refs:
             created = replace(created, fingerprint=fingerprint, evidence={"request_image_refs": refs})
         saved = self.repo.save(created)
-        self._dispatch(saved.dossier_id, imgs)
+        self._dispatch(saved, imgs)
         return saved
 
 
@@ -182,7 +184,8 @@ class ConfirmStemCommand:
         self.defer_until_commit = (enqueue_fn is None) if defer_until_commit is None else defer_until_commit
 
     def _invoke_enqueue(self, dossier_id: str, images: list[str]) -> None:
-        fn = self.enqueue_fn or _default_enqueue
+        fn = self.enqueue_fn
+        assert fn is not None
         try:
             fn(dossier_id, images)
         except TypeError:
@@ -204,6 +207,10 @@ class ConfirmStemCommand:
         updated = dossier.confirm_stem(confirmed_text, now_at=now())
         saved = self.repo.save(updated)
         imgs = list(images or [])
+        if self.enqueue_fn is None:
+            from app.application.commands.solve_dispatch import schedule_solve
+            schedule_solve(self.db, saved, [])
+            return saved
         if self.defer_until_commit and self.db.in_transaction():
             schedule_after_commit(
                 self.db,
@@ -238,9 +245,32 @@ def _call_solve_route(
     route_hint: str,
     feedback: dict | None = None,
 ) -> dict | None:
-    """Invoke solver route with single in-place retry on timeout (never escalate tier)."""
+    """A retry consumes the original branch deadline and cannot change tier."""
+    from app.agent_specs.solve_policy import current_policy
+    from app.infrastructure.ai.client import model_time_budget, remaining_model_time
+
+    policy = current_policy()
+    if not policy:
+        return _try_solve_route(solver, stem, images, route_hint, feedback)
+    if route_hint == "T1_backup" and not policy.T1.allow_backup:
+        return None
+    tier = policy.T2 if route_hint.startswith("T2_") else policy.T1
+    try:
+        with model_time_budget(tier.route_seconds):
+            result = _try_solve_route(solver, stem, images, route_hint, feedback)
+            remaining_model_time()
+            return result
+    except ModelTimeBudgetExceeded:
+        remaining_model_time()  # A caller's shorter deadline still propagates.
+        return None
+
+
+def _try_solve_route(solver, stem, images, route_hint, feedback):
+    from app.infrastructure.ai.client import remaining_model_time
+
     for attempt in range(2):
         try:
+            remaining_model_time()
             if feedback is not None:
                 try:
                     return solver.solve_route(
@@ -1266,7 +1296,7 @@ def execute_blueprint(
 
 
 class ExecuteDossierSolveCommand:
-    """Worker-invoked command executing T1 -> optional T2 heterogeneous consensus outside DB locks."""
+    """Worker command for the assigned T1 or T2 policy. T1 cannot escalate on timeout."""
 
     def __init__(
         self,
@@ -1283,13 +1313,17 @@ class ExecuteDossierSolveCommand:
     def _solver(self) -> ProblemSolverModelPort:
         return self.solver or QwenProblemSolverGateway(math_engine=self.math_engine)
 
-    def execute(self, *, dossier_id: str, images: list[str] | None = None) -> ProblemDossier:
+    def execute(self, *, dossier_id: str, images: list[str] | None = None, expected_version: int | None = None) -> ProblemDossier:
         dossier = self.repo.get(dossier_id)
         if dossier is None:
             raise ValueError("dossier_not_found")
         if dossier.status == "ready":
             return dossier
         expected_stem_version = dossier.stem.stem_version
+        if expected_version is not None:
+            if expected_stem_version != expected_version or dossier.status != "pending":
+                return dossier
+            self.db.commit()  # release the read transaction for the remote solve
 
         needs_initial_extract = bool(
             images
@@ -1310,6 +1344,9 @@ class ExecuteDossierSolveCommand:
         # Reload before writing back: reject stale results if stem_version advanced during solve,
         # and stay idempotent if a concurrent worker already settled the same version.
         self.db.expire_all()
+        if expected_version is not None:
+            from app.infrastructure.persistence.models import ProblemDossierRecord
+            self.db.get(ProblemDossierRecord, dossier_id, with_for_update=True)
         latest = self.repo.get(dossier_id)
         if latest is None:
             raise ValueError("dossier_not_found")
