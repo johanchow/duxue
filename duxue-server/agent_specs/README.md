@@ -1,5 +1,7 @@
 # Agent 运行配置入口
 
+单组件、只读工具和审核使用 [debug_unit](../../docs/technical/design-agent.md#独立调试与慢请求定位)。显式指定 `--snapshot` 只影响该次调试，不更改生产 API 或 Worker 的配置来源。
+
 ## 配置维护与验收
 
 修改前阅读 [Agent 设计中的配置铁律](../../docs/technical/design-agent.md#配置铁律)。管理台提供[草稿升级与版本导出命令](../../duxue-admin/README.md#配置快照导入导出)，后端读取方式见下文「本地联调」。

@@ -6,18 +6,18 @@ Skill disclosure via `agent.load_skill`, emitting nested OTel/Langfuse spans.
 
 from __future__ import annotations
 
-from contextlib import ExitStack
 import threading
+from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from hashlib import sha256
+from typing import Any, Literal
 from uuid import uuid4
 
 from app.agent_runtime.budget import TurnBudget
-from app.agent_runtime.read_batch import ReadCall, execute_reads
-from app.infrastructure.ai.client import model_time_budget
-from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 from app.agent_runtime.gates import GateRunner
+from app.agent_runtime.read_batch import ReadCall
 from app.agent_runtime.registry import (
     SkillRegistry,
     SkillSpec,
@@ -26,7 +26,12 @@ from app.agent_runtime.registry import (
     ToolRegistry,
     ToolResult,
 )
-from app.application.agent_entry.role_policy import RolePolicyDecision, evaluate_role_policy
+from app.application.agent_entry.role_policy import (
+    RolePolicyDecision,
+    evaluate_role_policy,
+)
+from app.infrastructure.ai.client import model_time_budget
+from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 from app.infrastructure.observability.telemetry import (
     bind_agent_context,
     edu_agent_span,
@@ -107,7 +112,7 @@ class AgentRunStore:
 class OrchestratorStep:
     """Single step proposed by the planner/model callback."""
 
-    action: Literal["load_skill", "call_tool", "respond", "read_batch"]
+    action: Literal["load_skill", "call_tool", "respond"]
     skill_id: str | None = None
     tool_id: str | None = None
     tool_args: dict[str, Any] = field(default_factory=dict)
@@ -115,7 +120,13 @@ class OrchestratorStep:
     interaction_kind: str = "text"
     artifact_id: str | None = None
     artifacts: tuple[dict[str, Any], ...] = ()
-    read_calls: tuple[ReadCall, ...] = ()
+    calls: tuple[ReadCall, ...] = ()
+
+    def __post_init__(self):
+        if self.calls and (self.action != "call_tool" or self.tool_id is not None or self.tool_args):
+            raise ValueError("native reads cannot be combined with another action")
+        if self.action == "call_tool" and not (self.calls or self.tool_id):
+            raise ValueError("missing tool call")
 
 
 PlannerFn = Callable[
@@ -293,16 +304,6 @@ class EduAgentOrchestrator:
                 if record.status == "cancelled":
                     return _cancelled()
 
-                if step.action == "read_batch":
-                    seconds = min(10.0, budget.remaining()) if budget else 10.0
-                    with model_time_budget(seconds):
-                        tool_results.extend(execute_reads(
-                            step.read_calls, executor=self.executor, ctx=ctx, policy=policy,
-                            active_tools=frozenset(active_tools), timeout=seconds,
-                        ))
-                    self.run_store.push_event(record.run_id, {"event": "reads_completed", "count": len(step.read_calls)})
-                    continue
-
                 if step.action == "load_skill" and step.skill_id:
                     skill = self.skill_registry.get(step.skill_id)
                     if (
@@ -322,7 +323,13 @@ class EduAgentOrchestrator:
                     skill_span = skill_scope.enter_context(edu_agent_span(
                         "skill",
                         skill.id,
-                        **{"agent.skill_id": skill.id, "agent.role": policy.role},
+                        **{
+                            "agent.skill_id": skill.id,
+                            "agent.role": policy.role,
+                            "langfuse.observation.metadata.instructions_digest": sha256(
+                                skill.instructions.encode()
+                            ).hexdigest(),
+                        },
                     ))
                     active_skill = skill
                     record.active_skill_id = skill.id
@@ -406,14 +413,28 @@ class EduAgentOrchestrator:
                             warnings=tuple(warnings),
                         )
 
-                if step.action == "call_tool" and step.tool_id:
+                if step.action == "call_tool":
                     if record.status == "cancelled":
                         return _cancelled()
                     with ExitStack() as limits:
                         if budget:
-                            if budget.remaining() <= 0:
+                            remaining = budget.remaining()
+                            if remaining <= 0:
                                 break
-                            limits.enter_context(model_time_budget(budget.remaining()))
+                        if step.calls:
+                            seconds = min(10.0, remaining) if budget else 10.0
+                            limits.enter_context(model_time_budget(seconds))
+                            results = self.executor.execute_many(
+                                step.calls, ctx=ctx, policy=policy,
+                                active_tools=frozenset(active_tools), timeout=seconds,
+                            )
+                            tool_results.extend(results)
+                            self.run_store.push_event(
+                                record.run_id, {"event": "reads_completed", "count": len(results)}
+                            )
+                            continue
+                        if budget:
+                            limits.enter_context(model_time_budget(remaining))
                         res = self.executor.execute(
                             tool_id=step.tool_id,
                             args=step.tool_args,

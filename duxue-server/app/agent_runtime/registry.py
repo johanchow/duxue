@@ -224,6 +224,13 @@ class ToolExecutor:
                 work.cancel()
                 raise
 
+    def execute_many(self, calls, *, ctx, policy, active_tools, timeout):
+        from app.agent_runtime.read_batch import execute_reads
+
+        return execute_reads(
+            calls, executor=self, ctx=ctx, policy=policy, active_tools=active_tools, timeout=timeout
+        )
+
     def execute(
         self,
         *,

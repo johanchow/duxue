@@ -1,41 +1,43 @@
 """Bind the active tool and skill contracts to application handlers."""
 
+from pydantic import ConfigDict
+from typing_extensions import Required, TypedDict
+
 from app.agent_runtime.registry import SkillRegistry, ToolRegistry
-from app.agent_runtime.tool_catalog import bootstrap_tools
+from app.agent_runtime.tool_definition import tool
 from app.application.tools.atomic.operations import (
     handle_artifact_create_or_revise,
     handle_artifact_get_view,
     handle_math_compute,
     handle_study_get_focus_state,
     handle_ward_context_read_summary,
-    handle_web_search,
 )
+from app.application.tools.atomic.search import handle_web_search
+from app.application.tools.catalog import bootstrap_tools
 from app.application.tools.workflows.courseware.handler import handle_courseware
 from app.application.tools.workflows.problem_solving.handler import (
     handle_problem_solving_solve_and_verify,
 )
 
 
-def handle_load_skill(args, ctx):
+class AgentLoadSkillArgs(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+    skill_id: Required[str]
+
+
+@tool(
+    "agent.load_skill",
+    domain="agent",
+    description="按需加载指定教育 Skill 的详细 SOP 指令并解锁其专属工具。",
+    timeout_ms=1000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
+def handle_load_skill(args: AgentLoadSkillArgs, ctx):
     return {"skill_id": args["skill_id"]}
 
 
-def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
-    from app.agent_runtime.skill_catalog import bootstrap_skills
-    from app.agent_specs.definitions import active_definitions
-
-    active = active_definitions()
-    tool_declarations = getattr(active, "education_tools", None) or bootstrap_tools()
-    tool_reg = ToolRegistry()
-    for spec in tool_declarations.values():
-        tool_reg.register_spec(spec)
-    tool_reg.register_handler("agent.load_skill", handle_load_skill)
-    tool_reg.register_handler("study.get_focus_state", handle_study_get_focus_state)
-    tool_reg.register_handler(
-        "ward_context.read_summary", handle_ward_context_read_summary
-    )
-    tool_reg.register_handler("math.compute", handle_math_compute)
-    tool_reg.register_handler("web.search", handle_web_search)
+def handlers():
+    """Explicit application bindings. IDs and schemas live on the handlers."""
     from app.application.tools.atomic.attachment_parser import (
         handle_media_parse_attachment,
     )
@@ -52,25 +54,39 @@ def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
         handle_media_edit_image,
     )
 
-    tool_reg.register_handler(
-        "diagram.render_and_verify", handle_diagram_render_and_verify
+    return (
+        handle_artifact_compile_export,
+        handle_artifact_create_or_revise,
+        handle_artifact_get_view,
+        handle_courseware,
+        handle_diagram_render_and_verify,
+        handle_image_annotate_overlay,
+        handle_image_crop_region,
+        handle_image_inspect_crop,
+        handle_load_skill,
+        handle_math_compute,
+        handle_media_edit_image,
+        handle_media_generate_audio,
+        handle_media_generate_image,
+        handle_media_parse_attachment,
+        handle_problem_solving_solve_and_verify,
+        handle_study_get_focus_state,
+        handle_ward_context_read_summary,
+        handle_web_search,
     )
-    tool_reg.register_handler("artifact.compile_export", handle_artifact_compile_export)
-    tool_reg.register_handler("media.generate_image", handle_media_generate_image)
-    tool_reg.register_handler("media.generate_audio", handle_media_generate_audio)
-    tool_reg.register_handler("media.edit_image", handle_media_edit_image)
-    tool_reg.register_handler("media.parse_attachment", handle_media_parse_attachment)
-    tool_reg.register_handler("image.inspect_crop", handle_image_inspect_crop)
-    tool_reg.register_handler("image.crop_region", handle_image_crop_region)
-    tool_reg.register_handler("image.annotate_overlay", handle_image_annotate_overlay)
-    tool_reg.register_handler(
-        "problem.solve_and_verify", handle_problem_solving_solve_and_verify
-    )
-    tool_reg.register_handler(
-        "artifact.create_or_revise", handle_artifact_create_or_revise
-    )
-    tool_reg.register_handler("artifact.get_view", handle_artifact_get_view)
-    tool_reg.register_handler("courseware.create_or_revise", handle_courseware)
+
+
+def build_default_registries() -> tuple[ToolRegistry, SkillRegistry]:
+    from app.agent_specs.definitions import active_definitions
+    from app.application.skills.catalog import bootstrap_skills
+
+    active = active_definitions()
+    tool_declarations = getattr(active, "education_tools", None) or bootstrap_tools()
+    tool_reg = ToolRegistry()
+    for spec in tool_declarations.values():
+        tool_reg.register_spec(spec)
+    for handler in handlers():
+        tool_reg.register_handler(handler.tool_spec["id"], handler)
     tool_reg.validate_alignment()
 
     skill_reg = SkillRegistry()

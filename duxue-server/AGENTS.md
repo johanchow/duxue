@@ -60,7 +60,7 @@
 
 现有 `tutor_loop.py` 和 `tutoring_workflow.py` 只做既有行为维护与职责拆分。新增教学场景的归属与验收见[同步答疑的维护入口](../docs/technical/design-agent.md#同步答疑的维护入口)。
 
-新增工具须在 `application/tools/registry.py` 注册，专业流程的拓扑从代码导出。模型可见权限仍由角色和 Skill 共同约束。
+Skill 指引维护在 `application/skills/<name>/SKILL.md`。工具参数与 `@tool` 放在处理函数所在文件，Schema 从类型生成。新增工具须在 `application/tools/registry.py` 的 `handlers()` 注册，专业流程的拓扑从代码导出。模型可见权限仍由角色和 Skill 共同约束。
 
 一个 path 只注册一次。共享 HTTP 辅助放 `app/api/v1/common.py`，应用装配只在 `bootstrap`。标注了 `LEGACY / DO NOT EXTEND` 的路由模块仅维持存量客户端兼容，严禁在其中新增字段、端点或新业务能力。
 
@@ -68,6 +68,6 @@
 
 行为变更带测试，用 `duxue-server/.venv` 里的 Python 和 pytest 跑相关用例。持久化结构还要按 [数据库与联调验收](README.md#数据库与联调验收) 核对 `.env` 指向的 PostgreSQL；SQLite 或一次性测试库通过，不能当作联调库已迁移。
 
-Agent 配置变更的验收是 Admin 回读，加上实例加载回执里的 draft 或 release ID、revision 和 digest。需要新夹具时，先在 Admin 保存并校验，再按该版本导出到 `tests/fixtures/`。部署前跑 `python -m app.agent_specs preflight`。
+单项调试见[独立调试与慢请求定位](../docs/technical/design-agent.md#独立调试与慢请求定位)。Agent 配置变更的验收是 Admin 回读，加上实例加载回执里的 draft 或 release ID、revision 和 digest。需要新夹具时，先在 Admin 保存并校验，再按该版本导出到 `tests/fixtures/`。部署前跑 `python -m app.agent_specs preflight`。
 
 凡涉及 Admin 配置驱动的新架构（新契约、新路由、新 Prompt），**单测全绿不算完成**：验收必须核对当前测试环境 Active Release 零 `contract_drift`（`detect_contract_drift` 返回空），并在真实入口跑通 1 条样本，确认 Trace 属性（如 `courseware.template_hit`、`courseware.used_shell_kit` 与生效契约版本）真实命中新路径。

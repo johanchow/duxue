@@ -10,9 +10,12 @@ import xml.etree.ElementTree as ET
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from typing_extensions import Required, TypedDict
 
 from app.agent_runtime.registry import ToolContext
+from app.agent_runtime.tool_definition import tool
 from app.presentation.artifact import display_blocks
 
 RENDERER_VERSION = "duxue-export-v1"
@@ -123,8 +126,21 @@ def verify_mermaid_diagram(source: str) -> tuple[bool, str | None]:
     return True, None
 
 
+class DiagramRenderAndVerifyArgs(TypedDict, total=False):
+    format: Required[Literal["svg", "mermaid"]]
+    source: Required[str]
+    title: str
+
+
+@tool(
+    "diagram.render_and_verify",
+    domain="infrastructure",
+    description="校验并渲染声明式架构图、结构图或分层 SVG，语法或结构错误时返回明确诊断供自修。",
+    timeout_ms=15000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_diagram_render_and_verify(
-    args: dict[str, Any], ctx: ToolContext
+    args: DiagramRenderAndVerifyArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     fmt = str(args.get("format") or "svg").lower()
     source = str(args.get("source") or "").strip()
@@ -221,11 +237,15 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             credit = html.escape(str(block.get("source_title") or ""))
             src_url = html.escape(str(block.get("source_url") or ""))
             attribution = (
-                f"<small>来源：{credit}" + (f"（{src_url}）" if src_url else "") + "</small>"
+                f"<small>来源：{credit}"
+                + (f"（{src_url}）" if src_url else "")
+                + "</small>"
                 if kind == "photo" and (credit or src_url)
                 else ""
             )
-            parts.append(f"<figure class='image-block'>{img}{cap_html}{attribution}</figure>")
+            parts.append(
+                f"<figure class='image-block'>{img}{cap_html}{attribution}</figure>"
+            )
         elif kind in {"variant_question", "grading_item"}:
             label = html.escape(str(block.get("label") or ""))
             stem = html.escape(str(block.get("stem") or ""))
@@ -382,8 +402,21 @@ def compile_artifact_bytes(
             browser.close()
 
 
+class ArtifactCompileExportArgs(TypedDict, total=False):
+    format: Required[Literal["pdf", "docx", "pptx", "png", "svg"]]
+    title: Required[str]
+    blocks: Required[list[Any]]
+
+
+@tool(
+    "artifact.compile_export",
+    domain="artifact_workspace",
+    description="将结构化 EduArtifact 确定性编译导出为可打开的 PDF、DOCX、PPTX、PNG 或 SVG 文件。",
+    timeout_ms=30000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_artifact_compile_export(
-    args: dict[str, Any], ctx: ToolContext
+    args: ArtifactCompileExportArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     fmt = str(args.get("format") or "pdf").lower()
     title = str(args.get("title") or "读学文档")
@@ -404,8 +437,20 @@ def handle_artifact_compile_export(
     }
 
 
+class MediaGenerateImageArgs(TypedDict, total=False):
+    prompt: Required[str]
+    size: str
+
+
+@tool(
+    "media.generate_image",
+    domain="infrastructure",
+    description="生成适龄教育插画或绘本配图。",
+    timeout_ms=205000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_media_generate_image(
-    args: dict[str, Any], ctx: ToolContext
+    args: MediaGenerateImageArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     prompt = str(args.get("prompt") or "").strip()
     if not prompt:

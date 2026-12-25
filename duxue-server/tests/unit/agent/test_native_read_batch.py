@@ -68,7 +68,7 @@ def test_provider_native_wire_and_independent_parallel_results(monkeypatch):
             ctx=ToolContext(actor_role="teacher", actor_id="t"),
             message="check",
             planner=lambda state: (
-                OrchestratorStep(action="read_batch", read_calls=calls)
+                OrchestratorStep(action="call_tool", calls=calls)
                 if not state["tool_results"]
                 else OrchestratorStep(action="respond", content="done")
             ),
@@ -800,3 +800,11 @@ def test_worksheet_release_rejects_nonempty_prompt_with_stale_output_fields(fiel
     fragment["template"] = fragment["template"].replace(field, "old_" + field)
     with pytest.raises(ValueError, match=field):
         compile_bundle(bundle)
+
+
+def test_parallel_reads_cannot_shadow_a_write_or_response():
+    calls = (ReadCall("r1", "math.compute", {}),)
+    with pytest.raises(ValueError):
+        OrchestratorStep(action="call_tool", tool_id="artifact.create_or_revise", calls=calls)
+    with pytest.raises(ValueError):
+        OrchestratorStep(action="respond", calls=calls)

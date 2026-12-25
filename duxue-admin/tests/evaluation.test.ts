@@ -340,28 +340,3 @@ test('aggregates courseware dimensions, efficiency guardrails, and abstention me
   assert.equal(s.metrics.find((m) => m.id === 'abstention_recall')?.value, 100);
   assert.equal(s.metrics.find((m) => m.id === 'over_refusal_rate')?.value, 25);
 });
-
-test('tool runs filter by exact ID and environment without returning payloads', async () => {
-  let reads = 0;
-  const reader = new LangfuseReader(settings, async (url) => {
-    const target = new URL(String(url));
-    if (target.pathname.endsWith('/projects'))
-      return Response.json({ data: [{ id: settings.projectId }] });
-    reads++;
-    assert.equal(target.searchParams.get('name'), 'agent.tool');
-    assert.equal(target.searchParams.get('environment'), 'production');
-    assert.equal(target.searchParams.get('fields'), 'core,basic,metadata');
-    const row = {
-      id: 'span1', traceId: 'trace1', name: 'agent.tool',
-      environment: 'production', metadata: { kind_id: 'math.compute', status: 'ok', secret: 'private' },
-      input: 'private', output: 'private',
-    };
-    return Response.json({data:[row, {...row,environment:'test'}, {...row,metadata:{kind_id:'web.search'}}]});
-  });
-  const runs = await reader.toolRuns('math.compute');
-  assert.equal(runs.length, 1);
-  assert.equal(runs[0].status, 'ok');
-  assert.equal(JSON.stringify(runs).includes('private'), false);
-  assert.equal((await reader.toolRuns('web.search')).length, 1);
-  assert.equal(reads, 1);
-});

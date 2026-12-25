@@ -16,7 +16,6 @@ export async function evaluationResponse(request: Request, parts: string[]) {
       'batch',
       'evidence',
       'trace',
-      'tool-runs',
     ].includes(page)
   )
     return Response.json({ error: '页面不存在' }, { status: 404 });
@@ -42,12 +41,6 @@ export async function evaluationResponse(request: Request, parts: string[]) {
         updatedAt: new Date().toISOString(),
         days,
       };
-    if (page === 'tool-runs') {
-      const tool = params.get('tool') || '';
-      if (!/^[a-z][a-z0-9_.-]{1,119}$/.test(tool))
-        return Response.json({ error: '工具 ID 无效' }, { status: 400 });
-      return Response.json({ ...common, runs: await lf.toolRuns(tool) });
-    }
     if (page === 'trace') {
       const trace = params.get('trace') || '',
         date = params.get('date') || '';

@@ -103,6 +103,9 @@ def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch)
 
     from app.application.tools import registry as core_tools
 
+    from functools import wraps
+
+    @wraps(core_tools.handle_web_search)
     def fake_web_search(args, ctx):
         searcher = FakeSearcher()
         ctx.extras["web_search"] = searcher
@@ -470,7 +473,10 @@ def test_ward_read_tool_loop_uses_shared_executor_and_stops_repeating(monkeypatc
     from app.application.agent_entry.ward_turn import plan_ward_turn
     from app.application.tools import registry as core_tools
 
+    from functools import wraps
+
     seen = []
+    @wraps(core_tools.handle_web_search)
     def search(args, ctx):
         assert ctx.actor_role == "ward"
         seen.append(args["query"])

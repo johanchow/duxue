@@ -46,7 +46,7 @@ _MODEL_PHASE_NAMES = {
 }
 _LANGFUSE_SPANS = frozenset({
     "agent.turn", "agent.route", "agent.workflow", "agent.node", "agent.skill",
-    "agent.tool", "agent.check", "llm.request", "agent.execution",
+    "agent.tool", "agent.check", "agent.policy", "llm.request", "agent.execution",
     *_MODEL_PHASE_NAMES.values(),
 })
 # These attributes are generated from code-owned enums/counters. Never export
@@ -688,12 +688,20 @@ def agent_step_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
                 if "langfuse.observation.output" not in (getattr(span, "attributes", None) or {}):
                     set_observation_payload(span, output={"error_type": type(error).__name__})
                 raise
+            finally:
+                if kind == "check":
+                    attrs = getattr(span, "attributes", None) or {}
+                    result = attrs.get("agent.check.result", "unknown")
+                    span.set_attribute("langfuse.observation.metadata.verdict", result)
+                    reason = attrs.get("tutor.failure") or attrs.get("tutor.leak.reason")
+                    if reason:
+                        span.set_attribute("langfuse.observation.metadata.reason_code", reason)
 
 
 @contextmanager
 def edu_agent_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
     """Structured span for EduAgentOrchestrator (turn/skill/tool/check) exported to Langfuse."""
-    obs_types = {"turn": "chain", "node": "chain", "skill": "chain", "tool": "tool", "check": "guardrail"}
+    obs_types = {"policy": "span", "turn": "chain", "node": "chain", "skill": "chain", "tool": "tool", "check": "guardrail"}
     if kind not in obs_types:
         raise ValueError("unknown edu agent span kind")
     with trace.get_tracer("duxue.agent").start_as_current_span(
@@ -936,6 +944,8 @@ def model_call_span(*, operation: str, model: str, agent_type: str | None = None
                     thinking_budget: int | None = None,
                     reasoning_effort: str | None = None,
                     thinking_effort: str | None = None,
+                    provider: str | None = None, timeout_seconds: float | None = None,
+                    max_tokens: int | None = None, temperature: float | None = None,
                     input_payload: Any = None) -> Iterator[dict[str, Any]]:
     started = perf_counter()
     if component_id is not None:
@@ -960,6 +970,16 @@ def model_call_span(*, operation: str, model: str, agent_type: str | None = None
         "llm.thinking_budget": thinking_budget,
         "llm.reasoning_effort": reasoning_effort,
         "llm.thinking_effort": thinking_effort,
+        "langfuse.observation.metadata.component": component_id,
+        "langfuse.observation.metadata.model_source": model_source,
+        "langfuse.observation.metadata.provider": provider,
+        "langfuse.observation.metadata.timeout_seconds": timeout_seconds,
+        "langfuse.observation.metadata.max_tokens": max_tokens,
+        "langfuse.observation.metadata.temperature": temperature,
+        "langfuse.observation.metadata.thinking_effort": thinking_effort,
+        "langfuse.observation.metadata.enable_thinking": enable_thinking,
+        "langfuse.observation.metadata.thinking_budget": thinking_budget,
+        "langfuse.observation.metadata.reasoning_effort": reasoning_effort,
         # These are mapping keys, not prompt/completion payloads. Langfuse
         # also exports the controlled Agent spans enclosing this generation.
         "langfuse.observation.type": "generation",
@@ -1012,6 +1032,9 @@ def model_call_span(*, operation: str, model: str, agent_type: str | None = None
                     thinking_budget=thinking_budget,
                     reasoning_effort=reasoning_effort,
                     definition_digest=definition_digest,
+                    provider=provider, model_source=model_source,
+                    timeout_seconds=timeout_seconds, max_tokens=max_tokens,
+                    temperature=temperature, thinking_effort=thinking_effort,
                     component_version=component_version,
                 )
             for key in ("first_token_ms", "first_content_ms", "http_attempts", "response_headers_ms",

@@ -96,7 +96,7 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                     page = schema.model_validate(choice.calls[0].arguments)
                 choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
                 return OrchestratorStep(action="respond", content=choice.action)
-            return OrchestratorStep(action="read_batch", read_calls=choice.calls)
+            return OrchestratorStep(action="call_tool", calls=choice.calls)
         if choice.action == "call_read_tool":
             step = _read_step(choice)
             spec = runner.tools.get_spec(step.tool_id) if step else None

@@ -7,11 +7,14 @@ import io
 import os
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from PIL import Image, ImageDraw, ImageFont
+from pydantic import Field
+from typing_extensions import Required, TypedDict
 
 from app.agent_runtime.registry import ToolContext
+from app.agent_runtime.tool_definition import tool
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_IMAGE_PIXELS = 20_000_000
@@ -87,7 +90,11 @@ def _resolve_source_image(image_ref: Any, ctx: ToolContext) -> Image.Image:
             idx = int(ref)
             if 0 <= idx < len(sources) and sources[idx]:
                 raw = _decode_data_url(str(sources[idx]))
-        elif ref.startswith("page_") and ref[5:].isdigit() and isinstance(sources, (list, tuple)):
+        elif (
+            ref.startswith("page_")
+            and ref[5:].isdigit()
+            and isinstance(sources, (list, tuple))
+        ):
             idx = int(ref[5:]) - 1
             if 0 <= idx < len(sources) and sources[idx]:
                 raw = _decode_data_url(str(sources[idx]))
@@ -97,9 +104,13 @@ def _resolve_source_image(image_ref: Any, ctx: ToolContext) -> Image.Image:
             from app.infrastructure.storage.object_storage import storage
 
             raw = storage.read_limited(ref, _MAX_IMAGE_BYTES)
-    elif image_ref is None and isinstance(sources, (list, tuple)) and sources:
-        if sources[0]:
-            raw = _decode_data_url(str(sources[0]))
+    elif (
+        image_ref is None
+        and isinstance(sources, (list, tuple))
+        and sources
+        and sources[0]
+    ):
+        raw = _decode_data_url(str(sources[0]))
 
     if raw is None and isinstance(ctx.extras.get("attachment_keys"), (list, tuple)):
         keys = ctx.extras["attachment_keys"]
@@ -108,7 +119,11 @@ def _resolve_source_image(image_ref: Any, ctx: ToolContext) -> Image.Image:
             idx = image_ref
         elif isinstance(image_ref, str) and image_ref.strip().isdigit():
             idx = int(image_ref.strip())
-        elif isinstance(image_ref, str) and image_ref.strip().startswith("page_") and image_ref.strip()[5:].isdigit():
+        elif (
+            isinstance(image_ref, str)
+            and image_ref.strip().startswith("page_")
+            and image_ref.strip()[5:].isdigit()
+        ):
             idx = int(image_ref.strip()[5:]) - 1
         elif image_ref is None:
             idx = 0
@@ -145,10 +160,10 @@ def _normalize_box(
     if not (0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0):
         raise ValueError("box 坐标必须在 [0, 1] 范围内且满足 x1 < x2, y1 < y2")
     pad = max(0, min(int(padding_px), 64))
-    left = max(0, int(round(x1 * width)) - pad)
-    top = max(0, int(round(y1 * height)) - pad)
-    right = min(width, int(round(x2 * width)) + pad)
-    bottom = min(height, int(round(y2 * height)) + pad)
+    left = max(0, round(x1 * width) - pad)
+    top = max(0, round(y1 * height) - pad)
+    right = min(width, round(x2 * width) + pad)
+    bottom = min(height, round(y2 * height) + pad)
     if right - left < 2 or bottom - top < 2:
         raise ValueError("裁剪区域过小")
     return (left, top, right, bottom)
@@ -164,8 +179,22 @@ def _encode_image(image: Image.Image, fmt: str = "png") -> tuple[bytes, str]:
     return buf.getvalue(), "image/png"
 
 
+class ImageInspectCropArgs(TypedDict, total=False):
+    image_ref: str
+    box: Required[Annotated[list[float], Field(min_length=4, max_length=4)]]
+    zoom: float
+    reason: str
+
+
+@tool(
+    "image.inspect_crop",
+    domain="infrastructure",
+    description="对授权图片按归一化坐标进行只读裁剪与放大核查，供模型二次看清微小编号或模糊字迹，不直接作为最终交付产物。",
+    timeout_ms=10000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_image_inspect_crop(
-    args: dict[str, Any], ctx: ToolContext
+    args: ImageInspectCropArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     """Read-only crop & zoom on an authorized image for closer visual inspection."""
     try:
@@ -181,8 +210,8 @@ def handle_image_inspect_crop(
         zoom = 2.0
     zoom = max(1.0, min(zoom, 4.0))
     if zoom > 1.0:
-        new_w = min(_MAX_INSPECT_SIDE, max(1, int(round(crop.width * zoom))))
-        new_h = min(_MAX_INSPECT_SIDE, max(1, int(round(crop.height * zoom))))
+        new_w = min(_MAX_INSPECT_SIDE, max(1, round(crop.width * zoom)))
+        new_h = min(_MAX_INSPECT_SIDE, max(1, round(crop.height * zoom)))
         crop = crop.resize((new_w, new_h), Image.Resampling.LANCZOS)
 
     raw, mime = _encode_image(crop, "png")
@@ -199,8 +228,22 @@ def handle_image_inspect_crop(
     }
 
 
+class ImageCropRegionArgs(TypedDict, total=False):
+    image_ref: str
+    box: Required[Annotated[list[float], Field(min_length=4, max_length=4)]]
+    padding_px: int
+    output_format: Literal["png", "jpeg"]
+
+
+@tool(
+    "image.crop_region",
+    domain="infrastructure",
+    description="对授权原图按归一化坐标 [x1, y1, x2, y2] 进行确定性无损裁剪，产出独立可交付图片资产，不重绘或改动裁片内容。",
+    timeout_ms=10000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_image_crop_region(
-    args: dict[str, Any], ctx: ToolContext
+    args: ImageCropRegionArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     """Deterministic lossless crop of an authorized image for deliverable output."""
     try:
@@ -230,9 +273,7 @@ def handle_image_crop_region(
     }
 
 
-def _boxes_overlap(
-    a: tuple[int, int, int, int], b: tuple[int, int, int, int]
-) -> bool:
+def _boxes_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
     return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
 
 
@@ -247,7 +288,9 @@ def _shift_clear_of_avoid_boxes(
     w = x2 - x1
     h = y2 - y1
     for _ in range(len(avoid_rects) + 1):
-        hit = next((ab for ab in avoid_rects if _boxes_overlap((x1, y1, x2, y2), ab)), None)
+        hit = next(
+            (ab for ab in avoid_rects if _boxes_overlap((x1, y1, x2, y2), ab)), None
+        )
         if hit is None:
             break
         shifted_x1 = hit[2] + 8
@@ -283,8 +326,12 @@ def _draw_cross(
 ) -> None:
     x1, y1, x2, y2 = rect
     inset = max(2, int(min(x2 - x1, y2 - y1) * 0.15))
-    draw.line([(x1 + inset, y1 + inset), (x2 - inset, y2 - inset)], fill=color, width=stroke)
-    draw.line([(x2 - inset, y1 + inset), (x1 + inset, y2 - inset)], fill=color, width=stroke)
+    draw.line(
+        [(x1 + inset, y1 + inset), (x2 - inset, y2 - inset)], fill=color, width=stroke
+    )
+    draw.line(
+        [(x2 - inset, y1 + inset), (x1 + inset, y2 - inset)], fill=color, width=stroke
+    )
 
 
 def _draw_partial(
@@ -303,8 +350,21 @@ def _draw_partial(
     draw.line([s1, s2], fill=color, width=stroke)
 
 
+class ImageAnnotateOverlayArgs(TypedDict, total=False):
+    image_ref: str
+    avoid_boxes: list[list[float]]
+    annotations: Required[list[dict[str, Any]]]
+
+
+@tool(
+    "image.annotate_overlay",
+    domain="infrastructure",
+    description="在授权原图副本上确定性叠加红笔勾（check）、半勾（partial/half_check，表示部分正确）、叉（cross）、框选或留白短评，保持原图尺寸不变且标注外像素 100% 一致，并在代码侧做防重叠校验。",
+    timeout_ms=15000,
+    roles=("teacher", "coach", "guardian"),
+)
 def handle_image_annotate_overlay(
-    args: dict[str, Any], ctx: ToolContext
+    args: ImageAnnotateOverlayArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     """Deterministically overlay marks/text onto a copy of the original image.
 
@@ -343,10 +403,13 @@ def handle_image_annotate_overlay(
 
         if kind in {"check", "cross", "partial", "half_check"}:
             if not isinstance(anchor, (list, tuple)) or len(anchor) not in {2, 4}:
-                return {"ok": False, "error": f"{kind} 的 anchor 必须为 [x, y] 或 [x1, y1, x2, y2]"}
+                return {
+                    "ok": False,
+                    "error": f"{kind} 的 anchor 必须为 [x, y] 或 [x1, y1, x2, y2]",
+                }
             if len(anchor) == 2:
-                cx = int(round(float(anchor[0]) * width))
-                cy = int(round(float(anchor[1]) * height))
+                cx = round(float(anchor[0]) * width)
+                cy = round(float(anchor[1]) * height)
                 half = size // 2
                 rect = (cx - half, cy - half, cx + half, cy + half)
             else:
@@ -376,9 +439,11 @@ def handle_image_annotate_overlay(
                 continue
             if not isinstance(anchor, (list, tuple)) or len(anchor) < 2:
                 return {"ok": False, "error": "text 的 anchor 必须为 [x, y]"}
-            font = _load_font(int(item.get("size") or max(14, min(24, int(height * 0.10)))))
-            tx = int(round(float(anchor[0]) * width))
-            ty = int(round(float(anchor[1]) * height))
+            font = _load_font(
+                int(item.get("size") or max(14, min(24, int(height * 0.10))))
+            )
+            tx = round(float(anchor[0]) * width)
+            ty = round(float(anchor[1]) * height)
             bbox = draw.textbbox((tx, ty), text, font=font)
             rect = _shift_clear_of_avoid_boxes(
                 (bbox[0], bbox[1], bbox[2], bbox[3]), avoid_rects, width, height
@@ -512,7 +577,9 @@ def _resolve_image_provider_config(
     if not api_key or ("dashscope" not in host and "aliyuncs.com" not in host):
         return "", "", model, False
     scheme = parsed.scheme or "https"
-    native_url = f"{scheme}://{host}/api/v1/services/aigc/multimodal-generation/generation"
+    native_url = (
+        f"{scheme}://{host}/api/v1/services/aigc/multimodal-generation/generation"
+    )
     return native_url, api_key, model, True
 
 
@@ -556,7 +623,10 @@ def call_image_model(
         body_payload: dict[str, Any] = {
             "model": model,
             "input": {"messages": [{"role": "user", "content": content}]},
-            "parameters": {"n": 1, **({"size": size.replace("x", "*")} if not image_data_url else {})},
+            "parameters": {
+                "n": 1,
+                **({"size": size.replace("x", "*")} if not image_data_url else {}),
+            },
         }
     else:
         body_payload = {
@@ -583,14 +653,27 @@ def call_image_model(
             raw: bytes | None = None
             if is_native:
                 choices = (body.get("output") or {}).get("choices") or []
-                parts = ((choices[0].get("message") or {}).get("content") or []) if choices else []
-                img_url = next((p.get("image") for p in parts if isinstance(p, dict) and p.get("image")), None)
+                parts = (
+                    ((choices[0].get("message") or {}).get("content") or [])
+                    if choices
+                    else []
+                )
+                img_url = next(
+                    (
+                        p.get("image")
+                        for p in parts
+                        if isinstance(p, dict) and p.get("image")
+                    ),
+                    None,
+                )
                 if img_url:
                     if img_url.startswith("data:image/"):
                         raw = _decode_data_url(img_url)
                     else:
                         dl_budget = remaining_model_time()
-                        dl_timeout = min(25.0, dl_budget) if dl_budget is not None else 25.0
+                        dl_timeout = (
+                            min(25.0, dl_budget) if dl_budget is not None else 25.0
+                        )
                         dl = client.get(img_url, timeout=dl_timeout)
                         dl.raise_for_status()
                         raw = dl.content
@@ -657,8 +740,22 @@ def call_image_model(
     }
 
 
+class MediaEditImageArgs(TypedDict, total=False):
+    image_ref: str
+    instruction: Required[str]
+    mask_box: list[float]
+    preserve_style: bool
+
+
+@tool(
+    "media.edit_image",
+    domain="infrastructure",
+    description="调用图像编辑模型基于授权原图进行语义级重绘（改色、换画风、增删画面元素），仅用于允许像素重绘的创意改图，不用于裁图或保真批改。",
+    timeout_ms=205000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_media_edit_image(
-    args: dict[str, Any], ctx: ToolContext
+    args: MediaEditImageArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     """Semantic image-to-image editing via Bailian qwen-image or configured edit API."""
     instruction = str(args.get("instruction") or "").strip()
@@ -682,7 +779,9 @@ def handle_media_edit_image(
         result = delegate(args, ctx)
     else:
         src_bytes, _ = _encode_image(source, "png")
-        src_data_url = "data:image/png;base64," + base64.b64encode(src_bytes).decode("ascii")
+        src_data_url = "data:image/png;base64," + base64.b64encode(src_bytes).decode(
+            "ascii"
+        )
         result = call_image_model(
             prompt=instruction,
             image_data_url=src_data_url,

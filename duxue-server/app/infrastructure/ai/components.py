@@ -547,6 +547,8 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
             thinking_budget=resolved_thinking.thinking_budget,
             reasoning_effort=resolved_thinking.reasoning_effort,
             thinking_effort=resolved_thinking.effective_effort,
+            provider=spec.provider, timeout_seconds=call_timeout,
+            max_tokens=spec.max_tokens, temperature=spec.temperature,
             input_payload=None if spec.component_id.startswith("behavior.") else messages,
         ) as telemetry, observe_transport(telemetry):
             telemetry_ref = telemetry

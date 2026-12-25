@@ -240,38 +240,6 @@ export class LangfuseReader {
       };
     });
   }
-  async toolRuns(tool: string) {
-    // Bounded sample shared across tools. Do not load prompts or tool payloads.
-    const rows: Doc[] = await this.cached('recent-tools', async () => {
-      await this.verified();
-      const params = new URLSearchParams({
-        name: 'agent.tool',
-        type: 'TOOL',
-        environment: this.settings.environment,
-        fromStartTime: new Date(Date.now() - 7 * 86400000).toISOString(),
-        fields: 'core,basic,metadata',
-        limit: '50',
-      });
-      const response = await this.request('v2/observations?' + params);
-      if (!Array.isArray(response.data)) throw new Error('工具运行记录无效');
-      return response.data;
-    });
-    return rows
-      .filter(
-        (row) =>
-          row.name === 'agent.tool' &&
-          (!row.environment || row.environment === this.settings.environment) &&
-          row.metadata?.kind_id === tool,
-      )
-      .map((row) => ({
-        id: row.id,
-        traceId: row.traceId,
-        startTime: row.startTime,
-        endTime: row.endTime,
-        status: row.metadata.status || '未记录',
-        errorCode: row.metadata.error_code,
-      }));
-  }
   async traceEvidence(traceId: string, date: string) {
     await this.verified();
     const from = new Date(`${date}T00:00:00Z`);
@@ -399,4 +367,15 @@ export function langfuse() {
     identity = key;
   }
   return reader;
+}
+
+export function traceProjectUrl(
+  base = process.env.ADMIN_LANGFUSE_BASE_URL,
+  project = process.env.ADMIN_LANGFUSE_PROJECT_ID,
+) {
+  if (!base || !project || !URL.canParse(base)) return null;
+  const url = new URL(base);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    return null;
+  return url.origin + url.pathname.replace(/\/$/, '') + '/project/' + encodeURIComponent(project) + '/traces';
 }

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.agent_specs.configuration import code_contract
 from app.agent_specs.learning_assessment import ASSESSOR, Assessment
+from app.application.tools.atomic.search import LearningPurpose, SearchMode, SearchQuery
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
@@ -37,9 +38,9 @@ class SkillSelection(Proposal):
 
 
 class SearchStep(Proposal):
-    mode: Literal["web", "image"] = "web"
-    query: str = Field(min_length=1, max_length=200)
-    learning_purpose: str = Field(min_length=1, max_length=180)
+    mode: SearchMode = "web"
+    query: SearchQuery
+    learning_purpose: LearningPurpose
 
 
 class InspectCropStep(Proposal):
@@ -689,7 +690,10 @@ def contracts(files=None, *, include_audio=True):
         if name == "edu.talk-plan" and not (files and files[path].get("requires_agent_switch") is True):
             doc.pop("requires_agent_switch", None)
         if name == "edu.creative-author" and (
-            not include_audio or (files is not None and "tools/media.generate_audio.json" not in files)
+            not include_audio or (
+                files is not None and "media.generate_audio" not in
+                files[path]["output_schema"]["$defs"]["CreativeToolCall"]["properties"]["tool_id"]["enum"]
+            )
         ):
             definitions = doc["output_schema"]["$defs"]
             definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")

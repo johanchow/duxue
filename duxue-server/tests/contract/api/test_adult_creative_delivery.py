@@ -189,6 +189,11 @@ def test_illustration_request_to_worker_and_refresh(
     image = BytesIO()
     Image.new("RGB", (8, 8), "blue").save(image, format="PNG")
 
+    from functools import wraps
+
+    from app.application.tools.atomic import creative_tools
+
+    @wraps(creative_tools.handle_media_generate_image)
     def provider(args, ctx):
         calls.append(ctx.extras["idempotency_key"])
         if not provider_ok:
@@ -199,9 +204,7 @@ def test_illustration_request_to_worker_and_refresh(
             + base64.b64encode(image.getvalue()).decode(),
         }
 
-    monkeypatch.setattr(
-        "app.application.tools.atomic.creative_tools.handle_media_generate_image", provider
-    )
+    monkeypatch.setattr(creative_tools, "handle_media_generate_image", provider)
     res = send("画海洋插图", skill_hint="edu.creative_studio")
     assert res.status_code == 200, res.text
     assert len(queued) == 1
@@ -476,7 +479,6 @@ def test_catalog_and_explicit_requests_observe_same_active_skill_set(
 def test_audio_delivery_addresses_are_versioned_and_authorized(
     client, db, adult_session, monkeypatch,
 ):
-    from app.application.tools.atomic import audio_tools
     from app.infrastructure.storage.object_storage import storage
 
     headers, send = adult_session
@@ -488,7 +490,7 @@ def test_audio_delivery_addresses_are_versioned_and_authorized(
     async def synth(text, **_):
         return text.encode()
 
-    monkeypatch.setattr(audio_tools, "creative_audio", synth)
+    monkeypatch.setattr("app.infrastructure.ai.speech_task.creative_audio", synth)
 
     def author(*, previous, **_):
         blocks = previous.get("blocks", [])

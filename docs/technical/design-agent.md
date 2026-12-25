@@ -1,16 +1,16 @@
 # Agent 与 Workflow 配置设计
 
 > 统一运行时正在实施。目标架构与逐项迁移清单见[重构方案](proposal-edu-agent-runtime.md)，配置入口见[目录说明](../../duxue-server/agent_specs/README.md)。[静态导出](agent-flow-current.md)保留迁移前的结构供对照。
-> 服务端锁定 Schema、角色授权、强制门禁与专业流程拓扑。Admin 管理 Skill 文本、模型槽位的参数、Prompt、允许的工具绑定和受限预算。
+> 服务端锁定 Schema、角色授权、强制门禁与专业流程拓扑。Git 管理 Skill 指引。Admin 管理模型槽位的参数、Prompt、允许的工具绑定和受限预算。
 > 关联：[项目 DDD 约定](../../.cursor/skills/domain-driven-design/SKILL.md) · [教育通用 Agent 架构](domain-conversation.md) · [Companion 编排](domain-conversation.md) · [当前模型组件注册表](../../duxue-server/app/infrastructure/ai/components.py)
 
 ## 配置铁律
 
-**Admin 数据库是 Workflow、Agent、Gate 和 Tool 可编辑配置的唯一事实源。** Prompt、模型参数、Skill 文本和受限工具绑定都在当前工作草稿 `agent_drafts.bundle` 中修改。发布时固化为 `agent_releases.bundle`，各环境通过 `agent_environments.release_id` 选择生效版本。包内的 `workflows/<id>.json`、`agents/<id>.json` 等名称是逻辑路径。
+**Admin 数据库是 Workflow、Agent、Gate 和 Tool 可编辑配置的唯一事实源。** Prompt、模型参数和受限工具绑定都在当前工作草稿 `agent_drafts.bundle` 中修改。发布时固化为 `agent_releases.bundle`，各环境通过 `agent_environments.release_id` 选择生效版本。包内的 `workflows/<id>.json`、`agents/<id>.json` 等名称是逻辑路径。
 
 - **改配置**：从 Admin 读取当前草稿和 revision，基于该版本保存增量，再从 Admin 回读并核对变更。修改本地 JSON 不能交付流程或 Agent 配置。
 - **本地联调、隔离调试与本地离线评测**：一律直接通过 Admin 内部接口读取配置（`working-draft` 或 `release`）。本机联调自动轮询测试工作草稿；本地离线评测在启动时一次性从 Admin 拉取所选渠道（`--config-channel working-draft|release`）并冻结到当次评测进程，不再依赖本地 `--config-snapshot` JSON 文件作为输入源。验收时将实际加载的 draft/release ID、revision 和摘要与 Admin 回读结果对齐。
-- **本地 JSON 的唯一合法用途**：仓库内与测试中的业务配置 JSON 副本**仅用于单元测试**（夹具）；单次离线评测结束后输出目录中落盘的 `config-snapshot.json` 仅为当次运行的**只读审计留痕**，不作为配置编辑或日常评测输入入口。需要让单测覆盖新版配置时，先在 Admin 保存并校验，再按指定版本导出更新夹具；专门验证旧版本兼容性的夹具继续固定在原版本。
+- **本地快照**　单元测试、离线复现和单组件调试可以显式指定 Admin 导出的快照。加载前验证完整性与摘要，不能直接修改文件充当发布配置。生产和日常联调不从仓库夹具自动回退。
 - **运行缓存与代码契约**：发布服务可使用自动生成的已验证发布缓存（`AGENT_CONFIG_CACHE`），该文件为运行派生物，不作为编辑入口。代码维护的 Schema 和处理器契约另见[服务端目录说明](../../duxue-server/agent_specs/README.md#代码保留的内容)。
 - **Prompt 通用性原则**：Agent 与 Gate 的 Prompt 尽量编写通用规则与方法边界，严禁为修补个别评测用例或线上单题而添加具体题目、具体字词或单题特例；遇到局部失误时，应先抽象为跨题型/跨学科的通用原则，再用离线评测验证泛化效果。
 
@@ -54,7 +54,33 @@ Beat 每 5 秒扫描一次，每次领取一页，租约 6 分钟，Worker 硬�
 3. **可靠性。** 必经审核、失败策略与重试预算随快照校验。遇到超时、无效候选或未知裁决，按对应 Gate 的 `safety_class` 与 `on_error` / `on_deny` 策略执行反馈改写、带警示交付、降级或拦截。Trace 记录快照版本、节点、尝试和裁决，使失败可定位、可重放。
 4. **响应速度。** 在相同质量与可靠性要求下，优先消除无效等待和重复模型调用。候选生成先于依赖它的审核；互不依赖的审核可按 JSON 声明的分支并行，汇合后按明确优先级裁决。对照同题集与相近负载下的端到端 P50、P95、模型调用次数和重试率。父节点耗时包含子步骤，并行分支耗时有重叠，端到端时延应按实际经过时间统计。
 
-Agent可编辑配置只在Admin维护；全部Agent/Gate/Tool通过[配置管理台](design-admin.md)发布受限完整快照，独立管理草稿、校验、隔离调试、不可变版本与回滚。生产接入与离线快照模式见[配置管理台设计](design-admin.md#四加载固定快照与恢复)，本期不做A/B实验、在线分流或流程编排。配置不得包含任意可执行代码，也不得关闭必经门禁；答案保护和失败安全仍由代码强制。模型输出只是候选，不能直接写入业务事实。
+Admin 维护模型槽位、Prompt 和受限策略，发布时生成可校验、可回滚的快照。Git 持有主循环、专业流程、Skill 正文、工具输入与处理器。发布机制见[配置管理台设计](design-admin.md#四加载固定快照与恢复)。
+
+### 独立调试与慢请求定位
+
+在 `duxue-server/` 中单独执行一个目标。计算和裁图默认只读取代码契约与本地输入，无需 `.env`、Admin、数据库或模型凭证。计算使用本机隔离子进程。模型与审核可以显式使用本地导出的快照，仍需服务端环境配置和供应商凭证，会真实调用模型并产生费用。请使用合成样本。
+
+```bash
+printf '%s' '{"args":{"op":"evaluate","expression":"6 * 7"}}' >/tmp/duxue-math.json
+.venv/bin/python -m app.agent_specs.debug_unit tool math.compute /tmp/duxue-math.json
+
+printf '%s' '{"question":"顶真有什么作用？","answer":"顶真让前后两句衔接得更紧密。"}' >/tmp/duxue-text.json
+.venv/bin/python -m app.agent_specs.debug_unit gate delivery.student_text /tmp/duxue-text.json \
+  --snapshot tests/fixtures/mathstage-admin.json
+```
+
+第二条命令用仓库中的已导出测试快照演示固定版本复现。核对其他版本时替换为对应的只读导出文件。指定 `--snapshot` 时校验失败立即停止，绝不切换数据源。组件与审核省略该参数时使用本机测试 Admin 的工作草稿，要求 `AGENT_CONFIG_CHANNEL=working-draft`。工具省略该参数时直接使用代码声明，若要复核快照收紧的限制，可同样指定快照。该入口禁止执行写命令和联网工具，不开放给业务请求。
+
+[调试入口](../../duxue-server/app/agent_specs/debug_unit.py)还支持 `component <组件 ID> <文件>`。文件的 `user` 传入静态组件的用户消息或动态模板的渲染参数。组件测试验证单次模型调用，业务裁决用 `gate` 测试。整页用 `gate delivery.worksheet`，输入为 `question`、图片 data URL `image` 和符合 [页契约](../../duxue-server/app/agent_specs/worksheet_review.py)的 `page`。裁图用 `tool image.inspect_crop`，提供 `image` 与 `args.box`。只读调试不解析 OSS 路径。调整模型或 Thinking 后，使用同一份输入分别对比两个导出快照或不同草稿版本，核对来源、实际模型、Thinking、超时、耗时和结束原因。
+
+慢请求直接查看 Langfuse 的 Trace 时间线。先找最长的串行等待，再展开并行分支，避免把重叠时间相加。
+
+| 观察项 | 能判断什么 |
+| --- | --- |
+| `agent.policy` | 主循环路由与命令约束。允许发起命令不能证明课件沙箱通过 |
+| `agent.tool` | 具体工具、耗时、状态和错误码。多项独立读依然使用 `call_tool`，经 `execute_many` 逐项授权，写命令只能单独执行 |
+| `agent.check` | 按 `metadata.step` 区分单项检查和实际交付。直答看 `delivery.student_text`，整页看 `delivery.worksheet` 的裁决、原因及核验数，复杂辅导看 `tutoring.exit_gate`。子检查 `leaks=false` 不能替代最终裁决 |
+| 子级 generation | 在模型调用处记录实际组件、供应商、模型来源、Thinking、输出上限和本次超时。结合耗时、finish reason 与推理用量区分模型等待、预算耗尽和重复调用 |
 
 ## 二、概念与责任
 
@@ -89,13 +115,16 @@ flowchart TD
 
     subgraph L1_Runtime["agent_runtime/ (纯引擎 · 零业务逻辑)"]
         Loop["loop.py: 动态 Agent Loop (错误回流 + 保底收敛)"]
-        Gates["gates.py: 统一 Gate 执行器 (protected 硬拦截 / standard 软警示)"]
+        Gates["gates.py · 路由和命令策略检查"]
         Graph["agent_specs/runtime.py · 专业流程执行器"]
         Prim["primitives.py: AgentResult / ToolResult / GateVerdict"]
     end
 
-    subgraph Admin["Admin Config Plane (声明式图纸 · 纯 JSON 配置)"]
-        Spec["skills/*.json · tools/*.json · gates/*.json · workflows/*.json"]
+    subgraph Config["运行配置与能力声明"]
+        Spec["Admin 模型、Prompt 与策略"]
+        Git["application/skills 与 application/tools 下的 Git 契约"]
+        Registry["application/tools/registry.py · 本轮注册表"]
+        Spec & Git --> Registry
     end
 
     subgraph L2_Cap["application/tools/ (工具实现)"]
@@ -108,12 +137,14 @@ flowchart TD
     end
 
     Entry -->|"注入角色裁剪后的 Skills/Tools/Gates"| Loop
-    Spec -.->|"加载不可变配置快照"| L1_Runtime
-    Loop -->|"直接调用轻量 Tool"| Tools
-    Loop -->|"调用专业流程工具"| WfNodes
+    Registry -.->|"按本轮权限绑定"| Loop
+    Loop -->|"call_tool"| Exec["agent_runtime/registry.py · ToolExecutor"]
+    Exec -->|"原子工具，部分读取可并行"| Tools
+    Exec -->|"专业工具"| WfNodes
     WfNodes -->|"绑定处理器和已校验拓扑"| Graph
     Loop --> Gates
-    Graph --> Gates
+    Entry --> Review["按交付路径审核 · application/gates/ 与 services/tutoring/"]
+    WfNodes --> Verify["专业流程内部核验 · 解题共识或课件沙箱"]
     Tools -->|"经 commands/ 写业务事实"| Domain
     WfNodes -->|"经 commands/ 写业务事实"| Domain
 ```
@@ -290,14 +321,18 @@ Gate 文件的 `kind` 固定为 `gate`。每个 Gate 均声明 `id`、`implement
 
 ### 4.4 Tool 契约与统一注册（演进升级）
 
-Tool 文件的 `kind` 固定为 `tool`，统一按 `duxue-server/agent_specs/schemas/tool.schema.json` 校验，声明 `id`（按领域命名空间 `<owner_domain>.<action>`）、`owner_domain`、`description`、`input_schema`、`output_schema`、`handler_id`、`access`（`read` 或 `command`，写型 Tool 只能调用所属 Domain 的 Application Command，禁止在 Tool 内直接操作 ORM）、`allowed_roles`（受代码侧 `contracts.json` 硬上限约束）与 `timeout_ms`。
+教育主循环的 18 个工具在处理函数上用 [@tool](../../duxue-server/app/agent_runtime/tool_definition.py) 声明。函数的 `args` 注解指向同文件的 `TypedDict`。通过 `Required`、`Literal`、`Annotated` 和 Pydantic `Field` 标注必填项、枚举和范围。Pydantic `TypeAdapter` 导出 JSON Schema，执行器在调用前按该 Schema 验证原始参数，Admin 目录读取同一份结果。输出仍用对象契约，具体领域结果由各处理器负责。
+
+以 [联网检索](../../duxue-server/app/application/tools/atomic/search.py) 为例，修改查询长度只需调整 `SearchQuery`。主模型的检索提案和辅导检索契约也复用该约束。新增工具时在 [handlers()](../../duxue-server/app/application/tools/registry.py) 显式加入处理函数，核对角色权限上限与对应 Skill 绑定。运行时不扫描目录或自动执行脚本。[目录导出](../../duxue-server/app/application/tools/catalog.py)拒绝重复 ID。`tools/<id>.json` 仅是导出时的逻辑键，不需要手写工具 JSON。
+
+工具参数与模型的批量协议可以不同。比如原生 `image_inspect_regions` 接受多个区域，转换为独立的 `image.inspect_crop` 调用。修改模型可见协议时需同步检查 [原生函数适配器](../../duxue-server/app/infrastructure/ai/native_tools.py)。旧辅导内置工具仍遵循各自的快照协议。
 
 - **静态工具**：可额外声明 `static_result` 对象，且必须使用 `handler_id: "tool.static_result"` 和 `access: "read"`（如 `tutoring.widget_guidelines`）。
 - **统一注册与执行管道（`ToolRegistry` & `ToolExecutor`）**：
   - [ToolExecutor](../../duxue-server/app/agent_runtime/registry.py) 持有通用执行规则。[工具注册表](../../duxue-server/app/application/tools/registry.py)按本轮快照绑定处理器并校验技能引用。后台按[工具目录](design-admin.md#运行时工具目录)展示实际绑定。
   - **强类型 `ToolResult` 与错误回流契约**：`ToolResult(tool_id, status, data, error_code)` 定义于 `agent_runtime/primitives.py`，其中 `status` 为 `ok | denied | invalid_input | tool_error`，`error_code` 为闭集 `ToolErrorCode`（`tool_not_permitted | role_not_permitted | skill_not_permitted | invalid_tool_input | handler_missing | tool_timeout | tool_capacity_exhausted | tool_unavailable | access_denied | execution_failed | invalid_tool_output`）。**`tool_error` / `invalid_input` / `denied` 一律作为标准观察结果回流给 Loop 下一轮规划，禁止因单次工具错误直接终止整轮对话**；
   - **工具分级暴露（上下文节流）**：区分常驻只读基础工具（`agent.load_skill`、`web.search`、`math.compute` 等）与经 Skill 按需挂载的正交原子能力工具（如图表渲染、生图/改图、TTS 配音、编译导出等），避免长尾工具 Schema 撑爆首轮上下文；新增原子创作或编译能力只需注册 Tool 并挂载到对应 Skill（如长尾创作统一收口于 `edu.creative_studio`），无需按文件后缀穷举新建 Skill；
-  - **Tool 拦截器与三层护栏绑定**：所有 Tool 调用统一经 `ToolExecutor` 中间件执行：`RolePolicy 角色与绑定校验 → JSON Schema 入参校验 → Pre/Post 拦截器（通用底线 Gate） → 预算与超时隔离 → 统一 OTel/Langfuse agent.tool 埋点（含敏感脱敏） → 结构化错误码翻译`。其中跨场景通用底线 Gate 绑定在 **RolePolicy（角色上限）+ ToolExecutor 拦截器（按工具副作用类型强制触发，如 Ward 创作/写内容工具必过 `ward.anti_ghostwriting`、输出 HTML/JS 工具必过 `media.script_sandbox_prerun`）+ Domain 聚合不变量（如未过 `ProblemSolving` 核验禁标 `verified`）** 上，不再仅依赖是否命中某个 Skill 才生效；
+  - **工具权限与交付审核**　主循环在写命令前和答复前调用 `GateRunner` 检查本轮登记的约束。`ToolExecutor` 逐项执行授权、参数与结果校验、预算控制和错误翻译。实际交付路径显式调用对应审核，专业流程在内部完成必要核验。Skill 声明不授予绕过审核的权限。
   - **两类 Gate 分工**：与“不通过即重试/修复”强耦合的业务 Gate（如 `tutoring.authority` / `tutoring.text-leak` / `tutoring.visual-leak`、课件异构名师审稿 Judge）继续留在各自 Admin Workflow 内部闭环，外层不重复审核；跨场景通用底线 Gate 由 `ToolExecutor` 与 Domain 聚合根兜底，确保任何路径（含 General Mode）都不可绕过。
   - **超时执行语义**：`timeout_ms` 建立本次调用的共享截止时间，内层模型预算只能缩短、不能延长外层预算；模型请求使用剩余时间并禁用 SDK 自动重试。无数据库会话的只读 Handler 在有界线程池中执行，等待超时返回 `tool_error/tool_timeout`，丢弃迟到结果；未退出的调用继续占用容量，容量耗尽返回 `tool_capacity_exhausted`，不无限排队。上下文随调用传递，保留 trace 与预算。
   - **事务与取消边界**：写型 Handler 以及持有 `ToolContext.db` 的只读 Handler 留在调用线程，禁止将共享 Session 放入超时后仍运行的后台任务。它们采用协作式截止时间：模型 I/O 继承剩余预算，Handler 返回前再次检查，超时不交付成功结果且编排停止；新增非模型 I/O 也必须使用剩余预算。执行器不能强杀同步函数，也不承诺回滚 Handler 已提交的写入；已提交操作的重试依赖所属 Domain 的命令幂等回执。
@@ -305,7 +340,9 @@ Tool 文件的 `kind` 固定为 `tool`，统一按 `duxue-server/agent_specs/sch
 
 ### 4.5 Skill 契约与渐进式激活（教育通用 Agent 一等对象）
 
-Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径 `skills/<id>.json`，统一按 `duxue-server/agent_specs/schemas/skill.schema.json` 校验。**Skill 只有唯一一种声明式形态（元数据 + Markdown SOP `instructions`）**；任何强状态机或确定性代码能力均封装为受控 `Tool`（配合代码级 `RolePolicy` 与必经 `Gate` 兜底），不拆分多种 Skill 执行模式。
+5 个 Skill 各自维护在 [application/skills](../../duxue-server/app/application/skills/) 下的 `<name>/SKILL.md`。[加载器](../../duxue-server/app/application/skills/catalog.py)读取 YAML 头中的名称、简介和权限上限，将 Markdown 正文注入 `instructions`。改指引需发布代码并重启进程。运行时只读这一份正文，不自动加载旁边的脚本或资料。确定性能力须注册为 Tool。
+
+教育 Skill 和音频 Tool 的完整副本不再是编译前提。快照可按 `skills/<id>.json` 选填角色与工具限制，按 `tools/media.generate_audio.json` 收紧角色或超时。指引、简介、输入 Schema 与处理器来自当前代码。旧副本里的正文和输入 Schema 不参与执行，越权或篡改必经检查仍拒绝。省略限制时使用 Git 基线，不能随意删除已生效的收紧策略。学生独立审核由主模型教学契约决定，音频生成能力由创作模型输出契约决定。复现时同时固定服务端提交和 Admin 版本。
 
 | 字段 | 必填 | 语义与约束 |
 | :--- | :--- | :--- |
@@ -313,7 +350,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 | `description` | 是 | 极简触发说明，供 `EduAgentOrchestrator` 首轮规划做渐进式路由 |
 | `allowed_roles` | 是 | 允许角色子集（受代码 `contracts.json` 与 `RolePolicy` 硬上限约束，Admin 只能收紧不能放宽） |
 | `tools` | 是 | 激活后动态挂载的 Tool ID 白名单（与 `RolePolicy` 取交集） |
-| `required_gates` | 是 | 激活后强制登记进本轮出口检查的必经 Gate ID 清单 |
+| `required_gates` | 是 | 激活后登记到主循环的策略检查 ID。实际内容审核由交付代码显式调用 |
 | `output_artifact_type` | 否 | 期望产出的 `EduArtifact` 类型（`interactive_courseware \| grading_report \| lesson_pack \| creative_work`） |
 | `instructions` | 是 | Markdown 教学/执行 SOP 正文：描述步骤方法论、工具配合顺序，以及**关键条件缺失/歧义时先向用户提出 1–2 个简短澄清问题（不盲猜、不强行生成产物）**的规则 |
 
@@ -332,7 +369,7 @@ Skill 文件的 `kind` 固定为 `skill`，存放于 Admin 配置包逻辑路径
 
 - **初始 MVP 最小内置清单（5 Skills / 11 Tools / 4 Gates）**：
   - **5 Skills**：`edu.homework_tutoring`、`edu.worksheet_review`、`edu.interactive_courseware`、`edu.lesson_pack`、`edu.creative_studio`；
-  - 工具清单及各角色的上限以[工具注册目录](../../duxue-server/app/agent_runtime/tools/)和[角色策略](../../duxue-server/app/application/agent_entry/role_policy.py)为准。
+  - 工具清单及各角色的上限以[工具注册目录](../../duxue-server/app/application/tools/)和[角色策略](../../duxue-server/app/application/agent_entry/role_policy.py)为准。
   - **4 Gates**：`tutoring.answer_protection`、`ward.anti_ghostwriting`、`artifact.verification_honesty`、`media.script_sandbox_prerun`。
 
 ### 4.6 双端能力注册与发布检查（目标设计）
@@ -386,17 +423,20 @@ API、Worker 和 Beat 统一设置 `TUTORING_ASSESSMENT_MODE` 并重启。`off`�
 
 按项目当前 DDD 约定，Domain 是拥有业务语义、模型和规则的边界；Workflow、Orchestrator、SkillRegistry、ToolRegistry 与 ToolExecutor 是 Application/Infrastructure 的运行与装配角色，不是新的 Domain 或 Aggregate。Conversation 维护多对话线程与交互信封；Tutoring、ProblemSolving、ArtifactWorkspace、Evaluation 各自裁决并写入自己的业务状态。配置目录集中的是**运行描述**，不是跨 Domain 的共享业务模型。
 
-每条导出到 Langfuse 的 observation 都带可筛选 metadata：`kind`、`kind_id`、`kind_version`，并同时写到 span attribute `agent.unit.kind`、`agent.unit.id`、`agent.unit.version`。`kind` 取 `workflow`、`agent`、`skill`、`gate`、`tool`、`action`（新增 `agent.skill` Span，废弃旧 `planning.*` Span）；不在该目录中的模型调用（如摄像分析）记为 `external`。`session_id` 绑定 `ConversationThread.thread_id`，`user_id` 绑定 `owner_id`，自动形成如下标准嵌套 Trace 树（零业务手工埋点，延续 `telemetry.py` 脱敏与白名单策略，儿童原始图片字节不进遥测）：
+按会话查找 Trace，按 `metadata.step` 区分策略检查、工具和实际审核。下例为学生直答的典型检查关系。每次以实际执行的分支为准，调用参数与排查步骤见[独立调试与慢请求定位](#独立调试与慢请求定位)。
 
 ```text
-Trace: agent.turn (session_id=thread_id, user_id=owner_id, metadata={role, context_ward_bound, release_digest})
- ├── agent.node: role_policy_and_focus           (角色策略裁剪 + Ward 专注态查询)
- ├── llm.request: orchestrator.plan              (首轮规划：携带极简 Skill 目录)
- ├── agent.skill: <skill_id>                     (按需加载 Skill：instructions / tools[] / required_gates[])
- │    ├── llm.request: orchestrator.step_N       (推理：澄清追问或发起工具调用)
- │    └── agent.tool: <domain.action>            (ToolExecutor 自动埋点：入参脱敏、耗时、status)
- └── agent.check: exit_gates                     (统一教育专属出口门禁：answer_protection / anti_ghostwriting / verification_honesty 等)
+agent.turn                        companion.turn
+ ├── agent.turn                   edu_agent_orchestrator
+ │    ├── llm.request             edu.main-agent
+ │    └── agent.policy            tutoring.answer_protection  路由约束
+ └── agent.workflow               学生交付
+      └── agent.check             delivery.student_text       最终裁决
+           └── agent.check        tutoring.text_leak          单项审核
+                └── llm.request   tutoring.text-review        真实模型调用
 ```
+
+`agent.skill` 记录激活的 Skill 和正文摘要 `instructions_digest`。`agent.tool` 记录具体工具和错误码。已核对的固定模板不再重复进行开放文本审核。
 
 ## 六、异常、重试与超时治理
 
@@ -496,7 +536,7 @@ sequenceDiagram
 超时治理不靠单一写死秒数，而由**四层机制**协同保证：
 
 1. **分层预算与代码硬上限（Ceiling）**
-   - 每个 Tool 在 `app/agent_runtime/tools/*.json` 中声明代码级 `timeout_ms` 上限；Admin 快照仅可收紧、不可突破该上限（`tool_catalog.py` 启动校验）。
+   - 教育工具的 `timeout_ms` 上限声明在各自的 `@tool` 上。允许配置的策略仅可收紧，编译时由 [catalog.py](../../duxue-server/app/application/tools/catalog.py) 校验。
    - 按能力形态分级设定上限：轻量只读检索（如 `web.search` 约 8s）、同步重型多模态生成（如 `media.generate_image` / `media.edit_image` 需覆盖模型生成与结果下载转码，如 205s = 200s 生成 + 5s 下载转码；作品创建与修订 `artifact.create_or_revise` 为 200s）、常规 LLM 推理与流式调用各自独立预算。
 2. **共享截止时间向下传递（Budget Propagation）**
    - `ToolExecutor` 按 `spec.timeout_ms` 建立本次调用的共享截止时间（`model_time_budget`），内层只能缩短、不能延长外层预算。

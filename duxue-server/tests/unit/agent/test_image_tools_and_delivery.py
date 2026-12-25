@@ -9,9 +9,11 @@ from copy import deepcopy
 from PIL import Image, ImageDraw
 
 from app.agent_runtime.registry import ToolContext
-from app.application.agent_entry.role_policy import SAFE_BASE_TOOLS, evaluate_role_policy
-from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
-from app.application.tools.registry import build_default_registries
+from app.application.agent_entry.role_policy import (
+    SAFE_BASE_TOOLS,
+    evaluate_role_policy,
+)
+from app.application.services.creative.creative_studio import build_creative_document
 from app.application.tools.atomic.creative_tools import compile_artifact_bytes
 from app.application.tools.atomic.image_tools import (
     build_grading_overlay_annotations,
@@ -20,7 +22,8 @@ from app.application.tools.atomic.image_tools import (
     handle_image_inspect_crop,
     handle_media_edit_image,
 )
-from app.application.services.creative.creative_studio import build_creative_document
+from app.application.tools.catalog import bootstrap_tools, configured_tools
+from app.application.tools.registry import build_default_registries
 
 
 def _make_png_data_url(width: int = 800, height: int = 196) -> tuple[str, Image.Image]:

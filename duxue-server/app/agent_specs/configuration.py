@@ -22,6 +22,10 @@ def snapshot_path() -> Path:
 
 
 def read_snapshot(path: Path | None = None) -> dict:
+    return compile_snapshot(path)[0]
+
+
+def compile_snapshot(path: Path | None = None):
     from app.agent_specs.admin_bundle import compile_bundle
     path = path or snapshot_path()
     if not path.is_file():
@@ -32,7 +36,7 @@ def read_snapshot(path: Path | None = None) -> dict:
     compiled = compile_bundle(record['bundle'])
     if record['digest'] != compiled.digest:
         raise ValueError('Admin快照摘要不匹配')
-    return record
+    return record, compiled
 
 
 def snapshot_bundle() -> dict:

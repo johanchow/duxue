@@ -1,83 +1,5 @@
 'use client';
-import { useState } from 'react';
 import type { Json } from '../lib/workflow-graph';
-
-function ToolRuns({ tool }: { tool: string }) {
-  const [result, setResult] = useState<Json>();
-  const [loading, setLoading] = useState(false);
-  async function load() {
-    setLoading(true);
-    try {
-      const response = await fetch(
-        '/api/evaluation/tool-runs?' + new URLSearchParams({ tool }),
-        { cache: 'no-store' },
-      );
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || '加载失败');
-      setResult(data);
-    } catch (error) {
-      setResult({ error: (error as Error).message });
-    } finally {
-      setLoading(false);
-    }
-  }
-  return (
-    <section>
-      <div className="section-head">
-        <h2>运行记录</h2>
-        <button className="secondary" disabled={loading} onClick={load}>
-          {loading ? '查询中…' : '查询 Langfuse'}
-        </button>
-      </div>
-      <p className="muted">
-        从当前环境近 7 天最多 50 条工具调用样本中筛选。仅含经过 ToolExecutor
-        的调用，可能跨多个配置版本。
-      </p>
-      {result?.error && <p role="alert">{result.error}</p>}
-      {result?.runs && (
-        <>
-          <p>
-            {result.environment} · 匹配 {result.runs.length} 条
-          </p>
-          {!!result.runs.length && (
-            <div className="table-scroll">
-              <table className="inventory-table">
-                <thead>
-                  <tr>
-                    <th>开始时间</th>
-                    <th>耗时</th>
-                    <th>状态</th>
-                    <th>Trace ID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.runs.map((run: Json) => (
-                    <tr key={run.id}>
-                      <td>{new Date(run.startTime).toLocaleString('zh-CN')}</td>
-                      <td>
-                        {run.endTime
-                          ? Date.parse(run.endTime) -
-                            Date.parse(run.startTime) +
-                            ' ms'
-                          : '—'}
-                      </td>
-                      <td>
-                        {run.status} {run.errorCode}
-                      </td>
-                      <td>
-                        <code>{run.traceId}</code>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
 
 export function ToolInventory({
   catalog,
@@ -221,7 +143,14 @@ export function ToolInventory({
           ))}
         </section>
       )}
-      <ToolRuns tool={id} />
+      <p>
+        {catalog.langfuse_traces ? (
+          <a href={catalog.langfuse_traces} target="_blank" rel="noopener noreferrer">
+            在 Langfuse 查看运行记录
+          </a>
+        ) : '未配置 Langfuse 项目'}
+        {' · '}按 agent.tool 和 metadata.kind_id = <code>{id}</code> 定位调用
+      </p>
     </>
   );
 }

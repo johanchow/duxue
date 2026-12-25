@@ -203,8 +203,14 @@ def _system_fragment_contracts(files: dict, base_files: dict) -> dict:
     return overrides
 
 
+def _uses_student_review(files):
+    # The teaching policy and its independent judge form one model contract.
+    main = files.get("agents/edu.main-agent.json", {})
+    return "teaching_policy" in main.get("output_schema", {}).get("properties", {})
+
+
 def _review_slots(files, contracts):
-    if "skills/edu.worksheet_review.json" in files:
+    if _uses_student_review(files):
         name = "gates/tutoring.leak-judge.json"
         gate = copy.deepcopy(contracts[name])
         gate["models"] = [{"component_id": "tutoring.leak-judge"}, {"component_id": "tutoring.text-review"}]
@@ -409,23 +415,14 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
             raise ValueError("reminder policy requires observation workflow")
         policy = ReminderPolicy.model_validate(bundle["files"][reminder_policy.FILE]).model_dump()
         contracts["files"].update(reminder_policy.upgraded_contracts(contracts["files"]))
-    from app.agent_runtime.skill_catalog import configured_skills
-    education_skills = configured_skills(bundle.get("files", {}))
-    _review_slots(bundle["files"], contracts["files"])
-    from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools, configured_tools
+    from app.application.skills.catalog import configured_skills
+    from app.application.tools.catalog import CREATIVE_AUDIO_TOOL, configured_tools
 
-    audio_tool = bundle["files"].get(CREATIVE_AUDIO_TOOL)
-    education_tools = None
-    if audio_tool is not None:
-        baseline = bootstrap_tools()
-        if not isinstance(audio_tool, dict):
-            raise ValueError("malformed creative audio tool")
-        if audio_tool.get("input_schema") != baseline[CREATIVE_AUDIO_TOOL]["input_schema"]:
-            raise ValueError("creative audio input contract changed")
-        education_tools = configured_tools({**baseline, CREATIVE_AUDIO_TOOL: audio_tool})
-    creative_skill = education_skills.get("skills/edu.creative_studio.json", {})
-    if "media.generate_audio" in creative_skill.get("tools", []) and education_tools is None:
-        raise ValueError("creative skill requires a managed audio tool definition")
+    _review_slots(bundle["files"], contracts["files"])
+    skill_policies = {k: v for k, v in bundle["files"].items() if k.startswith("skills/")}
+    tool_policies = {k: v for k, v in bundle["files"].items() if k == CREATIVE_AUDIO_TOOL}
+    education_skills = configured_skills(skill_policies) if skill_policies else None
+    education_tools = configured_tools(tool_policies) if tool_policies else None
     model_profiles_doc = None
     if MODEL_PROFILES_FILE in file_names:
         model_profiles_doc = ModelProfilesDocument.model_validate(bundle["files"][MODEL_PROFILES_FILE])
@@ -439,8 +436,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         | (GUARDIAN_MENTOR_FILES if has_mentor else set())
         | ({reminder_policy.FILE} if policy else set())
         | ({web_search.FILE} if web_search.FILE in file_names else set())
-        | set(mentor_stage) | set(education_skills)
-        | ({CREATIVE_AUDIO_TOOL} if education_tools is not None else set())
+        | set(mentor_stage) | set(skill_policies) | set(tool_policies)
         | ({MODEL_PROFILES_FILE} if model_profiles_doc is not None else set())
     )
     if education_workspace.retired_configuration(file_names):
@@ -461,7 +457,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
     if bundle["compatibility"] != contract_compatibility(bundle["files"]):
         raise ValueError("code compatibility mismatch; validate the complete Admin snapshot")
     for name, doc in bundle["files"].items():
-        if name in {reminder_policy.FILE, CREATIVE_AUDIO_TOOL, MODEL_PROFILES_FILE} or name in education_skills:
+        if name in {reminder_policy.FILE, CREATIVE_AUDIO_TOOL, MODEL_PROFILES_FILE} or name in skill_policies:
             continue
         if not isinstance(doc, dict):
             raise ValueError(f"{name}: malformed configuration")  # noqa: TRY004 - stable Admin validation protocol
@@ -481,7 +477,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         if "models" in doc and not set(doc["tools"]).issubset(contracts["tool_authority"][doc["id"]]):
             raise ValueError(f"{name}: tool authority cannot expand")
     judge_doc = bundle["files"]["gates/tutoring.leak-judge.json"]
-    if "skills/edu.worksheet_review.json" in bundle["files"]:
+    if _uses_student_review(bundle["files"]):
         rows = judge_doc["prompt"].get("fragments", {}).get("worksheet_rows")
         if not rows or not str(rows.get("template") or "").strip():
             raise ValueError("worksheet_rows review prompt is required")
@@ -563,7 +559,7 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
                         {m.name for uid in (MENTOR_EXPLAIN_ID, MENTOR_REPAIR_ID) if uid in catalog.units for m in catalog.units[uid].models}):
         raise ValueError("Guardian Judge must be independent from generation models")
     main = catalog.units["tutoring.turn"].models[0].name
-    if "skills/edu.worksheet_review.json" in bundle["files"]:
+    if _uses_student_review(bundle["files"]):
         reviewer = catalog.units["tutoring.leak-judge"].models[1]
         if reviewer.name in {main, catalog.units["edu.main-agent"].models[0].name}:
             raise ValueError("text review requires an independent model")

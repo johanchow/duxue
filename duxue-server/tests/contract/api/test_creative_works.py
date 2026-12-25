@@ -557,12 +557,18 @@ def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
     saved = []
     monkeypatch.setattr("app.infrastructure.storage.object_storage.save_reviewed_photo",
                         lambda owner, raw: saved.append(raw) or "approved-key")
+    from functools import wraps
+
+    @wraps(core_tools.handle_web_search)
     def search(args, ctx):
         ctx.extras["web_search"] = SimpleNamespace(photo=lambda ref: ("https://example.org", "月面", b"photo"))
         return {"results": [{"photo_ref": "moon", "title": "月面"}]}
     monkeypatch.setattr(core_tools, "handle_web_search", search)
-    monkeypatch.setattr(image_tools, "handle_image_inspect_crop",
-                        lambda args, ctx: {"data_url": "data:image/png;base64,YWJk", "ok": True})
+    @wraps(image_tools.handle_image_inspect_crop)
+    def inspect_crop(args, ctx):
+        return {"data_url": "data:image/png;base64,YWJk", "ok": True}
+
+    monkeypatch.setattr(image_tools, "handle_image_inspect_crop", inspect_crop)
     def choose(**kw):
         if mode in {"first_skill", "legacy_picture"}:
             return MainAgentStep(action="run_skill", skill="edu.creative_studio", teaching_policy="standard")

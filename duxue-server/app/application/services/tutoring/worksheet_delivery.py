@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.agent_specs.image_refs import image_ref
 from app.agent_specs.runtime import notify_node_started
+from app.application.gates.observation import delivery_check
 from app.application.gates.exit_checks import _check_text_leak
 from app.application.services.tutoring.image_review import (
     ImageReview,
@@ -120,29 +121,49 @@ def review_page(page, *, image, question, previous, engine, judge, receipt=None)
         candidate,
         [image],
     )
-    with model_time_budget(VISUAL_REVIEW_SECONDS):
-        remaining_model_time()
-        result = _check_text_leak(judge, "", None, summary, [image], phase="evidence")
-        remaining_model_time()
-    if (
-        not isinstance(result, dict)
-        or result.get("leaks") is not False
-        or result.get("evidence_issues")
-        or result.get("math_consistent") is False
-    ):
-        return None
-    approved = result.get("approved_rows")
-    if (
-        not isinstance(approved, list)
-        or not approved
-        or any(
-            type(i) is not int or not 1 <= i <= len(report.questions) for i in approved
+    with delivery_check("delivery.worksheet") as decision:
+        with model_time_budget(VISUAL_REVIEW_SECONDS):
+            remaining_model_time()
+            result = _check_text_leak(judge, "", None, summary, [image], phase="evidence")
+            remaining_model_time()
+        if (
+            not isinstance(result, dict)
+            or result.get("leaks") is not False
+            or result.get("evidence_issues")
+            or result.get("math_consistent") is False
+        ):
+            if isinstance(result, dict) and (
+                result.get("leaks") is True or result.get("evidence_issues")
+                or result.get("math_consistent") is False
+            ):
+                decision.update(verdict="deny", reason_code="evidence_rejected")
+            return None
+        decision["reason_code"] = "invalid_approved_rows"
+        approved = result.get("approved_rows")
+        if (
+            not isinstance(approved, list)
+            or not approved
+            or any(
+                type(i) is not int or not 1 <= i <= len(report.questions) for i in approved
+            )
+            or len(set(approved)) != len(approved)
+        ):
+            return None
+        rows = [report.questions[i - 1] for i in sorted(approved)]
+        counts = []
+        text = _render_checked(rows, page, total, unreadable, counts)
+        if not text:
+            decision["reason_code"] = "no_deliverable_rows"
+            return None
+        checked = counts[1] + counts[2]
+        decision.update(
+            verdict="allow" if checked == total else "partial",
+            reason_code="approved_rows",
+            checked=checked,
         )
-        or len(set(approved)) != len(approved)
-    ):
-        return None
-    rows = [report.questions[i - 1] for i in sorted(approved)]
-    return _render_checked(rows, page, total, unreadable, receipt)
+        if receipt is not None:
+            receipt.extend(counts)
+        return text
 
 
 def _render_checked(rows, page, total, unreadable, receipt):

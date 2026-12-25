@@ -1,3 +1,4 @@
+import { traceProjectUrl } from '../src/lib/langfuse';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
@@ -14,6 +15,7 @@ test('tool detail shows only model slots referenced by the related graph', () =>
     handler: 'app.application.tools.workflows.problem_solving.handler',
   };
   const catalog = {
+    langfuse_traces: traceProjectUrl('https://lf.local/base/?key=secret', 'a/b'),
     runtime_tools: [tool, { ...tool, id: 'math.compute', workflow: null }],
     workflows: {
       'tutoring-blueprint': { nodes: [{ ref: 'solver' }, { ref: 'solver' }] },
@@ -34,7 +36,10 @@ test('tool detail shows only model slots referenced by the related graph', () =>
   assert.doesNotMatch(html, /model-b/);
   assert.match(html, /查看流程与策略/);
   assert.match(html, /edu.worksheet_review/);
-  assert.match(html, /运行记录/);
+  assert.ok(html.includes('https://lf.local/base/project/a%2Fb/traces'));
+  assert.doesNotMatch(html, /secret/);
+  assert.equal(traceProjectUrl('javascript:alert(1)', 'a'), null);
+  assert.equal(traceProjectUrl('https://user:pass@lf.local', 'a'), null);
   assert.doesNotMatch(render('math.compute'), /查看流程与策略/);
   assert.match(render('missing'), /未注册/);
 });

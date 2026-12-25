@@ -8,11 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from langgraph.graph import END, START
 
-from app.agent_specs.catalog import AgentSpec, executing_node
 from app.agent_specs.execution_trace import record_workflow_execution
+
+if TYPE_CHECKING:
+    from app.agent_specs.catalog import AgentSpec
 
 node_started: ContextVar[Callable[[str], None] | None] = ContextVar("node_started", default=None)
 
@@ -70,6 +73,8 @@ def execute_workflow(
     Handlers own authorization, domain writes and transactions. A missing or
     ambiguous edge, unknown Gate result or exhausted step budget fails closed.
     """
+    from app.agent_specs.catalog import executing_node
+
     state = dict(initial_state or {})
     state["results"] = {}
     state["visited_gates"] = []
@@ -263,6 +268,7 @@ def wire_langgraph(graph, spec: AgentSpec, *, handlers: dict[str, object],
 
 def run_operation(group, name, operation, *, kind="action", state=None):
     """Trace a code-selected business operation without consulting graph edges."""
+    from app.agent_specs.catalog import executing_node
     from app.agent_specs.execution_trace import payload, recorder
 
     node_id = f"{group}.{name}"

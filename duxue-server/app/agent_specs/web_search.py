@@ -1,22 +1,23 @@
-"""Optional Admin tool contract. Existing published snapshots stay compatible."""
+"""The tutoring search protocol shares its input with the education tool."""
+
 from copy import deepcopy
+
+from app.application.tools.atomic.search import handle_web_search
 
 TOOL = "tutoring.web_search"
 FILE = f"tools/{TOOL}.json"
 CONTRACT = {
-    "id": TOOL, "kind": "tool", "access": "read", "handler_id": TOOL,
-    "input_schema": {
-        "type": "object", "additionalProperties": False,
-        "required": ["query", "mode", "learning_purpose"],
-        "properties": {
-            "query": {"type": "string", "minLength": 1, "maxLength": 200},
-            "learning_purpose": {"type": "string", "minLength": 1, "maxLength": 180},
-            "mode": {"enum": ["web", "image"]},
-            "count": {"type": "integer", "minimum": 1, "maximum": 10},
-        },
+    "id": TOOL,
+    "kind": "tool",
+    "access": "read",
+    "handler_id": TOOL,
+    "input_schema": deepcopy(handle_web_search.tool_spec["input_schema"]),
+    "output_schema": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {"status": {"type": "string"}},
+        "additionalProperties": True,
     },
-    "output_schema": {"type": "object", "required": ["status"],
-                      "properties": {"status": {"type": "string"}}, "additionalProperties": True},
 }
 
 PHOTO_CHECKS = ("learning_related", "age_appropriate", "caption_supported")

@@ -112,7 +112,7 @@ def test_workflow_descriptions_require_admin_and_do_not_compile_a_bundle(client,
 def test_tool_inventory_uses_bound_handlers_and_snapshot():
     from app.api.v1.agent_admin import _catalog
     from app.agent_specs.configuration import snapshot_bundle
-    from app.agent_runtime.tool_catalog import bootstrap_tools
+    from app.application.tools.catalog import bootstrap_tools
 
     data = _catalog(snapshot_bundle())
     tools = {row["id"]: row for row in data["runtime_tools"]}

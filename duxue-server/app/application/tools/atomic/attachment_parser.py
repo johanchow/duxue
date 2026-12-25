@@ -6,9 +6,13 @@ import base64
 import io
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
+from typing_extensions import TypedDict
 
 from app.agent_runtime.registry import ToolContext
+from app.agent_runtime.tool_definition import tool
 
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024  # 20 MB
 MAX_PARSED_PAGES = 15
@@ -39,7 +43,9 @@ def _detect_kind(filename: str, content_type: str, data: bytes) -> str:
                     return "pptx"
         except zipfile.BadZipFile:
             pass
-    raise ValueError(f"不支持的附件格式: {filename or content_type or 'unknown'}（仅支持 PDF / DOCX / PPTX）")
+    raise ValueError(
+        f"不支持的附件格式: {filename or content_type or 'unknown'}（仅支持 PDF / DOCX / PPTX）"
+    )
 
 
 def _validate_zip_safety(data: bytes) -> None:
@@ -83,7 +89,9 @@ def _parse_pdf(
         first = max(1, start_page)
         last = min(total_pages, end_page if end_page is not None else total_pages)
         if first > last:
-            raise ValueError(f"无效页码范围: {start_page}-{end_page}（共 {total_pages} 页）")
+            raise ValueError(
+                f"无效页码范围: {start_page}-{end_page}（共 {total_pages} 页）"
+            )
 
         truncated = False
         if last - first + 1 > MAX_PARSED_PAGES:
@@ -111,11 +119,14 @@ def _parse_pdf(
                 "is_scanned_like": is_scanned_like,
                 "image_count": len(page.get_images(full=False)),
             }
-            if (render_pages or is_scanned_like) and rendered_count < MAX_RENDERED_IMAGES:
+            if (
+                render_pages or is_scanned_like
+            ) and rendered_count < MAX_RENDERED_IMAGES:
                 pix = page.get_pixmap(dpi=dpi, alpha=False)
                 png_bytes = pix.tobytes("png")
                 entry["page_image_data_url"] = (
-                    "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+                    "data:image/png;base64,"
+                    + base64.b64encode(png_bytes).decode("ascii")
                 )
                 entry["image_width"] = pix.width
                 entry["image_height"] = pix.height
@@ -214,7 +225,9 @@ def _parse_pptx(
     first = max(1, start_page)
     last = min(total_slides, end_page if end_page is not None else total_slides)
     if first > last:
-        raise ValueError(f"无效页码范围: {start_page}-{end_page}（共 {total_slides} 页）")
+        raise ValueError(
+            f"无效页码范围: {start_page}-{end_page}（共 {total_slides} 页）"
+        )
 
     truncated = False
     if last - first + 1 > MAX_PARSED_PAGES:
@@ -324,7 +337,9 @@ def parse_attachment_bytes(
     }
 
 
-def _resolve_input_bytes(args: dict[str, Any], ctx: ToolContext) -> tuple[bytes, str, str]:
+def _resolve_input_bytes(
+    args: dict[str, Any], ctx: ToolContext
+) -> tuple[bytes, str, str]:
     filename = str(args.get("filename") or "")
     content_type = str(args.get("content_type") or "")
 
@@ -348,18 +363,43 @@ def _resolve_input_bytes(args: dict[str, Any], ctx: ToolContext) -> tuple[bytes,
             resolved = resolver(attachment_key, ctx)
             if isinstance(resolved, tuple) and len(resolved) >= 1:
                 data = resolved[0]
-                res_name = resolved[1] if len(resolved) > 1 and resolved[1] else filename
-                res_ct = resolved[2] if len(resolved) > 2 and resolved[2] else content_type
+                res_name = (
+                    resolved[1] if len(resolved) > 1 and resolved[1] else filename
+                )
+                res_ct = (
+                    resolved[2] if len(resolved) > 2 and resolved[2] else content_type
+                )
                 return bytes(data), str(res_name or ""), str(res_ct or "")
             if isinstance(resolved, (bytes, bytearray)):
                 return bytes(resolved), filename, content_type
         raise ValueError("当前上下文未提供受权附件解析器，无法读取 attachment_key")
 
-    raise ValueError("缺少附件内容（请提供 content_base64、data_url 或受权 attachment_key）")
+    raise ValueError(
+        "缺少附件内容（请提供 content_base64、data_url 或受权 attachment_key）"
+    )
 
 
+class MediaParseAttachmentArgs(TypedDict, total=False):
+    filename: str
+    content_type: str
+    content_base64: str
+    data_url: str
+    attachment_key: str
+    start_page: Annotated[int, Field(ge=1)]
+    end_page: Annotated[int, Field(ge=1)]
+    render_pages: bool
+    render_dpi: Annotated[int, Field(ge=72, le=200)]
+
+
+@tool(
+    "media.parse_attachment",
+    domain="infrastructure",
+    description="只读解析上传的 PDF、Word（DOCX）或 PPT（PPTX）教学材料，提取结构化文本、表格、演讲备注与按需页图，支撑二次备课、出题与批改。",
+    timeout_ms=20000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
 def handle_media_parse_attachment(
-    args: dict[str, Any], ctx: ToolContext
+    args: MediaParseAttachmentArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     data, filename, content_type = _resolve_input_bytes(args, ctx)
     start_page = int(args.get("start_page") or 1)

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from app.agent_runtime.loop import OrchestratorStep
+from app.agent_runtime.primitives import GateVerdict
 from app.agent_runtime.registry import ToolContext
 from app.agent_specs.release_runtime import configured_call
 from app.application.agent_entry.turn_reads import (
@@ -295,7 +296,7 @@ def run_adult_composite_turn(
                 )
                 if isinstance(main_step, ReadBatch):
                     search_count += 1
-                    return OrchestratorStep(action="read_batch", read_calls=main_step.calls)
+                    return OrchestratorStep(action="call_tool", calls=main_step.calls)
                 if main_step.action == "call_read_tool" and search_count < 2:
                     read = _read_step(main_step)
                     if read:
@@ -517,9 +518,19 @@ def run_adult_composite_turn(
             products.partial_failure_note = "已保留完成的成果，后续步骤暂时无法继续。"
             return _respond()
 
+    def _bound_command(candidate):
+        # A write can start the domain operation. It cannot certify its result.
+        bound = candidate.tool_id in {"artifact.create_or_revise", "courseware.create_or_revise"} and callable(
+            composite_extras.get(candidate.tool_id)
+        )
+        return GateVerdict(
+            verdict="allow" if bound else "deny",
+            reason_code="command_bound" if bound else "unbound_command",
+        )
+
     def _honesty_gate(phase, candidate):
         if phase == "write":
-            return True
+            return _bound_command(candidate)
         if products.grading_request:
             return candidate.artifact_id is None and candidate.content == products.summary_content
         if products.documents:
@@ -532,12 +543,14 @@ def run_adult_composite_turn(
 
     def _courseware_gate(phase, candidate):
         if phase == "write":
-            return True
-        return candidate.artifact_id is None
+            return _bound_command(candidate)
+        if candidate.artifact_id is not None:
+            return False
+        return GateVerdict(verdict="allow", reason_code="no_inline_courseware")
 
-    def _tutoring_gate(phase, _candidate):
+    def _tutoring_gate(phase, candidate):
         if phase == "write":
-            return True
+            return _bound_command(candidate)
         return products.domain_reply is not None and bool(products.domain_reply.get("content"))
 
     composite_extras = {

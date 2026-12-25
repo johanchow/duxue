@@ -50,19 +50,21 @@ flowchart TB
     RUN["统一运行入口<br/>application/agent_entry/turn_runner.py<br/>turn_reads.py"]
     CTX["上下文组装与授权查询<br/>application/queries/"]
     RT["主循环与预算<br/>agent_runtime/loop.py<br/>agent_runtime/budget.py"]
-    SK["技能目录与按需加载<br/>agent_runtime/skill_catalog.py<br/>agent_runtime/skills/"]
+    SK["技能目录与按需加载<br/>application/skills/catalog.py<br/>application/skills/*/SKILL.md"]
     EXEC["工具授权与并发调度<br/>agent_runtime/registry.py · read_batch.py"]
-    REG["工具与技能绑定<br/>application/tools/registry.py"]
-    ATOM["原子工具<br/>application/tools/atomic/"]
+    REG["契约生成与显式注册<br/>agent_runtime/tool_definition.py<br/>application/tools/catalog.py · registry.py"]
+    ATOM["原子工具 · 参数类型与处理器<br/>application/tools/atomic/"]
     SVC["应用服务<br/>application/services/<br/>tutoring · workspace · creative · observation · live_talk"]
     WF["两个代码定义的专业流程<br/>application/tools/workflows/problem_solving/pipeline.py<br/>application/tools/workflows/courseware/mathstage_workflow.py"]
-    OUT["出口与收敛<br/>agent_runtime/gates.py<br/>application/gates/ · agent_entry/ward_delivery.py"]
+    POL["路由与写命令检查<br/>agent_runtime/gates.py"]
+    OUT["交付审核与收敛<br/>application/gates/ · application/agent_entry/ward_delivery.py<br/>application/services/tutoring/worksheet_delivery.py"]
     CMD["命令、版本与事务<br/>application/commands/"]
     PM --> CTX & PLAN
     PLAN --> RUN
     RUN -->|需要规划| RT
     RUN -->|已确定的命令，先检查权限| EXEC
-    RT --> SK & EXEC & OUT
+    RT --> SK & EXEC & POL
+    PLAN --> OUT
     EXEC --> REG
     REG --> ATOM & WF
     PLAN --> SVC
@@ -179,7 +181,7 @@ flowchart TD
 
 ### 3.1 Skill 的组成与加载
 
-一个 Skill 是一份专业指引。逻辑包包含 `SKILL.md`（ID、简介、角色范围、声明工具、方法、完成条件）及可选 `references/`、`templates/`。Admin 保存可编辑文本和资料，发布时校验代码注册的能力、工具与权限上限。仓库中的 [Skill 声明](../../duxue-server/app/agent_runtime/skills/)用于契约基线，不能成为第二份可编辑配置。执行器、写命令和安全策略仍是代码。
+5 个 [Skill](../../duxue-server/app/application/skills/) 的方法、简介与权限上限随 Git 管理。Admin 管理模型参数、Prompt 和受限绑定。详见 [Skill 契约](design-agent.md#45-skill-契约与渐进式激活教育通用-agent-一等对象)。
 
 | 首期 Skill | 业务方法 | 主要工具或能力 |
 | --- | --- | --- |
@@ -193,9 +195,25 @@ flowchart TD
 
 ### 3.2 现有工具如何调整
 
+教育工具使用同文件的参数类型与 `@tool` 声明，由 Pydantic 生成 Schema。Admin 快照不要求复制每个 Skill 或 Tool。计算与裁图可直接本地运行，模型组件和审核可显式指定快照。操作示例见[独立调试](design-agent.md#独立调试与慢请求定位)。
+
+```mermaid
+flowchart LR
+  H["处理器与 args 类型"] --> D["@tool 与 Pydantic TypeAdapter"]
+  D --> R["ToolRegistry"]
+  S["Git SKILL.md"] --> K["SkillRegistry"]
+  A["Admin 可选限制"] -->|收紧角色与工具| K
+  A -->|收紧已开放的参数| R
+  K --> E["主循环与执行器"]
+  R --> E
+  R --> V["Admin 只读工具目录"]
+  M["草稿或已校验的导出快照"] --> C["模型组件与 Judge"]
+  E --> C
+```
+
 | 当前工具或入口 | 目标变化 |
 | --- | --- |
-| `image.inspect_crop`、`math.compute` | 保留单项能力，复用执行器增加 `image.inspect_regions` 和 `math.compute_batch`。每项有独立 ID、来源和错误状态 |
+| `image.inspect_crop`、`math.compute` | 模型原生函数 `image_inspect_regions` 和 `math_compute_batch` 展开为单项只读调用。每项有独立 ID、来源和错误状态 |
 | `tutoring.run_homework_turn` | 删除对旧 Tutoring Loop 的整轮委派。主循环使用辅导方法、教学证据和工具，最终交付经过 Tutoring 许可 |
 | `artifact.create_or_revise` | 保留普通文档与作品写入。互动课件的生产和修订改由 `courseware.create_or_revise` 执行，保存仍走工作区命令 |
 | `problem_solving.solve_and_verify` | 统一为 `problem.solve_and_verify`，按第 9.1 节分离成人调用和学生内部委派。同步更新工具注册、角色上限、Skill 引用和测试，无旧名别名 |
@@ -227,7 +245,7 @@ flowchart TD
 
 **统一出口**　文本、搜索结果、图片、发音脚本、课件和导出内容都经过交付控制。新对话首轮同样适用。模型声明 `standard` 不足以放行开放文本。确定性模板只引用已授权字段，自由生成的学生正文需要独立语义审核。审核上下文包括用户原话、必要前文、已展示内容和当前候选，防止多个安全片段组合后泄答。
 
-**三类检查分工**　资源授权由代码执行。答案保护、代写和内容安全属于硬门禁，拒绝或未知时不得发布受影响内容。完成度和表达质量允许带说明交付草稿。数学计算只能证明给定表达式的结果，不能证明题图转写或学生作答识别正确。审核凭证绑定候选内容摘要、核验对象、策略版本、裁决与原因，不能用“回复非空”代替核验。
+**三类检查分工**　资源授权由代码执行。答案保护、代写和内容安全属于硬门禁，拒绝或未知时不得发布受影响内容。完成度和表达质量允许带说明交付草稿。数学计算只能证明给定表达式的结果，不能证明题图转写或学生作答识别正确。交付代码直接检查当前候选与核验结果。正文、图像或受众变化后重新判断授权。同步链路不引入通用凭证缓存或多层策略合并引擎。
 
 ### 4.1 按证据选择审核路径
 
@@ -237,13 +255,13 @@ flowchart TD
 | L1 文本 Judge | 独立小模型、关闭 Thinking、短裁决。仅传必要原话、相关前文、教学许可、已确认题面与候选文本 | **P95 < 1.5 秒**，单次硬超时 4 秒且不超过本轮可用余额 |
 | L2 视觉核验 | 图文对应、题面歧义、学生作答定位或视觉内容安全。只读需要的图或区域 | P95 < 5 秒，单图整页核验硬上限 16 秒，受剩余时间约束 |
 
-L1 和 L2 分开配置、分开统计。上一轮拍题、本轮问“所以选 C 吗”，若已有可靠结构化证据可用 L1，缺少关键图片依据则进入 L2。区域核验在工作阶段按需完成，出口复用凭证。编号页固定反馈执行一次 L2 原图审核，L0 模板只引用获准行，省去额外的 L1 文本审核。超时、拒绝或未知不得自动放行，回退到独立获准的 L0 字段或纯状态提示。
+L1 和 L2 分开配置、分开统计。上一轮拍题、本轮问“所以选 C 吗”，若已有可靠结构化证据可用 L1，缺少关键图片依据则进入 L2。区域核验在工作阶段按需完成，出口只使用本轮仍适用的结果。编号页固定反馈执行一次 L2 原图审核，L0 模板只引用获准行，省去额外的 L1 文本审核。超时、拒绝或未知不得自动放行，回退到独立获准的 L0 字段或纯状态提示。
 
 <a id="delivery"></a>
 
 ## 5. 同步部分交付逻辑
 
-**逐题判断，整轮提交。** 整页核对由主 Agent 加载 `edu.worksheet_review` 完成。不设置独立 `worksheet.review` 流程，也不固定串行执行提取、分类、复审、总结等多轮模型。主模型可直接读图，相互独立的区域一次交给 `image.inspect_regions`，表达式确定后用 `math.compute_batch` 批量核对。只把复杂题委派给解题工具。
+**逐题判断，整轮提交。** 整页核对由主 Agent 加载 `edu.worksheet_review` 完成。不设置独立 `worksheet.review` 流程，也不固定串行执行提取、分类、复审、总结等多轮模型。主模型可直接读图，相互独立的区域一次交给 `image_inspect_regions`，表达式确定后用 `math_compute_batch` 批量核对。只把复杂题委派给解题工具。
 
 ```mermaid
 flowchart TD
@@ -501,7 +519,7 @@ flowchart LR
 | 视图 | 事实来源 | 可做的操作 |
 | --- | --- | --- |
 | 设计视图 | 两个专业工具各自的 Python 结构化执行定义 | 展开节点、条件、并行组、汇合、重试上限、失败出口和源码位置，只读 |
-| 配置视图 | Admin 已发布或待评审的策略快照 | 编辑已注册节点的模型、Prompt、Thinking 档位、预算、分档参数及 Skill 文本。不得增加节点、连边、授予权限或关闭门禁 |
+| 配置视图 | Admin 已发布或待评审的策略快照 | 编辑已注册节点的模型、Prompt、Thinking 档位、预算、分档参数及授权范围内的工具绑定。不得增加节点、连边、授予权限或关闭门禁 |
 | 运行视图 | 真实 Trace 与实际加载回执 | 对照代码版本、拓扑摘要、快照 ID、选档原因、耗时、Token、核验与失败原因 |
 
 执行和导图消费同一份代码定义，不反向猜测任意 Python 控制流，也不在 Admin 维护第二份可执行拓扑。节点引用固定的策略键，Admin 只能在代码允许范围内填值。主循环显示动作契约与真实轨迹，不能将某次轨迹当作所有可能路径。
@@ -555,6 +573,8 @@ flowchart LR
 ## 11. 实施与验收
 
 ### 当前落地与验收边界
+
+单次和并行工具调用共用 `call_tool`。各业务出口显式执行审核，主循环的策略检查独立标注。实际耗时使用现有 OpenTelemetry 与 Langfuse 排查，参阅[调试与定位](design-agent.md#独立调试与慢请求定位)。
 
 **一次请求的执行边界**　学生和成人使用各自的规划策略，共用 `TurnRunner.main_step`、主循环和工具结果投影。一次有规划的请求只创建一个 `EduAgentOrchestrator`，其内部可以多次调用模型和工具。同一命令已有回执时复用回执。已确定的单个写入命令无需再规划，经过权限和写前检查后只执行一次，返回的领域对象仍需通过交付检查。学生的写入必须等待会话版本校验。成人创作内部仅允许受角色和 Skill 限制的只读工具，最多七次，随后强制收敛。复杂单题辅导仍有自己的有限候选修复。具体维护位置见[运行入口](design-agent.md#同步答疑的维护入口)。
 

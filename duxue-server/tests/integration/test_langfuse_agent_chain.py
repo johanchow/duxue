@@ -169,3 +169,119 @@ def test_tool_span_includes_admin_status_without_arguments(monkeypatch):
     assert attrs["langfuse.observation.metadata.kind_id"] == "math.compute"
     assert attrs["langfuse.observation.metadata.status"] == "tool_error"
     assert attrs["langfuse.observation.metadata.error_code"] == "tool_timeout"
+
+
+def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
+    from app.agent_runtime.gates import GateRunner
+    from app.application.gates import delivery
+    from app.application.services.tutoring import worksheet_delivery as sheets
+    from app.agent_specs.worksheet_review import MixedPage
+
+    exporter = _capture(monkeypatch)
+    GateRunner({"route": lambda *_: True}).evaluate(
+        ["route"], phase="respond", candidate=None
+    )
+    monkeypatch.setattr(
+        delivery,
+        "_check_text_leak",
+        lambda *a, **kw: {"leaks": False, "answer_protected": True},
+    )
+    assert not delivery.approved_text("private answer", "question", [])
+
+    def late(*a, **kw):
+        raise TimeoutError()
+
+    monkeypatch.setattr(delivery, "_check_text_leak", late)
+    assert not delivery.approved_text("private answer", "question", [])
+    page = MixedPage(
+        total=2,
+        responses=[
+            dict(
+                number=1,
+                task="plural",
+                submitted="cats",
+                verdict="correct",
+                basis="plural s",
+            )
+        ],
+    )
+    for rows in ([True], [1]):
+        monkeypatch.setattr(
+            sheets,
+            "_check_text_leak",
+            lambda *a, **kw: {"leaks": False, "approved_rows": rows},
+        )
+        sheets.review_page(
+            page, image="img", question="核对", previous={}, engine=None, judge=None
+        )
+    spans = [
+        s
+        for s in exporter.get_finished_spans()
+        if telemetry._should_export_to_langfuse(s)
+    ]
+    assert spans[0].name == "agent.policy"
+    checks = [s.attributes for s in spans if s.name == "agent.check"]
+    assert [s["langfuse.observation.metadata.reason_code"] for s in checks] == [
+        "protected_answer",
+        "timeout",
+        "invalid_approved_rows",
+        "approved_rows",
+    ]
+    assert checks[-1]["agent.gate.verdict"] == "partial"
+    assert checks[-1]["agent.gate.checked"] == 1
+    assert "private answer" not in str(checks)
+
+
+def test_effective_model_settings_shared_by_trace_and_debug(monkeypatch):
+    from app.agent_specs.execution_trace import Recorder
+
+    exporter = _capture(monkeypatch)
+    trace = Recorder()
+    with (
+        trace.capture(),
+        telemetry.model_call_span(
+            operation="test",
+            model="unit-model",
+            provider="unit",
+            timeout_seconds=3.25,
+            enable_thinking=False,
+            thinking_effort="off",
+            temperature=0.0,
+            max_tokens=384,
+        ),
+    ):
+        pass
+    attrs = exporter.get_finished_spans()[0].attributes
+    for key, value in {
+        "enable_thinking": False,
+        "thinking_effort": "off",
+        "max_tokens": 384,
+        "timeout_seconds": 3.25,
+        "temperature": 0.0,
+        "provider": "unit",
+    }.items():
+        assert attrs[f"langfuse.observation.metadata.{key}"] == value
+        assert trace.events[0][key] == value
+
+
+def test_transport_timeout_survives_student_gate_adapter(monkeypatch):
+    from app.application.gates.delivery import approved_text
+    from app.infrastructure.ai import components
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    def provider_timeout(**kwargs):
+        raise ModelGatewayError("model_transport_error", outcome="timeout")
+
+    exporter = _capture(monkeypatch)
+    monkeypatch.setattr(components, "invoke_json_component", provider_timeout)
+    from app.agent_specs.definitions import use_definitions
+    from tests.support.mathstage import _catalog
+
+    with use_definitions(_catalog()):
+        assert not approved_text("answer", "question", [])
+    check = next(
+        s
+        for s in exporter.get_finished_spans()
+        if s.attributes.get("agent.step") == "delivery.student_text"
+    )
+    assert check.attributes["langfuse.observation.metadata.reason_code"] == "timeout"

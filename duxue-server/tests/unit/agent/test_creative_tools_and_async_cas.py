@@ -11,18 +11,18 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.registry import ToolContext
-from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
 from app.application.commands import artifact_workspace
 from app.application.commands.artifact_media_async import (
     publish_async_artifact_revision,
 )
-from app.application.tools.registry import build_default_registries
 from app.application.tools.atomic.creative_tools import (
     compute_export_cache_key,
     handle_artifact_compile_export,
     handle_diagram_render_and_verify,
     handle_media_generate_image,
 )
+from app.application.tools.catalog import bootstrap_tools, configured_tools
+from app.application.tools.registry import build_default_registries
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import ArtifactVersion, EduArtifact, now
 
@@ -254,7 +254,10 @@ def test_creative_candidate_cannot_reuse_review_after_content_changes():
     from dataclasses import replace
 
     from app.application.commands.workspace_documents import honest
-    from app.application.services.workspace.education_workspace import Document, evidence_digest
+    from app.application.services.workspace.education_workspace import (
+        Document,
+        evidence_digest,
+    )
 
     blocks = [{"kind": "markdown", "text": "通过核验的原文"}]
     doc = Document(

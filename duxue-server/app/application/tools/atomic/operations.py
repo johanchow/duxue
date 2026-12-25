@@ -5,22 +5,33 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from pydantic import ConfigDict
+from typing_extensions import Required, TypedDict
+
 from app.agent_runtime.registry import ToolContext
+from app.agent_runtime.tool_definition import tool
 from app.application.agent_entry.role_policy import ADULT_ROLES
-from app.infrastructure.persistence.models import (
-    ConversationThread,
-    EduArtifact,
-    GuardianWard,
-    LearningEvent,
-    Sprint,
+from app.application.ports.math_engine import MathSymbol
+
+
+class StudyGetFocusStateArgs(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+
+
+@tool(
+    "study.get_focus_state",
+    domain="study",
+    description="只读查询 Ward 当前是否存在活跃 Sprint 专注挑战。",
+    timeout_ms=2000,
+    roles=("ward",),
 )
-
-
 def handle_study_get_focus_state(
-    args: dict[str, Any], ctx: ToolContext
+    args: StudyGetFocusStateArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     if ctx.db is None:
         return {"in_sprint": False, "sprint_id": None, "topic": None}
+    from app.infrastructure.persistence.models import Sprint
+
     sprint = (
         ctx.db.query(Sprint).filter_by(ward_id=ctx.actor_id, status="active").first()
     )
@@ -29,10 +40,29 @@ def handle_study_get_focus_state(
     return {"in_sprint": True, "sprint_id": sprint.id, "topic": sprint.topic}
 
 
+class WardContextReadSummaryArgs(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+    ward_id: str
+    limit: int
+
+
+@tool(
+    "ward_context.read_summary",
+    domain="memory",
+    description="显式受权只读已绑定学生近期卡点与报告摘要（零写入）。",
+    timeout_ms=3000,
+    roles=("teacher", "coach", "guardian"),
+)
 def handle_ward_context_read_summary(
-    args: dict[str, Any], ctx: ToolContext
+    args: WardContextReadSummaryArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     """Strictly read-only summary for an explicitly bound Ward. Never writes to Memory."""
+    from app.infrastructure.persistence.models import (
+        ConversationThread,
+        GuardianWard,
+        LearningEvent,
+    )
+
     ward_id = ctx.context_ward_id
     if args.get("ward_id", ward_id) != ward_id:
         raise PermissionError("ward differs from conversation context")
@@ -85,19 +115,30 @@ def handle_ward_context_read_summary(
     }
 
 
-def handle_math_compute(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    engine = ctx.extras.get("math_engine")
-    if engine is not None:
-        result = engine.execute(args)
-        if hasattr(result, "model_dump"):
-            return result.model_dump()
-        return result
+class MathComputeArgs(TypedDict, total=False):
+    op: Required[str]
+    expression: str
+    args: dict[str, Any]
+    symbols: list[MathSymbol]
+    assumptions: list[str]
+    image_ref: str | None
+    step_ref: str | None
 
+
+@tool(
+    "math.compute",
+    domain="problem_solving",
+    description="执行确定性数学/理化符号计算与等价性核验。",
+    timeout_ms=10000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
+def handle_math_compute(args: MathComputeArgs, ctx: ToolContext) -> dict[str, Any]:
     from app.application.ports.math_engine import MathInput
     from app.bootstrap.math_engine import math_engine
 
-    engine = math_engine()
-    ctx.extras["math_engine"] = engine
+    engine = ctx.extras.get("math_engine")
+    if engine is None:
+        engine = ctx.extras["math_engine"] = math_engine()
     payload = dict(args)
     if "args" not in payload:
         op = payload.pop("op")
@@ -119,17 +160,23 @@ def handle_math_compute(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any
     return result.model_dump() if hasattr(result, "model_dump") else dict(result)
 
 
-def handle_web_search(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    searcher = ctx.extras.get("web_search")
-    if searcher is None:
-        from app.infrastructure.ai.learning_search import LearningSearch
-
-        searcher = LearningSearch()
-        ctx.extras["web_search"] = searcher
-    return searcher.search(args)
+class ArtifactGetViewArgs(TypedDict, total=False):
+    artifact_id: Required[str]
+    version_no: int | None
 
 
-def handle_artifact_get_view(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+@tool(
+    "artifact.get_view",
+    domain="artifact_workspace",
+    description="只读查询当前产物的版本块视图。",
+    timeout_ms=5000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
+def handle_artifact_get_view(
+    args: ArtifactGetViewArgs, ctx: ToolContext
+) -> dict[str, Any]:
+    from app.infrastructure.persistence.models import EduArtifact
+
     delegate = ctx.extras.get("artifact.get_view")
     if callable(delegate):
         return delegate(args, ctx)
@@ -166,8 +213,32 @@ def handle_artifact_get_view(args: dict[str, Any], ctx: ToolContext) -> dict[str
     return artifact_workspace.view(ctx.db, row, version_no=version_no)
 
 
+class ArtifactCreateOrReviseArgs(TypedDict, total=False):
+    artifact_type: str
+    artifact_id: str
+    skill_id: str
+    sub_goal: str | None
+    attachment_keys: list[str]
+    target_artifact_id: str | None
+    intermediate_only: bool
+    tool_results: list[Any]
+    command_id: str
+    expected_revision: int
+    target: dict[str, Any] | None
+    material_refs: list[dict[str, Any]]
+    instruction: str
+
+
+@tool(
+    "artifact.create_or_revise",
+    domain="artifact_workspace",
+    description="创建或局部修订多形态可版本化教育产物（EduArtifact）。",
+    timeout_ms=200000,
+    roles=("teacher", "coach", "guardian", "ward"),
+    access="command",
+)
 def handle_artifact_create_or_revise(
-    args: dict[str, Any], ctx: ToolContext
+    args: ArtifactCreateOrReviseArgs, ctx: ToolContext
 ) -> dict[str, Any]:
     delegate = ctx.extras.get("artifact.create_or_revise")
     if callable(delegate):

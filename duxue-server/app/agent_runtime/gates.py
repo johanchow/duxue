@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextvars import copy_context
 from threading import BoundedSemaphore
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from app.agent_runtime.primitives import (
     GateEvaluation,
@@ -48,13 +49,15 @@ class GateRunner:
         outcomes: list[GateOutcome] = []
         for gate in sorted(required):
             policy = self.policy_for(gate)
-            with edu_agent_span("check", gate, **{"agent.phase": phase}) as span:
+            with edu_agent_span("policy", gate, **{"agent.phase": phase, "langfuse.observation.metadata.phase": phase}) as span:
                 outcome = self._check(
                     gate, self.handlers.get(gate), policy, phase, candidate
                 )
                 span.set_attribute("agent.gate.verdict", outcome.verdict)
                 span.set_attribute("agent.gate.reason_code", outcome.reason_code)
                 span.set_attribute("agent.gate.allowed", not outcome.blocks)
+                span.set_attribute("langfuse.observation.metadata.verdict", outcome.verdict)
+                span.set_attribute("langfuse.observation.metadata.reason_code", outcome.reason_code)
                 outcomes.append(outcome)
                 if outcome.blocks:
                     break

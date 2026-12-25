@@ -282,14 +282,19 @@ def test_summary_requires_exact_thread_scope(db):
             handle_ward_context_read_summary({"ward_id": wards[1].id}, ctx)
 
 
-def test_admin_declarative_skills_keep_code_gate_and_tool_ceilings():
+def test_git_skill_instructions_and_snapshot_permission_ceilings():
     from copy import deepcopy
-    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
+    from app.application.skills.catalog import bootstrap_skills, configured_skills
 
     catalog = deepcopy(bootstrap_skills())
-    grading = catalog["skills/edu.worksheet_review.json"]
+    key = "skills/edu.worksheet_review.json"
+    grading = catalog[key]
     grading["instructions"] = "逐页核验，并说明存疑题。"
-    assert configured_skills(catalog)["skills/edu.worksheet_review.json"]["instructions"] == grading["instructions"]
+    grading["description"] = "stale"
+    compiled = configured_skills(catalog)[key]
+    assert compiled["instructions"] == bootstrap_skills()[key]["instructions"]
+    assert compiled["description"] == bootstrap_skills()[key]["description"]
+    assert grading["instructions"] == "逐页核验，并说明存疑题。"
     grading["required_gates"] = []
     with pytest.raises(ValueError):
         configured_skills(catalog)
@@ -334,7 +339,7 @@ def test_orchestrator_accumulates_required_gates_across_multiple_skills():
 def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     from copy import deepcopy
     from app.agent_specs.web_search import CONTRACT as SEARCH_CONTRACT
-    from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
+    from app.application.tools.catalog import bootstrap_tools, configured_tools
 
     catalog = deepcopy(bootstrap_tools())
     assert "tools/media.generate_audio.json" in catalog

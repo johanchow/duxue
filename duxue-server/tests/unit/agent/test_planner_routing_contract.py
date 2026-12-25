@@ -92,7 +92,7 @@ def test_disabled_ward_courseware_never_claims_success_or_overrides_homework(mon
 
 
 def test_release_rejects_skill_missing_its_write_handler():
-    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
+    from app.application.skills.catalog import bootstrap_skills, configured_skills
     from copy import deepcopy
 
     skills = deepcopy(bootstrap_skills())

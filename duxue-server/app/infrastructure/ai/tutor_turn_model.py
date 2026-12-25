@@ -322,6 +322,9 @@ class QwenLeakJudge:
                 user=user, settings_obj=self._settings,
             )
         except ModelGatewayError:
+            # Bounded delivery catches failures and traces the actual cause.
+            if self._bounded_review:
+                raise
             return None
         if phase == "fixed_rows":
             from app.agent_specs.worksheet_review import RowApproval

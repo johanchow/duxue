@@ -218,3 +218,5 @@
 - 2026-12-18，向 [Langfuse 互动课件集](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/datasets/cmwxf54bg04qfad0emzuk7q99) 写入 `interactive-exploration` 批次 5 条 Ward 三轮用例，已回读并通过 hydrate 和内容摘要校验。使用 `edu_agent_session` 与 `concept_exploration`。ACTIVE / proposed，尚未校准。现有执行器未消费 `stage_actions` 和 `stage_rubric`，接通真实画面回放及加权判分前不可将普通对话跑分视为验收通过。
 
 - 2026-12-24　工具调用按 agent.tool 的 metadata.kind_id 关联。直接复用专业流程内部函数不会经过 ToolExecutor。旧记录缺失状态时展示未记录，样本范围见[工具目录](../../docs/technical/design-admin.md#运行时工具目录)。
+
+- 2026-12-25　[慢请求诊断](../../docs/technical/design-agent.md#独立调试与慢请求定位)直接看 Langfuse。agent.policy 只说明路由和命令约束。学生直答实测遇到供应商超时，HTTP 200 仍可能是兜底文案。限时 Judge 必须把异常传到出口记录实际原因，验收需核对有效正文。Admin 工具详情只保留项目链接。
