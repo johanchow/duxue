@@ -325,8 +325,8 @@ def _compare_answers(
             res = engine.execute(MathInput(op="equivalent", args={"left": va, "right": vb}))
             if res.status == "ok" and not res.conditions and res.verdict in {"equal", "not_equal"}:
                 return res.verdict
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - unavailable engine cannot establish equivalence
+            return "incomparable"
         return "incomparable"
 
     if set(ans_a) != set(ans_b):
@@ -801,9 +801,10 @@ def execute_blueprint(
     allow_language_direct=False,
 ):
     """Run the pinned topology; workers with a prepared stem resume at selection."""
+    from app.agent_runtime.primitives import GateVerdict
     from app.agent_specs import blueprint_steps as steps
     from app.agent_specs.catalog import executing_node, load_catalog
-    from app.agent_specs.runtime import GateDecision, execute_workflow
+    from app.agent_specs.runtime import execute_workflow
 
     _ = allow_upgrade  # Retained for backward-compatible signature; T1->T2 escalation removed.
     solution: VerifiedSolution | None = None
@@ -897,7 +898,7 @@ def execute_blueprint(
             else:
                 branch = "ordinary"
         state["branch"] = branch
-        return GateDecision("allow", branch)
+        return GateVerdict(verdict="allow", reason_code=branch)
 
     def reread(state):
         nonlocal stem, disputed
@@ -927,7 +928,7 @@ def execute_blueprint(
         else:
             branch = "resume_select"
         state["branch"] = branch
-        return GateDecision("allow", branch)
+        return GateVerdict(verdict="allow", reason_code=branch)
 
     def solve_primary(state):
         node = executing_node.get()[1]
@@ -980,14 +981,14 @@ def execute_blueprint(
         else:
             branch = parsed_t1.anchor_state  # verified | not_applicable | unknown
         state["branch"] = branch
-        return GateDecision("allow", branch)
+        return GateVerdict(verdict="allow", reason_code=branch)
 
     def verify_backup(state):
         nonlocal parsed_backup
         parsed_backup = _parse_and_verify_route(
             math_engine, route_outputs.get("T1_backup"), stem.distance_evidence,
         )
-        return GateDecision("allow", parsed_backup.anchor_state)
+        return GateVerdict(verdict="allow", reason_code=parsed_backup.anchor_state)
 
     def verify_t2(state):
         nonlocal parsed_t2, t2_comparison
@@ -1002,7 +1003,7 @@ def execute_blueprint(
         t2_comparison = _compare_answers(
             math_engine, p1.final_answers, p2.final_answers, stem=stem
         )
-        return GateDecision("allow", t2_comparison)
+        return GateVerdict(verdict="allow", reason_code=t2_comparison)
 
     def finish(state):
         nonlocal solution

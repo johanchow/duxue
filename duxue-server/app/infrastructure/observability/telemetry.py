@@ -292,8 +292,8 @@ def _instrument(*, component: str, app=None, engine=None) -> None:
     try:
         from opentelemetry.instrumentation.redis import RedisInstrumentor
         RedisInstrumentor().instrument()
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - optional instrumentation must not prevent startup
+        logging.getLogger(__name__).warning("Redis instrumentation unavailable")
     try:
         from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
         HTTPXClientInstrumentor().instrument()
@@ -520,39 +520,38 @@ def bind_agent_context(*, thread_id: str | None = None, run_id: str | None = Non
 @contextmanager
 def child_workflow_span(name: str, *, thread_id: str | None = None, **attributes: Any) -> Iterator[Any]:
     """Child workflow span inside an existing turn/skill trace (never creates a second root turn)."""
-    with bind_agent_context(thread_id=thread_id):
-        with trace.get_tracer("duxue.agent").start_as_current_span(
-            "agent.workflow",
-            attributes={
-                **_agent_context_attrs(),
-                "agent.step": name,
-                "agent.unit.kind": "workflow",
-                "agent.unit.id": name,
-                "langfuse.observation.metadata.step": name,
-                "langfuse.observation.metadata.kind": "workflow",
-                "langfuse.observation.metadata.kind_id": name,
-                "langfuse.observation.type": "chain",
-                **_attrs(**attributes),
-            },
-            record_exception=False,
-            set_status_on_exception=False,
-        ) as span:
-            from app.agent_specs.execution_trace import Recorder, recorder
-            current = recorder()
-            recording = Recorder() if current is None and span.is_recording() and _langfuse_enabled() else None
-            from contextlib import nullcontext
-            with recording.capture() if recording else nullcontext():
-                try:
-                    yield span
-                finally:
-                    if recording and recording.events:
-                        with trace.get_tracer("duxue.agent").start_as_current_span(
-                            "agent.execution",
-                            attributes={"langfuse.observation.type": "span", **_agent_context_attrs()},
-                            record_exception=False,
-                            set_status_on_exception=False,
-                        ) as evidence_span:
-                            set_observation_payload(evidence_span, output=recording.document())
+    with bind_agent_context(thread_id=thread_id), trace.get_tracer("duxue.agent").start_as_current_span(
+        "agent.workflow",
+        attributes={
+            **_agent_context_attrs(),
+            "agent.step": name,
+            "agent.unit.kind": "workflow",
+            "agent.unit.id": name,
+            "langfuse.observation.metadata.step": name,
+            "langfuse.observation.metadata.kind": "workflow",
+            "langfuse.observation.metadata.kind_id": name,
+            "langfuse.observation.type": "chain",
+            **_attrs(**attributes),
+        },
+        record_exception=False,
+        set_status_on_exception=False,
+    ) as span:
+        from app.agent_specs.execution_trace import Recorder, recorder
+        current = recorder()
+        recording = Recorder() if current is None and span.is_recording() and _langfuse_enabled() else None
+        from contextlib import nullcontext
+        with recording.capture() if recording else nullcontext():
+            try:
+                yield span
+            finally:
+                if recording and recording.events:
+                    with trace.get_tracer("duxue.agent").start_as_current_span(
+                        "agent.execution",
+                        attributes={"langfuse.observation.type": "span", **_agent_context_attrs()},
+                        record_exception=False,
+                        set_status_on_exception=False,
+                    ) as evidence_span:
+                        set_observation_payload(evidence_span, output=recording.document())
 
 
 @contextmanager
@@ -689,7 +688,7 @@ def agent_step_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
                     set_observation_payload(span, output={"error_type": type(error).__name__})
                 raise
             finally:
-                if kind == "check":
+                if kind == "check" and "agent.gate.verdict" not in (getattr(span, "attributes", None) or {}):
                     attrs = getattr(span, "attributes", None) or {}
                     result = attrs.get("agent.check.result", "unknown")
                     span.set_attribute("langfuse.observation.metadata.verdict", result)

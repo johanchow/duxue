@@ -49,7 +49,7 @@ def test_local_student_gate_withholds_unapproved_text(monkeypatch):
     result = run_unit(
         "gate", "delivery.student_text", {"question": "Q", "answer": "secret"}
     )
-    assert result == {"allowed": False}
+    assert result == {"allowed": False, "verdict": "unknown", "reason_code": "invalid_result"}
 
 
 @pytest.mark.parametrize("source", ["code", "snapshot"])
@@ -164,3 +164,56 @@ def test_math_tool_reuses_engine_with_validated_input(monkeypatch):
         assert handle_math_compute({"op": "evaluate", "expression": expr}, ctx) == {
             "expression": expr
         }
+
+
+def test_gate_inventory_is_offline_unique_and_has_real_components(monkeypatch, capsys):
+    import json
+    import sys
+
+    from app.agent_specs import debug_unit, release_runtime
+
+    monkeypatch.setattr(release_runtime, "configured_runtime", lambda: pytest.fail("Admin contacted"))
+    monkeypatch.setattr(sys, "argv", ["debug_unit", "gates"])
+    debug_unit.main()
+    entries = json.loads(capsys.readouterr().out)
+    assert len(entries) == len({e["id"] for e in entries}) == 7
+    assert {e["component"] for e in entries if e["kind"] == "judge"} == {
+        "tutoring.text-review", "tutoring.leak-judge"
+    }
+    assert all(e["title"] and e["purpose"] and e["policy"]["on_error"] == "deny" for e in entries)
+
+
+def test_gate_debug_reports_transport_failure_without_candidate(monkeypatch):
+    from app.application.gates import delivery
+    from app.application.gates.catalog import STUDENT_TEXT, WORKSHEET
+    from app.application.services.tutoring.worksheet_delivery import check_rows
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    assert delivery.review_text.gate_spec is STUDENT_TEXT
+    assert check_rows.gate_spec is WORKSHEET
+
+    def unavailable(*args, **kwargs):
+        raise ModelGatewayError("private", outcome="timeout")
+
+    monkeypatch.setattr(delivery, "_check_text_leak", unavailable)
+    result = run_unit("gate", STUDENT_TEXT.id, {"question": "Q", "answer": "secret"})
+    assert result == {"allowed": False, "verdict": "unknown", "reason_code": "timeout"}
+
+
+def test_gate_inventory_reads_verified_component_without_invoking_model(monkeypatch, capsys):
+    import json
+    import sys
+
+    from app.agent_specs import debug_unit, release_runtime
+
+    monkeypatch.setattr(release_runtime, "configured_runtime", lambda: pytest.fail("Admin contacted"))
+    monkeypatch.setattr(sys, "argv", [
+        "debug_unit", "gates", "delivery.student_text", "--snapshot",
+        "tests/fixtures/mathstage-admin.json",
+    ])
+    debug_unit.main()
+    [entry] = json.loads(capsys.readouterr().out)
+    assert entry["component"] == "tutoring.text-review"
+    assert entry["unit_id"] == "tutoring.leak-judge"
+    assert entry["configured_model"]["name"]
+    assert entry["configured_model"]["thinking_effort"] == "off"

@@ -5,15 +5,15 @@ from hashlib import sha256
 
 from fastapi import HTTPException
 
-from app.agent_runtime.gates import GateRunner
 from app.agent_specs.execution_trace import private_materials
+from app.application.commands import artifact_media_async, artifact_workspace
+from app.application.gates.catalog import policy_runner
+from app.application.services.workspace import education_workspace as workspace
 from app.application.tools.atomic.creative_tools import (
     render_mermaid,
     verify_mermaid_diagram,
     verify_svg_diagram,
 )
-from app.application.services.workspace import education_workspace as workspace
-from app.application.commands import artifact_media_async, artifact_workspace
 from app.contexts.artifact_workspace.domain.revision import (
     checked_replacement,
     retained_metadata,
@@ -97,7 +97,7 @@ def honest(phase, doc):
 
 
 def require_review(doc, phase):
-    runner = GateRunner({"artifact.verification_honesty": honest})
+    runner = policy_runner({"artifact.verification_honesty": honest})
     if not runner.allows({"artifact.verification_honesty"}, phase=phase, candidate=doc):
         raise HTTPException(422, "无法交付尚未核验的产物")
 
@@ -558,11 +558,10 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
                 or f"legacy-{index}",
             }
         db.commit()
+        from app.application.agent_entry.adult_turn import prepare_adult_document
         from app.application.services.creative.creative_photos import (
             PhotoUnavailable,
         )
-
-        from app.application.agent_entry.adult_turn import prepare_adult_document
 
         try:
             with private_materials(body.material_refs):

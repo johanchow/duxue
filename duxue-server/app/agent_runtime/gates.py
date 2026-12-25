@@ -8,6 +8,7 @@ from contextvars import copy_context
 from threading import BoundedSemaphore
 from typing import Any
 
+from app.agent_runtime.gate_definition import GateSpec, record_gate
 from app.agent_runtime.primitives import (
     GateEvaluation,
     GateOutcome,
@@ -27,12 +28,20 @@ class GateRunner:
         self,
         handlers: dict[str, GateHandler] | None = None,
         *,
+        definitions: dict[str, GateSpec] | None = None,
         policies: dict[str, GatePolicy] | None = None,
         timeout_seconds: float = 2.0,
         timeouts: dict[str, float] | None = None,
     ) -> None:
         self.handlers = dict(handlers or {})
+        self.definitions = dict(definitions or {})
         self.policies = dict(policies or {})
+        for key, spec in self.definitions.items():
+            if (
+                key != spec.id
+                or self.policies.setdefault(key, spec.policy) != spec.policy
+            ):
+                raise ValueError(f"conflicting gate definition: {key}")
         self.timeout_seconds = timeout_seconds
         self.timeouts = dict(timeouts or {})
 
@@ -49,15 +58,15 @@ class GateRunner:
         outcomes: list[GateOutcome] = []
         for gate in sorted(required):
             policy = self.policy_for(gate)
-            with edu_agent_span("policy", gate, **{"agent.phase": phase, "langfuse.observation.metadata.phase": phase}) as span:
+            with edu_agent_span(
+                "policy",
+                gate,
+                **{"agent.phase": phase, "langfuse.observation.metadata.phase": phase},
+            ) as span:
                 outcome = self._check(
                     gate, self.handlers.get(gate), policy, phase, candidate
                 )
-                span.set_attribute("agent.gate.verdict", outcome.verdict)
-                span.set_attribute("agent.gate.reason_code", outcome.reason_code)
-                span.set_attribute("agent.gate.allowed", not outcome.blocks)
-                span.set_attribute("langfuse.observation.metadata.verdict", outcome.verdict)
-                span.set_attribute("langfuse.observation.metadata.reason_code", outcome.reason_code)
+                record_gate(span, self.definitions.get(gate), outcome)
                 outcomes.append(outcome)
                 if outcome.blocks:
                     break
@@ -120,11 +129,16 @@ class GateRunner:
         return self._normalize_result(gate_id, raw, policy)
 
     @staticmethod
-    def _normalize_result(
-        gate_id: str, raw: Any, policy: GatePolicy
-    ) -> GateOutcome:
-        if isinstance(raw, GateOutcome):
-            return raw
+    def _normalize_result(gate_id: str, raw: Any, policy: GatePolicy) -> GateOutcome:
+        if (
+            isinstance(raw, GateOutcome)
+            and raw.gate_id == gate_id
+            and raw.verdict in ("allow", "deny", "unknown")
+            and isinstance(raw.reason_code, str)
+        ):
+            return GateOutcome(
+                gate_id, raw.verdict, raw.reason_code, policy, raw.message
+            )
         if isinstance(raw, GateVerdict):
             return GateOutcome(
                 gate_id=gate_id,

@@ -39,8 +39,8 @@ class CompositeTurnOutcome:
 
 def adult_reply(*, role, owner, thread_id, skill, invoke):
     """A preselected handoff needs either a domain reply or a fixed editor link."""
-    from app.agent_runtime.gates import GateRunner
     from app.application.agent_entry.role_policy import ADULT_ROLES
+    from app.application.gates.catalog import policy_runner
 
     if role not in ADULT_ROLES:
         raise ValueError("adult identity required")
@@ -62,7 +62,7 @@ def adult_reply(*, role, owner, thread_id, skill, invoke):
         }
 
     reply = {"content": _COURSEWARE_ACTION_TEXT, "recommend_courseware": True}
-    gate = GateRunner(
+    gate = policy_runner(
         {"artifact.verification_honesty": editor_link_only, "media.script_sandbox_prerun": editor_link_only}
     )
     if not gate.allows(runner.skills.get(skill).required_gates, phase="respond", candidate=reply):
@@ -99,8 +99,8 @@ def run_adult_composite_turn(
     if materials and materials.texts:
         previous = {**(previous or {}), "selected_materials": materials.texts}
     from app.application.agent_entry.role_policy import ADULT_ROLES
-    from app.application.services.workspace import education_workspace as ws
     from app.application.commands.workspace_documents import honest
+    from app.application.services.workspace import education_workspace as ws
 
     if role not in ADULT_ROLES:
         raise ValueError("adult identity required")
@@ -614,10 +614,10 @@ def prepare_adult_document(*, owner, content, keys, skill, previous, thread_id, 
     if skill not in {"edu.lesson_pack", "edu.worksheet_review", "edu.creative_studio"}:
         return None
     from app.application.agent_entry.turn_runner import execute_skill_command
+    from app.application.commands.workspace_documents import honest
     from app.application.services.workspace.education_workspace import (
         build_document,
     )
-    from app.application.commands.workspace_documents import honest
 
     kind = (
         "lesson_pack"

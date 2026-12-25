@@ -7,14 +7,18 @@ from pydantic import BaseModel
 
 from app.agent_specs.image_refs import image_ref
 from app.agent_specs.runtime import notify_node_started
-from app.application.gates.observation import delivery_check
+from app.agent_specs.worksheet_review import ArithmeticPage
+from app.application.gates.catalog import WORKSHEET
 from app.application.gates.exit_checks import _check_text_leak
+from app.application.gates.math_verification import MathVerification
+from app.application.gates.observation import WorksheetVerdict, gate
+from app.application.ports.math_engine import MathEnginePort
 from app.application.services.tutoring.image_review import (
     ImageReview,
     QuestionReview,
     review_problem,
 )
-from app.application.gates.math_verification import MathVerification
+from app.application.services.tutoring.tutor_turn import LeakJudgePort
 from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 
 VISUAL_REVIEW_SECONDS = 16
@@ -51,10 +55,28 @@ def recall_counts(counts):
 
 
 def review_page(page, *, image, question, previous, engine, judge, receipt=None):
+    result = review_worksheet(
+        page, image=image, question=question, engine=engine, judge=judge
+    )
+    if result.verdict != "allow" or result.receipt is None:
+        return None
+    if receipt is not None:
+        receipt.extend(result.receipt)
+    return result.text
+
+
+def review_worksheet(
+    page: ArithmeticPage,
+    *,
+    image: str,
+    question: str,
+    engine: MathEnginePort,
+    judge: LeakJudgePort,
+) -> WorksheetVerdict:
     responses = getattr(page, "responses", [])
     numbers = [q.number for q in [*page.written, *responses]] + page.unreadable
     if any(n < 1 or n > page.total for n in numbers):
-        return None
+        return WorksheetVerdict(verdict="unknown", reason_code="invalid_numbering")
     counts = Counter(numbers)
     unreadable = [n for n in page.unreadable if counts[n] == 1]
     written = [r for r in page.written if counts[r.number] == 1]
@@ -103,7 +125,7 @@ def review_page(page, *, image, question, previous, engine, judge, receipt=None)
         notify_node_started("tool.math.compute")
     candidate = ledger.reconcile_image(_Candidate(image_review=report))
     if not any(q.verdict != "uncertain" for q in candidate.image_review.questions):
-        return None
+        return WorksheetVerdict(verdict="unknown", reason_code="no_evidence")
     notify_node_started("tutoring.exit_gate")
     report = candidate.image_review
     ledger.select_worksheet(report)
@@ -121,49 +143,54 @@ def review_page(page, *, image, question, previous, engine, judge, receipt=None)
         candidate,
         [image],
     )
-    with delivery_check("delivery.worksheet") as decision:
-        with model_time_budget(VISUAL_REVIEW_SECONDS):
-            remaining_model_time()
-            result = _check_text_leak(judge, "", None, summary, [image], phase="evidence")
-            remaining_model_time()
-        if (
-            not isinstance(result, dict)
-            or result.get("leaks") is not False
-            or result.get("evidence_issues")
-            or result.get("math_consistent") is False
-        ):
-            if isinstance(result, dict) and (
-                result.get("leaks") is True or result.get("evidence_issues")
-                or result.get("math_consistent") is False
-            ):
-                decision.update(verdict="deny", reason_code="evidence_rejected")
-            return None
-        decision["reason_code"] = "invalid_approved_rows"
-        approved = result.get("approved_rows")
-        if (
-            not isinstance(approved, list)
-            or not approved
-            or any(
-                type(i) is not int or not 1 <= i <= len(report.questions) for i in approved
-            )
-            or len(set(approved)) != len(approved)
-        ):
-            return None
-        rows = [report.questions[i - 1] for i in sorted(approved)]
-        counts = []
-        text = _render_checked(rows, page, total, unreadable, counts)
-        if not text:
-            decision["reason_code"] = "no_deliverable_rows"
-            return None
-        checked = counts[1] + counts[2]
-        decision.update(
-            verdict="allow" if checked == total else "partial",
-            reason_code="approved_rows",
-            checked=checked,
+    return check_rows(
+        report, page, total, unreadable, image=image, summary=summary, judge=judge
+    )
+
+
+@gate(WORKSHEET)
+def check_rows(
+    report: ImageReview,
+    page: ArithmeticPage,
+    total: int | None,
+    unreadable: list[int],
+    *,
+    image: str,
+    summary: str,
+    judge: LeakJudgePort,
+) -> WorksheetVerdict:
+    with model_time_budget(VISUAL_REVIEW_SECONDS):
+        remaining_model_time()
+        result = _check_text_leak(judge, "", None, summary, [image], phase="evidence")
+        remaining_model_time()
+    if not isinstance(result, dict):
+        return WorksheetVerdict(verdict="unknown", reason_code="invalid_result")
+    if (
+        result.get("leaks") is True
+        or result.get("evidence_issues")
+        or result.get("math_consistent") is False
+    ):
+        return WorksheetVerdict(verdict="deny", reason_code="evidence_rejected")
+    if result.get("leaks") is not False:
+        return WorksheetVerdict(verdict="unknown", reason_code="invalid_result")
+    approved = result.get("approved_rows")
+    if (
+        not isinstance(approved, list)
+        or not approved
+        or any(
+            type(i) is not int or not 1 <= i <= len(report.questions) for i in approved
         )
-        if receipt is not None:
-            receipt.extend(counts)
-        return text
+        or len(set(approved)) != len(approved)
+    ):
+        return WorksheetVerdict(verdict="unknown", reason_code="invalid_approved_rows")
+    rows = [report.questions[i - 1] for i in sorted(approved)]
+    counts = []
+    text = _render_checked(rows, page, total, unreadable, counts)
+    if not text:
+        return WorksheetVerdict(verdict="unknown", reason_code="no_deliverable_rows")
+    return WorksheetVerdict(
+        verdict="allow", reason_code="approved_rows", text=text, receipt=tuple(counts)
+    )
 
 
 def _render_checked(rows, page, total, unreadable, receipt):

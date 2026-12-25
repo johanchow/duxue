@@ -6,10 +6,11 @@ from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from hashlib import sha256
 
+from app.agent_runtime.primitives import GateVerdict
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.mathstage import FLOW, MAX_MODEL_CALLS, REVIEW, SANDBOX
-from app.agent_specs.runtime import GateDecision, execute_workflow
+from app.agent_specs.runtime import execute_workflow
 from app.application.ports.mentor_courseware import (
     CoursewareIntent,
     DirectorDraftResult,
@@ -582,9 +583,9 @@ def produce(
         state["sandbox"] = check
         if check.passed:
             state["sandbox_hash"] = fingerprint(state["draft"], state["learning_actions"])
-        return GateDecision(
-            "allow" if check.passed else "deny",
-            "prerun_passed" if check.passed else "html_sandbox_failed",
+        return GateVerdict(
+            verdict="allow" if check.passed else "deny",
+            reason_code="prerun_passed" if check.passed else "html_sandbox_failed",
         )
 
     def reverify(_):
@@ -655,7 +656,7 @@ def produce(
             if sci_status in {"failed", "insufficient_evidence"}
             else "pedagogical_review_failed"
         )
-        return GateDecision("allow" if effective_passed else "deny", reason)
+        return GateVerdict(verdict="allow" if effective_passed else "deny", reason_code=reason)
 
     def _publish_version(
         *,
@@ -928,7 +929,7 @@ def produce(
                             output={"error": str(exc)},
                         )
                     raise
-                if isinstance(result, GateDecision):
+                if isinstance(result, GateVerdict):
                     extra: dict = {
                         "verdict": result.verdict,
                         "reason_code": result.reason_code,

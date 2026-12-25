@@ -305,7 +305,7 @@ Langfuse 默认关闭。需要 AI trace 时，在同一份服务端环境文件�
 
 Langfuse 导出采用显式 span allow-list：只接收 `duxue.agent` 创建的 turn、route、workflow、node、skill、tool、policy、check span，以及 `duxue.model` 创建的 `llm.request` generation。HTTP、SQL、Redis、Celery 等自动 span 不进入 Langfuse。每条导出的 observation 都有 metadata `kind`、`kind_id`、`kind_version`，用来回到专业流程、Agent、Skill、Gate、Tool 或代码步骤；字段含义与排查速查见 [Agent 设计](technical/design-agent.md#独立调试与慢请求定位)。
 
-- **策略检查与真实审核分离**：主循环路由与写前授权记为 `agent.policy`；真实业务内容审核记为 `agent.check`（如 `delivery.student_text`、`delivery.worksheet`、`tutoring.exit_gate`），并在 `agent.gate.verdict` / `agent.gate.reason_code` 及对应 `langfuse.observation.metadata.*` 中记录最终裁决与核验结果。
+- **策略检查与真实审核分离**。主循环策略记为 `agent.policy`，学生交付审核记为 `agent.check`，具体路径见 [Gate 分工](technical/design-agent.md#41-策略检查与显式业务审核分工)。两者在 `agent.gate.*` 下记录 `id / title / kind / component（如有） / safety_class / on_error / on_deny / verdict / reason_code / allowed`。Langfuse 的 `metadata` 对应使用 `gate_id / gate_kind`，保留原始 Span 的 `kind`。整页核验数看 `checked`，范围看 `coverage=full|partial`。排障时用出口裁决判断能否交付，再查看子检查的 `agent.check.result` 和实际模型调用。新增裁决字段不包含学生原文、图片或反馈正文。
 - **模型实际生效参数**：`llm.request` generation 除 `model`、`component_id`、`prompt_id` 外，统一记录实际生效的 `provider`、`thinking_effort`、`max_tokens`、`temperature`、`timeout_seconds`、`finish_reason` 与推理/正文 Token，便于定位思考耗尽或超时原因。
 - **单点本地调试与 Admin 边界**：Admin 不再抽样查询或复制近期运行记录，工具详情直跳 Langfuse 查看完整 Trace；本地排障可通过 `python -m app.agent_specs.debug_unit` 独立复现单模型、单只读工具或单业务审核。
 

@@ -2,10 +2,10 @@
 
 from fastapi import HTTPException
 
-from app.agent_runtime.gates import GateRunner
 from app.agent_runtime.loop import EduAgentOrchestrator
 from app.agent_runtime.registry import ToolContext, ToolExecutor
 from app.application.agent_entry.role_policy import evaluate_role_policy
+from app.application.gates.catalog import policy_runner
 from app.application.tools.registry import (
     build_default_registries,
 )
@@ -69,7 +69,7 @@ class TurnRunner:
         engine = EduAgentOrchestrator(
             tool_registry=self.tools,
             skill_registry=self.skills,
-            gates=GateRunner(gates),
+            gates=policy_runner(gates),
             max_steps=max_steps,
             max_gate_repairs=max_gate_repairs,
         )
@@ -108,7 +108,7 @@ def execute_skill_command(*, role, owner, thread_id, skill, tool, arguments, inv
     ):
         raise HTTPException(403, "command not permitted")
     required = set(bound.required_gates) | policy.mandatory_gates
-    checks = GateRunner(gates)
+    checks = policy_runner(gates)
     if not checks.allows(required, phase="write", candidate=None):
         raise RuntimeError("skill write denied")
     outcome = ToolExecutor(turn.tools).execute(

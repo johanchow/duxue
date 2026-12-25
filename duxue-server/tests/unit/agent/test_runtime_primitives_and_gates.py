@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import time
+
 import pytest
 
+from app.agent_runtime.gates import GateRunner
 from app.agent_runtime.primitives import (
     TOOL_ERROR_CODES,
     GatePolicy,
     GateVerdict,
     ToolResult,
 )
+from app.agent_runtime.registry import ToolResult as RegistryToolResult
 from app.agent_specs.definitions import CodeGateDefinition
 from app.agent_specs.verdicts import GateVerdict as SpecsGateVerdict
-from app.agent_runtime.gates import GateRunner
-from app.agent_runtime.registry import ToolResult as RegistryToolResult
 
 
 def test_primitives_are_single_source_of_truth():
@@ -244,3 +245,27 @@ def test_collect_inline_media_supports_photo_ref_and_extensible_audio_video():
     assert media[0]["source_url"] == "https://example.org/school"
     assert media[1]["duration_ms"] == 12000
     assert media[2]["poster_url"] == "https://cdn.example.org/poster.jpg"
+
+
+@pytest.mark.parametrize("claimed_id, verdict", [("required", "deny"), ("other", "allow")])
+def test_handler_cannot_replace_required_gate_or_relax_its_policy(claimed_id, verdict):
+    from app.agent_runtime.primitives import GateOutcome
+
+    soft = GatePolicy(safety_class="standard", on_deny="deliver_with_warning")
+    forged = GateOutcome(claimed_id, verdict, "untrusted", soft)
+    runner = GateRunner({"required": lambda *_: forged})
+    result = runner.evaluate(["required"], phase="write", candidate=None)
+    assert not result.allowed
+    assert result.blocking[0].gate_id == "required"
+    assert result.blocking[0].policy == GatePolicy()
+    assert result.blocking[0].verdict == ("deny" if claimed_id == "required" else "unknown")
+
+
+def test_declared_policy_cannot_be_overridden_by_runner_or_another_id():
+    from app.application.gates.catalog import POLICIES
+
+    spec = POLICIES[0]
+    with pytest.raises(ValueError, match="conflicting"):
+        GateRunner(definitions={"another": spec})
+    with pytest.raises(ValueError, match="conflicting"):
+        GateRunner(definitions={spec.id: spec}, policies={spec.id: GatePolicy(safety_class="standard")})

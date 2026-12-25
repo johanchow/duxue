@@ -151,6 +151,9 @@ def test_tutoring_tools_and_parallel_judges_are_children_of_one_trace(monkeypatc
     assert unknown.attributes["agent.tool.status"] == "tool_error"
     assert json.loads(unknown.attributes["langfuse.observation.input"]) == {"query": "private-child-query"}
     assert json.loads(unknown.attributes["langfuse.observation.output"])["tool"] == "private-child-tool-name"
+    exit_attrs = steps[("agent.check", "tutoring.exit_gate")].attributes
+    assert exit_attrs["agent.gate.verdict"] == exit_attrs["langfuse.observation.metadata.verdict"] == "allow"
+    assert exit_attrs["agent.gate.reason_code"] == "approved"
     for name in ("tutoring.candidate_schema", "tutoring.visual_schema", "tutoring.exit_gate",
                  "tutoring.text_leak", "tutoring.visual_leak"):
         assert ("agent.check", name) in steps
@@ -172,14 +175,14 @@ def test_tool_span_includes_admin_status_without_arguments(monkeypatch):
 
 
 def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
-    from app.agent_runtime.gates import GateRunner
-    from app.application.gates import delivery
-    from app.application.services.tutoring import worksheet_delivery as sheets
     from app.agent_specs.worksheet_review import MixedPage
+    from app.application.gates import delivery
+    from app.application.gates.catalog import policy_runner
+    from app.application.services.tutoring import worksheet_delivery as sheets
 
     exporter = _capture(monkeypatch)
-    GateRunner({"route": lambda *_: True}).evaluate(
-        ["route"], phase="respond", candidate=None
+    policy_runner({"tutoring.answer_protection": lambda *_: True}).evaluate(
+        ["tutoring.answer_protection"], phase="respond", candidate=None
     )
     monkeypatch.setattr(
         delivery,
@@ -196,20 +199,20 @@ def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
     page = MixedPage(
         total=2,
         responses=[
-            dict(
-                number=1,
-                task="plural",
-                submitted="cats",
-                verdict="correct",
-                basis="plural s",
-            )
+            {
+                "number": 1,
+                "task": "plural",
+                "submitted": "cats",
+                "verdict": "correct",
+                "basis": "plural s",
+            }
         ],
     )
     for rows in ([True], [1]):
         monkeypatch.setattr(
             sheets,
             "_check_text_leak",
-            lambda *a, **kw: {"leaks": False, "approved_rows": rows},
+            lambda *a, rows=rows, **kw: {"leaks": False, "approved_rows": rows},
         )
         sheets.review_page(
             page, image="img", question="核对", previous={}, engine=None, judge=None
@@ -220,6 +223,8 @@ def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
         if telemetry._should_export_to_langfuse(s)
     ]
     assert spans[0].name == "agent.policy"
+    assert spans[0].attributes["agent.gate.title"] == "学生答疑路由授权"
+    assert spans[0].attributes["agent.gate.verdict"] == "allow"
     checks = [s.attributes for s in spans if s.name == "agent.check"]
     assert [s["langfuse.observation.metadata.reason_code"] for s in checks] == [
         "protected_answer",
@@ -227,7 +232,16 @@ def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
         "invalid_approved_rows",
         "approved_rows",
     ]
-    assert checks[-1]["agent.gate.verdict"] == "partial"
+    assert checks[-1]["agent.gate.verdict"] == "allow"
+    assert checks[-1]["agent.gate.coverage"] == "partial"
+    assert checks[-1]["agent.gate.component"] == "tutoring.leak-judge"
+    assert checks[0]["agent.gate.id"] == "delivery.student_text"
+    assert checks[0]["agent.gate.kind"] == "judge"
+    assert checks[0]["langfuse.observation.metadata.kind"] == "check"
+    assert checks[0]["langfuse.observation.metadata.gate_kind"] == "judge"
+    assert checks[0]["agent.gate.component"] == "tutoring.text-review"
+    assert checks[0]["langfuse.observation.metadata.title"] == "学生直答防泄题"
+    assert checks[1]["agent.gate.allowed"] is False
     assert checks[-1]["agent.gate.checked"] == 1
     assert "private answer" not in str(checks)
 
@@ -285,3 +299,16 @@ def test_transport_timeout_survives_student_gate_adapter(monkeypatch):
         if s.attributes.get("agent.step") == "delivery.student_text"
     )
     assert check.attributes["langfuse.observation.metadata.reason_code"] == "timeout"
+
+
+def test_tutor_exit_distinguishes_denial_from_unavailable_review(monkeypatch):
+    from app.application.gates.observation import observe_exit
+
+    exporter = _capture(monkeypatch)
+    for failure in ("math_check_failed", "leak_check_failed", "leak_detected"):
+        with telemetry.agent_step_span("check", "tutoring.exit_gate") as span, observe_exit(span) as finish:
+            finish(failure)
+    attrs = [s.attributes for s in exporter.get_finished_spans() if s.name == "agent.check"]
+    assert [a["agent.gate.verdict"] for a in attrs] == ["unknown", "unknown", "deny"]
+    assert all(not a["agent.gate.allowed"] for a in attrs)
+    assert all(a["agent.gate.verdict"] == a["langfuse.observation.metadata.verdict"] for a in attrs)

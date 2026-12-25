@@ -12,14 +12,14 @@ from fastapi import HTTPException
 
 from app.agent_specs.creative_delivery import AUTHOR_INSTRUCTIONS, REVIEW_INSTRUCTIONS
 from app.agent_specs.education_workspace import CreativeDraft, DeliveryReview
+from app.application.services.creative.creative_photos import (
+    PhotoUnavailable,
+    materialize_photos,
+)
 from app.application.tools.atomic.audio_tools import (
     AUDIO_MIME,
     AUDIO_UNAVAILABLE,
     owns_audio,
-)
-from app.application.services.creative.creative_photos import (
-    PhotoUnavailable,
-    materialize_photos,
 )
 from app.application.tools.atomic.creative_tools import (
     compile_artifact_bytes,
@@ -393,18 +393,18 @@ def build_creative_document(
     tool_context=None,
     images=(),
 ):
-    from app.agent_runtime.gates import GateRunner
     from app.agent_runtime.registry import ToolContext, ToolExecutor
     from app.application.agent_entry.role_policy import (
         ADULT_ROLES,
         evaluate_role_policy,
     )
-    from app.application.tools.registry import (
-        build_default_registries,
-    )
+    from app.application.gates.catalog import policy_runner
     from app.application.services.workspace.education_workspace import (
         Document,
         evidence_digest,
+    )
+    from app.application.tools.registry import (
+        build_default_registries,
     )
 
     previous = dict(previous or {})
@@ -940,7 +940,7 @@ def build_creative_document(
                                   policy=policy, active_tools=active_tools)
         results.append({"tool_id":result.tool_id, "status":result.status,
                         "data":result.data,"error_code":result.error_code})
-    checks = GateRunner({"ward.anti_ghostwriting": lambda _phase, _candidate: actor_role in ADULT_ROLES})
+    checks = policy_runner({"ward.anti_ghostwriting": lambda _phase, _candidate: actor_role in ADULT_ROLES})
     if not checks.allows(set(skill.required_gates) | policy.mandatory_gates, phase="respond", candidate=holder["doc"]):
         raise HTTPException(403, "creative delivery denied")
     if holder["error"] is not None:

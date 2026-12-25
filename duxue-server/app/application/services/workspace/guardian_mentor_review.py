@@ -2,15 +2,16 @@
 
 from jsonschema import Draft202012Validator
 
-from app.agent_specs.definitions import load_definitions
+from app.agent_runtime.primitives import GateVerdict
 from app.agent_specs.contexts import build_context
+from app.agent_specs.definitions import load_definitions
 from app.agent_specs.guardian_contracts import (
     MENTOR_REPAIR_ID,
     MENTOR_REVIEW_ID,
     MENTOR_WORKFLOW_ID,
     _sections_schema,
 )
-from app.agent_specs.runtime import GateDecision, run_operation
+from app.agent_specs.runtime import run_operation
 from app.infrastructure.ai import components
 from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
@@ -97,7 +98,7 @@ def run_mentor_review(
         )
         state["branch"] = "finish"
         if raw is None:
-            return GateDecision("deny", "review_unavailable")
+            return GateVerdict(verdict="deny", reason_code="review_unavailable")
         rows = {row["id"]: row for row in raw["rows"]}
         missing = sorted(set(current) - rows.keys())
         unexpected = sorted(rows.keys() - set(current))
@@ -107,7 +108,7 @@ def run_mentor_review(
             "duplicate": len(rows) != len(raw["rows"]),
         }
         if len(rows) != len(raw["rows"]) or unexpected or (repair_enabled and missing):
-            return GateDecision("deny", "review_part_ids_mismatch")
+            return GateVerdict(verdict="deny", reason_code="review_part_ids_mismatch")
         state["part_review"] = {
             "coverage_complete": raw["coverage_complete"],
             "rows": raw["rows"],
@@ -132,13 +133,13 @@ def run_mentor_review(
             )
             if targets:
                 state["branch"] = "repair"
-        return GateDecision(
-            "allow"
+        return GateVerdict(
+            verdict="allow"
             if raw["coverage_complete"]
             and not missing
             and all(row["status"] == "pass" for row in rows.values())
             else "deny",
-            "review_completed",
+            reason_code="review_completed",
         )
 
     def repair(state):

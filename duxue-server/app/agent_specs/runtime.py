@@ -7,11 +7,11 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import ContextVar, copy_context
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from langgraph.graph import END, START
 
+from app.agent_runtime.primitives import GateVerdict
 from app.agent_specs.execution_trace import record_workflow_execution
 
 if TYPE_CHECKING:
@@ -24,16 +24,6 @@ def notify_node_started(node_id: str) -> None:
     listener = node_started.get()
     if listener is not None:
         listener(node_id)
-
-
-@dataclass(frozen=True)
-class GateDecision:
-    verdict: str
-    reason_code: str
-
-    def __post_init__(self):
-        from app.agent_specs.verdicts import GateVerdict
-        GateVerdict(verdict=self.verdict, reason_code=self.reason_code)
 
 
 @record_workflow_execution
@@ -129,7 +119,7 @@ def execute_workflow(
                     result = completed(data if data is not None else {})
                 result = validate_result(result)
             if node.kind == "gate":
-                if not isinstance(result, GateDecision) or result.verdict not in {"allow", "deny", "unknown"}:
+                if not isinstance(result, GateVerdict) or result.verdict not in {"allow", "deny", "unknown"}:
                     raise ValueError(f"{spec.id}: invalid Gate verdict {node_id}")
                 if result.verdict == "unknown" and node_id not in (allow_unknown_gates or set()) and (node.ref or "") not in (allow_unknown_gates or set()):
                     raise ValueError(f"{spec.id}: Gate {node_id} returned unknown")
@@ -192,7 +182,7 @@ def execute_workflow(
                 parent = recorder()
                 children = {target: Recorder() for target in targets} if parent is not None else {}
 
-                def _run_branch(target_id: str):
+                def _run_branch(target_id: str, children=children, parent=parent):
                     capture = children[target_id].capture() if parent is not None else nullcontext()
                     with capture:
                         return _run_node(target_id)

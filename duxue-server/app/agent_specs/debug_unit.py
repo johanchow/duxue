@@ -72,48 +72,95 @@ def run_unit(kind, target, case):
         if isinstance(spec.prompt, DynamicPrompt):
             user = spec.prompt.render(user)
         return invoke_json_component(spec=spec, user=user)
-    if kind == "gate" and target == "delivery.student_text":
-        from app.application.gates.delivery import approved_text
+    if kind == "gate":
+        from app.application.gates.observation import gate_error
+        from app.infrastructure.ai.errors import ModelGatewayError
 
-        return {
-            "allowed": approved_text(
-                case["answer"], case["question"], case.get("window", [])
-            )
-        }
-    if kind == "gate" and target == "delivery.worksheet":
+        try:
+            return _debug_gate(target, case)
+        except (TimeoutError, ModelGatewayError) as exc:
+            return {"allowed": False, **gate_error(exc).model_dump()}
+    raise ValueError("unknown debug target")
+
+
+def _debug_gate(target, case):
+    from app.application.gates.catalog import STUDENT_TEXT, WORKSHEET
+
+    if target == STUDENT_TEXT.id:
+        from app.application.gates.delivery import review_text
+
+        decision = review_text(case["answer"], case["question"], case.get("window", []))
+        return {"allowed": decision.verdict == "allow", **decision.model_dump()}
+    if target == WORKSHEET.id:
         from app.agent_specs.worksheet_review import ArithmeticPage, MixedPage
-        from app.application.services.tutoring.worksheet_delivery import review_page
+        from app.application.services.tutoring.worksheet_delivery import (
+            review_worksheet,
+        )
         from app.bootstrap.math_engine import math_engine
         from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
 
         schema = MixedPage if "responses" in case["page"] else ArithmeticPage
-        receipt = []
-        text = review_page(
+        decision = review_worksheet(
             schema.model_validate(case["page"]),
             image=case["image"],
             question=case["question"],
-            previous={},
             engine=math_engine(),
             judge=QwenLeakJudge(bounded_review=True),
-            receipt=receipt,
         )
-        return {"allowed": bool(text), "receipt": receipt, "text": text}
+        return {
+            "allowed": decision.verdict == "allow",
+            **decision.model_dump(mode="json"),
+            "coverage": decision.coverage,
+        }
     raise ValueError("unknown debug target")
 
 
 def main():
-    from app.agent_specs.release_runtime import WorkingDraftRuntime, configured_runtime
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("component", "tool", "gate"))
-    parser.add_argument("target")
-    parser.add_argument("case", type=Path)
+    parser.add_argument("kind", choices=("component", "tool", "gate", "gates"))
+    parser.add_argument("target", nargs="?")
+    parser.add_argument("case", type=Path, nargs="?")
     parser.add_argument(
         "--snapshot",
         type=Path,
         help="Use a verified local export, without contacting Admin",
     )
     args = parser.parse_args()
+    if args.kind == "gates":
+        from app.application.gates.catalog import DELIVERY, POLICIES
+
+        if args.case:
+            parser.error("gates [id] does not accept a case")
+        entries = [
+            {**asdict(spec), "layer": layer}
+            for layer, specs in (("policy", POLICIES), ("delivery", DELIVERY))
+            for spec in specs
+            if not args.target or args.target == spec.id
+        ]
+        if not entries:
+            parser.error("unknown gate")
+        if args.snapshot:
+            from app.agent_specs.configuration import compile_snapshot
+
+            _, compiled = compile_snapshot(args.snapshot)
+            for entry in entries:
+                if entry["component"]:
+                    unit, index = compiled.catalog.component(entry["component"])
+                    entry["configured_model"] = unit.models[index].model_dump(
+                        include={
+                            "name",
+                            "thinking_effort",
+                            "timeout_ms",
+                            "max_output_tokens",
+                        }
+                    )
+                    entry["unit_id"] = unit.id
+        print(json.dumps(entries, ensure_ascii=False, indent=2))
+        return
+    if not args.case:
+        parser.error("target and case are required")
+    from app.agent_specs.release_runtime import WorkingDraftRuntime, configured_runtime
+
     case = json.loads(args.case.read_text(encoding="utf-8"))
     trace = Recorder()
     if args.kind != "tool" or args.snapshot:

@@ -53,17 +53,6 @@ SAFE_BASE_TOOLS: frozenset[str] = frozenset(
     }
 )
 
-# 4 education-specific mandatory gates (generic content safety relies on upstream provider APIs).
-EDU_MANDATORY_GATES: frozenset[str] = frozenset(
-    {
-        "tutoring.answer_protection",
-        "ward.anti_ghostwriting",
-        "artifact.verification_honesty",
-        "media.script_sandbox_prerun",
-    }
-)
-
-
 @dataclass(frozen=True)
 class RolePolicyDecision:
     role: AgentRole

@@ -212,12 +212,18 @@ flowchart LR
 
 ### 4.1 策略检查与显式业务审核分工
 
-- **`agent.policy`（`GateRunner`）**：只承担角色权限、路由约束与写前授权（`RolePolicy` 锁定的 `mandatory_gates` + Skill 的 `required_gates`），绝不以“路由通过”或“回复非空”冒充内容审核通过。
-- **`agent.check`（显式业务审核）**：由各交付路径直接调用真实核验组件，并通过 [observation.py](../../duxue-server/app/application/gates/observation.py) 统一记录 `verdict / reason_code`：
-  - **学生纯文本直答**：[gates/delivery.py](../../duxue-server/app/application/gates/delivery.py) 的 `approved_text()`（`delivery.student_text`，`4.0s` 硬预算，独立 `QwenLeakJudge(bounded_review=True)`，关闭 thinking；不过审或超时直接返回 `UNVERIFIED`，堵死新对话首轮误分类泄答）。
-  - **学生整页作业核对**：[services/tutoring/worksheet_delivery.py](../../duxue-server/app/application/services/tutoring/worksheet_delivery.py) 的 `review_page()`（`delivery.worksheet`）：`MathVerification` 批量复算 → 独立视觉 Judge（`16s` 预算）核验原图并输出 `approved_rows` → 固定模板 `_render_checked()` 只渲染获准行，无自由文本二次泄题风险。
-  - **学生单题复杂辅导**：[services/tutoring/tutor_loop.py](../../duxue-server/app/application/services/tutoring/tutor_loop.py) 的 `tutoring.exit_gate`（教学授权 + 文本/视觉独立泄露审）。
-  - **成人产物与课件**：`artifact.verification_honesty` 与课件沙箱实测。
+[Gate 目录](../../duxue-server/app/application/gates/catalog.py) 在代码中声明四个主循环策略和三个学生交付出口。[GateSpec](../../duxue-server/app/agent_runtime/gate_definition.py) 固定 ID、中文标题、用途、实现类型、模型组件和失败策略。目录只提供元数据，不持有请求对象，也不推导调用顺序。专业工具内部节点仍由各自的执行定义描述。
+
+| 调用位置 | 绑定和执行时机 | 返回契约 |
+| --- | --- | --- |
+| [策略执行器](../../duxue-server/app/agent_runtime/gates.py) `agent.policy` | 每次请求通过 `policy_runner(handlers)` 绑定当前角色和资源。角色必经项与已经加载的 Skill 要求取并集，写入和回复前按阶段检查 | `handler(phase, candidate)` 的布尔值、`GateVerdict` 或 `GateOutcome` 归一到当前 Gate 的执行策略。缺失、超时、异常、返回身份不符均记为 `unknown`，受保护操作阻断 |
+| [直答](../../duxue-server/app/application/gates/delivery.py) `delivery.student_text` | `approved_text` 显式调用 `@gate(STUDENT_TEXT)` 标记的 `review_text`。使用 `tutoring.text-review`，关闭 thinking，预算 4 秒 | 仅明确放行后交付原文 |
+| [整页](../../duxue-server/app/application/services/tutoring/worksheet_delivery.py) `delivery.worksheet` | 批量复算、有可核验证据后调用 `@gate(WORKSHEET)` 标记的 `check_rows`。使用 `tutoring.leak-judge` 核验原图，预算 16 秒 | `WorksheetVerdict` 携带固定模板和计数。只渲染合法的 `approved_rows`，部分通过记为 `allow` 和 `coverage=partial` |
+| [复杂辅导](../../duxue-server/app/application/services/tutoring/tutor_loop.py) `tutoring.exit_gate` | `vet` 显式组合教学授权、数学、文本和视觉检查。`observe_exit` 复用已有 Span，覆盖提前返回 | 业务继续使用 `Vetting`。出口记录通过、明确违规或审核不可用，子检查保留原始结果 |
+
+[裁决类型](../../duxue-server/app/agent_runtime/primitives.py) 统一为 `GateVerdict(verdict=..., reason_code=...)`，包括专业工作流的 Gate 节点。三种裁决为 `allow / deny / unknown`，实际能否继续由执行策略决定。处理函数无法覆盖执行器的安全级别和失败策略。成人产物授权通过后，仍由课件工具独立执行真实沙箱核验。
+
+新增交付审核时，在目录声明并加入 `DELIVERY`，在实际校验函数上使用 [`@gate`](../../duxue-server/app/application/gates/observation.py)，由业务入口显式调用。已有审核 Span 直接复用。装饰器保留业务参数和异常处理路径，导入模块不会注册全局处理函数。增加策略项时加入 `POLICIES`，在对应入口绑定处理函数，并补齐缺失、拒绝、超时和放行用例。
 
 ### 4.2 题项级教学授权与同步部分交付
 
@@ -344,11 +350,15 @@ sequenceDiagram
 
 ```bash
 cd duxue-server
+.venv/bin/python -m app.agent_specs.debug_unit gates
+.venv/bin/python -m app.agent_specs.debug_unit gates delivery.student_text --snapshot tests/fixtures/mathstage-admin.json
 .venv/bin/python -m app.agent_specs.debug_unit component edu.main-agent path/to/case.json
 .venv/bin/python -m app.agent_specs.debug_unit tool math.compute path/to/case.json
 .venv/bin/python -m app.agent_specs.debug_unit gate delivery.student_text path/to/case.json
 .venv/bin/python -m app.agent_specs.debug_unit gate delivery.worksheet path/to/case.json
 ```
+
+`gates [id]` 只读代码目录，无需 Admin 或模型密钥。指定 `--snapshot` 可校验本地导出并查看 Judge 的模型、thinking 和超时配置，示例使用测试夹具。`gate` 单测入口支持直答和整页两条独立路径，默认读取本机测试草稿，也可指定 `--snapshot`。直答样本包含 `question`、`answer` 和可选 `window`，整页样本包含 `question`、`page` 和 `image`。实际调用以 `models` 输出为准，剩余预算可能缩短超时。
 
 **Langfuse Trace 排查速查**：按会话找到根 `agent.turn`，沿关键路径对照以下观测项（父子与并行 Span 不可直接相加）：
 

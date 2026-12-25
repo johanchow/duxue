@@ -15,7 +15,6 @@ from dataclasses import dataclass, field, replace
 
 from pydantic import ValidationError
 
-from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.execution_trace import transition
 from app.agent_specs.static_tools import static_tool_result
@@ -52,6 +51,7 @@ from app.application.services.tutoring.tutor_visual import (
     describe,
 )
 from app.contexts.tutoring.domain.tutor_permit import TutorPermit
+from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.infrastructure.ai.errors import ModelGatewayError, ModelTimeBudgetExceeded
 from app.infrastructure.ai.prompts import render_fragment
 from app.infrastructure.observability.telemetry import (
@@ -608,7 +608,8 @@ def vet_candidate(
     reused_text_vetting: Vetting | None = None,
 ) -> Vetting:
     """Run the configured authority, math, text and optional visual Gates via tutoring-vet."""
-    from app.agent_specs.runtime import GateDecision, run_operation
+    from app.agent_runtime.primitives import GateVerdict
+    from app.agent_specs.runtime import run_operation
 
     images_list = list(judge_images or [])
     effective_summary = _prepare_vet_problem_summary(candidate, problem_summary, images_list)
@@ -617,7 +618,7 @@ def vet_candidate(
     review_id = review_workflow_id(catalog.specs)
     parallel_topology = has_parallel_vet(catalog)
 
-    def authority(state: dict) -> GateDecision:
+    def authority(state: dict) -> GateVerdict:
         with agent_step_span("check", "tutoring.authority") as span:
             verdict, flags = _evaluate_authority(
                 candidate, permit=permit, judge_images=images_list, grade_stage=grade_stage,
@@ -629,7 +630,7 @@ def vet_candidate(
         if verdict.ok and flags:
             record_tutor_shape_lint(act=candidate.act, flags=flags)
         if not verdict.ok:
-            return GateDecision("deny", verdict.reason or "authority_denied")
+            return GateVerdict(verdict="deny", reason_code=verdict.reason or "authority_denied")
 
         # When running the declarative parallel tutoring-vet workflow, local math ledger validation
         # executes here before fanning out to independent LLM Judges.
@@ -643,7 +644,7 @@ def vet_candidate(
                 ledger.validate(candidate.math_claims)
             except Exception:  # noqa: BLE001 - invalid local math claims short-circuit before LLM Judges
                 state["local_math_failed"] = True
-                return GateDecision("deny", "math_check_failed")
+                return GateVerdict(verdict="deny", reason_code="math_check_failed")
             state["needs_math_review"] = (
                 needs_semantic_math and getattr(leak_judge, "check_math", None) is not None
             )
@@ -659,9 +660,9 @@ def vet_candidate(
         if state["joint_math_review"]:
             state["needs_math_review"] = False
         state["needs_visual_review"] = bool(verdict.needs_leak_check and visual_text_init is not None)
-        return GateDecision("allow", "ok")
+        return GateVerdict(verdict="allow", reason_code="ok")
 
-    def math_consistency(state: dict) -> GateDecision:
+    def math_consistency(state: dict) -> GateVerdict:
         with agent_step_span("check", MATH_NODE) as math_span:
             check = getattr(leak_judge, "check_math", None)
             checked = None
@@ -688,12 +689,12 @@ def vet_candidate(
             )
         state["math_reviewed"] = True
         state["math_checked"] = checked
-        return GateDecision(
-            "allow" if checked is True else "deny",
-            "ok" if checked is True else "math_check_failed" if checked is None else "math_inconsistent",
+        return GateVerdict(
+            verdict="allow" if checked is True else "deny",
+            reason_code="ok" if checked is True else "math_check_failed" if checked is None else "math_inconsistent",
         )
 
-    def text_leak(state: dict) -> GateDecision:
+    def text_leak(state: dict) -> GateVerdict:
         if reused_text_vetting is not None:
             state["text_leaks"] = False
             state["leak_reason"] = None
@@ -701,7 +702,7 @@ def vet_candidate(
             state["visual_feedback"] = reused_text_vetting.visual_feedback
             if reused_text_vetting.verdict is not None:
                 state["turn_answer_protected"] = reused_text_vetting.verdict.answer_protected
-            return GateDecision("allow", "ok")
+            return GateVerdict(verdict="allow", reason_code="ok")
 
         record_tutor_fact_gate(outcome=fact_gate(candidate) or "short_fact_reviewed")
         summary = effective_summary
@@ -748,13 +749,13 @@ def vet_candidate(
         if text_leaks is False and isinstance(result, dict) and type(result.get("answer_protected")) is bool:
             state["turn_answer_protected"] = result["answer_protected"]
 
-        return GateDecision(
-            "allow" if text_leaks is False else "deny",
-            "ok" if text_leaks is False else
+        return GateVerdict(
+            verdict="allow" if text_leaks is False else "deny",
+            reason_code="ok" if text_leaks is False else
             "leak_check_failed" if text_leaks is None else "leak_detected",
         )
 
-    def visual_leak(state: dict) -> GateDecision:
+    def visual_leak(state: dict) -> GateVerdict:
         result = _check_visual_leak(leak_judge, visual_text_init, task_title, effective_summary,
                                     photo=candidate.visual if isinstance(candidate.visual, SearchPhoto) else None)
         # Write isolated visual-branch key (safe during parallel fan-out).
@@ -762,9 +763,9 @@ def vet_candidate(
         if not parallel_topology and result is not False:
             state["visual"] = None
             state["dropped"] = "visual_leak_check_failed" if result is None else "visual_leak_detected"
-        return GateDecision(
-            "allow" if result is False else "deny",
-            "ok" if result is False else ("visual_leak_check_failed" if result is None else "visual_leak_detected"),
+        return GateVerdict(
+            verdict="allow" if result is False else "deny",
+            reason_code="ok" if result is False else ("visual_leak_check_failed" if result is None else "visual_leak_detected"),
         )
 
     def complete(state: dict) -> Vetting:
@@ -928,7 +929,10 @@ def run_tutor_turn(
     def vet(candidate: TutorTurnCandidate, *, checking_stage: str,
             reuse_text_vetting: Vetting | None = None) -> Vetting:
         notify_node_started(checking_stage)
-        with agent_step_span("check", "tutoring.exit_gate") as span:
+        from app.application.gates.catalog import TUTOR_EXIT
+        from app.application.gates.observation import observe_exit
+
+        with agent_step_span("check", TUTOR_EXIT.id) as span, observe_exit(span) as finish:
             set_observation_payload(span, input={
                 "candidate": candidate.model_dump(mode="json"), "permit": permit.as_context(),
                 "task_title": task_title, "problem_summary": problem_summary,
@@ -978,6 +982,7 @@ def run_tutor_turn(
                         if math_span is not None:
                             set_observation_payload(math_span, output={"semantic_review": needs_semantic_math, "math_consistent": checked})
                         if checked is not True:
+                            finish("math_check_failed" if checked is None else "math_inconsistent")
                             return Vetting(candidate, None, "math_check_failed" if checked is None else "math_inconsistent",
                                            "math_inconsistent")
                 if explicit_calls:
@@ -1009,7 +1014,7 @@ def run_tutor_turn(
                 raw_problem_summary=problem_summary,
                 reused_text_vetting=reuse_text_vetting,
             )
-            span.set_attribute("agent.check.result", "rejected" if result.failure else "pass")
+            finish(result.failure)
             if result.failure:
                 span.set_attribute("tutor.failure", result.failure)
             if result.leak_reason:
@@ -1106,9 +1111,9 @@ def run_tutor_turn(
                 if evidence.conclusion != "not_checking":
                     tools.verified_feedback = None
                     statuses = [q._calculation_status for q in evidence.questions if q.calculation]
-                    if statuses and all(status in ("unavailable", "timeout", "resource_limit") for status in statuses):
-                        if len(statuses) == len(evidence.questions):
-                            return proposal, Vetting(candidate, None, "worksheet_unavailable")
+                    if (statuses and len(statuses) == len(evidence.questions)
+                            and all(status in ("unavailable", "timeout", "resource_limit") for status in statuses)):
+                        return proposal, Vetting(candidate, None, "worksheet_unavailable")
                     notify_node_started(checking_stage)
                     from app.application.services.tutoring.image_review import (
                         review_problem,
