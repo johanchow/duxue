@@ -195,15 +195,15 @@ erDiagram
 |---|---|---|---|
 | **T0 直答** | 事实、词义、读音，无推理层次 | 不建档案 | 0 |
 | **T1 标准** | 常规计算与中等题 | 单路求解 + 确定性工具核验锚点 | 低，多数可赶上首轮预算 |
-| **T2 难题** | 高考解答题、压轴题、T1 未通过 | 题库检索 + 多路求解取共识 + 工具交叉验证 + 采分点 | 高，异步 |
+| **T2 难题** | 高考解答题、压轴题、高风险推理 | 题库检索 + 异构双路并发求解取共识 + 工具交叉验证 + 采分点 | 高，异步 |
 | **T3 超出能力** | T2 仍不一致、关键条件读不清 | 不产出可判定结论 | — |
 
-升级规则：
+分档与回退规则（现行代码位于 `app/application/tools/workflows/problem_solving/`，对外以 `@tool` 专业流程 `problem.solve_and_verify` 注册，完整流程图与 Admin T0/T1/T2 策略矩阵见 [design-agent.md §3.1](design-agent.md#31-解题与核验--problemsolve_and_verify)）：
 
-- 起步分档由一次轻量分类给出（复用现有 `depth` 判断，并补学科与题型）；事前分类可能出错，**升级以实际验证结果为准**。
-- T1 出现以下任一情况即升 T2：锚点核验未通过、引擎返回 `unknown` 且该里程碑属可计算类型、模型自报不确定。
-- T2 多路结论不一致或关键锚点仍无法核验，状态置为 `low_confidence`，Tutoring 按 T3 行为处理。
-- 分档、升级原因和耗时写入 `evidence`，供评测按档统计。
+- 起步分档由轻量分类或调用方风险线索给出；**T1 与 T2 彻底分轨，取消 T1→T2 自动升级**。
+- T1 锚点被确定性引擎 `contradicted` 证伪时切异构备用路线并按需复读原图；仍未通过置 `low_confidence`（不因单次超时自动升 T2；确需更高档时重新授权预算与派发）。
+- T2 双路结论不一致或关键锚点仍无法核验，状态置为 `low_confidence`，Tutoring 按 T3 行为处理。
+- 分档、原因和耗时写入 `evidence`，供评测按档统计。
 
 #### 4.2.1 统一题目分类模型（`ProblemProfile`）与核验路由策略（`VerificationRoutingPolicy`）
 
@@ -270,7 +270,7 @@ erDiagram
 |---|---|---|---|---|
 | `RequestSolve` | Tutoring Application（新题受理阶段） | 本地短事务；幂等键 `fingerprint + scope + owner_ward_id` | 命中 `ready`/`low_confidence` 或未过期 `pending` 直接返回；未命中创建 `ProblemDossier.create_pending(scope="ward")`（租约 90s）或对过期租约 `renew_lease()`，提交后投递 `solving` 队列 | 入队异常不影响当轮辅导，租约到期后下次请求自动抢占重算 |
 | `ConfirmStem` | Tutoring Application（学生确认或纠正模糊题面） | 本地短事务；校验 `owner_ward_id == ward_id` | 加载 `ProblemDossier.confirm_stem()`，递增 `stem_version`、重算 `fingerprint`、置回 `pending` 并重投递 `solving` 队列 | 越权抛 `PermissionError`；不存在抛 `ValueError` |
-| `ExecuteDossierSolve` | `solving` Celery Worker 适配器（`duxue.solve_problem_dossier`） | 模型与引擎调用在事务外完成；落库为本地短事务 | 执行 T1 单路求解 + `verify_milestone_anchor` 等价校验；未过升 T2 执行高风险图片独立复读 + 2 路异构解法共识（`T2_algebraic` / `T2_alternative`），调用 `complete_solve()` 或 `mark_failed()` | 超预算或不一致置 `low_confidence`（绝不无限重试）；Worker 崩溃由 `lease_until` 超时自愈 |
+| `ExecuteDossierSolve` | `solving` Celery Worker 适配器（`duxue.solve_problem_dossier`） | 模型与引擎调用在事务外完成；落库为本地短事务 | 按分档执行 T1 单路（证伪切备用）或 T2 高风险图片按需复读 + 2 路异构并发解法共识（`T2_algebraic` / `T2_alternative`），调用 `complete_solve()` 或 `mark_failed()` | 超预算或不一致置 `low_confidence`（绝不无限重试）；Worker 崩溃由 `lease_until` 超时自愈 |
 
 **Trigger → Application → Domain → Event/Query Matrix：**
 
@@ -283,7 +283,7 @@ erDiagram
 受权 Query 与无持久化求解复用：
 - `GetProblemDossier(ward_id, dossier_id)`：校验 `scope == "bank"` 或 `owner_ward_id == ward_id` 后返回辅导只读投影（路线、里程碑、锚点、采分点、置信度，合并传入的该学生个人 `milestone_progress`），不含原始求解草稿；`TutoringProblem` 仅存 `dossier_id` 与该学生自己的 `milestone_progress`。
 - `GetProblemDossier.find_bank_ready(stem)`：按新旧指纹定位候选，用存储的题面重新计算新版指纹比对，只读查询 `scope == "bank"` 且 `status == "ready"` 的全局公共题库档案，绝不读取任何 `scope == "ward"` 的学生私有档案。
-- `solve_and_verify_problem(...) -> VerifiedSolution`：抽离在数据库事务外运行的纯求解与核验内核（T1 单路锚点核验 $\rightarrow$ 按 `DossierConfidencePolicy` 升 T2 双路异构共识与图片复读），由持久化 `ExecuteDossierSolveCommand` 与无数据库写入的 [Guardian 导师视角解析](domain-conversation.md) 同源复用。
+- `solve_and_verify_problem(...) -> VerifiedSolution`：抽离在数据库事务外运行的纯求解与核验内核（按分档策略执行 T1 单路/备用或 T2 双路异构共识与按需复读），由持久化 `ExecuteDossierSolveCommand`、专业工具 `problem.solve_and_verify` 与无数据库写入的 [Guardian 导师视角解析](domain-conversation.md) 同源复用。
 
 ### 5.2 题组
 

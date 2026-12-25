@@ -6,10 +6,10 @@
 
 | 要改的东西 | 先读 |
 |---|---|
-| Workflow 节点与边、Agent / Gate / Tool 定义、Prompt、模型参数、工具绑定、执行次数上限 | [Agent 与 Workflow 配置设计](../docs/technical/design-agent.md) |
-| 草稿、校验、发布、回滚、隔离调试 | [配置管理台设计](../docs/technical/design-admin.md) |
-| 本机怎么加载配置、离线评测冻结哪一版、单测夹具怎么更新 | [配置入口](agent_specs/README.md) |
-| 当前运行图长什么样 | [现状流程图](../docs/technical/agent-flow-current.md)。它是导出视图，不是配置来源 |
+| 主循环、Git Skill、`@tool` 定义、2 个专业流程、Prompt、模型参数、显式审核与预算控制 | [Agent 运行时与配置设计](../docs/technical/design-agent.md) |
+| 草稿、校验、发布、回滚、模型与分档策略管理 | [配置管理台设计](../docs/technical/design-admin.md) |
+| 本机怎么加载配置、单点独立调试、离线评测冻结哪一版、单测夹具怎么更新 | [配置入口](agent_specs/README.md) |
+| 专业流程运行图长什么样 | [Agent 设计 §三](../docs/technical/design-agent.md#三两个代码定义的专业流程)（`problem.solve_and_verify` 与 `courseware.create_or_revise`） |
 | 分层、表、API、队列、测试目录 | [服务端设计](../docs/technical/design-server.md)；Context 清单以 [DDD 概览](../docs/technical/ddd-overview.md) 为准 |
 | 某个 Context 的业务不变量 | 下表对应的 `domain-*.md` |
 | 答疑质量、数据集、发布阈值 | [离线评测设计](../docs/technical/eval-offline.md) |

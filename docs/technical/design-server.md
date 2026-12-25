@@ -17,12 +17,13 @@ duxue-server/
 │   ├── api/                     # Interface：HTTP/SSE/WebSocket、DTO、依赖、路由装配
 │   │   └── v1/                  # system、identity、device_ingestion、study、evaluation、memory、conversations、artifacts、behavior routers
 │   ├── presentation/            # 跨入口的展示适配与视觉资产，独立于 HTTP 和领域模型
-│   ├── agent_runtime/           # 纯 Agent 运行时内核（零业务逻辑）：primitives / loop / graph / gates / registry / trace / config_plane
+│   ├── agent_runtime/           # 纯 Agent 运行时内核（零业务逻辑）：primitives / loop / gates / registry / tool_definition / budget / read_batch / trace
 │   ├── application/             # 应用编排与用例层
-│   │   ├── agent_entry/         # 对话总控台（Coordinator）与代码锁定的 RolePolicy
-│   │   ├── tools/               # registry.py、atomic/、workflows/
+│   │   ├── agent_entry/         # 对话总控台（Coordinator / TurnRunner）与代码锁定的 RolePolicy
+│   │   ├── skills/              # Git 维护的 5 个场景 Skill（<name>/SKILL.md）与加载器
+│   │   ├── tools/               # registry.py、catalog.py、atomic/（@tool 声明与实现）、workflows/（仅 problem_solving 与 courseware）
 │   │   ├── services/            # 答疑、创作、工作台、观察与通话服务
-│   │   ├── gates/               # 学生文本、视觉与数学审核
+│   │   ├── gates/               # 学生文本、视觉、数学审核与埋点
 │   │   ├── commands/            # 短事务写用例（操作 Domain 聚合根并落库）
 │   │   ├── queries/             # CQRS 读模型查询
 │   │   └── ports/               # 领域/应用抽象端口
@@ -43,7 +44,7 @@ duxue-server/
 └── tests/
 ```
 
-> **单向依赖铁律**：`application/agent_entry`、`application/tools` 与 `application/services` 调用 `agent_runtime` 与 `application/commands`；`agent_runtime` 严禁依赖任何业务 `contexts/*` 或 `application/tools/*`；`contexts/*/domain` 严禁依赖 `agent_runtime` 或任何 AI SDK。Agent 引擎、Admin 声明式图纸与业务积木的协作图唯一归属 [design-agent.md](design-agent.md#21-运行架构引擎--图纸--业务积木)。
+> **单向依赖铁律**：`application/agent_entry`、`application/skills`、`application/tools`、`application/gates` 与 `application/services` 调用 `agent_runtime` 与 `application/commands`；`agent_runtime` 严禁依赖任何业务 `contexts/*` 或 `application/tools/*`；`contexts/*/domain` 严禁依赖 `agent_runtime` 或任何 AI SDK。Agent 引擎、配置边界与运行数据流唯一归属 [design-agent.md](design-agent.md#21-运行架构引擎--图纸--业务积木)。
 
 ### 产物表现层
 

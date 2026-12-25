@@ -527,3 +527,5 @@
 - 2026-12-25　OBSERVATION_TEST_POSTGRES=1 会让 tests/conftest.py 的 db_engine 变为已开启事务的 Connection。仅在观察专项启用。清空记录的独立会话与旧迁移的 begin() 需要独立 Engine，在一次性 PostgreSQL 上分别复核。旧迁移 27 依赖历史 self_reviews 表。
 
 - 2026-12-25　[单项调试](../../docs/technical/design-agent.md#独立调试与慢请求定位)的计算、裁图不应触发服务端 settings 初始化。模型调用和 ORM 依赖延迟到需要它们的路径。显式导出快照校验失败时停止，不联系 Admin。学生审核槽位绑定教学契约，不能依赖某份 Skill 副本是否存在。当前发布仍含旧工具名，工作草稿 revision 10 可编译，不应绕过权限上限加载旧发布。
+
+- 2026-12-25　技术文档单源收口：`docs/technical/agent-flow-current.md` 与 `docs/technical/proposal-edu-agent-runtime.md` 已合并入 [design-agent.md](../../docs/technical/design-agent.md) 并删除；同步更新 `design-server.md`、`domain-problem-solving.md`、`observability.md`、`topic-edu-agent-evolution.md`、根与服务端 `AGENTS.md`、`.github/workflows/server-ci.yml` 及 `test_catalog.py`（23 passed）。

@@ -82,7 +82,7 @@ duxue/                          # 项目根目录
 | 文档 | 路径 | 内容摘要 |
 |------|------|---------|
 | 服务端 Agent 导航 | [`duxue-server/AGENTS.md`](duxue-server/AGENTS.md) | 服务端改动该读哪份设计、配置与代码的边界、测试和联调验收 |
-| Agent 与 Workflow 配置 | [`docs/technical/design-agent.md`](docs/technical/design-agent.md) | Workflow / Agent / Gate / Tool 契约；Admin 是可编辑配置的唯一事实源 |
+| Agent 运行时与配置设计 | [`docs/technical/design-agent.md`](docs/technical/design-agent.md) | 统一主循环、Git `SKILL.md`、`@tool` 单源声明、2 个代码定义专业流程、显式业务审核、预算控制与本地调试；Admin 负责模型槽位与可调策略 |
 | 服务端详细设计 (No-Tenant) | [`docs/technical/design-server.md`](docs/technical/design-server.md) | 分层实现、无租户模型与直连绑定、数据库 ER 图、会话即时分析与伴学记忆引擎 |
 | 学习执行 Domain 设计 | [`docs/technical/domain-study.md`](docs/technical/domain-study.md) | StudySession 计时与完成、Sprint 主动专注挑战、`GetWardFocusState` 与 `HelpOffer` |
 | 辅导答疑 Domain 设计 | [`docs/technical/domain-tutoring.md`](docs/technical/domain-tutoring.md) | Ward 作业强护栏：答案状态红线、TutoringTurnLoop、发音 act、表达与结构化 `visual` 配图、联网检索及解题凭证 |
