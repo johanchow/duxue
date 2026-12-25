@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 from app.agent_specs.education_workspace import SkillChoice
-from app.application.agent_entry.selected_skill import run_adult_composite_turn
+from app.application.agent_entry.adult_turn import run_adult_composite_turn
 from app.application.commands import grading_jobs as jobs
 from app.infrastructure.persistence.models import (
     ConversationThread,

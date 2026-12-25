@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 
 
@@ -11,7 +10,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('command', choices=('export', 'show', 'validate', 'preflight'))
     parser.add_argument('agent', nargs='?')
+    parser.add_argument("--probe-worksheet", action="store_true", help="预检时用合成作业调用一次真实图片审核")
     args = parser.parse_args()
+    if args.probe_worksheet and args.command != "preflight":
+        parser.error("--probe-worksheet requires preflight")
     if args.command == 'preflight':
         from app.agent_specs import release_runtime
         from app.bootstrap.settings import (
@@ -21,18 +23,25 @@ def main():
         validate_overrides()
         candidate = release_runtime.configured_runtime()
         # A maintenance release must verify the live Admin, not a previous snapshot.
-        if os.getenv("AGENT_PREFLIGHT_REQUIRE_LIVE") != "1":
-            candidate.restore_cache()
         candidate.tick(acknowledge=False)
         if candidate.current is None:
             reason = candidate.failure_code or 'unavailable'
             raise RuntimeError(f'Admin配置不可用 ({reason})')
-        from app.application.capabilities.tutoring.image_review import (
+        from app.application.services.tutoring.image_review import (
             require_configuration,
         )
 
-        require_configuration(candidate.current[0]['bundle'])
-        print('Admin配置已验证：' + candidate.current[1].digest)
+        record, compiled = candidate.current
+        require_configuration(record["bundle"])
+        if args.probe_worksheet:
+            from app.agent_specs.judge_preflight import probe_worksheet
+
+            probe_worksheet(compiled)
+        kind = record.get("kind", "release")
+        version = record.get("revision") if kind == "draft" else record.get("generation")
+        print(f"Admin配置来源 {kind} {record['id']} version={version}")
+        # Machine-readable digest consumed by scripts/deploy-cn.sh.
+        print("Admin配置已验证：" + compiled.digest)
         return
     from app.agent_specs.catalog import load_catalog, render_mermaid
     catalog = load_catalog()

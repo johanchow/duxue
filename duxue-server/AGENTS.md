@@ -50,15 +50,17 @@
 
 各核心目录硬边界（新增与重构代码必须对号入座，不得混放）：
 
-- `app/agent_runtime/`：纯 Agent 运行时内核（零业务逻辑，严禁 import `contexts/*` 或 `capabilities/*`），统一持有 `primitives.py`（`AgentResult` / `ToolResult` + `ToolErrorCode` / `GateVerdict` + `GatePolicy`）、`loop.py`、`graph.py`、`gates.py`、`registry.py`、`trace.py` 与 `config_plane/`（Admin 快照加载、Schema 校验与调试沙箱；不是第二份可编辑流程）
+- `app/agent_runtime/`：纯 Agent 运行时内核（零业务逻辑，严禁 import `contexts/*` 或 `application/tools/*`），统一持有 `primitives.py`（`AgentResult` / `ToolResult` + `ToolErrorCode` / `GateVerdict` + `GatePolicy`）、`loop.py`、`graph.py`、`gates.py`、`registry.py`、`trace.py` 与 `config_plane/`（Admin 快照加载、Schema 校验与调试沙箱；不是第二份可编辑流程）
 - `app/application/agent_entry/`：对话总控台（`Coordinator`）与代码锁定的 `RolePolicy`（鉴权、FocusGuard、角色白名单裁剪、装配并驱动 `agent_runtime/loop.py`）
-- `app/application/capabilities/<业务>/`：按业务能力垂直内聚的 Python 积木（`tutoring/`、`courseware/`、`creative/`、`workspace/`、`observation/`、`shared_tools/`），为 Admin 里的 `*.json` 提供 Tool Handlers、Workflow 节点 Handlers/Conditions 与业务线缆契约，写操作一律经 `commands/` 调用领域层
+- `app/application/tools/`：注册表和可调用入口。原子工具在 `atomic/`，专业流程在 `workflows/`。业务审核在 `application/gates/`，其余应用服务在 `application/services/`。详见 [Agent 设计](../docs/technical/design-agent.md)。
 - `app/application/commands/`：单次短事务状态写入用例（含事务、幂等与乐观锁），不写多步模型编排
 - `app/application/queries/`：只读视图组装与列表查询，严禁产生写入副作用
 - `app/application/ports/`：应用层对基础设施/外部能力的抽象接口（Protocol/DTO），零实现逻辑
 - `app/contexts/<domain>/domain/`：纯业务聚合根与领域值对象（如 `ArtifactWorkspace` 的 `DeliveryGrade` / `ReviewWarningCode` / `ProductionFailureReason`），零 AI/框架依赖
 
-> 迁移过渡说明：旧目录 `app/agent_specs/`、`app/application/agent/`、`workflows/`、`process_managers/`、`tools/` 正按上述目标架构收编至 `agent_runtime/`、`agent_entry/` 与 `capabilities/<业务>/`，禁止在旧目录继续新增平行抽象。
+现有 `tutor_loop.py` 和 `tutoring_workflow.py` 只做既有行为维护与职责拆分。新增教学场景的归属与验收见[同步答疑的维护入口](../docs/technical/design-agent.md#同步答疑的维护入口)。
+
+新增工具须在 `application/tools/registry.py` 注册，专业流程的拓扑从代码导出。模型可见权限仍由角色和 Skill 共同约束。
 
 一个 path 只注册一次。共享 HTTP 辅助放 `app/api/v1/common.py`，应用装配只在 `bootstrap`。标注了 `LEGACY / DO NOT EXTEND` 的路由模块仅维持存量客户端兼容，严禁在其中新增字段、端点或新业务能力。
 

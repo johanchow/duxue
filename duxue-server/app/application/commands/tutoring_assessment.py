@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.learning_assessment import ASSESSOR
 from app.agent_specs.release_runtime import configured_call
-from app.application.capabilities.tutoring.learning_assessment import (
+from app.application.services.tutoring.learning_assessment import (
     assess,
     observation_window,
     verified_observation,

@@ -718,6 +718,12 @@ def edu_agent_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
             if "langfuse.observation.output" not in (getattr(span, "attributes", None) or {}):
                 set_observation_payload(span, output={"error_type": type(error).__name__})
             raise
+        finally:
+            if kind == "tool":
+                attrs = getattr(span, "attributes", None) or {}
+                for key in ("status", "error_code"):
+                    if value := attrs.get(f"agent.{key}"):
+                        span.set_attribute(f"langfuse.observation.metadata.{key}", value)
 
 
 def traced_agent_node(name: str):

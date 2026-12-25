@@ -335,7 +335,7 @@ def test_scoped_checks_replay_conflict_and_correction(db):
 def test_independent_recalculation_requires_current_image_and_worker(db):
     from types import SimpleNamespace
 
-    from app.application.capabilities.tutoring.step_checks import publish_step_checks
+    from app.application.services.tutoring.step_checks import publish_step_checks
     from app.application.commands.memory_worker import consume_pending_learning_facts
     from app.application.queries.tutoring_evidence import evening_evidence
 

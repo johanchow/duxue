@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.commands.mentor_courseware import (

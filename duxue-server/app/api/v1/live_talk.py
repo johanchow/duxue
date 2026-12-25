@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, current_guardian_or_ward, get_db
-from app.application.capabilities.live_talk import service
+from app.application.services.live_talk import service
 from app.application.commands import live_talk as cmd
 from app.application.ports.live_talk import TalkProvider
 from app.bootstrap.live_talk import (

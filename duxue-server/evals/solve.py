@@ -25,7 +25,7 @@ def identity():
 
 def execute(question: str, images: list[str]) -> Observation:
     if _has_mentor_workflow():
-        from app.application.capabilities.workspace.guardian_mentor import explain_for_guardian
+        from app.application.services.workspace.guardian_mentor import explain_for_guardian
 
         answer = explain_for_guardian(
             guardian_id=f"eval-solve-{uuid4().hex}",
@@ -52,7 +52,7 @@ def execute(question: str, images: list[str]) -> Observation:
             delivered_content=content,
         )
 
-    from app.application.commands.problem_solving import execute_blueprint
+    from app.application.tools.workflows.problem_solving.pipeline import execute_blueprint
     from app.application.ports.problem_solving import QwenProblemSolverGateway
     from app.bootstrap.math_engine import math_engine
     from app.contexts.problem_solving.domain.dossier import StructuredStem

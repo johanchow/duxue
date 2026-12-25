@@ -10,8 +10,8 @@ from app.agent_specs.education_workspace import (
     contracts,
     multi_node_workflows,
 )
-from app.application.agent_entry.selected_skill import run_adult_composite_turn
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.agent_entry.adult_turn import run_adult_composite_turn
+from app.application.services.workspace import education_workspace as ws
 
 
 def test_edu_skill_runner_workflow_and_main_agent_contracts_present():
@@ -101,7 +101,7 @@ def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch)
             assert ref == "school_1"
             return ("https://example.org/lilin", "荔林小学官网", b"fake-jpeg")
 
-    from app.application.capabilities.shared_tools import core_tools
+    from app.application.tools import registry as core_tools
 
     def fake_web_search(args, ctx):
         searcher = FakeSearcher()
@@ -293,8 +293,8 @@ def test_edu_main_agent_runs_read_tool_and_dispatches_creative_studio(monkeypatc
 
 
 def test_homework_turn_has_no_nested_command_and_friendly_fallback():
-    from app.application.capabilities.shared_tools.core_tools import build_default_registries
-    from app.application.capabilities.tutoring.tutor_turn import fallback_text
+    from app.application.tools.registry import build_default_registries
+    from app.application.services.tutoring.tutor_turn import fallback_text
 
     tools, skills = build_default_registries()
     assert tools.get_spec("tutoring.run_homework_turn") is None
@@ -415,12 +415,12 @@ def test_image_review_allows_multiple_subitems_under_same_section_label_and_reje
     import json
     import pytest
 
-    from app.application.capabilities.tutoring.image_review import (
+    from app.application.services.tutoring.image_review import (
         ImageReview,
         ImageReviewProtocolError,
         reconcile_calculations,
     )
-    from app.application.capabilities.tutoring.tutor_turn import fallback_text
+    from app.application.services.tutoring.tutor_turn import fallback_text
 
     ref = "img_34da53a0d24a425cb2ccc0f8"
     report = ImageReview.model_validate({
@@ -467,8 +467,8 @@ def test_image_review_allows_multiple_subitems_under_same_section_label_and_reje
 
 
 def test_ward_read_tool_loop_uses_shared_executor_and_stops_repeating(monkeypatch):
-    from app.application.agent_entry.selected_skill import plan_ward_turn
-    from app.application.capabilities.shared_tools import core_tools
+    from app.application.agent_entry.ward_turn import plan_ward_turn
+    from app.application.tools import registry as core_tools
 
     seen = []
     def search(args, ctx):
@@ -499,7 +499,7 @@ def test_invalid_locked_skill_rejected_before_model(monkeypatch):
 
 
 def test_ward_crop_direct_reply_fails_closed(monkeypatch):
-    from app.application.capabilities.tutoring import direct_reply
+    from app.application.services.tutoring import direct_reply
     for verdict in [None, {"leaks": False}, {"leaks": True}, {"leaks": False, "answer_protected": True}]:
         monkeypatch.setattr(direct_reply, "_check_text_leak", lambda *args, result=verdict: result)
         assert not direct_reply.allow_cropped_reply("候选", "问题", ["image"], ["key"])

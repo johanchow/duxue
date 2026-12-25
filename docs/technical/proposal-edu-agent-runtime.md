@@ -21,9 +21,9 @@
 | 评审时的基线 | 设计决定 |
 | --- | --- |
 | [学生入口](../../duxue-server/app/application/agent_entry/companion_coordinator.py)将主模型决策翻译成 IntentProposal，后续可能再次读图，路由期间还持有 Ward 行锁 | 删除重复意图翻译。先用短事务确认命令与版本，释放锁后推理，交付时复核版本 |
-| [Skill 执行](../../duxue-server/app/application/agent_entry/selected_skill.py)存在预定的加载、调用、总结分支 | 一个主循环消费模型原生工具调用，同一目标共享上下文与预算 |
-| [普通直答](../../duxue-server/app/application/capabilities/tutoring/direct_reply.py)在新对话首轮强制误分类时可能直接泄答 | 所有学生可见内容统一受控。普通开放文本用专用快速 Judge，按需补充视觉证据 |
-| [辅导循环](../../duxue-server/app/application/capabilities/tutoring/tutor_loop.py)会保留部分候选，最后总结失败仍可能失去可用反馈 | 请求内累积逐题证据，预留安全收敛时间，最终可通过获准字段生成固定反馈 |
+| 已选定的命令仍要启动一轮加载、调用和总结 | [统一运行入口](../../duxue-server/app/application/agent_entry/turn_runner.py)只为需要规划的请求启动主循环，已授权命令直接经过写入与交付门禁 |
+| [普通直答](../../duxue-server/app/application/services/tutoring/direct_reply.py)在新对话首轮强制误分类时可能直接泄答 | 所有学生可见内容统一受控。普通开放文本用专用快速 Judge，按需补充视觉证据 |
+| [辅导循环](../../duxue-server/app/application/services/tutoring/tutor_loop.py)会保留部分候选，最后总结失败仍可能失去可用反馈 | 请求内累积逐题证据，预留安全收敛时间，最终可通过获准字段生成固定反馈 |
 | [已有 SSE](../../duxue-server/app/api/reply_events.py)报告真实节点，用户看不到具体工具进展 | 复用阶段事件，展示实际动作和核对范围。同步端无需事件重放或逐题卡片 |
 
 首轮误分类由模型替身复现，真实发生率待测。同步整页能否在 10–25 秒内完成、慢请求的时间分布和审核开销都需回放验证。父子调用和并行分支按关键路径计时。
@@ -45,19 +45,29 @@ flowchart TB
     I1["对话与材料入口<br/>api/v1/agent.py"] ~~~ I2["进度与结果查询<br/>api/reply_events.py<br/>api/v1/agent.py"] ~~~ I3["异步消费与定时触发<br/>workers/"]
   end
   subgraph APP["应用层 · Application"]
-    PM["命令接入与角色策略<br/>application/agent_entry/"]
+    PM["会话与命令接入<br/>application/agent_entry/companion_coordinator.py<br/>api/v1/guardian_experience.py"]
+    PLAN["角色约束与规划<br/>application/agent_entry/role_policy.py<br/>ward_routing.py · ward_turn.py · adult_turn.py"]
+    RUN["统一运行入口<br/>application/agent_entry/turn_runner.py<br/>turn_reads.py"]
     CTX["上下文组装与授权查询<br/>application/queries/"]
-    RT["主循环与预算<br/>agent_runtime/loop.py<br/>＋ agent_runtime/budget.py"]
+    RT["主循环与预算<br/>agent_runtime/loop.py<br/>agent_runtime/budget.py"]
     SK["技能目录与按需加载<br/>agent_runtime/skill_catalog.py<br/>agent_runtime/skills/"]
-    EXEC["工具授权与并发调度<br/>agent_runtime/registry.py"]
-    CAP["普通工具与专业能力<br/>application/capabilities/"]
-    WF["两个代码定义的专业流程<br/>＋ application/capabilities/problem_solving/<br/>application/capabilities/courseware/"]
-    OUT["出口与收敛<br/>agent_runtime/gates.py<br/>＋ application/agent_entry/delivery.py"]
+    EXEC["工具授权与并发调度<br/>agent_runtime/registry.py · read_batch.py"]
+    REG["工具与技能绑定<br/>application/tools/registry.py"]
+    ATOM["原子工具<br/>application/tools/atomic/"]
+    SVC["应用服务<br/>application/services/<br/>tutoring · workspace · creative · observation · live_talk"]
+    WF["两个代码定义的专业流程<br/>application/tools/workflows/problem_solving/pipeline.py<br/>application/tools/workflows/courseware/mathstage_workflow.py"]
+    OUT["出口与收敛<br/>agent_runtime/gates.py<br/>application/gates/ · agent_entry/ward_delivery.py"]
     CMD["命令、版本与事务<br/>application/commands/"]
-    PM --> CTX & RT
+    PM --> CTX & PLAN
+    PLAN --> RUN
+    RUN -->|需要规划| RT
+    RUN -->|已确定的命令，先检查权限| EXEC
     RT --> SK & EXEC & OUT
-    EXEC --> CAP & WF
-    CAP & WF --> CMD
+    EXEC --> REG
+    REG --> ATOM & WF
+    PLAN --> SVC
+    SVC --> OUT & CMD
+    ATOM & WF --> CMD
     OUT --> CMD
   end
   subgraph VIEW["表现层 · Presentation"]
@@ -101,7 +111,7 @@ flowchart TB
 
 以第 7 题为例，应用层按身份和对话可见性找回原题，ProblemSolving 提供解题依据，Tutoring 决定哪些结论可告知学生。表现层只改变展示形式，应用层复核实际可见内容后交给命令提交。保存为可修订的批改单时，由 ArtifactWorkspace 管理版本。运行内核通过接口接收授权与能力实现，不直接依赖教育领域。
 
-图中 Conversation 对应现有 `contexts/companion/`。部分领域目录目前只保留命名空间，实际用例仍在 `application/commands/` 和 `application/queries/`。解题执行逻辑从 [commands/problem_solving.py](../../duxue-server/app/application/commands/problem_solving.py) 迁入新能力目录，原命令只保留业务写入。
+图中 Conversation 对应现有 `contexts/companion/`。部分领域目录目前只保留命名空间，实际用例仍在 `application/commands/` 和 `application/queries/`。专业解题流程在 [pipeline.py](../../duxue-server/app/application/tools/workflows/problem_solving/pipeline.py)，与课件流程共用代码定义的拓扑导出机制。
 
 <a id="runtime-view"></a>
 
@@ -111,7 +121,10 @@ flowchart TB
 flowchart TB
   U["学生 App · 家长 App · 教师 Web"] --> API["FastAPI<br/>身份、命令幂等、取消、结果查询"]
   API --> CTX["授权上下文<br/>对话、题图、学习状态、产物引用"]
-  CTX --> A["统一主 Agent Loop"]
+  CTX --> R["TurnRunner · 角色和本轮工具上下文"]
+  R -->|需要规划| A["统一主 Agent Loop"]
+  R -->|已选定单个命令| FIXED["验证技能、工具、写入权限"]
+  FIXED --> ONCE["ToolExecutor 执行一次"] --> D
   S["五个场景 Skill<br/>按需加载方法与资料"] --> A
   A <--> M["模型网关<br/>正文、原生工具调用、结构化裁决"]
   A --> X["行动授权与预算预占"]
@@ -291,6 +304,26 @@ flowchart TD
   L --> N["返回最终结果，记录耗时和终止原因"]
 ```
 
+### 同步学生答疑的当前预算分支
+
+```mermaid
+flowchart TD
+  START["记录请求开始时间"] --> P["主循环工作窗口 20 秒"]
+  P --> Q{"交付分支"}
+  Q -->|整页作业| W["独立图片核对，最多 16 秒"]
+  W --> V{"有获准题项且允许直接交付？"}
+  V -->|是| A["按获准行渲染一次回复"]
+  V -->|普通整页无获准项| B["安全提示，不重新批改"]
+  V -->|当前会话须继续受保护辅导| T
+  Q -->|开放纯文本| G["独立文本审核，最多 4 秒"]
+  G --> R["通过则交付，否则返回安全提示"]
+  Q -->|单题或受保护教学| T["模型时间取最小值<br/>60 秒、距请求第 85 秒的余量、上级剩余时间"]
+  T --> C["既有辅导循环，生成时给出口留 5 秒"]
+  C --> D["只交付通过审核的内容"]
+```
+
+[学生交付预算](../../duxue-server/app/application/agent_entry/ward_delivery.py)按入口计时，前置工作只消耗整轮余量。以 90 秒为交互上限目标，最后 5 秒留给持久化和回传。模型时限无法保证数据库、网络与客户端都在该时间内完成。25 秒用来评估整页体验，单题调度不受该指标截断。图中所有分支均服从更早的外层截止时间。
+
 ### 6.1 如何判断还能不能做下一步
 
 设总截止时间为 `deadline`，必要收敛预留为 `reserve`。预留覆盖可选总结、必要出口审核、事务提交与传输余量。已有足够的获准题项时可以省去模型总结。工作阶段采用以下规则。
@@ -443,7 +476,7 @@ flowchart TD
 | 模型与推理 | 无模型或快速模型，关闭推理 | 标准模型，低或中推理，备选模型独立配置 | 两路可选不同模型或方法，互不读取对方中间结果 |
 | 核验与失败 | 不适合直接算时转标准求解 | 工具核验，矛盾时按需复读或备选求解 | 每路独立核验再比较，冲突无法消解则低置信度 |
 
-现行[领域文档](domain-problem-solving.md)有 T1 失败升级 T2 的描述，[执行代码](../../duxue-server/app/application/commands/problem_solving.py#L850)已分离两档。提案沿用分离策略。T1 不因单次超时自动升级，新增证据确需更高档时重新授权预算和派发。低置信度是结果状态，不新增一条求解路线。两路文本一致也不能替代题面与关键锚点核验。
+现行[领域文档](domain-problem-solving.md)有 T1 失败升级 T2 的描述，[执行代码](../../duxue-server/app/application/tools/workflows/problem_solving/pipeline.py)已分离两档。提案沿用分离策略。T1 不因单次超时自动升级，新增证据确需更高档时重新授权预算和派发。低置信度是结果状态，不新增一条求解路线。两路文本一致也不能替代题面与关键锚点核验。
 
 ### 9.2 互动课件 · `courseware.create_or_revise`
 
@@ -508,10 +541,10 @@ flowchart LR
 | 原 Workflow ID | 改造方式 | 目标归属与不能遗漏的职责 |
 | --- | --- | --- |
 | `sprint-intake` | 参数提取与 Study 命令 | 主循环提出结构化 Sprint 参数，应用层负责澄清与确认，[Study 命令](../../duxue-server/app/application/commands/sprint.py)校验并写入。不增加常驻 Skill |
-| `edu-talk-plan` | 实时通话准备服务 | [LiveTalk](../../duxue-server/app/application/capabilities/live_talk/service.py)按需调用计划模型与 `web.search`，保留检索预算、澄清、目标确认和计划冻结 |
+| `edu-talk-plan` | 实时通话准备服务 | [LiveTalk](../../duxue-server/app/application/services/live_talk/service.py)按需调用计划模型与 `web.search`，保留检索预算、澄清、目标确认和计划冻结 |
 | `edu-talk-review` | 通话后评估用例 | LiveTalk 以已授权目标和事件调用专用评估模型，保留通话生命周期及记录访问边界，退出实时主循环 |
 | `tutoring-learning-assessor` | 异步教学评估 | [提交后评估命令](../../duxue-server/app/application/commands/tutoring_assessment.py)调用独立评估模型，按来源和版本记录证据。不得阻塞回复或替代安全裁决 |
-| `behavior-observation` | 观察应用服务与领域规则 | [观察能力](../../duxue-server/app/application/capabilities/observation/)保留活动识别、校验聚合、资格判断、补充图片、支持判断、邀请和投递。Study 决定求助邀请，避免观察模型直接写学习结论 |
+| `behavior-observation` | 观察应用服务与领域规则 | [观察能力](../../duxue-server/app/application/services/observation/)保留活动识别、校验聚合、资格判断、补充图片、支持判断、邀请和投递。Study 决定求助邀请，避免观察模型直接写学习结论 |
 | `behavior-report` | 晚间报告用例 | [报告命令](../../duxue-server/app/application/commands/evening_reports.py)按证据版本汇总、校验和发布，保留 `behavior.report` 模型配置及受权读取 |
 | `eval-grading` | 离线评测入口 | [evals/](../../duxue-server/evals/)按 rubric 调用独立 Judge，保留快照、分数、证据和回放。不得注册为用户可调用工具 |
 
@@ -523,8 +556,13 @@ flowchart LR
 
 ### 当前落地与验收边界
 
-截至 2026-12-24，测试 Admin 工作草稿 revision 10（摘要前缀 `d7c0e726d5ac`）已通过完整回读、编译和运行时预检。代码与快照须配套使用，未发布。运行入口、审核槽位、恢复参数和升级操作见[维护入口](design-agent.md#同步答疑的维护入口)。
+**一次请求的执行边界**　学生和成人使用各自的规划策略，共用 `TurnRunner.main_step`、主循环和工具结果投影。一次有规划的请求只创建一个 `EduAgentOrchestrator`，其内部可以多次调用模型和工具。同一命令已有回执时复用回执。已确定的单个写入命令无需再规划，经过权限和写前检查后只执行一次，返回的领域对象仍需通过交付检查。学生的写入必须等待会话版本校验。成人创作内部仅允许受角色和 Skill 限制的只读工具，最多七次，随后强制收敛。复杂单题辅导仍有自己的有限候选修复。具体维护位置见[运行入口](design-agent.md#同步答疑的维护入口)。
 
+2026-12-24 预算调整后，使用测试草稿 revision 10 和隔离会话实测一条长方形列方程的单题请求，进入辅导时模型预算约 60 秒，5.66 秒收到启发式回复，重复请求复用回执。整页核验另以合成英语题实测通过。两次检查均不用于估计 P95。
+
+截至 2026-12-24，测试 Admin 工作草稿 revision 10（摘要前缀 `d7c0e726d5ac`）已通过完整回读、编译和运行时预检。代码与快照须配套使用，未发布。复核时测试环境的已发布版本仍为 `950fc16d-a38a-45fe-97e6-0b652078c794`。该版本的 MathStage 契约检查为空，但完整编译报 `incomplete education skill catalog`。部署前必须验证目标发布快照的完整编译及实例加载回执。运行入口、审核槽位、恢复参数和升级操作见[维护入口](design-agent.md#同步答疑的维护入口)。
+
+- **工具与服务**　[工具注册表](../../duxue-server/app/application/tools/registry.py)绑定 18 个工具。原子操作在 [atomic](../../duxue-server/app/application/tools/atomic/)，解题与课件在 [workflows](../../duxue-server/app/application/tools/workflows/)。[应用服务](../../duxue-server/app/application/services/)和[审核](../../duxue-server/app/application/gates/)独立维护。成人默认核验和工作台题项自验复用 [verification.py](../../duxue-server/app/application/tools/workflows/problem_solving/verification.py)，求解、共识及分档在 [pipeline.py](../../duxue-server/app/application/tools/workflows/problem_solving/pipeline.py)。[解题命令](../../duxue-server/app/application/commands/problem_solving.py)负责档案状态和任务派发。Admin 可从[工具目录](design-admin.md#运行时工具目录)查看关联图、模型槽位和近期调用样本。
 - **专业流程与配置**　Admin 配置包只含解题核验与互动课件两张只读流程图。其余 17 组的组件定位、检查点与调试信息由服务端在编译时生成，未进入通用执行器。Admin 的解题策略矩阵可修改各档前台推理和超时、求解支路推理和预算、T1 备用模型开关。T2 双路核验和派发权限由代码锁定。
 - **同步交付**　单张按题号或阅读顺序编号的算术和混合练习可交付已核验题号、对错、待核对数量和补拍题号。复杂单题保留结构化候选和有限修复。首次生成、修复、润色与备用模型共用同一轮调用额度，审核拒绝或超时不放行。
 - **原生工具**　支持原生工具的入口可请求批量裁图、计算、整页核对、公开检索和发音教学卡。检索沿用会话归属与来源校验，发音须由教学意图授权。两者各自单独提交。受控写入和不支持该协议的模型仍依赖结构化契约。

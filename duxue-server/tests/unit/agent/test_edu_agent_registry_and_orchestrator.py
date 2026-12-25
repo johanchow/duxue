@@ -20,7 +20,7 @@ from app.application.commands.creation_footprints import (
     consume_pending_creation_footprints,
     list_evening_creation_footprints,
 )
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.tools.registry import build_default_registries
 from app.infrastructure.persistence.models import (
     ConversationThread,
     DerivedSignal,
@@ -181,7 +181,7 @@ def test_adult_context_ward_id_authorization_and_readonly_summary(client, db):
     assert client.get(url, headers=g_headers).status_code == 200
     client.patch(f"/v1/conversations/{ctx.thread_id}", headers=g_headers, json={"clear_context_ward": True})
     assert client.get(url, headers=g_headers).status_code == 403
-    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
+    from app.application.tools.atomic.operations import handle_ward_context_read_summary
     with pytest.raises(PermissionError):
         handle_ward_context_read_summary({}, ctx)
 
@@ -272,7 +272,7 @@ def test_page_cursor_survives_deletion_of_anchor(client, db):
 
 
 def test_summary_requires_exact_thread_scope(db):
-    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
+    from app.application.tools.atomic.operations import handle_ward_context_read_summary
     adult = create_guardian(db)
     wards = [create_ward(db, guardian=adult) for _ in range(2)]
     db.commit()

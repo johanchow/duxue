@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -484,6 +485,13 @@ def compile_bundle(bundle: dict, *, region: str | None = None) -> CompiledBundle
         rows = judge_doc["prompt"].get("fragments", {}).get("worksheet_rows")
         if not rows or not str(rows.get("template") or "").strip():
             raise ValueError("worksheet_rows review prompt is required")
+        from app.agent_specs.worksheet_review import RowApproval
+
+        # Only match literal protocol identifiers. The Judge owns all semantics.
+        identifiers = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", rows["template"]))
+        missing_fields = set(RowApproval.model_json_schema()["required"]) - identifiers
+        if missing_fields:
+            raise ValueError(f"worksheet_rows missing required fields: {sorted(missing_fields)}")
         text_slot = judge_doc["models"][1]
         if text_slot.get("thinking_effort") != "off" or not 1000 <= text_slot["timeout_ms"] <= 4000:
             raise ValueError("text review requires thinking off and a 1-4 second deadline")

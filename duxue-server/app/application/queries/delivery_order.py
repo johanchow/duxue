@@ -5,7 +5,7 @@ import json
 from fastapi import HTTPException
 
 from app.agent_specs.release_runtime import configured_call
-from app.application.capabilities.workspace import education_workspace
+from app.application.services.workspace import education_workspace
 from app.application.queries.materials import _owned, _snapshot, unavailable
 
 

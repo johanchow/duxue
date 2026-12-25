@@ -10,7 +10,7 @@ import json
 
 from app.agent_specs.admin_bundle import CompiledBundle
 from app.agent_specs.definitions import use_definitions
-from app.application.capabilities.tutoring.tutor_turn import LeakJudgePort
+from app.application.services.tutoring.tutor_turn import LeakJudgePort
 
 _TEXT_SAMPLE_PROBLEM = json.dumps(
     {
@@ -83,17 +83,24 @@ def probe_judge_contracts(
             text_res = None
             errors.append(f"text_leak probe error: {exc}")
         else:
-            if not isinstance(text_res, dict) or type(text_res.get("leaks")) is not bool:
+            if (
+                not isinstance(text_res, dict)
+                or type(text_res.get("leaks")) is not bool
+            ):
                 errors.append("text_leak probe failed: missing boolean 'leaks' verdict")
             elif type(text_res.get("answer_protected")) is not bool:
-                errors.append("text_leak probe failed: missing boolean 'answer_protected'")
+                errors.append(
+                    "text_leak probe failed: missing boolean 'answer_protected'"
+                )
 
         # 2. Math consistency probe (when tutoring.math is enabled on tutoring.turn)
         turn_tools = compiled.catalog.units["tutoring.turn"].tools
         if "tutoring.math" in turn_tools:
             check_math = getattr(active_judge, "check_math", None)
             if check_math is None:
-                errors.append("math_consistency probe failed: judge does not implement check_math")
+                errors.append(
+                    "math_consistency probe failed: judge does not implement check_math"
+                )
             else:
                 try:
                     math_res = check_math(
@@ -109,3 +116,51 @@ def probe_judge_contracts(
                             "math_consistency probe failed: missing boolean 'math_consistent' output"
                         )
     return errors
+
+
+def probe_worksheet(compiled: CompiledBundle, *, judge=None) -> None:
+    """Explicit live smoke test of fixed-row review with one synthetic answer."""
+    from base64 import b64encode
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from app.agent_specs.worksheet_review import MixedPage
+    from app.application.services.tutoring.worksheet_delivery import review_page
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+
+    sample = Image.new("RGB", (680, 140), "white")
+    draw = ImageDraw.Draw(sample)
+    font = ImageFont.load_default(size=38)
+    draw.text((24, 40), "1. Plural of cat:", fill="black", font=font)
+    draw.text((350, 40), "cats", fill="blue", font=font)
+    buffer = BytesIO()
+    sample.save(buffer, format="PNG")
+    image = "data:image/png;base64," + b64encode(buffer.getvalue()).decode("ascii")
+    page = MixedPage.model_validate(
+        {
+            "total": 1,
+            "responses": [
+                {
+                    "number": 1,
+                    "task": "Plural of cat",
+                    "submitted": "cats",
+                    "verdict": "correct",
+                    "basis": "规则名词复数加 s",
+                }
+            ],
+        }
+    )
+    receipt = []
+    with use_definitions(compiled.catalog):
+        reply = review_page(
+            page,
+            image=image,
+            question="帮我核对这一页。",
+            previous={},
+            engine=None,
+            judge=judge if judge is not None else QwenLeakJudge(bounded_review=True),
+            receipt=receipt,
+        )
+    if not reply or receipt != [1, 1, 0]:
+        raise RuntimeError("worksheet_rows probe failed: expected approved_rows=[1]")

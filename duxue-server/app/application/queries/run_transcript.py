@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from app.application.capabilities.tutoring.tutor_turn import REMINDER
+from app.application.services.tutoring.tutor_turn import REMINDER
 from app.infrastructure.persistence.models import CompanionMessage
 from sqlalchemy.orm import Session
 

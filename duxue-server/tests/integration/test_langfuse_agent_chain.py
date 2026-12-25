@@ -7,11 +7,11 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from app.application.agent_entry.companion_coordinator import CompanionCoordinator
-from app.application.capabilities.tutoring.tutor_loop import (
+from app.application.services.tutoring.tutor_loop import (
     _ensure_widget_guidelines,
     run_tutor_turn,
 )
-from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.services.tutoring.tutor_tools import TutorToolbox
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from app.infrastructure.observability import telemetry
 from tests.support.factories import create_ward
@@ -94,12 +94,12 @@ def test_thread_session_contains_three_tutoring_turns_then_clarification(db, mon
 
 
 def test_companion_turn_root_contains_uploaded_image_for_session_replay(db, monkeypatch):
-    from app.application.agent_entry import companion_coordinator
 
     exporter = _capture(monkeypatch)
     ward = create_ward(db)
     db.commit()
-    monkeypatch.setattr(companion_coordinator, "current_turn_images", lambda *_: ["data:image/png;base64,secret"])
+    from app.application.agent_entry import ward_routing
+    monkeypatch.setattr(ward_routing, "current_turn_images", lambda *_: ["data:image/png;base64,secret"])
     coordinator = CompanionCoordinator(
         db, dispatcher=FakeWorkflowDispatcher(), classifier=StaticIntentClassifier("tutoring"),
     )
@@ -158,3 +158,14 @@ def test_tutoring_tools_and_parallel_judges_are_children_of_one_trace(monkeypatc
         assert steps[("agent.check", name)].attributes["langfuse.session.id"] == "thread-1"
         assert "langfuse.observation.input" in steps[("agent.check", name)].attributes
         assert "langfuse.observation.output" in steps[("agent.check", name)].attributes
+
+
+def test_tool_span_includes_admin_status_without_arguments(monkeypatch):
+    exporter = _capture(monkeypatch)
+    with telemetry.edu_agent_span("tool", "math.compute") as span:
+        span.set_attribute("agent.status", "tool_error")
+        span.set_attribute("agent.error_code", "tool_timeout")
+    attrs = exporter.get_finished_spans()[0].attributes
+    assert attrs["langfuse.observation.metadata.kind_id"] == "math.compute"
+    assert attrs["langfuse.observation.metadata.status"] == "tool_error"
+    assert attrs["langfuse.observation.metadata.error_code"] == "tool_timeout"

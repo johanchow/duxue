@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.agent_specs.definitions import load_definitions
 from app.agent_specs.release_runtime import configured_call
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.workspace import education_workspace as ws
 from app.application.commands import workspace_documents
 from app.infrastructure.persistence.models import (
     ConversationThread,
@@ -110,7 +110,7 @@ def grade_next(factory):
     key, attempt, p, keys = work
     page = len(p["pages"]) + 1
     try:
-        from app.application.capabilities.shared_tools.core_tools import (
+        from app.application.tools.registry import (
             build_default_registries,
         )
 

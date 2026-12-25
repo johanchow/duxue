@@ -124,7 +124,7 @@ App 端语音与上传均经服务端代理，因此在服务端抽象以下 4 �
 
 | 能力 | 当前强耦合位置 | 隐患 | 国际区替代选型与抽象接口 |
 | :--- | :--- | :--- | :--- |
-| **生图 / 语义改图** | `shared_tools/image_tools.py` | 未配 `IMAGE_GENERATION_API_URL` 时自动拿 `VLM_API_BASE_URL` 拼 DashScope 原生路径，切 OpenRouter 会拼出非法 URL | 显式 `IMAGE_PROVIDER=dashscope\|openai\|gemini`，海外接 OpenAI `gpt-image-1` 或 Gemini Imagen |
+| **生图 / 语义改图** | `application/tools/atomic/image_tools.py` | 未配 `IMAGE_GENERATION_API_URL` 时自动拿 `VLM_API_BASE_URL` 拼 DashScope 原生路径，切 OpenRouter 会拼出非法 URL | 显式 `IMAGE_PROVIDER=dashscope\|openai\|gemini`，海外接 OpenAI `gpt-image-1` 或 Gemini Imagen |
 | **联网搜索（文本+搜图）** | `infrastructure/ai/learning_search.py` | 硬编码阿里云 IQS（`cloud-iqs.aliyuncs.com`） | 抽象 `SearchProvider`（`iqs` / `tavily` / `brave` / `disabled`） |
 | **实时 ASR** | `infrastructure/ai/asr.py` | 绑定 DashScope WSS 双工 / Realtime 协议 | 抽象 `AsrProvider`（`dashscope` / `deepgram` / `openai_realtime`），保持 `/ws/asr/transcribe` 输出契约不变 |
 | **流式朗读 & 点读 TTS** | `speech_task.py`、`aliyun_tts.py` | 1) 数学公式硬编码切 `cosyvoice-v3-flash`（`longanyang`）；2) `aliyun_tts.py` 走阿里云 NLS 且**直接复用 `OSS_ACCESS_KEY`**，海外去 OSS 会报错 | 抽象 `TtsProvider`（`dashscope_nls` / `openai_tts` / `azure_speech` / `elevenlabs`），保持 `audio/mpeg` 响应契约不变 |

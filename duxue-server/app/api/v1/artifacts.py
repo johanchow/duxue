@@ -228,7 +228,7 @@ def audio_asset(
 ):
     from urllib.parse import quote
 
-    from app.application.capabilities.creative.audio_tools import AUDIO_MIME
+    from app.application.tools.atomic.audio_tools import AUDIO_MIME
 
     row = workspace_documents.owned(db, actor.user_id, artifact_id)
     audio, title = workspace_documents.read_audio(db, row, block_id, version)
@@ -327,7 +327,7 @@ def _export(doc, format, scope):
 
     from playwright.sync_api import Error as RenderError
 
-    from app.application.capabilities.creative.creative_tools import (
+    from app.application.tools.atomic.creative_tools import (
         compile_artifact_bytes,
         compute_export_cache_key,
     )

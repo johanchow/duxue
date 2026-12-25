@@ -5,7 +5,7 @@ import json
 import pytest
 from app.application.ports.companion import RunInvocation
 from app.application.queries.pronunciation_speech import PronunciationLessonQuery
-from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
+from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 from app.infrastructure.ai.aliyun_tts import (
     AliyunSpeechSynthesizer,
     SpeechSynthesisError,

@@ -1,4 +1,5 @@
 'use client';
+import { ToolInventory } from './tool-inventory';
 import { Evaluation } from './evaluation';
 import { useEffect, useState } from 'react';
 import {
@@ -379,6 +380,7 @@ export default function Studio() {
     );
   const primaryNav = [
     { id: 'flows', icon: <IconWorkflow size={16} />, label: 'Workflow' },
+    { id: 'tools', icon: <IconCode size={16} />, label: 'Tool' },
     { id: 'agents', icon: <IconAgent size={16} />, label: 'Agent' },
     { id: 'releases', icon: <IconRelease size={16} />, label: '发布管理' },
   ];
@@ -387,7 +389,7 @@ export default function Studio() {
     { id: 'evaluation', icon: <IconEval size={16} />, label: 'Evaluation' },
   ];
   const nav = [...primaryNav, ...secondaryNav];
-  const heading =
+  const heading = tab === 'tool-detail' ? entityId :
     tab === 'agent-detail'
       ? agent?.name || 'Agent 详情'
       : tab === 'flow-detail'
@@ -483,6 +485,7 @@ export default function Studio() {
               key={item.id}
               className={
                 tab === item.id ||
+                (tab === 'tool-detail' && item.id === 'tools') ||
                 (tab === 'agent-detail' && item.id === 'agents') ||
                 (['flow-detail', 'flow-node-detail'].includes(tab) &&
                   item.id === 'flows') ||
@@ -1591,6 +1594,9 @@ export default function Studio() {
         )}
         {tab === 'evaluation' && (
           <Evaluation key={entityId} page={entityId || 'overview'} />
+        )}
+        {(tab === 'tools' || tab === 'tool-detail') && state?.catalog && (
+          <ToolInventory key={entityId || 'list'} id={entityId} catalog={state.catalog} navigate={navigate} />
         )}
         {tab === 'agents' && state?.catalog && (
           <AgentInventory

@@ -497,7 +497,7 @@ def test_heading_stays_with_each_reviewed_paragraph_and_only_approved_pdf(client
 
 
 def test_long_teaching_notes_start_on_title_page():
-    from app.application.capabilities.creative.creative_tools import (
+    from app.application.tools.atomic.creative_tools import (
         compile_artifact_bytes,
     )
 
@@ -647,7 +647,7 @@ def test_queue_order_only_accepts_permutation_of_owned_versions(
 ):
     from types import SimpleNamespace
 
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.services.workspace import education_workspace as ws
 
     headers, _, row = paper
     items = [{"id": row.id, "version": v} for v in (2, 3)]
@@ -770,11 +770,11 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
     from types import SimpleNamespace
 
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.agent_entry import companion_coordinator as entry
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.agent_entry import ward_routing
+    from app.application.services.workspace import education_workspace as ws
 
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     calls = []
 
     def respond(**kw):
@@ -860,11 +860,11 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
         assert args["stage_observation"] == seen[-1]
         return {"content":"读数","mode":"guardian_explain"}
 
-    monkeypatch.setattr("app.application.capabilities.workspace.guardian_experience.explain_for_guardian",explain)
+    monkeypatch.setattr("app.application.services.workspace.guardian_experience.explain_for_guardian",explain)
     def invoke(**args):
         seen.append(args["previous"]["stage_observation"])
         assert args["invoke_domain"]()["content"]=="读数"
-        from app.application.agent_entry.selected_skill import CompositeTurnOutcome
+        from app.application.agent_entry.adult_turn import CompositeTurnOutcome
         return CompositeTurnOutcome(summary_content="读数")
 
     monkeypatch.setattr(guardian_experience, "run_adult_composite_turn", invoke)
@@ -903,7 +903,7 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
 def test_grading_outbox_and_message_share_one_command(db, client, monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
-    from app.application.capabilities.workspace.guardian_experience import media_prefix
+    from app.application.services.workspace.guardian_experience import media_prefix
     from app.application.commands import grading_jobs
     from app.infrastructure.persistence.models import ConversationThread, OutboxEvent
 

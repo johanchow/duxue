@@ -133,3 +133,18 @@ def bind_topology(snapshot, graph):
         if key in graph:
             result[key] = deepcopy(graph[key])
     return result
+
+
+def require_education_contracts(files: dict) -> None:
+    """Check the selected release after full bundle compilation."""
+    from app.agent_specs.mathstage import detect_contract_drift
+
+    for skill, tool in (
+        ("edu.worksheet_review", "problem.solve_and_verify"),
+        ("edu.interactive_courseware", "courseware.create_or_revise"),
+    ):
+        if tool not in files.get(f"skills/{skill}.json", {}).get("tools", []):
+            raise ValueError(f"{skill}: missing execution tool {tool}")
+    drift = detect_contract_drift(files)
+    if drift:
+        raise ValueError("contract_drift: " + ", ".join(item["unit_id"] for item in drift))

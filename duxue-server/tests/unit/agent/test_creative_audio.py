@@ -4,11 +4,11 @@ import pytest
 
 from app.agent_runtime.registry import ToolContext, ToolExecutor
 from app.application.agent_entry.role_policy import evaluate_role_policy
-from app.application.agent_entry.selected_skill import _collect_inline_media
-from app.application.capabilities.creative import audio_tools
-from app.application.capabilities.creative.creative_studio import build_creative_document
-from app.application.capabilities.creative.creative_tools import render_artifact_html
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.agent_entry.turn_reads import _collect_inline_media
+from app.application.tools.atomic import audio_tools
+from app.application.services.creative.creative_studio import build_creative_document
+from app.application.tools.atomic.creative_tools import render_artifact_html
+from app.application.tools.registry import build_default_registries
 from app.infrastructure.storage.object_storage import storage
 
 TOOL = "media.generate_audio"
@@ -48,7 +48,7 @@ def test_audio_tool_stages_only_complete_synthesis(monkeypatch, error, expected)
 def test_audio_document_validates_keys_and_preserves_unedited_audio(monkeypatch):
     owner = str(uuid4())
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", lambda *_: None
+        "app.application.services.creative.creative_studio.review_delivery", lambda *_: None
     )
     stored = {}
     monkeypatch.setattr(storage, "write_generated_audio", stored.__setitem__)
@@ -98,7 +98,7 @@ def test_audio_document_validates_keys_and_preserves_unedited_audio(monkeypatch)
 
 def test_audio_failure_preserves_text(monkeypatch):
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", lambda *_: None
+        "app.application.services.creative.creative_studio.review_delivery", lambda *_: None
     )
 
     async def synth(*_, **__):

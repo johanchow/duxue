@@ -1,9 +1,9 @@
 from app.api.schemas import CompanionTurnRequest
-from app.application.capabilities.tutoring.image_target import (
+from app.application.services.tutoring.image_target import (
     choose_image_target,
     keep_target_images,
 )
-from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
+from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 
 
 def _window():

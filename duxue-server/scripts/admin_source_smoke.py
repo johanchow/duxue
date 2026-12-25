@@ -62,6 +62,10 @@ def main():
             before = len(state['acks'])
             check = subprocess.run([sys.executable, '-m', 'app.agent_specs', 'preflight'], capture_output=True, text=True, check=False)
             assert check.returncode == 0, check.stderr
+            # deploy-cn.sh compares this line across the API, worker and scheduler.
+            assert [line for line in check.stdout.splitlines() if line.startswith("Admin配置已验证：")] == [
+                "Admin配置已验证：" + record["digest"]
+            ], check.stdout
             assert len(state['acks']) == before, 'Preflight must not register a serving instance'
             with TestClient(app) as client:
                 assert client.get('/health').status_code == 200

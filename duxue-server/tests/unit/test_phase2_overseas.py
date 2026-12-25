@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.api.v1.identity import _sms_enabled
-from app.application.capabilities.shared_tools.image_tools import (
+from app.application.tools.atomic.image_tools import (
     _resolve_image_provider_config,
 )
 from app.bootstrap.settings import Settings

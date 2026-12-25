@@ -345,7 +345,7 @@ sequenceDiagram
 
 评估保存在对应尝试的 `assessment_context`，关联消息 ID、配置摘要、模式和判断。非未知判断需要学生原话片段，复述不能判为进步，有提示的纠错不能判为独立展示。后续只读最新尝试的有效结果，晚到任务不得覆盖较新的尝试。该判断不解除答案保护，不直接进入报告或长期记忆。下面列出完整目标，首版状态仅保存已展示内容与当前缺口。
 
-当前 [Tutoring 工作流](../../duxue-server/app/application/capabilities/tutoring/tutoring_workflow.py)已关联部分尝试与先前提示，记录学生自述，独立核验部分转写计算。目标为两个不同节奏的循环。实时路径依据最新表达调整帮助，异步路径用后续表现复核先前引导。后文 `TutoringTurnLoop` 仍只处理一次输入内的执行和修复。
+当前 [Tutoring 工作流](../../duxue-server/app/application/services/tutoring/tutoring_workflow.py)已关联部分尝试与先前提示，记录学生自述，独立核验部分转写计算。目标为两个不同节奏的循环。实时路径依据最新表达调整帮助，异步路径用后续表现复核先前引导。后文 `TutoringTurnLoop` 仍只处理一次输入内的执行和修复。
 
 ```mermaid
 flowchart TD
@@ -578,7 +578,7 @@ Application 在本轮不是作业成果、且 `StudySessionQuery` 返回活动�
 
 主模型窗口剔除图片语境中的旧助手批改结论，包括目标图自己的历史结论，避免用户纠正错误时再次把该结论作为依据；学生原话与选定像素保留。未加载像素的授权历史附件保留内部 `had_images` 标记用于隔离，不将此标记发送给模型。选图完成后才构造主模型与Judge输入；正文、图片和稳定引用保持同源。
 
-图片作业候选附带内部 `image_review`：检查范围、覆盖程度、逐题图片引用/位置/题面/学生作答/判定与依据；四则题另含明确转写的 `calculation.expression/submitted`。完整契约在 [image_review.py](../../duxue-server/app/application/capabilities/tutoring/image_review.py)。代码只对受限AST中的数字、括号及四则运算作精确有理数复算，纠正算式与判定不一致；拒绝调用、变量、幂、非有限数和超限输入，不执行生成代码、不用正则判断语义。不确定读数保持不确定；近似、单位、应用题等仍由模型核验。复算不能证明OCR正确或指出具体错误步骤。
+图片作业候选附带内部 `image_review`：检查范围、覆盖程度、逐题图片引用/位置/题面/学生作答/判定与依据；四则题另含明确转写的 `calculation.expression/submitted`。完整契约在 [image_review.py](../../duxue-server/app/application/services/tutoring/image_review.py)。代码只对受限AST中的数字、括号及四则运算作精确有理数复算，纠正算式与判定不一致；拒绝调用、变量、幂、非有限数和超限输入，不执行生成代码、不用正则判断语义。不确定读数保持不确定；近似、单位、应用题等仍由模型核验。复算不能证明OCR正确或指出具体错误步骤。
 
 核验固定分两阶段：先生成逐题报告，独立Judge对照当前像素审核题面、作答、判定和覆盖；通过后将报告固定，第二次主模型只收到当前请求与已核验报告，不再收到历史助手结论或像素，只生成简短正文。最终正文再次执行原有权限、文字和配图出口检查。Langfuse 将已审报告转成反馈的模型调用命名为 `tutoring.feedback.generate`（关闭思考），逐题报告独立审核命名为 `tutoring.image_review.verify`；workflow 节点 ID 保留原配置归属，阶段名称不冒充新增 Agent。报告不向孩子展示；整题结果错不能被解释成某个已正确完成的中间步骤错。部分覆盖不能声称全页正确；无法确认时说明范围/不确定性。
 

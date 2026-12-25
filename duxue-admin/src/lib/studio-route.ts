@@ -22,6 +22,7 @@ export function studioRoute(pathname: string) {
         (
           {
             agents: 'agents',
+            tools: 'tools',
             workflows: 'flows',
             drafts: 'config',
             runs: 'runs',
@@ -37,6 +38,7 @@ export function studioRoute(pathname: string) {
         (
           {
             agents: 'agent-detail',
+            tools: 'tool-detail',
             workflows: 'flow-detail',
             drafts: 'config',
             releases: 'release-detail',
@@ -49,6 +51,7 @@ export function studioRoute(pathname: string) {
 export const studioPaths: Record<string, string> = {
   evaluation: '/evals/overview',
   agents: '/agents',
+  tools: '/tools',
   flows: '/workflows',
   config: '/drafts',
   runs: '/runs',

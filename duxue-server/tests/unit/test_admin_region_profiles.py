@@ -165,7 +165,7 @@ def test_release_runtime_enforces_prod_guard_for_sg_and_rejects_region_mismatch(
         expected_environment="prod",
         expected_region="sg",
     )
-    with patch("app.application.capabilities.tutoring.image_review.require_configuration") as mock_req:
+    with patch("app.application.services.tutoring.image_review.require_configuration") as mock_req:
         rt_sg.accept(release_payload)
         # Critical production guard MUST still run when environment=="prod" and region=="sg"
         mock_req.assert_called_once_with(bundle)

@@ -10,8 +10,8 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.agent_specs.education_workspace import SkillChoice
-from app.application.capabilities.creative import creative_studio as studio
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.creative import creative_studio as studio
+from app.application.services.workspace import education_workspace as ws
 from app.application.commands import artifact_media_async as media
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian
@@ -105,7 +105,7 @@ def test_export_contains_verified_answer_and_enforces_owner(
 def test_intermediate_evidence_is_available_but_delivery_is_explicit(
     adult_session, monkeypatch, show_report
 ):
-    from app.application.capabilities.workspace.education_workspace import Document
+    from app.application.services.workspace.education_workspace import Document
 
     _, send = adult_session
     choices = iter(
@@ -200,7 +200,7 @@ def test_illustration_request_to_worker_and_refresh(
         }
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_tools.handle_media_generate_image", provider
+        "app.application.tools.atomic.creative_tools.handle_media_generate_image", provider
     )
     res = send("画海洋插图", skill_hint="edu.creative_studio")
     assert res.status_code == 200, res.text
@@ -476,7 +476,7 @@ def test_catalog_and_explicit_requests_observe_same_active_skill_set(
 def test_audio_delivery_addresses_are_versioned_and_authorized(
     client, db, adult_session, monkeypatch,
 ):
-    from app.application.capabilities.creative import audio_tools
+    from app.application.tools.atomic import audio_tools
     from app.infrastructure.storage.object_storage import storage
 
     headers, send = adult_session
@@ -933,7 +933,7 @@ def test_notes_revision_reviews_dependencies_and_retains_original(
 
 
 def test_fragment_catalog_excludes_private_media_and_drafts():
-    from app.application.capabilities.workspace.fragments import collect
+    from app.application.services.workspace.fragments import collect
 
     doc = ws.Document(
         "creative_work",
@@ -1024,7 +1024,7 @@ def test_null_fragment_is_an_ordinary_block(adult_session, monkeypatch):
 
 
 def test_local_revision_reads_referenced_photo_once_outside_write_lock(client, db, adult_session, monkeypatch):
-    from app.application.capabilities.workspace.guardian_experience import media_prefix
+    from app.application.services.workspace.guardian_experience import media_prefix
     from app.infrastructure.persistence.models import EduArtifact
 
     headers, send = adult_session

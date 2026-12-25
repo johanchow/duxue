@@ -5,7 +5,8 @@ import pytest
 
 from app.agent_specs.education_workspace import MainAgentStep
 from app.application.agent_entry import companion_coordinator as entry
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.agent_entry import ward_routing
+from app.application.services.workspace import education_workspace as ws
 from app.infrastructure.persistence.models import (
     StudySession,
     TutoringProblem,
@@ -33,8 +34,8 @@ def test_standard_reply_respects_live_problem(client, db, monkeypatch, status):
         "Authorization": "Bearer "
         + create_access_token(user_id=ward.id, role="ward", ward_session_version=1)
     }
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     steps = iter(
         [
             MainAgentStep(
@@ -87,15 +88,15 @@ def test_standard_reply_respects_live_problem(client, db, monkeypatch, status):
     {"leaks": False, "answer_protected": False},
 ])
 def test_first_turn_is_reviewed_outside_transaction(client, db, monkeypatch, verdict):
-    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
     from app.infrastructure.ai.client import remaining_model_time
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
     ward = create_ward(db)
     db.commit()
     headers = {"Authorization": "Bearer " + create_access_token(
         user_id=ward.id, role="ward", ward_session_version=1)}
     tid = client.post("/v1/conversations", headers=headers, json={}).json()["thread_id"]
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     calls = []
 
     def choose(**kwargs):

@@ -7,8 +7,8 @@ from app.agent_runtime.loop import EduAgentOrchestrator, OrchestratorStep
 from app.agent_runtime.registry import ToolContext, ToolExecutor
 from app.application.agent_entry.role_policy import evaluate_role_policy
 from app.application.commands.workspace_documents import honest
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.workspace import education_workspace as workspace
+from app.application.tools.registry import build_default_registries
+from app.application.services.workspace import education_workspace as workspace
 
 
 @pytest.mark.parametrize(

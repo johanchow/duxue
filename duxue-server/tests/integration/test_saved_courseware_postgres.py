@@ -323,7 +323,7 @@ def test_paid_illustration_claim_survives_redelivery_and_concurrent_revision(
     monkeypatch.setattr(media, "_generate_asset", generate)
     monkeypatch.setattr(media, "media_view", lambda blocks, owner: blocks)
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", lambda *args: None
+        "app.application.services.creative.creative_studio.review_delivery", lambda *args: None
     )
 
     def consume():

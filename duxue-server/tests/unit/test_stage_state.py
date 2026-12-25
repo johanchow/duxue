@@ -106,7 +106,7 @@ def test_mentor_transport_preserves_current_observation_without_changing_questio
 ):
     import json
 
-    from app.application.capabilities.workspace.guardian_mentor import (
+    from app.application.services.workspace.guardian_mentor import (
         QwenMentorExplainGateway,
     )
     from app.bootstrap.settings import settings

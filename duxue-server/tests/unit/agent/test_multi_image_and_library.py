@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.v1.guardian_experience import ExperienceTurnRequest
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.workspace import education_workspace as ws
 from app.application.queries.artifact_library import saved_artifacts
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import EduArtifact

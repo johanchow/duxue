@@ -115,7 +115,7 @@ def test_action_plan_upgrade_preserves_legacy_bundle_and_rejects_empty_v3_plan()
 
 
 def test_classify_failure_reason_maps_revision_contract_errors_to_model_output_invalid():
-    from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+    from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
         _classify_failure_reason,
     )
     from app.contexts.tutoring.domain.mentor_courseware import (

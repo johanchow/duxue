@@ -7,7 +7,7 @@ from pydantic import TypeAdapter
 from app.api.reply_events import GUIDE_STAGES
 from app.api.v1.artifacts import library
 from app.api.v1.guardian_experience import _MENTOR_STAGES
-from app.application.capabilities.tutoring.tutor_visual import DeliveredVisual
+from app.application.services.tutoring.tutor_visual import DeliveredVisual
 from app.contexts.artifact_workspace.domain.delivery import PRODUCTION_FAILURE_REASONS
 from app.contexts.artifact_workspace.domain.v2_contract import (
     CONTAINER_KINDS,
@@ -16,7 +16,7 @@ from app.contexts.artifact_workspace.domain.v2_contract import (
 from app.infrastructure.media.html_sandbox import _MATHSTAGE_BRIDGE_SCRIPT
 
 from app.agent_specs.education_workspace import CreativeBlock
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     _INITIAL_FAILURE_MESSAGES,
 )
 
@@ -53,7 +53,7 @@ def test_display_contract_covers_courseware_failures_and_creative_outputs():
 
 def test_serialized_question_statuses_match_contract(monkeypatch):
     from app.agent_specs.education_workspace import Comparison
-    from app.application.capabilities.workspace import education_workspace as documents
+    from app.application.services.workspace import education_workspace as documents
 
     contract = json.loads(
         (Path(__file__).resolve().parents[3] / "contracts/render/contract.json").read_text()

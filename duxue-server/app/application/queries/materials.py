@@ -7,7 +7,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 from sqlalchemy import or_
 
-from app.application.capabilities.workspace.guardian_experience import (
+from app.application.services.workspace.guardian_experience import (
     _image,
     owns_image,
 )

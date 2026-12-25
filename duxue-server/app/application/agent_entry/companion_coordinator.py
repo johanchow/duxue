@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.agent_specs.catalog import load_catalog
-from app.agent_specs.definitions import load_definitions
 from app.agent_specs.release_runtime import configured_call
 from app.application.commands.companion_history import history_is_visible, lock_history
 from app.application.ports.companion import (
@@ -22,7 +21,6 @@ from app.application.ports.companion import (
     WorkflowOutcome,
 )
 from app.application.queries.materials import resolve
-from app.application.queries.run_transcript import current_turn_images
 from app.application.queries.stage_observation import resolve_observation
 from app.contexts.companion.domain.intent_router import IntentRouter
 from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
@@ -60,7 +58,6 @@ _ACTIVE_STATUSES = ("active", "waiting_for_ward", "paused")
 _RESUMABLE_STATUSES = ("waiting_for_ward", "paused", "failed", "timed_out")
 _CLARIFY_REPLY = "你想先聊哪个问题？可以再说具体一点。"
 _SAFETY_REPLY = "如果你现在很难受，请立刻告诉身边的大人。"
-_VALID_HINTS = {"tutoring"}
 
 
 class CompanionCoordinator:
@@ -296,8 +293,11 @@ class CompanionCoordinator:
             content = materials.include(content)
             turn["content"] = content
         from types import SimpleNamespace
-        from app.application.queries.run_transcript import recent_thread_utterances, visible_utterances
+
         from app.agent_specs.runtime import notify_node_started
+        from app.application.queries.run_transcript import (
+            recent_thread_utterances,
+        )
 
         current = self._focus_run(thread)
         focus_run = SimpleNamespace(id=current.id, agent_type=current.agent_type) if current else None
@@ -306,177 +306,18 @@ class CompanionCoordinator:
         self.db.commit()  # release history lock before storage, model and tool I/O
 
 
-        intent_schema = load_definitions().units["companion.intent"].output_schema
-        study_controls = "study_control" in intent_schema["properties"]
-        if study_controls and structured_command and structured_command["command"] != "sprint_command":
-            raise HTTPException(410, "此交互已退场")
-        judge_current_turn = (
-            "teaching_policy" in intent_schema["required"]
-            and not structured_command
-            and (bool(content.strip()) or bool(attachment_keys))
+        from app.application.agent_entry.ward_delivery import deliver_ward_turn
+        from app.application.agent_entry.ward_routing import resolve_ward_route
+
+        route = resolve_ward_route(
+            router=self.router, classifier=self.classifier, switch_verifier=self.switch_verifier,
+            use_main_agent=type(self.classifier) is ModelIntentClassifier, rows=rows, focus_run=focus_run,
+            ward_id=ward_id, content=content, attachment_keys=attachment_keys, observation=observation,
+            sprint=sprint, skill_hint=skill_hint, structured_command=structured_command, route_hint=route_hint,
         )
-
-        from app.application.agent_entry.selected_skill import WardReadResults
-        from app.application.capabilities.tutoring.direct_reply import (
-            allow_cropped_reply,
-            has_protected_problem,
-            standard_reply,
-        )
-
-        from app.infrastructure.ai.client import model_time_budget
-        from app.infrastructure.ai.errors import ModelGatewayError
-
-        reads = WardReadResults()
-
-        def classify(state):
-            state["proposal"] = None
-            state["switch_allowed"] = None
-            if study_controls and structured_command:
-                return
-            if not judge_current_turn and (self.router.blocks_for_safety(content) or route_hint in _VALID_HINTS):
-                return
-            state["recent_utterances"] = visible_utterances(rows, ward_id=ward_id)
-            state["images"] = current_turn_images(ward_id, attachment_keys)
-            state["sprint_id"] = sprint.id if sprint else None
-
-            def classify_intent():
-                return self.classifier.propose(
-                    content=content, focus_agent_type=getattr(focus_run, "agent_type", None),
-                    recent_utterances=state["recent_utterances"], current_images=state["images"],
-                    **({"sprint_topic": sprint.topic} if sprint else {}),
-                )
-
-            use_unified_main_agent = (
-                "edu.main-agent" in load_definitions().units
-                and type(self.classifier) is ModelIntentClassifier
-            )
-            if use_unified_main_agent:
-                from app.application.agent_entry.selected_skill import plan_ward_turn
-
-                from app.agent_specs.image_refs import image_ref
-                window = [
-                    {
-                        "role": "assistant" if item.get("author") in {"assistant", "companion", "tutor"} else "user",
-                        "content": str(item.get("text") or "")[:400],
-                        **({"worksheet_counts": item["worksheet_counts"]} if item.get("worksheet_counts") else {}),
-                        **({"image_refs": [image_ref(url) for url in item["image_urls"] if url]}
-                           if item.get("image_urls") else {}),
-                    }
-                    for item in (state["recent_utterances"] or [])[-8:]
-                ]
-                state["window"] = window
-                try:
-                    main_step = plan_ward_turn(
-                        content=content,
-                        keys=attachment_keys,
-                        previous={"window": window, **({"stage_observation": observation} if observation else {}),
-                                  **({"sprint_topic": sprint.topic} if sprint else {})},
-                        owner=ward_id,
-                        preloaded_images=state["images"], reads=reads,
-                        locked_skill=skill_hint,
-                    )
-                    state["main_agent_step"] = main_step
-                    creative = (main_step.action == "run_skill"
-                                and main_step.teaching_policy == "standard"
-                                and main_step.skill in {"edu.creative_studio", "edu.interactive_courseware"})
-                    state["creative"] = creative
-                    state["off_sprint_topic"] = bool(sprint and main_step.off_sprint_topic)
-                    return
-                except (ModelGatewayError, TimeoutError, ValueError):
-                    # Do not spend the remaining budget on another intent model.
-                    state.pop("main_agent_step", None)
-                    return
-            fallback = classify_intent()
-            if skill_hint and fallback.teaching_policy == "standard":
-                fallback = fallback.model_copy(update={"creative_work": skill_hint == "edu.creative_studio"})
-            state["proposal"] = fallback
-
-        def cross_scene(state):
-            proposal = state["proposal"]
-            if judge_current_turn:
-                return False
-            return bool(focus_run is not None and proposal is not None and proposal.intent in _VALID_HINTS
-                        and proposal.intent != focus_run.agent_type)
-
-        def verify_switch(state):
-            from app.agent_specs.runtime import GateDecision
-            with agent_step_span("route", "switch_confirm") as span:
-                set_observation_payload(span, input={
-                    "content": content, "current_agent_type": focus_run.agent_type,
-                    "proposed_agent_type": state["proposal"].intent,
-                })
-                state["switch_allowed"] = self.switch_verifier.confirm(
-                    content=content, current_agent_type=focus_run.agent_type,
-                    proposed_agent_type=state["proposal"].intent,
-                    recent_utterances=state["recent_utterances"], current_images=state["images"],
-                )
-                set_observation_payload(span, output={"allow_switch": state["switch_allowed"]})
-                return GateDecision("allow" if state["switch_allowed"] is True else "deny", "scene_switch")
-
-        def decide(state):
-            step = state.get("main_agent_step")
-            if step is not None:
-                if step.finish_reason == "needs_clarification" and step.teaching_policy == "standard":
-                    return RouteDecision(target="clarify", mode="clarify", confidence=0.4,
-                                         route_reason="insufficient_route_confidence")
-                active = getattr(focus_run, "agent_type", None)
-                return RouteDecision(
-                    target="tutoring", mode="continue" if active == "tutoring" else ("handoff" if active else "start"),
-                    active_session_id=getattr(focus_run, "id", None), confidence=0.95,
-                    route_reason="current_turn_teaching_policy",
-                )
-            proposal = state["proposal"]
-            if judge_current_turn and (proposal is None or proposal.teaching_policy is None):
-                proposal = None
-            return self.router.decide(
-                content=content, route_hint=None if judge_current_turn else route_hint,
-                focus_run=focus_run, proposal=proposal,
-                current_turn_policy=judge_current_turn,
-                has_image=bool(attachment_keys), switch_allowed=True if judge_current_turn else state["switch_allowed"],
-            )
-
-        with agent_step_span("route", "intent_route") as route_span:
-            notify_node_started("companion.route")
-            set_observation_payload(route_span, input={
-                "content": content, "route_hint": route_hint,
-                "focus_agent_type": getattr(focus_run, "agent_type", None),
-            })
-            routing = {}
-            classify(routing)
-            if cross_scene(routing):
-                verify_switch(routing)
-            decision = decide(routing)
-            proposal = routing["proposal"]
-            main_agent_step = routing.get("main_agent_step")
-            if main_agent_step:
-                teaching_policy = main_agent_step.teaching_policy or "homework"
-                history_image_ref = "needed" if main_agent_step.source_image_refs or any(
-                    row.get("image_urls") or row.get("had_images") for row in routing["recent_utterances"]
-                ) else "none"
-                creative_work = routing["creative"]
-                off_sprint_topic = routing["off_sprint_topic"]
-                complexity = main_agent_step.problem_complexity if teaching_policy == "homework" else None
-                thinking_effort = {"direct": "off", "complex": "high"}.get(complexity, "low")
-                route_span.set_attribute("agent.problem_complexity", complexity or "unspecified")
-            else:
-                teaching_policy = proposal.teaching_policy if proposal else None
-                history_image_ref = proposal.history_image_ref if proposal else "none"
-                creative_work = proposal and proposal.creative_work
-                off_sprint_topic = proposal and proposal.off_sprint_topic
-                thinking_effort = proposal.thinking_effort if proposal else "low"
-            if proposal or main_agent_step:
-                route_span.set_attribute("agent.initial_intent", proposal.intent if proposal else decision.target)
-                if teaching_policy:
-                    route_span.set_attribute("agent.teaching_policy", teaching_policy)
-                route_span.set_attribute("agent.history_image_ref", history_image_ref)
-                route_span.set_attribute("agent.tutoring_thinking_effort", thinking_effort)
-            route_span.set_attribute("agent.proposed_target", decision.target)
-            route_span.set_attribute("agent.proposed_mode", decision.mode)
-            set_observation_payload(route_span, output=decision.model_dump(mode="json"))
+        decision = route.decision
         # Re-read under lock. A clear, cancellation, competing command or edit wins.
-        input_images = routing.get("images")
-        if input_images is None and attachment_keys:
-            input_images = current_turn_images(ward_id, attachment_keys)
+        input_images = route.images
         self.db.expire_all()
         ward = lock_history(self.db, ward_id)
         cached = self._restore_idempotent(command_id, ward_id, digest)
@@ -573,24 +414,7 @@ class CompanionCoordinator:
 
         if run.agent_type == "tutoring":
             turn = {**turn, "tutoring_graph_version": run.graph_version}
-            if proposal or main_agent_step:
-                if (
-                    not attachment_keys
-                    and history_image_ref == "none"
-                    and turn.get("tutoring_intent") != "compare_previous_image"
-                ):
-                    turn["history_image_ref"] = "none"
-                if teaching_policy:
-                    turn["teaching_policy"] = teaching_policy
-                    if teaching_policy == "pronunciation":
-                        turn["tutoring_intent"] = "pronunciation"
-                    elif turn.get("tutoring_intent") == "pronunciation":
-                        turn.pop("tutoring_intent")
-                if off_sprint_topic:
-                    turn["off_topic_sprint_id"] = routing.get("sprint_id")
-                turn["thinking_effort"] = thinking_effort
-                if thinking_effort == "off":
-                    turn["disable_thinking"] = True
+            route.apply_policy(turn, attachment_keys)
         invocation = RunInvocation(
             run_id=run.id, thread_id=thread.id, ward_id=ward_id, agent_type=run.agent_type,
             turn=turn, turn_id=run.current_turn_id, command_id=command_id, attempt=run.attempt,
@@ -600,106 +424,12 @@ class CompanionCoordinator:
             with agent_workflow_span(agent_type=run.agent_type, run_id=run.id, thread_id=thread.id) as workflow_span:
                 set_observation_payload(workflow_span, input=invocation.model_dump(mode="json"))
                 notify_node_started(f"companion.{run.agent_type}")
-                study_action = proposal.study_control if proposal and study_controls else None
-                confirm_sprint = study_controls and (structured_command or {}).get("command") == "sprint_command"
-                if run.agent_type == "tutoring" and (study_action or confirm_sprint):
-                    from app.application.capabilities.tutoring.study_conversation import (
-                        StudyConversation,
-                    )
-                    study = StudyConversation(self.db)
-                    if confirm_sprint:
-                        outcome = study.confirm(run, invocation, structured_command["payload"])
-                    else:
-                        context = study._current_sprint_context(ward_id)
-                        outcome = study.handle_action(run, invocation, study_action,
-                            expected_quiet_version=context.get("camera_hints_version"))
-                elif (
-                    run.agent_type == "tutoring" and reads.reviewed_page and main_agent_step is not None
-                    and main_agent_step.action == "respond" and main_agent_step.answer == reads.reviewed_page
-                    and not structured_command and not learner_action
-                    and not has_protected_problem(self.db, invocation)
-                ):
-                    outcome = standard_reply(
-                        invocation, reads.reviewed_page, reads, continuing=focus_run is not None,
-                    )
-                    outcome.worksheet_counts = reads.worksheet_counts
-                elif (
-                    run.agent_type == "tutoring"
-                    and main_agent_step is not None
-                    and main_agent_step.action == "respond"
-                    and (main_agent_step.answer or (reads.photo_ref and not attachment_keys))
-                    and teaching_policy == "standard"
-                    and not structured_command
-                    and not learner_action
-                    and not has_protected_problem(self.db, invocation)
-                    and (attachment_keys or history_image_ref == "none")
-                    and (not attachment_keys or (
-                        reads.cropped and not focus_run
-                        and allow_cropped_reply(main_agent_step.answer, content, routing["images"], attachment_keys)
-                    ))
-                ):
-                    from app.application.agent_entry.delivery import UNVERIFIED, approved_text
-                    self.db.commit()
-                    answer = main_agent_step.answer or ""
-                    if not attachment_keys and answer and not approved_text(answer, content, routing.get("window", [])):
-                        answer = UNVERIFIED
-                        reads.photo_ref = None
-                    outcome = standard_reply(
-                        invocation, answer, reads, continuing=focus_run is not None,
-                    )
-                elif run.agent_type == "tutoring" and teaching_policy:
-                    from app.application.agent_entry.selected_skill import (
-                        execute_selected_skill,
-                    )
-                    from app.application.commands.creative_works import create_candidate
-                    creative = (creative_work and teaching_policy == "standard"
-                                and not structured_command)
-                    from app.application.commands import ward_stage
-                    interactive = bool(creative and main_agent_step and main_agent_step.skill == "edu.interactive_courseware")
-                    if interactive and (has_protected_problem(self.db, invocation) or
-                                        ward_stage.protected_thread(self.db, ward_id, thread.id)):
-                        interactive = creative = False
-                        invocation.turn["teaching_policy"] = "homework"
-                    if not creative:
-                        with model_time_budget(max(0.0, 25 - (perf_counter() - started))):
-                            outcome = self.dispatcher.invoke(invocation)
-                    else:
-                        if interactive:
-                            tool, skill = "courseware.create_or_revise", "edu.interactive_courseware"
-                            arguments = {"artifact_type": "interactive_courseware"}
-                            def invoke():
-                                return ward_stage.create_candidate(self.db,invocation,goal=main_agent_step.sub_goal,
-                                                                   images=routing.get("images") or [])
-                        else:
-                            tool, skill = "artifact.create_or_revise", "edu.creative_studio"
-                            arguments = {"artifact_type": "creative_work"}
-                            def invoke():
-                                return create_candidate(self.db, invocation, images=routing.get("images"))
-
-                        def authorized(phase, result):
-                            if creative and turn["teaching_policy"] != "standard":
-                                return False
-                            return phase == "write" or isinstance(result, WorkflowOutcome)
-
-                        def creative_review(phase, result):
-                            if phase == "write":
-                                return creative
-                            response = result.response or {}
-                            if response.get("kind") == "interactive_courseware":
-                                return interactive and bool(result.reviewed_stage and result.reviewed_stage["source"]["ward_approved"])
-                            if response.get("kind") == "creative_work":
-                                from app.agent_specs.creative_work import Story
-                                return Story.model_validate(response["candidate"]).title == response["content"]
-                            return response.get("kind") in {"text", "creative_focus_reminder"}
-
-                        outcome = execute_selected_skill(role="ward", owner=ward_id, thread_id=thread.id,
-                            message=turn["content"], attachments=attachment_keys, skill=skill,
-                            tool=tool, arguments=arguments, invoke=invoke,
-                            gates={"tutoring.answer_protection":authorized, "ward.anti_ghostwriting":creative_review,
-                                   "artifact.verification_honesty":creative_review, "media.script_sandbox_prerun":creative_review},
-                            summarize=lambda result: str((result.response or {}).get("content") or (result.next_interaction or {}).get("content") or result.run_status))
-                else:
-                    outcome = self.dispatcher.invoke(invocation)
+                outcome = deliver_ward_turn(
+                    db=self.db, dispatcher=self.dispatcher, run=run, invocation=invocation,
+                    route=route, continuing=focus_run is not None, attachment_keys=attachment_keys,
+                    content=content, structured_command=structured_command, learner_action=learner_action,
+                    started=started,
+                )
                 workflow_span.set_attribute("agent.run_status", outcome.run_status)
                 workflow_span.set_attribute("agent.outcome_type", outcome.outcome_type or "unknown")
                 set_observation_payload(workflow_span, output=outcome.model_dump(mode="json"))

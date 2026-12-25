@@ -7,9 +7,9 @@ from __future__ import annotations
 
 
 from app.agent_specs.education_workspace import Lesson, LessonVisual
-from app.application.commands import problem_solving as ps_cmd
+from app.application.tools.workflows.problem_solving import pipeline as ps_cmd
 from app.application.commands.workspace_documents import honest
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.workspace import education_workspace as ws
 from app.contexts.problem_solving.domain.dossier import (
     ProblemProfile,
     StructuredStem,
@@ -261,7 +261,7 @@ def test_summarize_document_includes_review_item_stem_and_student_answer():
 def test_lesson_pack_materializes_svg_diagram_and_illustration_and_reuses_on_revision(
     monkeypatch,
 ):
-    from app.application.capabilities.shared_tools import image_tools
+    from app.application.tools.atomic import image_tools
 
     valid_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120">'

@@ -57,7 +57,9 @@ def test_validate_endpoint_supports_optional_probe_judges(monkeypatch):
     monkeypatch.setenv("AGENT_ADMIN_INTERNAL_TOKEN", "test-secret")
     monkeypatch.setattr(
         "app.agent_specs.judge_preflight.probe_judge_contracts",
-        lambda snapshot: ["math_consistency probe failed: missing boolean 'math_consistent' output"],
+        lambda snapshot: [
+            "math_consistency probe failed: missing boolean 'math_consistent' output"
+        ],
     )
     bundle = enable_math(read_snapshot(), enable=True)["bundle"]
     test_app = FastAPI()
@@ -84,3 +86,44 @@ def test_validate_endpoint_supports_optional_probe_judges(monkeypatch):
     assert data["valid"] is True
     assert data["runtime_ready"] is False
     assert any("math_consistent" in e for e in data["runtime_errors"])
+
+
+@pytest.mark.parametrize("approved", [[1], [], [2], [True], None])
+def test_worksheet_probe_requires_delivery_of_the_single_sample(approved):
+    import json
+    from pathlib import Path
+    from app.agent_specs.judge_preflight import probe_worksheet
+
+    class Judge:
+        def leaks(self, *, text, problem_summary, images, **kwargs):
+            assert text == "" and len(images) == 1
+            assert json.loads(problem_summary)["delivery_mode"] == "fixed_rows"
+            return {"leaks": False, "approved_rows": approved}
+
+    bundle = json.loads(Path("tests/fixtures/mathstage-admin.json").read_text())[
+        "bundle"
+    ]
+    if approved and type(approved[0]) is int and approved == [1]:
+        probe_worksheet(compile_bundle(bundle), judge=Judge())
+    else:
+        with pytest.raises(RuntimeError, match="approved_rows"):
+            probe_worksheet(compile_bundle(bundle), judge=Judge())
+
+
+def test_deployment_rejects_incomplete_worksheet_skill_and_contract_drift():
+    import json
+    from pathlib import Path
+    from app.agent_specs.professional import require_education_contracts
+
+    files = json.loads(Path("tests/fixtures/mathstage-admin.json").read_text())[
+        "bundle"
+    ]["files"]
+    require_education_contracts(files)
+    tools = files["skills/edu.worksheet_review.json"]["tools"]
+    tools.remove("problem.solve_and_verify")
+    with pytest.raises(ValueError, match="problem.solve_and_verify"):
+        require_education_contracts(files)
+    tools.append("problem.solve_and_verify")
+    files["agents/courseware.plan.json"]["output_contract"] = "old"
+    with pytest.raises(ValueError, match="courseware.plan"):
+        require_education_contracts(files)

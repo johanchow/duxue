@@ -20,10 +20,10 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.deps import Principal, current_guardian
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
-from app.application.capabilities.workspace.guardian_experience import owns_image
+from app.application.services.workspace.guardian_experience import owns_image
 from app.application.commands.mentor_courseware import (
     CoursewareForbiddenError,
     CoursewareNotFoundError,

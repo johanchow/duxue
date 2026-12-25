@@ -159,6 +159,9 @@ class SkillRegistry:
     def get(self, skill_id: str) -> SkillSpec | None:
         return self._skills.get(skill_id)
 
+    def list_specs(self) -> list[SkillSpec]:
+        return list(self._skills.values())
+
     def visible_catalog(self, policy: RolePolicyDecision) -> list[dict[str, str]]:
         return [
             {

@@ -7,7 +7,6 @@ import pytest
 
 from app.agent_runtime.primitives import (
     TOOL_ERROR_CODES,
-    GateOutcome,
     GatePolicy,
     GateVerdict,
     ToolResult,
@@ -114,7 +113,7 @@ def test_orchestrator_protected_gate_feedback_allows_repair_and_soft_gate_warns(
         OrchestratorStep,
     )
     from app.agent_runtime.registry import ToolContext
-    from app.application.capabilities.shared_tools.core_tools import build_default_registries
+    from app.application.tools.registry import build_default_registries
 
     tools, skills = build_default_registries()
 
@@ -170,7 +169,7 @@ def test_orchestrator_final_synthesis_on_step_budget_exhausted():
         OrchestratorStep,
     )
     from app.agent_runtime.registry import ToolContext
-    from app.application.capabilities.shared_tools.core_tools import build_default_registries
+    from app.application.tools.registry import build_default_registries
 
     tools, skills = build_default_registries()
     tools.register_handler("web.search", lambda *_: {"results": [{"title": "ok"}]})
@@ -201,7 +200,7 @@ def test_orchestrator_final_synthesis_on_step_budget_exhausted():
 
 
 def test_collect_inline_media_supports_photo_ref_and_extensible_audio_video():
-    from app.application.agent_entry.selected_skill import _collect_inline_media
+    from app.application.agent_entry.turn_reads import _collect_inline_media
 
     class FakeSearcher:
         def photo(self, ref: str):

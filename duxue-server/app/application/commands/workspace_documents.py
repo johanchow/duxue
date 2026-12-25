@@ -7,12 +7,12 @@ from fastapi import HTTPException
 
 from app.agent_runtime.gates import GateRunner
 from app.agent_specs.execution_trace import private_materials
-from app.application.capabilities.creative.creative_tools import (
+from app.application.tools.atomic.creative_tools import (
     render_mermaid,
     verify_mermaid_diagram,
     verify_svg_diagram,
 )
-from app.application.capabilities.workspace import education_workspace as workspace
+from app.application.services.workspace import education_workspace as workspace
 from app.application.commands import artifact_media_async, artifact_workspace
 from app.contexts.artifact_workspace.domain.revision import (
     checked_replacement,
@@ -103,7 +103,7 @@ def require_review(doc, phase):
 
 
 def _audio_url(row, block, version):
-    from app.application.capabilities.creative.audio_tools import owns_audio
+    from app.application.tools.atomic.audio_tools import owns_audio
 
     if block.get("kind") == "audio_asset" and owns_audio(row.owner_id, block.get("asset_key")):
         return f"/api/v1/artifacts/{row.id}/audio/{block['block_id']}?version={version}"
@@ -111,7 +111,7 @@ def _audio_url(row, block, version):
 
 
 def audio_items(row, blocks, version):
-    from app.application.capabilities.creative.audio_tools import AUDIO_MIME
+    from app.application.tools.atomic.audio_tools import AUDIO_MIME
 
     return [
         {"kind": "audio", "url": url, "title": block["title"], "mime_type": AUDIO_MIME}
@@ -121,7 +121,7 @@ def audio_items(row, blocks, version):
 
 
 def read_audio(db, row, block_id, version):
-    from app.application.capabilities.creative.audio_tools import MAX_AUDIO_BYTES
+    from app.application.tools.atomic.audio_tools import MAX_AUDIO_BYTES
     from app.infrastructure.storage.object_storage import storage
 
     snapshot = artifact_workspace.view(db, row, version_no=version)["pages"]
@@ -558,17 +558,19 @@ def change(db, owner, artifact_id, body, *, origin_thread=None):
                 or f"legacy-{index}",
             }
         db.commit()
-        from app.application.capabilities.creative.creative_photos import (
+        from app.application.services.creative.creative_photos import (
             PhotoUnavailable,
         )
 
+        from app.application.agent_entry.adult_turn import prepare_adult_document
+
         try:
             with private_materials(body.material_refs):
-                doc = workspace.prepare(
+                doc = prepare_adult_document(
                     owner=owner,
                     content=instruction,
                     keys=keys,
-                    skill_hint="edu.lesson_pack"
+                    skill="edu.lesson_pack"
                     if original["artifact_type"] == "lesson_pack"
                     else "edu.creative_studio"
                     if original["artifact_type"] == "creative_work"

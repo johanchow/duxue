@@ -21,7 +21,7 @@ from app.api.schemas import WardAgentTurnRequest
 from app.api.v1.companion import companion_turn
 from app.api.v1.guardian_experience import ExperienceTurnRequest, execute_turn
 from app.application.agent_entry.role_policy import evaluate_role_policy, normalize_role
-from app.application.capabilities.workspace.education_workspace import (
+from app.application.services.workspace.education_workspace import (
     executable_catalog,
     planner_allowed_skills,
 )

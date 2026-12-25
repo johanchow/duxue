@@ -10,7 +10,7 @@ from app.agent_runtime.read_batch import ReadCall, execute_reads
 from app.agent_runtime.registry import ToolContext
 from app.agent_specs.runtime import node_started
 from app.application.agent_entry.role_policy import evaluate_role_policy
-from app.application.capabilities.shared_tools.core_tools import (
+from app.application.tools.registry import (
     build_default_registries,
 )
 from app.infrastructure.ai.components import invoke_json_component as _real_invoke_json
@@ -132,7 +132,7 @@ def test_delivery_reserve_blocks_a_late_tool_and_forces_one_summary(monkeypatch)
 
 
 def test_numbered_worksheet_main_loop_one_approved_message(monkeypatch):
-    from app.application.agent_entry.selected_skill import (
+    from app.application.agent_entry.ward_turn import (
         WardReadResults,
         plan_ward_turn,
     )
@@ -165,7 +165,7 @@ def test_numbered_worksheet_main_loop_one_approved_message(monkeypatch):
         lambda: SimpleNamespace(check_arithmetic=check),
     )
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.run_main_step",
+        "app.application.services.workspace.education_workspace.run_main_step",
         lambda **kw: batch,
     )
 
@@ -245,8 +245,8 @@ def test_text_review_has_an_independent_bounded_slot():
 
 
 def test_mixed_page_withholds_unanswered_uncertain_and_unapproved_items(monkeypatch):
-    from app.application.agent_entry.delivery import UNVERIFIED
-    from app.application.agent_entry.selected_skill import (
+    from app.application.gates.delivery import UNVERIFIED
+    from app.application.agent_entry.ward_turn import (
         WardReadResults,
         plan_ward_turn,
     )
@@ -272,7 +272,7 @@ def test_mixed_page_withholds_unanswered_uncertain_and_unapproved_items(monkeypa
     tools = declarations(["math.compute", "image.inspect_crop"], worksheet=True)
     batch = ReadBatch(decode_calls([request], tools))
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.run_main_step",
+        "app.application.services.workspace.education_workspace.run_main_step",
         lambda **kw: batch,
     )
     engine = SimpleNamespace(check_arithmetic=lambda pairs, timeout: ["equal"])
@@ -347,7 +347,7 @@ def test_late_parallel_result_cannot_replace_a_delivered_timeout(monkeypatch):
 
 
 def test_search_and_pronunciation_are_separate_authorized_functions(monkeypatch):
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.services.workspace import education_workspace as ws
     from app.infrastructure.ai.native_tools import ReadBatch
 
     search = call(
@@ -417,7 +417,7 @@ def test_compact_snapshot_carries_editable_policy_and_no_retired_graphs():
     assert compiled.catalog.workflow_catalog.spec("tutoring").rollout_percent == 100
     assert not compiled.catalog.solve_policy.T1.allow_backup
     from app.agent_specs.definitions import use_definitions
-    from app.application.commands.problem_solving import _call_solve_route
+    from app.application.tools.workflows.problem_solving.pipeline import _call_solve_route
     from app.infrastructure.ai.client import remaining_model_time
 
     with use_definitions(compiled.catalog):
@@ -484,8 +484,8 @@ def test_pronunciation_provider_call_returns_valid_candidate(monkeypatch):
 
 def test_review_deadlines_allow_jitter_but_discard_late_answers(monkeypatch):
     from app.agent_specs.worksheet_review import ArithmeticPage
-    from app.application.agent_entry import delivery
-    from app.application.capabilities.tutoring import worksheet_delivery as sheets
+    from app.application.gates import delivery
+    from app.application.services.tutoring import worksheet_delivery as sheets
     from app.infrastructure.ai import client
 
     now = [0.0]
@@ -525,7 +525,7 @@ def test_review_deadlines_allow_jitter_but_discard_late_answers(monkeypatch):
 def test_worksheet_followup_uses_only_immediately_preceding_verified_counts(
     monkeypatch,
 ):
-    from app.application.agent_entry.selected_skill import (
+    from app.application.agent_entry.ward_turn import (
         WardReadResults,
         plan_ward_turn,
     )
@@ -535,7 +535,7 @@ def test_worksheet_followup_uses_only_immediately_preceding_verified_counts(
         [call("recall_worksheet_review")], declarations(["recall_worksheet_review"])
     )
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.run_main_step",
+        "app.application.services.workspace.education_workspace.run_main_step",
         lambda **kw: ReadBatch(calls),
     )
     reads = WardReadResults()
@@ -566,7 +566,7 @@ def test_worksheet_followup_uses_only_immediately_preceding_verified_counts(
 
 def test_disputed_numbers_are_withheld_without_losing_other_rows(monkeypatch):
     from app.agent_specs.worksheet_review import ArithmeticPage
-    from app.application.capabilities.tutoring import worksheet_delivery as sheets
+    from app.application.services.tutoring import worksheet_delivery as sheets
 
     page = ArithmeticPage(
         total=2,
@@ -597,7 +597,7 @@ def test_reading_order_cannot_invent_unseen_questions_or_claim_full_coverage(
     monkeypatch,
 ):
     from app.agent_specs.worksheet_review import ArithmeticPage
-    from app.application.capabilities.tutoring import worksheet_delivery as sheets
+    from app.application.services.tutoring import worksheet_delivery as sheets
 
     monkeypatch.setattr(
         sheets,
@@ -645,7 +645,7 @@ def test_mixed_page_can_omit_empty_arrays():
 
 def test_only_approved_remainder_of_disputed_page_is_delivered(monkeypatch):
     from app.agent_specs.worksheet_review import ArithmeticPage
-    from app.application.capabilities.tutoring import worksheet_delivery as sheets
+    from app.application.services.tutoring import worksheet_delivery as sheets
 
     page = ArithmeticPage(
         total=2,
@@ -679,12 +679,12 @@ def test_only_approved_remainder_of_disputed_page_is_delivered(monkeypatch):
 @pytest.mark.parametrize("submit", [True, False])
 def test_worksheet_skill_route_does_not_restart_tutoring(monkeypatch, submit):
     from app.agent_specs.definitions import use_definitions
-    from app.application.agent_entry.delivery import UNVERIFIED
-    from app.application.agent_entry.selected_skill import (
+    from app.application.gates.delivery import UNVERIFIED
+    from app.application.agent_entry.ward_turn import (
         WardReadResults,
         plan_ward_turn,
     )
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.services.workspace import education_workspace as ws
     from tests.support.mathstage import _catalog
 
     route = ws.MainAgentStep(
@@ -709,7 +709,7 @@ def test_worksheet_skill_route_does_not_restart_tutoring(monkeypatch, submit):
 
     monkeypatch.setattr(ws, "proposal", propose)
     monkeypatch.setattr(
-        "app.application.capabilities.tutoring.worksheet_delivery.review_page",
+        "app.application.services.tutoring.worksheet_delivery.review_page",
         lambda *a, **kw: "第 1 题正确。",
     )
     with use_definitions(_catalog()):
@@ -730,7 +730,7 @@ def test_worksheet_skill_route_does_not_restart_tutoring(monkeypatch, submit):
 @pytest.mark.parametrize("approved", [None, [], [0], [2], [1, 1], [True], ["1"]])
 def test_explicit_row_approval_is_mandatory(monkeypatch, approved):
     from app.agent_specs.worksheet_review import ArithmeticPage
-    from app.application.capabilities.tutoring import worksheet_delivery as sheets
+    from app.application.services.tutoring import worksheet_delivery as sheets
 
     page = ArithmeticPage(
         total=1, written=[{"number": 1, "expression": "1+1", "submitted": "2"}]
@@ -788,3 +788,15 @@ def test_fixed_row_judge_uses_compact_protocol_and_no_thinking(monkeypatch, matc
         "approved_rows",
     }
     assert result == {"leaks": not matches, "approved_rows": [2]}
+
+
+@pytest.mark.parametrize("field", ["approved_rows", "image_matches"])
+def test_worksheet_release_rejects_nonempty_prompt_with_stale_output_fields(field):
+    from pathlib import Path
+    from app.agent_specs.admin_bundle import compile_bundle
+
+    bundle = json.loads(Path("tests/fixtures/mathstage-admin.json").read_text())["bundle"]
+    fragment = bundle["files"]["gates/tutoring.leak-judge.json"]["prompt"]["fragments"]["worksheet_rows"]
+    fragment["template"] = fragment["template"].replace(field, "old_" + field)
+    with pytest.raises(ValueError, match=field):
+        compile_bundle(bundle)

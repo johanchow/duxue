@@ -152,7 +152,7 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
             if not isinstance(payload["tool"], str):
                 raise ValueError("invalid tool request")
         else:
-            from app.application.capabilities.tutoring.tutor_turn import (
+            from app.application.services.tutoring.tutor_turn import (
                 TutorTurnCandidate,
             )
             TutorTurnCandidate.model_validate(payload)

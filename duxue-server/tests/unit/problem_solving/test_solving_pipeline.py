@@ -4,6 +4,8 @@ from app.application.commands.problem_solving import (
     ConfirmStemCommand,
     ExecuteDossierSolveCommand,
     RequestSolveCommand,
+)
+from app.application.tools.workflows.problem_solving.pipeline import (
     VerifiedSolution,
     solve_and_verify_problem,
 )

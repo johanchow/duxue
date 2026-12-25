@@ -149,7 +149,7 @@ stateDiagram-v2
 
 ### 3.1 Goal-Driven Agent Loop 时序图（Process Manager）
 
-> 引擎（`agent_runtime/loop.py`）、驾驶舱总控台（`application/agent_entry/`）与业务积木（`application/capabilities/`）的分层架构唯一归属 [design-agent.md §2.1](design-agent.md#21-运行架构引擎--图纸--业务积木)。本节定义动态 Loop 内的错误回流、Gate 反馈改写与保底收敛契约。
+> 引擎（`agent_runtime/loop.py`）、驾驶舱总控台（`application/agent_entry/`）与工具实现（`application/tools/`）的分层架构唯一归属 [design-agent.md §2.1](design-agent.md#21-运行架构引擎--图纸--业务积木)。本节定义动态 Loop 内的错误回流、Gate 反馈改写与保底收敛契约。
 
 ```mermaid
 sequenceDiagram
@@ -159,7 +159,7 @@ sequenceDiagram
     participant ENGINE as agent_runtime/loop.py (动态 Loop 引擎)
     participant REG as agent_runtime/registry.py (SkillRegistry + ToolExecutor)
     participant GATE as agent_runtime/gates.py (protected 硬拦截 / standard 软警示)
-    participant CAP as capabilities/<业务>/ (Tool & Workflow 积木)
+    participant CAP as application/tools/ (原子与专业流程工具)
     participant CV as ConversationThread Commands
     participant Q as 受权上下文查询
 
@@ -211,7 +211,7 @@ sequenceDiagram
 | `agent_runtime/loop.py` | Infrastructure | 零业务逻辑的动态有界循环：管理规划、工具错误回流、Hard Gate 反馈改写与预算耗尽时的保底收敛步 |
 | `agent_runtime/registry.py` | Infrastructure | 统一 `SkillRegistry` / `ToolRegistry` / `ToolExecutor`：Schema 校验、鉴权、超时隔离、闭集 `ToolErrorCode` 翻译与 Langfuse 埋点 |
 | `agent_runtime/gates.py` | Infrastructure | 共用 `GateVerdict` / `GatePolicy` 执行 `protected`（硬拦截）与 `standard`（软警示）门禁 |
-| `capabilities/<业务>/` | Command / Query | 按业务能力垂直内聚的 Python 积木（Tool Handlers + Workflow 节点实现），经 `commands/` 写业务事实 |
+| `application/tools/` | Tool | 绑定可调用的操作，按需委托应用服务与业务命令 |
 | 受权上下文查询 | Query | 按需组合授权的材料、Study、Memory 与 Evaluation 查询 |
 | `ConversationThread Commands` | Command | 短事务管理多对话线程、消息追加与 `history_generation` 守卫 |
 
@@ -233,10 +233,10 @@ sequenceDiagram
 
 #### 第一阶段实现边界
 
-- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/selected_skill.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
+- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/turn_runner.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
 - **重发与部分交付**　成人线程沿用 `GuardianConversationTurn` 唯一键，提交前锁定线程再读回执，文档和回复一起提交。新回执校验请求摘要、技能选择和历史代次。并发重发可能重复调用模型，已提交的文档只保存一次。课件命令按线程、代次和命令派生键，直接生图按创作步骤与工具参数派生键。后续规划失败时保留已通过核验的成果。清空对话使迟到回复失效。
 - **取消**　[通用循环](../../duxue-server/app/agent_runtime/loop.py)在规划返回和调用工具前检查取消，终态竞争由进程内运行记录的锁裁决。学生端另有持久化命令与 Run 校验。成人端能跨实例读取已提交的对话结果，在途运行仍未实现跨实例取消与恢复。取消不撤销已经提交的领域操作。
-- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权，显式请求返回 501，模型误选时提示当前限制。
+- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权。配置允许时可创建经过学生授权审核的原理演示。配置未开放时显式请求返回 501，学生请求成人产物清单返回 403。
 - **学生端只读结果**　普通回复可使用本轮裁剪观察。带附件直答仅在无专注限制时开放，须完成裁剪，并由独立审核结合原图明确排除答案泄露和作业保护场景，否则进入受保护辅导。搜图只展示本轮检索且通过图片审核的照片，审核不通过时保留可用文字。
 
 #### 行动提议与执行授权
@@ -265,7 +265,7 @@ sequenceDiagram
 3. 确认时重验身份、代次、引用、角色、专注策略、预算与当前版本兼容性。权限撤回时拒绝，材料或范围变更时重新提议。条件更新 `pending → accepted` 与写入执行命令同事务，以提议 ID 去重。并发确认、重发与断线恢复返回同一回执。确认和拒绝竞态只允许一个结果。
 4. Runtime 用已校验指令启动既有 Skill，无需模型重新规划。展示进度，允许继续对话。完成后按原会话代次关联产物，失败或取消时返回真实状态，迟到结果不得写回已清空的会话。只有后续可归属的学生表现才进入[教学闭环](domain-tutoring.md#以学生理解证据为驱动的教学闭环)。
 
-**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/selected_skill.py)与[讲解入口](../../duxue-server/app/application/capabilities/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
+**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/adult_turn.py)与[讲解入口](../../duxue-server/app/application/services/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
 
 ### 3.2 State-change Trigger Matrix
 
@@ -357,7 +357,7 @@ class PresentHelpOfferInput(BaseModel):
 | :--- | :--- | :--- |
 | `process_managers/companion_coordinator.py` | **升级 / 替换为 `EduAgentOrchestrator`** | `planning`/`reflection` 退场后演进为双端统一 Process Manager |
 | `workflows/guardian_experience.py`、`workflows/guardian_mentor.py`、`process_managers/mentor_courseware_orchestrator.py` | **逐步收编进 `EduAgentOrchestrator` 并下线旧编排器** | 本质即通用 Agent 下的「单题直讲」与「动态课件」Skill，避免维护多套平行顶层编排器 |
-| `application/capabilities/tutoring/`、`contexts/tutoring/domain/` | 单题教学授权和受保护答疑 | 整页核对优先使用主循环内的批量复算和原图审核，详情见[同步答疑维护入口](design-agent.md#同步答疑的维护入口) |
+| `application/services/tutoring/`、`contexts/tutoring/domain/` | 单题教学授权和受保护答疑 | 整页核对优先使用主循环内的批量复算和原图审核，详情见[同步答疑维护入口](design-agent.md#同步答疑的维护入口) |
 
 #### 2. Skill / Tool 的统一规范、四层归属与通用兜底模式（详细 Schema 与 5/11/4 初始清单唯一归属 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)）
 
@@ -365,7 +365,7 @@ class PresentHelpOfferInput(BaseModel):
 | :--- | :--- | :--- |
 | **① 声明、方法、Schema 与预算** | `duxue-admin` + `app/agent_specs/` | Skill 由元数据、教学方法、工具和门禁绑定组成。Python 持有执行顺序和强制授权 |
 | **② 运行时内核与总控策略** | `app/agent_runtime/` + `app/application/agent_entry/` | `agent_runtime/`（零业务逻辑）持有 `primitives.py`、`loop.py`、`graph.py`、`gates.py`、`registry.py`；`agent_entry/` 持有 `RolePolicy` 与对话总控台 |
-| **③ 业务能力积木（按能力垂直内聚）** | `app/application/capabilities/<业务>/` → `app/application/commands/` | 合并原 `tools/` + `workflows/` + `process_managers/` + 业务 wire contracts：答疑归 `capabilities/tutoring/`，课件归 `capabilities/courseware/`，创作归 `capabilities/creative/`，批改/备课归 `capabilities/workspace/`，通用原子工具归 `capabilities/shared_tools/`；写操作一律经对应 Domain Command |
+| **③ 工具与业务服务** | `app/application/tools/`、`services/`、`gates/` | 可调用入口由工具注册表绑定。应用服务与业务门禁独立维护，业务写入经命令层完成。 |
 | **④ 纯无状态外部能力适配** | `duxue-server/app/infrastructure/` + `app/application/ports/` | 生图模型、搜索、Headless 预运行、OSS 读写等基础设施适配器 |
 
 - **渐进式加载与三维度正交解耦（2026-12-01 修订）**：

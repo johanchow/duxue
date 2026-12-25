@@ -12,12 +12,12 @@ from PIL import Image
 from pptx import Presentation
 
 from app.agent_runtime.registry import ToolContext
-from app.application.capabilities.shared_tools.attachment_parser import (
+from app.application.tools.atomic.attachment_parser import (
     handle_media_parse_attachment,
     parse_attachment_bytes,
 )
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.creative.creative_tools import compile_artifact_bytes
+from app.application.tools.registry import build_default_registries
+from app.application.tools.atomic.creative_tools import compile_artifact_bytes
 
 
 def _sample_png_data_url() -> str:

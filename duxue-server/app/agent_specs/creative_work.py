@@ -5,7 +5,7 @@ from copy import deepcopy
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent_specs.configuration import code_contract
-from app.application.capabilities.tutoring.tutor_visual import SvgVisual
+from app.application.services.tutoring.tutor_visual import SvgVisual
 
 AUTHOR = "ward.story-pages"
 GATE = "ward.anti_ghostwriting"

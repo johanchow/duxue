@@ -20,7 +20,9 @@ duxue-server/
 │   ├── agent_runtime/           # 纯 Agent 运行时内核（零业务逻辑）：primitives / loop / graph / gates / registry / trace / config_plane
 │   ├── application/             # 应用编排与用例层
 │   │   ├── agent_entry/         # 对话总控台（Coordinator）与代码锁定的 RolePolicy
-│   │   ├── capabilities/        # 按业务能力垂直内聚的 AI 积木（tutoring / courseware / creative / workspace / observation / shared_tools）
+│   │   ├── tools/               # registry.py、atomic/、workflows/
+│   │   ├── services/            # 答疑、创作、工作台、观察与通话服务
+│   │   ├── gates/               # 学生文本、视觉与数学审核
 │   │   ├── commands/            # 短事务写用例（操作 Domain 聚合根并落库）
 │   │   ├── queries/             # CQRS 读模型查询
 │   │   └── ports/               # 领域/应用抽象端口
@@ -41,7 +43,7 @@ duxue-server/
 └── tests/
 ```
 
-> **单向依赖铁律**：`application/agent_entry` 与 `application/capabilities` 调用 `agent_runtime` 与 `application/commands`；`agent_runtime` 严禁依赖任何业务 `contexts/*` 或 `capabilities/*`；`contexts/*/domain` 严禁依赖 `agent_runtime` 或任何 AI SDK。Agent 引擎、Admin 声明式图纸与业务积木的协作图唯一归属 [design-agent.md](design-agent.md#21-运行架构引擎--图纸--业务积木)。
+> **单向依赖铁律**：`application/agent_entry`、`application/tools` 与 `application/services` 调用 `agent_runtime` 与 `application/commands`；`agent_runtime` 严禁依赖任何业务 `contexts/*` 或 `application/tools/*`；`contexts/*/domain` 严禁依赖 `agent_runtime` 或任何 AI SDK。Agent 引擎、Admin 声明式图纸与业务积木的协作图唯一归属 [design-agent.md](design-agent.md#21-运行架构引擎--图纸--业务积木)。
 
 ### 产物表现层
 

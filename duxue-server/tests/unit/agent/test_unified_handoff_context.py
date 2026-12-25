@@ -10,7 +10,7 @@ import pytest
 from jsonschema import validate
 
 from app.agent_specs.education_workspace import SkillChoice, contracts
-from app.application.agent_entry.selected_skill import run_adult_composite_turn
+from app.application.agent_entry.adult_turn import run_adult_composite_turn
 from app.contexts.artifact_workspace.domain.delivery import PRODUCTION_FAILURE_REASONS
 
 
@@ -71,7 +71,7 @@ def test_requested_courseware_resolves_prior_problem_and_image_instead_of_bare_m
     )
 
     with patch(
-        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        "app.application.services.workspace.education_workspace.choose_skill",
         return_value=resolved_choice,
     ) as mock_choose:
         outcome = run_adult_composite_turn(
@@ -136,20 +136,20 @@ def test_planner_other_capabilities_inherit_authorized_history_images(skill_id, 
 
     with (
         patch(
-            "app.application.capabilities.workspace.education_workspace.choose_skill",
+            "app.application.services.workspace.education_workspace.choose_skill",
             side_effect=choices,
         ),
         patch(
-            "app.application.capabilities.workspace.education_workspace.build_document",
+            "app.application.services.workspace.education_workspace.build_document",
             side_effect=fake_build_document,
         ),
         patch("app.application.commands.workspace_documents.honest", return_value=True),
         patch(
-            "app.application.capabilities.workspace.education_workspace.summarize_document",
+            "app.application.services.workspace.education_workspace.summarize_document",
             return_value={"kind": expected_kind, "title": "测试产物"},
         ),
         patch(
-            "app.application.capabilities.workspace.education_workspace.delivery_summary",
+            "app.application.services.workspace.education_workspace.delivery_summary",
             return_value="已完成",
         ),
     ):
@@ -202,7 +202,7 @@ def test_skill_choice_schema_supports_source_image_refs_and_2400_sub_goal_with_l
 
 def test_courseware_prepare_fails_fast_when_problem_context_missing():
     from app.agent_specs.definitions import use_definitions
-    from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+    from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
         MentorCoursewareOrchestrator,
     )
     from app.application.commands.mentor_courseware import (

@@ -34,3 +34,10 @@ test('list and detail URLs stay distinct and support deep links', () => {
   assert.equal(studioRoute('/agents/id/unexpected').tab, 'missing');
   assert.equal(studioRoute('/unknown').tab, 'missing');
 });
+
+test('runtime tool links are distinct from editable agent components', () => {
+  assert.equal(studioRoute('/tools').tab, 'tools');
+  assert.deepEqual(studioRoute('/tools/problem.solve_and_verify'), {
+    tab: 'tool-detail', id: 'problem.solve_and_verify',
+  });
+});
