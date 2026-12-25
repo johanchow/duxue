@@ -34,12 +34,12 @@ test('tool detail shows only model slots referenced by the related graph', () =>
   const html = render(tool.id);
   assert.equal(html.split('model-a').length, 2);
   assert.doesNotMatch(html, /model-b/);
-  assert.match(html, /查看流程与策略/);
+  assert.match(html, /关联模型组件/);
   assert.match(html, /edu.worksheet_review/);
   assert.ok(html.includes('https://lf.local/base/project/a%2Fb/traces'));
   assert.doesNotMatch(html, /secret/);
   assert.equal(traceProjectUrl('javascript:alert(1)', 'a'), null);
   assert.equal(traceProjectUrl('https://user:pass@lf.local', 'a'), null);
-  assert.doesNotMatch(render('math.compute'), /查看流程与策略/);
+  assert.doesNotMatch(render('math.compute'), /关联模型组件/);
   assert.match(render('missing'), /未注册/);
 });

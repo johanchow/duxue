@@ -92,7 +92,7 @@ export function WorkflowExecution({
                 <a
                   key={id}
                   className="button-link secondary btn-sm"
-                  href={`/agents/${encodeURIComponent(id)}`}
+                  href={`/components/${encodeURIComponent(id)}`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

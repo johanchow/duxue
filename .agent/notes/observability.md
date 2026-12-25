@@ -1,5 +1,7 @@
 # 可观测与评测运行
 
+- 2026-12-26 [七类核心质量与体验指标](../../docs/technical/eval-offline.md#34-七类核心质量与体验指标)：在既有 `eval.answer_protection`、`eval.teaching_correctness`、`eval.over_refusal_rate`、`eval.latency_ms`、`eval.cost_per_task` 基础上，补齐 `eval.effective_delivery`（非兜底有效交付）、`eval.first_progress_ms`（首次真实进度）、`eval.truncated`（异常截断）、`eval.model_calls` 与 `eval.total_tokens` 5 个 canonical score；本地 `evals/report.py`、托管 `evals/platform` 与 Admin `evaluation-model.ts` 已同步，远端 Langfuse Score Config 已按授权创建并回读同步至 `evals/langfuse/resources.json`（合计 34 个配置，33 有效 + 1 归档）。
+
 - 2026-12-25 [Gate 契约与单点调试](../../docs/technical/design-agent.md#41-策略检查与显式业务审核分工)。曾因直接采信处理函数返回的 GateOutcome，导致它可替换必经身份和失败策略。执行器须按请求绑定的策略重新裁决。检查 Trace 时区分审核不可用、明确拒绝和覆盖不全，尤其避免旧子检查结果覆盖出口裁决。实模普通科普曾出现不稳定误拦，复测通过不代表误拦已消除。
 
 - 2026-12-23 双队列[指标口径](../../docs/observability.md#41-duxue-serverfastapi--celery)：由 API 观测队列深度，避免 Worker 退出后丢失积压信号；调度任务未执行不等同 Beat 宕机。告警模板未在线导入验收。

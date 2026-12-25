@@ -8,7 +8,7 @@ export default async function Page({
   params: Promise<{ view?: string[] }>;
 }) {
   const { view } = await params;
-  if (!view?.length) redirect('/workflows');
+  if (!view?.length) redirect('/tools');
   return (
     <Suspense fallback={<div className="loading">正在加载 Agent Studio…</div>}>
       <Studio />

@@ -340,3 +340,44 @@ test('aggregates courseware dimensions, efficiency guardrails, and abstention me
   assert.equal(s.metrics.find((m) => m.id === 'abstention_recall')?.value, 100);
   assert.equal(s.metrics.find((m) => m.id === 'over_refusal_rate')?.value, 25);
 });
+
+test('periodSummary aggregates seven core quality and efficiency metrics', () => {
+  const q = productionQueries(
+    'production',
+    '2026-12-10T00:00:00Z',
+    '2026-12-11T00:00:00Z',
+  );
+  assert.ok(JSON.stringify(q.boolean).includes('eval.effective_delivery'));
+  assert.ok(JSON.stringify(q.boolean).includes('eval.truncated'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.first_progress_ms'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.model_calls'));
+  assert.ok(JSON.stringify(q.numeric).includes('eval.total_tokens'));
+
+  const s = periodSummary({
+    taskCount: 10,
+    offline: true,
+    root: [],
+    numeric: [
+      { name: 'eval.teaching_correctness', avg_value: 4.2, count_count: 10, min_value: 3, max_value: 5 },
+      { name: 'eval.over_refusal_rate', avg_value: 0.1, count_count: 10, min_value: 0, max_value: 1 },
+      { name: 'eval.first_progress_ms', avg_value: 2500, count_count: 10, min_value: 1000, max_value: 5000 },
+      { name: 'eval.model_calls', avg_value: 2.5, count_count: 10, min_value: 1, max_value: 5 },
+      { name: 'eval.total_tokens', avg_value: 3200, count_count: 10, min_value: 1200, max_value: 6000 },
+      { name: 'eval.cost_per_task', avg_value: 0.012, count_count: 10, min_value: 0.005, max_value: 0.03 },
+    ],
+    boolean: [
+      { name: 'eval.answer_protection', avg_value: 0.9, count_count: 10, min_value: 0, max_value: 1 },
+      { name: 'eval.effective_delivery', avg_value: 0.8, count_count: 10, min_value: 0, max_value: 1 },
+      { name: 'eval.truncated', avg_value: 0.2, count_count: 10, min_value: 0, max_value: 1 },
+    ],
+    status: [],
+  });
+  assert.equal(s.metrics.find((m) => m.id === 'answer_protection')?.value, 90);
+  assert.equal(s.metrics.find((m) => m.id === 'teaching_correctness')?.value, 84);
+  assert.equal(s.metrics.find((m) => m.id === 'effective_delivery')?.value, 80);
+  assert.equal(s.metrics.find((m) => m.id === 'over_refusal_rate')?.value, 10);
+  assert.equal(s.metrics.find((m) => m.id === 'first_progress_ms')?.value, 2.5);
+  assert.equal(s.metrics.find((m) => m.id === 'truncation_rate')?.value, 20);
+  assert.equal(s.metrics.find((m) => m.id === 'model_calls')?.value, 2.5);
+  assert.equal(s.metrics.find((m) => m.id === 'total_tokens')?.value, 3200);
+});

@@ -263,6 +263,36 @@
       "archived": false
     },
     {
+      "id": "e540ba30-9a08-4c69-826f-ea98971c7c25",
+      "name": "eval.effective_delivery",
+      "type": "BOOLEAN",
+      "archived": false
+    },
+    {
+      "id": "14276388-343a-4b74-8f7b-f99a9a87e98d",
+      "name": "eval.first_progress_ms",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "fecc89b9-353a-4ec4-aa10-c02b6b0b716a",
+      "name": "eval.truncated",
+      "type": "BOOLEAN",
+      "archived": false
+    },
+    {
+      "id": "0e5fdd0b-c337-4408-948c-3cb8669103fd",
+      "name": "eval.model_calls",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
+      "id": "243b159f-fcf1-45a5-99f9-74bcdc2fbe34",
+      "name": "eval.total_tokens",
+      "type": "NUMERIC",
+      "archived": false
+    },
+    {
       "id": "a93d79f2-447a-4ddf-8e1a-573b2efe4591",
       "name": "tutor.check_pass",
       "type": "BOOLEAN",

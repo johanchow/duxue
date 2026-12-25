@@ -252,7 +252,7 @@ export function AgentInventory({
               <tr key={agent.id}>
                 <td>
                   <a
-                    href={`/agents/${encodeURIComponent(agent.id)}`}
+                    href={`/components/${encodeURIComponent(agent.id)}`}
                     onClick={(event) => {
                       event.preventDefault();
                       navigate(event.currentTarget.getAttribute('href')!);
@@ -294,7 +294,7 @@ export function AgentInventory({
                 <td className="right-cell">
                   <a
                     className="button-link secondary btn-sm"
-                    href={`/agents/${encodeURIComponent(agent.id)}`}
+                    href={`/components/${encodeURIComponent(agent.id)}`}
                     onClick={(event) => {
                       event.preventDefault();
                       navigate(event.currentTarget.getAttribute('href')!);
@@ -1277,7 +1277,7 @@ export function WorkflowExplorer({
                           onClick={() =>
                             navigate(
                               detailHref(selection.config) ||
-                                `/agents/${encodeURIComponent(reference.id)}`,
+                                `/components/${encodeURIComponent(reference.id)}`,
                             )
                           }
                         >

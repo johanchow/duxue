@@ -354,3 +354,57 @@ def test_native_checkpoint_overrides_sdk_experiment_environment(monkeypatch):
         assert finished == ["offline-evaluation"]
     finally:
         provider.shutdown()
+
+
+def test_aggregate_emits_seven_core_task_scores_only_when_configured():
+    from evals.platform.__main__ import aggregate
+
+    recorded = []
+
+    class FakeClient:
+        def create_score(self, **kwargs):
+            recorded.append(kwargs)
+
+    result = {
+        "status": "pass",
+        "latency_ms": 4200,
+        "first_progress_ms": 1100,
+        "effective_delivery": True,
+        "truncated": False,
+        "model_calls": 3,
+        "total_tokens": 2500,
+        "cost_per_task": 0.015,
+        "checks": [],
+    }
+    full_configs = {
+        "eval.status": "cfg-status",
+        "eval.task_success": "cfg-success",
+        "eval.latency_ms": "cfg-latency",
+        "eval.first_progress_ms": "cfg-fp",
+        "eval.effective_delivery": "cfg-ed",
+        "eval.truncated": "cfg-trunc",
+        "eval.model_calls": "cfg-calls",
+        "eval.total_tokens": "cfg-tokens",
+        "eval.cost_per_task": "cfg-cost",
+    }
+    aggregate(FakeClient(), full_configs, result, "trace-1", "obs-1")
+    emitted = {item["name"]: (item["value"], item["data_type"]) for item in recorded}
+    assert emitted["eval.first_progress_ms"] == (1100, "NUMERIC")
+    assert emitted["eval.effective_delivery"] == (1.0, "BOOLEAN")
+    assert emitted["eval.truncated"] == (0.0, "BOOLEAN")
+    assert emitted["eval.model_calls"] == (3, "NUMERIC")
+    assert emitted["eval.total_tokens"] == (2500, "NUMERIC")
+
+    # Without the newly added Score Configs in Langfuse, aggregate skips them gracefully.
+    recorded.clear()
+    minimal_configs = {
+        "eval.status": "cfg-status",
+        "eval.task_success": "cfg-success",
+        "eval.latency_ms": "cfg-latency",
+    }
+    aggregate(FakeClient(), minimal_configs, result, "trace-1", "obs-1")
+    assert {item["name"] for item in recorded} == {
+        "eval.status",
+        "eval.task_success",
+        "eval.latency_ms",
+    }

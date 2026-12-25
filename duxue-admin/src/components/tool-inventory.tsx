@@ -110,21 +110,12 @@ export function ToolInventory({
       {selected.workflow && (
         <section>
           <div className="section-head">
-            <h2>关联流程与模型</h2>
-            {flow && (
-              <button
-                onClick={() =>
-                  navigate('/workflows/' + encodeURIComponent(flow.id) + query)
-                }
-              >
-                查看流程与策略
-              </button>
-            )}
+            <h2>关联模型组件</h2>
           </div>
           {selected.id === 'problem.solve_and_verify' && (
             <p>
               成人默认核验入口按 T2
-              求解。关联图展示完整分档策略，具体调用以实际路径为准。
+              求解。下方流程图展示完整分档策略，具体调用以实际路径为准。
             </p>
           )}
           {!flow && <p>当前快照缺少关联流程 {selected.workflow}</p>}
@@ -133,7 +124,7 @@ export function ToolInventory({
               <button
                 className="secondary btn-sm"
                 onClick={() =>
-                  navigate('/agents/' + encodeURIComponent(unit.id) + query)
+                  navigate('/components/' + encodeURIComponent(unit.id) + query)
                 }
               >
                 {unit.id}

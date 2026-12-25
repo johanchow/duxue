@@ -13,7 +13,7 @@ export function studioRoute(pathname: string) {
         ['overview', 'experiments', 'production'].includes(parts[1])))
   )
     return { tab: 'evaluation', id: parts[1] || 'overview' };
-  if (!parts.length) return { tab: 'flows', id: undefined };
+  if (!parts.length) return { tab: 'tools', id: undefined };
   if (parts.length === 4 && parts[0] === 'workflows' && parts[2] === 'nodes')
     return { tab: 'flow-node-detail', id: parts[1], nodeId: parts[3] };
   if (parts.length === 1) {
@@ -21,9 +21,8 @@ export function studioRoute(pathname: string) {
       tab:
         (
           {
-            agents: 'agents',
+            components: 'agents',
             tools: 'tools',
-            workflows: 'flows',
             drafts: 'config',
             runs: 'runs',
             releases: 'releases',
@@ -37,7 +36,7 @@ export function studioRoute(pathname: string) {
       tab:
         (
           {
-            agents: 'agent-detail',
+            components: 'agent-detail',
             tools: 'tool-detail',
             workflows: 'flow-detail',
             drafts: 'config',
@@ -50,9 +49,8 @@ export function studioRoute(pathname: string) {
 }
 export const studioPaths: Record<string, string> = {
   evaluation: '/evals/overview',
-  agents: '/agents',
+  agents: '/components',
   tools: '/tools',
-  flows: '/workflows',
   config: '/drafts',
   runs: '/runs',
   releases: '/releases',

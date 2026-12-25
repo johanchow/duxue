@@ -104,6 +104,11 @@ def score_comments(result):
         "eval.task_success": "仅当所有必需检查点及原生评分均通过时为 True。\n"
         + summary,
         "eval.latency_ms": "实际业务组件执行耗时（毫秒）；不含云端评分排队与轮询等待。",
+        "eval.first_progress_ms": "从请求发起到收到首个真实业务进度（非心跳）的耗时（毫秒）。",
+        "eval.effective_delivery": "是否产出有效业务交付（非兜底文案、非失败态）为 True。",
+        "eval.truncated": "本次任务是否存在任意模型调用发生 length 截断或思考吃光正文为 True。",
+        "eval.model_calls": "本次任务实际业务模型调用总次数（不含离线裁判）。",
+        "eval.total_tokens": "本次任务实际业务模型 Token 总消耗（含输入、推理与输出，不含离线裁判）。",
         "eval.first_pass": "最终通过且未触发沙箱/审稿/精简修复重试（repair_count == 0）为 True。",
         "eval.repair_count": "本次任务触发的沙箱修复、审稿修复与精简重试总次数。",
         "eval.delivery_grade": "最终产物交付成色（verified / draft_needs_review / fallback_only / failed）。",
@@ -123,6 +128,16 @@ def aggregate(client, configs, result, trace_id, observation_id):
         )
     if result["status"] != "error":
         values.append(("eval.latency_ms", result["latency_ms"], "NUMERIC"))
+    if result.get("first_progress_ms") is not None and result["status"] != "error" and "eval.first_progress_ms" in configs:
+        values.append(("eval.first_progress_ms", result["first_progress_ms"], "NUMERIC"))
+    if "effective_delivery" in result and result["status"] != "error" and "eval.effective_delivery" in configs:
+        values.append(("eval.effective_delivery", float(bool(result["effective_delivery"])), "BOOLEAN"))
+    if "truncated" in result and result["status"] != "error" and "eval.truncated" in configs:
+        values.append(("eval.truncated", float(bool(result["truncated"])), "BOOLEAN"))
+    if result.get("model_calls") is not None and result["status"] != "error" and "eval.model_calls" in configs:
+        values.append(("eval.model_calls", result["model_calls"], "NUMERIC"))
+    if result.get("total_tokens") is not None and result["status"] != "error" and "eval.total_tokens" in configs:
+        values.append(("eval.total_tokens", result["total_tokens"], "NUMERIC"))
     if "first_pass" in result and result["status"] in ("pass", "fail") and "eval.first_pass" in configs:
         values.append(("eval.first_pass", float(bool(result["first_pass"])), "BOOLEAN"))
     if "repair_count" in result and result["status"] != "error" and "eval.repair_count" in configs:
