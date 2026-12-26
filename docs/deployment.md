@@ -295,7 +295,12 @@ gh workflow run production-cn.yml --ref main
 
 # 回滚/部署到指定 main 历史版本
 gh workflow run production-cn.yml --ref main -f version=26edb3ee
+
+# 含不兼容 Agent 配置契约升级时：先零停服 stage-promotion 暂存目标快照，再带 promote_digest 自动在维护窗口内激活
+gh workflow run production-cn.yml --ref main -f promote_digest=<64位配置SHA-256>
 ```
+
+* 当传入 `promote_digest` 时，`deploy-cn.sh` 会在 `beat migrate`（新 Admin/Executor 启动）之后、三机 `preflight` 之前自动执行 `activate-promotion --digest <sha256> --region cn --min-instances 0 --wait-seconds 0`，并校验三机 `preflight` 摘要与之完全一致；跨区同步深圳 ACR 时单镜像自动最多重试 3 次，抵御偶发 HTTP/2 断流。
 
 * **发布完成后核对**：公网 `https://duxuelai.xyz/api/readyz`、`https://create.duxuelai.xyz/`、`https://admin.duxuelai.xyz/api/health` 均返回 `200`，并在 Admin 核对配置回执与两队列消费正常。
 
