@@ -351,7 +351,7 @@ def test_compute_abstention_metrics_splits_recall_and_over_refusal():
 
 
 def test_local_image_resolver_injects_assets_dir_images(tmp_path):
-    from app.application.capabilities.workspace.guardian_experience import (
+    from app.application.services.workspace.guardian_experience import (
         _image,
         local_image_resolver,
     )

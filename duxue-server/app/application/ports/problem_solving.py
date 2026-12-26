@@ -312,6 +312,14 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
             effort = unit_def.models[0].guardian_t1_reasoning_effort
             if effort:
                 spec = replace(spec, thinking_effort=effort)
+        policy = getattr(defs, "solve_policy", None)
+        hint = payload.get("route_hint")
+        if policy and hint in {"T1", "T1_backup", "T2_algebraic", "T2_alternative"}:
+            tier = policy.T1 if hint.startswith("T1") else policy.T2
+            spec = replace(spec, timeout_seconds=min(tier.route_seconds, spec.timeout_seconds or tier.route_seconds))
+            if tier.reasoning != "model":
+                spec = replace(spec, thinking_effort=tier.reasoning, enable_thinking=False,
+                               thinking_budget=None, reasoning_effort=None)
         allowed_tools = {
             tool_id.split(".", 1)[1]
             for tool_id in (getattr(unit_def, "tools", ()) or ())

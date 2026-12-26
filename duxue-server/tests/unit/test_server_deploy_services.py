@@ -16,9 +16,15 @@ def test_only_manual_coordinator_can_deploy_cn():
     release = yaml.load((workflows / "production-cn.yml").read_text(), Loader=yaml.BaseLoader)
     assert set(release["on"]) == {"workflow_dispatch"}
     assert release["concurrency"]["cancel-in-progress"] == "false"
+    jobs = release["jobs"]
+    assert any('test "$GITHUB_REF" = refs/heads/main' in step.get("run", "")
+               for step in jobs["resolve"]["steps"])
+    assert set(jobs["deploy"]["needs"]) == {"resolve", "server", "admin", "web"}
+    assert "needs.resolve.result == 'success'" in jobs["deploy"]["if"]
     for name in ("server", "admin", "web"):
         job = release["jobs"][name]
-        assert job["needs"] == "gate"
+        assert job["needs"] == "resolve"
+        assert job["if"] == f"needs.resolve.outputs.need_{name} == 'true'"
         build = (ROOT / job["uses"]).read_text()
         assert "workflow_call:" in build and "push:" in build
         assert "DEPLOY_SSH" not in build and "environment: production" not in build

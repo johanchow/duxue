@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.artifacts import DocumentCommand
 from app.application.commands import workspace_documents
 from app.application.queries.artifact_library import saved_artifacts
-from app.application.capabilities.creative.creative_studio import build_creative_document
+from app.application.services.creative.creative_studio import build_creative_document
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import ConversationThread, OutboxEvent
 
@@ -31,7 +31,7 @@ _SVG_V2 = (
 
 @pytest.fixture(autouse=True)
 def accept_candidate(monkeypatch):
-    monkeypatch.setattr("app.application.capabilities.creative.creative_studio.review_delivery", lambda *args: None)
+    monkeypatch.setattr("app.application.services.creative.creative_studio.review_delivery", lambda *args: None)
 
 
 def test_build_creative_document_bounded_repair_and_honest_fallback():
@@ -122,7 +122,7 @@ def test_adult_creative_work_lifecycle_save_undo_redo_and_zero_ward_footprint(mo
 
         # Revise -> v2, then Undo -> v1, then Redo -> v2
         monkeypatch.setattr(
-            "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+            "app.application.services.creative.creative_studio.generate_creative_payload",
             lambda **_: {
                 "title": "华尔街街道分布图（修订）",
                 "blocks": [
@@ -174,8 +174,18 @@ def test_adult_creative_work_lifecycle_save_undo_redo_and_zero_ward_footprint(mo
 @pytest.mark.parametrize("sub_goal", [None, "", "  ", "绘制华尔街街道与知名公司分布图"])
 def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkeypatch, sub_goal):
     from app.agent_specs.education_workspace import SkillChoice
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
 
+    from app.agent_runtime.loop import EduAgentOrchestrator
+
+    runs = []
+    original = EduAgentOrchestrator.run
+
+    def counted(self, **kwargs):
+        runs.append(kwargs["ctx"].actor_role)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(EduAgentOrchestrator, "run", counted)
     choices = iter(
         [
             SkillChoice(action="run_skill", skill="edu.creative_studio", sub_goal=sub_goal),
@@ -183,11 +193,11 @@ def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkey
         ]
     )
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        "app.application.services.workspace.education_workspace.choose_skill",
         lambda **_: next(choices),
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        "app.application.services.creative.creative_studio.generate_creative_payload",
         lambda **_: {
             "title": "华尔街街道与知名公司分布图",
             "blocks": [
@@ -206,6 +216,7 @@ def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkey
         previous={},
         invoke_domain=lambda: {"content": "unused"},
     )
+    assert runs == ["guardian"]
     assert outcome.completed_skills == ("edu.creative_studio",)
     assert len(outcome.documents) == 1
     assert outcome.documents[0].kind == "creative_work"
@@ -214,7 +225,7 @@ def test_adult_composite_turn_routes_creative_studio_and_produces_diagram(monkey
 
 def test_adult_composite_turn_records_sub_goal_and_deduplicates_same_title(monkeypatch):
     from app.agent_specs.education_workspace import SkillChoice
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
 
     seen_completed = []
     choices = iter(
@@ -230,11 +241,11 @@ def test_adult_composite_turn_records_sub_goal_and_deduplicates_same_title(monke
         return next(choices)
 
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        "app.application.services.workspace.education_workspace.choose_skill",
         fake_choose,
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        "app.application.services.creative.creative_studio.generate_creative_payload",
         lambda **_: {
             "title": "英语国际音标48音·精简版",
             "blocks": [
@@ -268,7 +279,7 @@ def test_adult_composite_turn_respects_llm_create_vs_revise(
     monkeypatch, op, explicit_id, expected_target
 ):
     from app.agent_specs.education_workspace import SkillChoice
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
 
     choices = iter(
         [
@@ -283,11 +294,11 @@ def test_adult_composite_turn_respects_llm_create_vs_revise(
         ]
     )
     monkeypatch.setattr(
-        "app.application.capabilities.workspace.education_workspace.choose_skill",
+        "app.application.services.workspace.education_workspace.choose_skill",
         lambda **_: next(choices),
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        "app.application.services.creative.creative_studio.generate_creative_payload",
         lambda **_: {
             "title": "英语国际音标48音",
             "blocks": [{"kind": "markdown", "heading": "元音", "text": "[/iː/](phoneme:ipa:i_long)"}],
@@ -323,7 +334,7 @@ def test_illustration_caption_edit_keeps_original_media_and_reviews_actual_image
         observed.extend(blocks)
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", review
+        "app.application.services.creative.creative_studio.review_delivery", review
     )
     doc = build_creative_document(
         content="只改图注",
@@ -350,7 +361,7 @@ def test_illustration_caption_edit_keeps_original_media_and_reviews_actual_image
 
 def test_photo_revision_reviews_pixels_and_preserves_sibling(monkeypatch):
     from app.agent_specs.education_workspace import SearchStep
-    from app.application.capabilities.creative import creative_studio as studio
+    from app.application.services.creative import creative_studio as studio
     from app.infrastructure.storage.object_storage import storage
 
     assert (
@@ -359,7 +370,7 @@ def test_photo_revision_reviews_pixels_and_preserves_sibling(monkeypatch):
     writes = {}
     monkeypatch.setattr(storage, "write_reviewed_photo", writes.__setitem__)
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *args: iter(
             [
                 ("https://example.org/a", "城市", b"city"),
@@ -446,7 +457,7 @@ def test_new_photo_failure_is_actionable(status, detail, monkeypatch):
 
 def test_preselected_photo_reuses_same_search_and_tries_other_candidates(monkeypatch):
     from app.agent_runtime.registry import ToolContext
-    from app.application.capabilities.creative.creative_photos import photo_candidates
+    from app.application.services.creative.creative_photos import photo_candidates
     from app.infrastructure.ai.learning_search import LearningSearch
 
     searcher = LearningSearch()
@@ -487,11 +498,11 @@ def test_rejected_photo_never_replaces_prior_version_or_writes_asset(monkeypatch
 
     old = {"kind": "markdown", "block_id": "b", "text": "保留原版"}
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: iter([("https://example.org", "来源存疑", b"pixels")]),
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery",
+        "app.application.services.creative.creative_studio.review_delivery",
         lambda *_: "地点与要求不符",
     )
     monkeypatch.setattr(
@@ -516,7 +527,7 @@ def test_single_photo_delete_add_keeps_visual_slot(monkeypatch):
     from app.infrastructure.storage.object_storage import storage
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: iter([("https://example.org/page", "摄影档案", b"pixels")]),
     )
     monkeypatch.setattr(storage, "write_reviewed_photo", lambda *_: None)
@@ -563,10 +574,10 @@ def test_photo_repairs_source_caption_and_target_independently(monkeypatch):
 
     writes = {}
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates", candidates
+        "app.application.services.creative.creative_photos.photo_candidates", candidates
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", review
+        "app.application.services.creative.creative_studio.review_delivery", review
     )
     monkeypatch.setattr(storage, "write_reviewed_photo", writes.__setitem__)
     old = [
@@ -601,7 +612,7 @@ def test_photo_repairs_source_caption_and_target_independently(monkeypatch):
 
 
 def test_revision_degradation_records_receipt_without_changing_artifact(monkeypatch):
-    from app.application.capabilities.creative.creative_photos import photo_failure
+    from app.application.services.creative.creative_photos import photo_failure
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -625,7 +636,7 @@ def test_revision_degradation_records_receipt_without_changing_artifact(monkeypa
         )
         aid = workspace_documents.create(db, doc, owner, thread, [])["artifact_id"]
         db.commit()
-        monkeypatch.setattr(workspace_documents.workspace, "prepare", decline)
+        monkeypatch.setattr("app.application.agent_entry.adult_turn.prepare_adult_document", decline)
         cmd = DocumentCommand(
             action="revise",
             command_id="review-declined",
@@ -657,8 +668,8 @@ def test_revision_degradation_records_receipt_without_changing_artifact(monkeypa
 
 
 def test_photo_failure_is_normal_composite_reply(monkeypatch):
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
-    from app.application.capabilities.creative.creative_photos import photo_failure
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
+    from app.application.services.creative.creative_photos import photo_failure
 
     def decline(**kwargs):
         raise photo_failure("图片检索超时")
@@ -682,10 +693,10 @@ def test_photo_failure_is_normal_composite_reply(monkeypatch):
 
 
 def test_ambiguous_target_asks_before_search(monkeypatch):
-    from app.application.capabilities.creative.creative_photos import PhotoUnavailable
+    from app.application.services.creative.creative_photos import PhotoUnavailable
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: pytest.fail("ambiguous target triggered a search"),
     )
     with pytest.raises(PhotoUnavailable) as exc:
@@ -710,7 +721,7 @@ def test_explicit_photo_add_keeps_existing_visual(monkeypatch):
     from app.infrastructure.storage.object_storage import storage
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: iter([("https://example.org/page", "摄影档案", b"pixels")]),
     )
     monkeypatch.setattr(storage, "write_reviewed_photo", lambda *_: None)
@@ -729,7 +740,7 @@ def test_explicit_photo_add_keeps_existing_visual(monkeypatch):
 
 
 def test_photo_swap_cannot_fill_placeholder_and_leave_only_visible_mock(monkeypatch):
-    from app.application.capabilities.creative.creative_photos import PhotoUnavailable
+    from app.application.services.creative.creative_photos import PhotoUnavailable
 
     old = [
         {"kind": "diagram", "block_id": "hero", "source": _SVG_V1},
@@ -761,7 +772,7 @@ def test_explicit_placeholder_replacement_preserves_visible_diagram(monkeypatch)
         {"kind": "illustration", "block_id": "pending", "prompt": "群岛"},
     ]
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: iter([("https://example.org/page", "摄影档案", b"pixels")]),
     )
     monkeypatch.setattr(storage, "write_reviewed_photo", lambda *_: None)
@@ -808,10 +819,10 @@ def test_explicit_revision_can_move_existing_verified_photo_without_search(monke
         )
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.review_delivery", review
+        "app.application.services.creative.creative_studio.review_delivery", review
     )
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: pytest.fail("unexpected search"),
     )
     doc = build_creative_document(
@@ -838,7 +849,7 @@ def test_replace_photo_preserves_unrelated_map_and_text(monkeypatch):
     from app.infrastructure.storage.object_storage import storage
 
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_photos.photo_candidates",
+        "app.application.services.creative.creative_photos.photo_candidates",
         lambda *_: iter([("https://example.org/page", "摄影档案", b"pixels")]),
     )
     monkeypatch.setattr(storage, "write_reviewed_photo", lambda *_: None)
@@ -863,7 +874,7 @@ def test_replace_photo_preserves_unrelated_map_and_text(monkeypatch):
 def test_creative_studio_soft_review_rejection_delivers_draft_with_note_instead_of_422(
     monkeypatch,
 ):
-    from app.application.capabilities.creative import creative_studio
+    from app.application.services.creative import creative_studio
 
     monkeypatch.setattr(
         creative_studio,
@@ -900,7 +911,7 @@ def test_creative_studio_soft_review_rejection_delivers_draft_with_note_instead_
 def test_multi_photo_delivers_without_extra_whole_doc_review_and_drops_only_failed_photo(
     monkeypatch,
 ):
-    from app.application.capabilities.creative import creative_photos, creative_studio
+    from app.application.services.creative import creative_photos, creative_studio
     from app.infrastructure.storage.object_storage import storage
 
     saved_keys: list[str] = []
@@ -998,8 +1009,8 @@ def test_creative_revision_with_no_valid_target_reports_plain_language():
 ])
 def test_reuse_skill_for_distinct_outputs_only(monkeypatch, main, goals, expected):
     from app.agent_specs.education_workspace import MainAgentStep, SkillChoice
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
+    from app.application.services.workspace import education_workspace as ws
 
     choices = iter(goals)
     def choose(**kwargs):
@@ -1010,7 +1021,7 @@ def test_reuse_skill_for_distinct_outputs_only(monkeypatch, main, goals, expecte
     monkeypatch.setattr(ws, "has_main_agent", lambda: main)
     monkeypatch.setattr(ws, "run_main_step" if main else "choose_skill", choose)
     monkeypatch.setattr(
-        "app.application.capabilities.creative.creative_studio.generate_creative_payload",
+        "app.application.services.creative.creative_studio.generate_creative_payload",
         lambda content, **_: {"title": content, "blocks": [{"kind": "markdown", "text": content}]},
     )
     result = run_adult_composite_turn(

@@ -98,6 +98,14 @@ if [[ "${SKIP_SOLVING}" -eq 0 ]]; then
   run_celery_worker "solving" "local-solving@%h"
 fi
 
+echo "启动课件和解题派发调度..."
+if [[ "${SKIP_SOLVING}" -eq 0 ]]; then
+  "${VENV_PY}" -m scripts.dev_agent_beat &
+else
+  "${VENV_PY}" -m scripts.dev_agent_beat --skip-solving &
+fi
+PIDS+=("$!")
+
 if [[ "${WORKERS_ONLY}" -eq 0 ]]; then
   echo "🚀 [api] 启动 FastAPI Uvicorn (${HOST}:${PORT} ${RELOAD_FLAG})..."
   # shellcheck disable=SC2086

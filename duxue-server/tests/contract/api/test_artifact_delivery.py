@@ -497,7 +497,7 @@ def test_heading_stays_with_each_reviewed_paragraph_and_only_approved_pdf(client
 
 
 def test_long_teaching_notes_start_on_title_page():
-    from app.application.capabilities.creative.creative_tools import (
+    from app.application.tools.atomic.creative_tools import (
         compile_artifact_bytes,
     )
 
@@ -647,7 +647,7 @@ def test_queue_order_only_accepts_permutation_of_owned_versions(
 ):
     from types import SimpleNamespace
 
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.services.workspace import education_workspace as ws
 
     headers, _, row = paper
     items = [{"id": row.id, "version": v} for v in (2, 3)]
@@ -770,11 +770,11 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
     from types import SimpleNamespace
 
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.agent_entry import companion_coordinator as entry
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.agent_entry import ward_routing
+    from app.application.services.workspace import education_workspace as ws
 
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     calls = []
 
     def respond(**kw):
@@ -813,7 +813,6 @@ def test_ward_stage_snapshot_requires_exact_visible_approved_version(
 
 
 def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypatch):
-    from types import SimpleNamespace
 
     from app.api.v1 import guardian_experience
     from app.infrastructure.persistence.models import (
@@ -861,18 +860,12 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
         assert args["stage_observation"] == seen[-1]
         return {"content":"读数","mode":"guardian_explain"}
 
-    monkeypatch.setattr("app.application.capabilities.workspace.guardian_experience.explain_for_guardian",explain)
+    monkeypatch.setattr("app.application.services.workspace.guardian_experience.explain_for_guardian",explain)
     def invoke(**args):
         seen.append(args["previous"]["stage_observation"])
         assert args["invoke_domain"]()["content"]=="读数"
-        return SimpleNamespace(
-            documents=(),
-            reply=None,
-            summary_content="读数",
-            courseware_id=None,
-            recommend_courseware=False,
-            partial_failure_note=None,
-        )
+        from app.application.agent_entry.adult_turn import CompositeTurnOutcome
+        return CompositeTurnOutcome(summary_content="读数")
 
     monkeypatch.setattr(guardian_experience, "run_adult_composite_turn", invoke)
 
@@ -905,3 +898,45 @@ def test_guardian_stage_observation_scoped_to_conversation(db, client, monkeypat
     assert send(tid, 0).status_code == 200
     assert len(seen) == 1
     assert send(tid, 1).status_code == 409
+
+
+def test_grading_outbox_and_message_share_one_command(db, client, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.application.services.workspace.guardian_experience import media_prefix
+    from app.application.commands import grading_jobs
+    from app.infrastructure.persistence.models import ConversationThread, OutboxEvent
+
+    owner, headers = login(db)
+    thread = ConversationThread(guardian_id=owner)
+    db.add(thread)
+    db.commit()
+    tid = thread.id
+    payload = {
+        "command_id": "grade-pages",
+        "mode": "guardian_explain",
+        "thread_id": tid,
+        "requested_artifacts": ["grading_report"],
+        "content": "批改三页",
+        "attachment_keys": [media_prefix(owner) + str(i) + ".jpg" for i in range(3)],
+    }
+
+    def send():
+        res = client.post("/v1/agent/turns", headers=headers, json=payload)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    monkeypatch.setattr("app.api.v1.guardian_experience.storage.exists", lambda key: True)
+    pending = send()
+    assert pending["grading_status"] == "pending"
+    assert send() == pending
+    assert db.query(OutboxEvent).filter_by(event_type=grading_jobs.EVENT).count() == 1
+    monkeypatch.setattr(grading_jobs.ws, "_image", lambda owner, key: key)
+    monkeypatch.setattr(grading_jobs.ws, "proposal", lambda *args: None)
+    factory = sessionmaker(db.get_bind())
+    assert [grading_jobs.grade_next(factory) for _ in range(3)] == ["progress", "progress", "published"]
+    db.expire_all()
+    ready = send()
+    assert ready["grading_status"] == "ready" and ready["message_id"] == pending["message_id"]
+    page = client.get(f"/v1/conversations/{tid}/messages", headers=headers).json()
+    assert page["items"][-1]["artifacts"][0]["artifact_id"] == ready["artifact_id"]

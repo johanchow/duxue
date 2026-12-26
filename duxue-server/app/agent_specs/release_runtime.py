@@ -41,7 +41,7 @@ class ReleaseRuntime:
             raise ValueError("缓存配置区域不匹配")
         snapshot = compile_bundle(release["bundle"], region=self.expected_region)
         if self.expected_environment == "prod":
-            from app.application.capabilities.tutoring.image_review import (
+            from app.application.services.tutoring.image_review import (
                 require_configuration,
             )
             require_configuration(release["bundle"])

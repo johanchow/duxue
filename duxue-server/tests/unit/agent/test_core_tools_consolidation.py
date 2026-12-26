@@ -9,17 +9,17 @@ from uuid import uuid4
 import pytest
 
 from app.agent_runtime.registry import ToolContext
-from app.application.capabilities.shared_tools import core_tools
+from app.application.tools import registry as core_tools
 
 
 def test_no_unimplemented_placeholder_in_core_tools():
     assert not hasattr(core_tools, "_unimplemented_placeholder")
     tool_reg, _ = core_tools.build_default_registries()
     for tool_id in (
-        "problem_solving.solve_and_verify",
+        "problem.solve_and_verify",
         "artifact.get_view",
         "artifact.create_or_revise",
-        "tutoring.run_homework_turn",
+        "courseware.create_or_revise",
         "math.compute",
         "media.parse_attachment",
     ):
@@ -36,7 +36,7 @@ def test_problem_solving_default_handler_enforces_role_and_calls_verify():
 
     teacher_ctx = ToolContext(actor_role="teacher", actor_id="t1")
     with patch(
-        "app.application.capabilities.workspace.education_workspace.verify",
+        "app.application.tools.workflows.problem_solving.verification.verify",
         return_value={"answer": "5"},
     ) as mock_verify:
         result = core_tools.handle_problem_solving_solve_and_verify(

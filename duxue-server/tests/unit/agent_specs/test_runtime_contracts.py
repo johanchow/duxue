@@ -6,12 +6,13 @@ import pytest
 from jsonschema.exceptions import ValidationError
 from pydantic import ValidationError as PythonValidationError
 
+from app.agent_runtime.primitives import GateVerdict
 from app.agent_specs.catalog import AgentSpec, load_catalog
 from app.agent_specs.contexts import build_context
 from app.agent_specs.contracts import validate_output
 from app.agent_specs.definitions import DefinitionCatalog, load_definitions
 from app.agent_specs.results import AgentResult, completed, result_validator
-from app.agent_specs.runtime import GateDecision, execute_workflow
+from app.agent_specs.runtime import execute_workflow
 from app.infrastructure.ai.prompts import DynamicPrompt
 
 
@@ -54,7 +55,7 @@ def test_conditional_gate_runs_only_when_applicable():
     visited = []
     handlers = {
         "demo.propose": lambda state: state.update(checked=state["needs_check"]),
-        "demo.check": lambda state: visited.append("gate") or GateDecision("allow", "ok"),
+        "demo.check": lambda state: visited.append("gate") or GateVerdict(verdict="allow", reason_code="ok"),
     }
     conditions = {
         "needs_check": lambda state: state["needs_check"],
@@ -116,7 +117,7 @@ def test_unknown_gate_and_skipped_required_gate_fail_closed():
         execute_workflow(
             spec, initial_state={"needs_check": True}, conditions=conditions,
             handlers={"demo.propose": lambda state: None,
-                      "demo.check": lambda state: GateDecision("unknown", "timeout")},
+                      "demo.check": lambda state: GateVerdict(verdict="unknown", reason_code="timeout")},
         )
     with pytest.raises(ValueError, match="required Gate.*skipped"):
         execute_workflow(
@@ -125,7 +126,7 @@ def test_unknown_gate_and_skipped_required_gate_fail_closed():
             conditions={"needs_check": lambda state: state["needs_check"],
                         "skip_check": lambda state: not state["needs_check"]},
             handlers={"demo.propose": lambda state: None,
-                      "demo.check": lambda state: GateDecision("allow", "ok")},
+                      "demo.check": lambda state: GateVerdict(verdict="allow", reason_code="ok")},
         )
 
 

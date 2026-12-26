@@ -29,3 +29,10 @@ test('zh-CN and en-US message catalogs and stage labels share identical keys', (
   assert.equal(getStageLabel('solve', 'en-US'), 'Verifying solution');
   assert.equal(getStageLabel('solve', 'zh-CN'), '核验解题过程');
 });
+
+test('live tool stages have labels in both client languages', () => {
+  for (const stage of ['inspect_regions', 'compute_batch', 'search_sources']) {
+    assert.notEqual(getStageLabel(stage, 'zh-CN'), stage);
+    assert.notEqual(getStageLabel(stage, 'en-US'), stage);
+  }
+});

@@ -151,9 +151,11 @@ def upgrade(record):
     bundle = deepcopy(record["bundle"])
     if compile_bundle(bundle).digest != record["digest"]:
         raise ValueError("source digest mismatch")
-    from app.agent_runtime.skill_catalog import bootstrap_skills
-    from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools
+    from app.application.skills.catalog import bootstrap_skills
+    from app.application.tools.catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools
 
+    from scripts.upgrade_edu_runtime import add_review_contracts
+    add_review_contracts(bundle["files"])
     existing_workspace = has_workspace_files(bundle["files"].keys())
     for path, declaration in bootstrap_skills().items():
         if path in bundle["files"]:

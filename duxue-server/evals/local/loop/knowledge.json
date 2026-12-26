@@ -1,0 +1,11 @@
+{
+  "message": "语文里的顶真有什么作用？请简短解释。",
+  "expect": {
+    "delivery": "direct",
+    "required_gates": [
+      "tutoring.answer_protection",
+      "delivery.student_text"
+    ],
+    "max_model_calls": 2
+  }
+}

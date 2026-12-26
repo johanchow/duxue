@@ -1,0 +1,7 @@
+{
+  "message": "请给我朗读一下英文单词 butterfly 的发音。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "teaching_policy": "pronunciation"
+  }
+}

@@ -5,7 +5,8 @@ import pytest
 
 from app.agent_specs.education_workspace import MainAgentStep
 from app.application.agent_entry import companion_coordinator as entry
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.agent_entry import ward_routing
+from app.application.services.workspace import education_workspace as ws
 from app.application.commands import ward_stage as studio
 from app.application.ports.mentor_courseware import (
     DirectorDraftResult,
@@ -22,7 +23,7 @@ def stage(client, db, monkeypatch):
     from pathlib import Path
 
     from app.agent_specs.admin_bundle import compile_bundle
-    from app.application.capabilities.courseware import mathstage_workflow
+    from app.application.tools.workflows.courseware import mathstage_workflow
 
     record = json.loads(
         (Path(__file__).parents[2] / "fixtures/mathstage-admin.json").read_text()
@@ -36,12 +37,12 @@ def stage(client, db, monkeypatch):
         "thread_id"
     ]
     units = {
-        **entry.load_definitions().units,
+        **ward_routing.load_definitions().units,
         "edu.main-agent": SimpleNamespace(
             output_schema=MainAgentStep.model_json_schema()
         ),
     }
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     monkeypatch.setattr(
         ws,
         "run_main_step",

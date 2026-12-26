@@ -17,23 +17,24 @@ from sqlalchemy.orm import Session
 from app.agent_specs.execution_trace import private_materials
 from app.agent_specs.release_runtime import configured_call
 from app.api.deps import Principal, current_guardian
-from app.api.reply_events import GUIDE_STAGES, stream_reply
+from app.api.reply_events import GUIDE_STAGES, TOOL_STAGES, stream_reply
 from app.api.schemas import UploadUrlRequest
 from app.api.v1.conversations import thread_for
-from app.application.agent_entry.handoff_context import build_adult_thread_context
-from app.application.agent_entry.role_policy import normalize_role
-from app.application.agent_entry.selected_skill import (
+from app.application.agent_entry.adult_turn import (
     adult_reply,
+    prepare_adult_document,
     run_adult_composite_turn,
 )
-from app.application.capabilities.workspace.guardian_experience import (
+from app.application.agent_entry.handoff_context import build_adult_thread_context
+from app.application.agent_entry.role_policy import normalize_role
+from app.application.services.workspace.guardian_experience import (
     ExperienceMode,
     experience_turn,
     media_prefix,
     owns_image,
     pinned_images,
 )
-from app.application.capabilities.workspace.guardian_mentor import (
+from app.application.services.workspace.guardian_mentor import (
     MENTOR_PURPOSE,
     MentorRateLimitExceeded,
 )
@@ -94,6 +95,7 @@ def _state(token: str, principal: Principal, purpose: str) -> dict:
 
 
 _MENTOR_STAGES = {
+    **TOOL_STAGES,
     "tutoring-blueprint.extract": "read",
     "tutoring-blueprint.reread": "read",
     "tutoring-blueprint.primary": "solve",
@@ -111,7 +113,7 @@ _MENTOR_STAGES = {
 def execute_turn(
     body, request, response, principal, db, *, plan=False, skill_hint=None, requested_skills=()
 ):
-    from app.application.capabilities.workspace import education_workspace
+    from app.application.services.workspace import education_workspace
     from app.application.commands import workspace_documents
 
     purpose = MENTOR_PURPOSE if body.mode == "guardian_explain" else "conversation"
@@ -318,6 +320,7 @@ def execute_turn(
                     skill_hint=skill_hint,
                     requested_skills=requested_skills,
                     command_scope=command_scope,
+                    allow_batch_grading=not body.material_refs and not active_artifact_ctx,
                 )
                 documents = composite.documents
                 if not documents:
@@ -344,17 +347,17 @@ def execute_turn(
                         answer["partial_failure"] = True
             else:
                 skill = skill_hint or "edu.homework_tutoring"
-                if skill in {"edu.worksheet_grading", "edu.lesson_pack", "edu.creative_studio"}:
-                    from app.application.capabilities.creative.creative_photos import (
+                if skill in {"edu.worksheet_review", "edu.lesson_pack", "edu.creative_studio"}:
+                    from app.application.services.creative.creative_photos import (
                         PhotoUnavailable,
                     )
 
                     try:
-                        doc = education_workspace.prepare(
+                        doc = prepare_adult_document(
                             owner=principal.user_id,
                             content=instruction,
                             keys=input_keys,
-                            skill_hint=skill,
+                            skill=skill,
                             thread_id=thread_id,
                             previous=previous,
                             role=role,
@@ -365,14 +368,8 @@ def execute_turn(
                 else:
                     answer = (
                         adult_reply(
-                            role=role,
-                            owner=principal.user_id,
-                            thread_id=thread_id,
-                            message=instruction,
-                            attachments=input_keys,
-                            skill=skill,
-                            invoke=domain_reply,
-                            previous=previous,
+                            role=role, owner=principal.user_id, thread_id=thread_id,
+                            skill=skill, invoke=domain_reply,
                         )
                         if plan
                         else domain_reply()
@@ -478,7 +475,7 @@ def execute_turn(
                             if composite.partial_failure_note:
                                 answer["partial_failure"] = True
                             if any((doc.context or {}).get("audio_delivery_failed") for doc, _ in ordered_pairs):
-                                from app.application.capabilities.creative.audio_tools import (
+                                from app.application.tools.atomic.audio_tools import (
                                     AUDIO_UNAVAILABLE,
                                 )
 
@@ -510,6 +507,10 @@ def execute_turn(
                             continuation={**continuation, "_request_digest": request_digest},
                         )
                     )
+                    if composite and composite.grading_request:
+                        from app.application.commands.grading_jobs import enqueue
+
+                        enqueue(writer, row, message_id, composite.grading_request, role)
                     if row.title == "新对话" and body.content:
                         row.title = body.content[:40]
                     writer.commit()

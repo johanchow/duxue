@@ -9,7 +9,7 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from app.application.capabilities.courseware.mathstage_workflow import (
+from app.application.tools.workflows.courseware.mathstage_workflow import (
     Exploration,
     produce,
 )

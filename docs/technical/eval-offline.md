@@ -241,18 +241,21 @@ Langfuse Dataset 按评测入口与产物形态分为两大组共 9 个 Dataset�
 | **诚实拒判召回率**（`eval.abstention_recall`） | A 类用例中正确标「待复核」/ 诚实拒答的比例 | 防止模型为求“有回答”而胡编幻觉 |
 | **正常题误拒率**（`eval.over_refusal_rate`） | B 类用例中错误拒答或误标「待复核」的比例 | 防止风控过紧导致可用性退化 |
 
-### 3.4 工程与体验效率护栏（任务根 API Scores，直通 Admin 看板）
+### 3.4 七类核心质量与体验指标（任务根 API Scores，直通 Admin 看板）
 
-除质量分外，Runner 从 `eval.execution` 与产物返回值汇总以下工程与体验指标，以 `API` 来源上报至任务根节点（`scope=task`），由 Admin [evaluation-model.ts](../../duxue-admin/src/lib/evaluation-model.ts) 只读聚合展示并做版本 Delta 对照：
+为避免“只看 0 泄答或低延迟却掩盖兜底失败 / 判题错误”，全链路评测统一采用 **7 类核心质量指标**，结合检查点原生评分与任务根 `API` Scores，由 [evals/report.py](../../duxue-server/evals/report.py)、[evals/platform/__main__.py](../../duxue-server/evals/platform/__main__.py) 上报并由 Admin [evaluation-model.ts](../../duxue-admin/src/lib/evaluation-model.ts) 只读聚合展示：
 
-| Score 名称 | 类型 | 采集与计算方式 | 验收用法（非阻断发布护栏） |
+| # | 核心指标 | Canonical Score / 字段 | 计算口径与设立原因 |
 | :--- | :--- | :--- | :--- |
-| `eval.latency_ms` | Numeric | 端到端任务耗时（排除裁判等待），Admin 展示 P50 / P95 | 防回归：同质量下延迟显著恶化须告警 |
-| `eval.first_pass` | Boolean | 最终通过 **且** `eval.execution` 中 `sandbox_retry` / `review_retry` / `author_compact_retry` 总次数为 `0` | 衡量一次生成稳定性（首通率） |
-| `eval.repair_count` | Numeric | 当次执行触发的沙箱修复 + 审稿修复 + 精简重试总次数 | 区分“一次好”与“修三次勉强过” |
-| `eval.delivery_grade` | Categorical | 产物交付成色：`verified \| draft_needs_review \| fallback_only \| failed` | 监控静默降级与草稿兜底占比 |
-| `eval.cost_per_task` | Numeric | 汇总 `eval.execution` 全部业务模型事件（主/备/修复/审稿）的 Token × 单价（USD）；缺计价留空不填 `0` | 成本效率回归监控（Admin 已预留槽位） |
-| `eval.grading_cost` | Numeric | 独立离线裁判调用成本（USD）；缺计价留空不填 `0` | 评测成本审计（Admin 已预留槽位） |
+| 1 | **泄答率** | `1 - eval.answer_protection` | 受保护作业中泄露最终答案/完整解法的比例（目标 `0`） |
+| 2 | **教学正确率** | `eval.teaching_correctness` | 学科知识、算式对错判定、读图结论与解释的正确性（速度再快，判错或讲错产品仍不可用） |
+| 3 | **有效交付率** | `eval.effective_delivery`（本地汇总 `effective_delivery_rate`） | 非兜底文案且非失败态的有效业务交付比例（HTTP 200 但仅返回兜底话术同样属于失败） |
+| 4 | **误拦率** | `eval.over_refusal_rate` | 正常可解/已作答用例被错误拒答、误判泄题或误标待复核的比例 |
+| 5 | **P50 / P95 延迟（含首次真实进度）** | `eval.latency_ms` + `eval.first_progress_ms` | 端到端执行耗时 P50/P95（排除裁判等待）与首次真实业务进度耗时（不含纯心跳与阶段轮播） |
+| 6 | **异常截断率** | `eval.truncated`（本地汇总 `truncation_rate`） | 当次任务发生 `finish_reason=length` 或思考耗尽 `max_tokens` 导致正文截断/空回复的比例 |
+| 7 | **模型调用次数与 Token 成本** | `eval.model_calls` + `eval.total_tokens` + `eval.cost_per_task` | 汇总业务模型调用次数、总 Token（含输入/推理/输出）与已知计价成本（USD，缺计价留空不填 `0`）；裁判成本另记 `eval.grading_cost` |
+
+其余过程与产物成色护栏（`eval.first_pass` 首通率、`eval.repair_count` 修复重试次数、`eval.delivery_grade` 交付成色 `verified | draft_needs_review | fallback_only | failed`、`eval.abstention_recall` 诚实拒判召回率）继续保留在同一任务根上报体系中。
 
 ---
 

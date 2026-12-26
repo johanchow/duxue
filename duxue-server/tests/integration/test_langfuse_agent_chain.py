@@ -7,11 +7,11 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from app.application.agent_entry.companion_coordinator import CompanionCoordinator
-from app.application.capabilities.tutoring.tutor_loop import (
+from app.application.services.tutoring.tutor_loop import (
     _ensure_widget_guidelines,
     run_tutor_turn,
 )
-from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
+from app.application.services.tutoring.tutor_tools import TutorToolbox
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from app.infrastructure.observability import telemetry
 from tests.support.factories import create_ward
@@ -94,12 +94,12 @@ def test_thread_session_contains_three_tutoring_turns_then_clarification(db, mon
 
 
 def test_companion_turn_root_contains_uploaded_image_for_session_replay(db, monkeypatch):
-    from app.application.agent_entry import companion_coordinator
 
     exporter = _capture(monkeypatch)
     ward = create_ward(db)
     db.commit()
-    monkeypatch.setattr(companion_coordinator, "current_turn_images", lambda *_: ["data:image/png;base64,secret"])
+    from app.application.agent_entry import ward_routing
+    monkeypatch.setattr(ward_routing, "current_turn_images", lambda *_: ["data:image/png;base64,secret"])
     coordinator = CompanionCoordinator(
         db, dispatcher=FakeWorkflowDispatcher(), classifier=StaticIntentClassifier("tutoring"),
     )
@@ -151,6 +151,9 @@ def test_tutoring_tools_and_parallel_judges_are_children_of_one_trace(monkeypatc
     assert unknown.attributes["agent.tool.status"] == "tool_error"
     assert json.loads(unknown.attributes["langfuse.observation.input"]) == {"query": "private-child-query"}
     assert json.loads(unknown.attributes["langfuse.observation.output"])["tool"] == "private-child-tool-name"
+    exit_attrs = steps[("agent.check", "tutoring.exit_gate")].attributes
+    assert exit_attrs["agent.gate.verdict"] == exit_attrs["langfuse.observation.metadata.verdict"] == "allow"
+    assert exit_attrs["agent.gate.reason_code"] == "approved"
     for name in ("tutoring.candidate_schema", "tutoring.visual_schema", "tutoring.exit_gate",
                  "tutoring.text_leak", "tutoring.visual_leak"):
         assert ("agent.check", name) in steps
@@ -158,3 +161,154 @@ def test_tutoring_tools_and_parallel_judges_are_children_of_one_trace(monkeypatc
         assert steps[("agent.check", name)].attributes["langfuse.session.id"] == "thread-1"
         assert "langfuse.observation.input" in steps[("agent.check", name)].attributes
         assert "langfuse.observation.output" in steps[("agent.check", name)].attributes
+
+
+def test_tool_span_includes_admin_status_without_arguments(monkeypatch):
+    exporter = _capture(monkeypatch)
+    with telemetry.edu_agent_span("tool", "math.compute") as span:
+        span.set_attribute("agent.status", "tool_error")
+        span.set_attribute("agent.error_code", "tool_timeout")
+    attrs = exporter.get_finished_spans()[0].attributes
+    assert attrs["langfuse.observation.metadata.kind_id"] == "math.compute"
+    assert attrs["langfuse.observation.metadata.status"] == "tool_error"
+    assert attrs["langfuse.observation.metadata.error_code"] == "tool_timeout"
+
+
+def test_delivery_decisions_and_policy_are_distinct_in_langfuse(monkeypatch):
+    from app.agent_specs.worksheet_review import MixedPage
+    from app.application.gates import delivery
+    from app.application.gates.catalog import policy_runner
+    from app.application.services.tutoring import worksheet_delivery as sheets
+
+    exporter = _capture(monkeypatch)
+    policy_runner({"tutoring.answer_protection": lambda *_: True}).evaluate(
+        ["tutoring.answer_protection"], phase="respond", candidate=None
+    )
+    monkeypatch.setattr(
+        delivery,
+        "_check_text_leak",
+        lambda *a, **kw: {"leaks": False, "answer_protected": True},
+    )
+    assert not delivery.approved_text("private answer", "question", [])
+
+    def late(*a, **kw):
+        raise TimeoutError()
+
+    monkeypatch.setattr(delivery, "_check_text_leak", late)
+    assert not delivery.approved_text("private answer", "question", [])
+    page = MixedPage(
+        total=2,
+        responses=[
+            {
+                "number": 1,
+                "task": "plural",
+                "submitted": "cats",
+                "verdict": "correct",
+                "basis": "plural s",
+            }
+        ],
+    )
+    for rows in ([True], [1]):
+        monkeypatch.setattr(
+            sheets,
+            "_check_text_leak",
+            lambda *a, rows=rows, **kw: {"leaks": False, "approved_rows": rows},
+        )
+        sheets.review_page(
+            page, image="img", question="核对", previous={}, engine=None, judge=None
+        )
+    spans = [
+        s
+        for s in exporter.get_finished_spans()
+        if telemetry._should_export_to_langfuse(s)
+    ]
+    assert spans[0].name == "agent.policy"
+    assert spans[0].attributes["agent.gate.title"] == "学生答疑路由授权"
+    assert spans[0].attributes["agent.gate.verdict"] == "allow"
+    checks = [s.attributes for s in spans if s.name == "agent.check"]
+    assert [s["langfuse.observation.metadata.reason_code"] for s in checks] == [
+        "protected_answer",
+        "timeout",
+        "invalid_approved_rows",
+        "approved_rows",
+    ]
+    assert checks[-1]["agent.gate.verdict"] == "allow"
+    assert checks[-1]["agent.gate.coverage"] == "partial"
+    assert checks[-1]["agent.gate.component"] == "tutoring.leak-judge"
+    assert checks[0]["agent.gate.id"] == "delivery.student_text"
+    assert checks[0]["agent.gate.kind"] == "judge"
+    assert checks[0]["langfuse.observation.metadata.kind"] == "check"
+    assert checks[0]["langfuse.observation.metadata.gate_kind"] == "judge"
+    assert checks[0]["agent.gate.component"] == "tutoring.text-review"
+    assert checks[0]["langfuse.observation.metadata.title"] == "学生直答防泄题"
+    assert checks[1]["agent.gate.allowed"] is False
+    assert checks[-1]["agent.gate.checked"] == 1
+    assert "private answer" not in str(checks)
+
+
+def test_effective_model_settings_shared_by_trace_and_debug(monkeypatch):
+    from app.agent_specs.execution_trace import Recorder
+
+    exporter = _capture(monkeypatch)
+    trace = Recorder()
+    with (
+        trace.capture(),
+        telemetry.model_call_span(
+            operation="test",
+            model="unit-model",
+            provider="unit",
+            timeout_seconds=3.25,
+            enable_thinking=False,
+            thinking_effort="off",
+            temperature=0.0,
+            max_tokens=384,
+        ),
+    ):
+        pass
+    attrs = exporter.get_finished_spans()[0].attributes
+    for key, value in {
+        "enable_thinking": False,
+        "thinking_effort": "off",
+        "max_tokens": 384,
+        "timeout_seconds": 3.25,
+        "temperature": 0.0,
+        "provider": "unit",
+    }.items():
+        assert attrs[f"langfuse.observation.metadata.{key}"] == value
+        assert trace.events[0][key] == value
+
+
+def test_transport_timeout_survives_student_gate_adapter(monkeypatch):
+    from app.application.gates.delivery import approved_text
+    from app.infrastructure.ai import components
+    from app.infrastructure.ai.errors import ModelGatewayError
+
+    def provider_timeout(**kwargs):
+        raise ModelGatewayError("model_transport_error", outcome="timeout")
+
+    exporter = _capture(monkeypatch)
+    monkeypatch.setattr(components, "invoke_json_component", provider_timeout)
+    from app.agent_specs.definitions import use_definitions
+    from tests.support.mathstage import _catalog
+
+    with use_definitions(_catalog()):
+        assert not approved_text("answer", "question", [])
+    check = next(
+        s
+        for s in exporter.get_finished_spans()
+        if s.attributes.get("agent.step") == "delivery.student_text"
+    )
+    assert check.attributes["langfuse.observation.metadata.reason_code"] == "timeout"
+
+
+def test_tutor_exit_distinguishes_denial_from_unavailable_review(monkeypatch):
+    from app.application.gates.observation import observe_exit
+
+    exporter = _capture(monkeypatch)
+    for failure in ("math_check_failed", "leak_check_failed", "leak_detected"):
+        with telemetry.agent_step_span("check", "tutoring.exit_gate") as span, observe_exit(span) as finish:
+            finish(failure)
+    attrs = [s.attributes for s in exporter.get_finished_spans() if s.name == "agent.check"]
+    assert [a["agent.gate.verdict"] for a in attrs] == ["unknown", "unknown", "deny"]
+    assert all(not a["agent.gate.allowed"] for a in attrs)
+    assert all(a["agent.gate.verdict"] == a["langfuse.observation.metadata.verdict"] for a in attrs)

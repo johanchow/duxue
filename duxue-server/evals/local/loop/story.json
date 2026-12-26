@@ -1,0 +1,7 @@
+{
+  "message": "我想自由创作一个小故事，帮我制作一本关于月球旅行的绘本，有封面和四页插画。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.creative_studio"
+  }
+}

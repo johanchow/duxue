@@ -1,4 +1,5 @@
 'use client';
+import { ToolInventory } from './tool-inventory';
 import { Evaluation } from './evaluation';
 import { useEffect, useState } from 'react';
 import {
@@ -8,6 +9,7 @@ import {
   WorkflowExplorer,
   WorkflowActionDetail,
 } from './inventory';
+import { SolveTiers } from './solve-tiers';
 import { ObservationRules } from './observation-rules';
 import { workflowNodeTitle } from '../lib/workflow-graph';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -77,10 +79,18 @@ export default function Studio() {
           (item: Doc) => item.id === entityId,
         )
       : null;
+  const selectedTool =
+    tab === 'tool-detail'
+      ? (state?.catalog?.runtime_tools || []).find(
+          (item: Doc) => item.id === entityId,
+        )
+      : null;
+  const activeFlowId =
+    tab === 'tool-detail' ? selectedTool?.workflow || null : entityId || null;
   const draftId =
     tab === 'config'
       ? entityId
-      : ['agent-detail', 'flow-detail', 'flow-node-detail'].includes(tab)
+      : ['agent-detail', 'tool-detail', 'flow-detail', 'flow-node-detail'].includes(tab)
         ? search.get('draft')
         : null;
   function navigate(url: string) {
@@ -112,7 +122,7 @@ export default function Studio() {
   const [debugOpen, setDebugOpen] = useState(false);
   const [publishRegion, setPublishRegion] = useState<string>('cn');
   const pinnedReleaseId =
-    (tab === 'flow-detail' || tab === 'flow-node-detail') && !draftId
+    (tab === 'tool-detail' || tab === 'flow-detail' || tab === 'flow-node-detail') && !draftId
       ? search.get('release')
       : null;
   const pinnedRelease =
@@ -127,7 +137,7 @@ export default function Studio() {
       ? pinnedRelease
       : publishedDebug;
   const workflowSnapshot =
-    tab === 'flow-detail'
+    tab === 'flow-detail' || (tab === 'tool-detail' && selectedTool?.workflow)
       ? graphSnapshot
       : tab === 'flow-node-detail' && (draftId || pinnedReleaseId)
         ? graphSnapshot
@@ -204,7 +214,7 @@ export default function Studio() {
   async function openDraft(id: string, agentId?: string) {
     navigate(
       agentId
-        ? `/agents/${encodeURIComponent(agentId)}?draft=${id}`
+        ? `/components/${encodeURIComponent(agentId)}?draft=${id}`
         : `/drafts/${id}`,
     );
   }
@@ -377,8 +387,8 @@ export default function Studio() {
       </main>
     );
   const primaryNav = [
-    { id: 'flows', icon: <IconWorkflow size={16} />, label: 'Workflow' },
-    { id: 'agents', icon: <IconAgent size={16} />, label: 'Agent' },
+    { id: 'tools', icon: <IconCode size={16} />, label: '工具目录' },
+    { id: 'agents', icon: <IconAgent size={16} />, label: '模型组件' },
     { id: 'releases', icon: <IconRelease size={16} />, label: '发布管理' },
   ];
   const secondaryNav = [
@@ -386,9 +396,9 @@ export default function Studio() {
     { id: 'evaluation', icon: <IconEval size={16} />, label: 'Evaluation' },
   ];
   const nav = [...primaryNav, ...secondaryNav];
-  const heading =
+  const heading = tab === 'tool-detail' ? entityId :
     tab === 'agent-detail'
-      ? agent?.name || 'Agent 详情'
+      ? agent?.name || '模型组件详情'
       : tab === 'flow-detail'
         ? entityId
         : tab === 'flow-node-detail'
@@ -482,6 +492,7 @@ export default function Studio() {
               key={item.id}
               className={
                 tab === item.id ||
+                (tab === 'tool-detail' && item.id === 'tools') ||
                 (tab === 'agent-detail' && item.id === 'agents') ||
                 (['flow-detail', 'flow-node-detail'].includes(tab) &&
                   item.id === 'flows') ||
@@ -557,7 +568,7 @@ export default function Studio() {
           </div>
           {tab === 'agent-detail' && agent && (
             <div className="page-actions">
-              <button className="secondary" onClick={() => navigate('/agents')}>
+              <button className="secondary" onClick={() => navigate('/components')}>
                 <IconArrowLeft />
                 返回 Agent 列表
               </button>
@@ -575,7 +586,7 @@ export default function Studio() {
                     if (id === draftId) setDebugOpen(true);
                     else
                       navigate(
-                        `/agents/${encodeURIComponent(agent.id)}?draft=${encodeURIComponent(id)}#debug`,
+                        `/components/${encodeURIComponent(agent.id)}?draft=${encodeURIComponent(id)}#debug`,
                       );
                   }}
                   navigate={navigate}
@@ -606,10 +617,10 @@ export default function Studio() {
             <div className="page-actions">
               <button
                 className="secondary"
-                onClick={() => navigate('/workflows')}
+                onClick={() => navigate('/tools')}
               >
                 <IconArrowLeft />
-                返回 Workflow 列表
+                返回工具目录
               </button>
               {!readOnlyCatalog && !draftId &&
                 state.environment.release_id &&
@@ -1438,7 +1449,7 @@ export default function Studio() {
                       ) : (
                         <button
                           className="secondary"
-                          onClick={() => navigate('/agents')}
+                          onClick={() => navigate('/components')}
                         >
                           <IconAgent />
                           管理 Agent
@@ -1591,6 +1602,37 @@ export default function Studio() {
         {tab === 'evaluation' && (
           <Evaluation key={entityId} page={entityId || 'overview'} />
         )}
+        {(tab === 'tools' || tab === 'tool-detail') && state?.catalog && (
+          <>
+            <ToolInventory key={entityId || 'list'} id={entityId} catalog={state.catalog} navigate={navigate} />
+            {tab === 'tool-detail' && activeFlowId === 'tutoring-blueprint' && (() => {
+              const file = 'policies/solve-tiers.json';
+              const policy = (graphSnapshot?.bundle || (!draftId && !pinnedReleaseId && state?.catalog?.bundle))?.files?.[file];
+              const editable = policy && draftId && draft?.id === draftId && canEdit;
+              return <>
+                {policy && <SolveTiers policy={policy} change={editable ? next => edit(next, file) : undefined}/>}
+                {editable && <button disabled={busy || !dirty} onClick={() => action(save)}>保存解题策略草稿</button>}
+                {!draftId && !pinnedReleaseId && canEdit && <button onClick={() => action(async () => {
+                  const current = await api('drafts', 'POST', {});
+                  navigate('/tools/' + encodeURIComponent(entityId!) + '?draft=' + current.id);
+                })}>编辑解题策略</button>}
+              </>;
+            })()}
+            {tab === 'tool-detail' && activeFlowId && (pinnedReleaseId || draftId) && !graphSnapshot && (
+              <p>{message || '正在读取指定的流程配置…'}</p>
+            )}
+            {tab === 'tool-detail' && activeFlowId && (!(pinnedReleaseId || draftId) || graphSnapshot) && workflowCatalog?.workflows[activeFlowId] && (
+              <WorkflowExplorer
+                key={`${activeFlowId}-${draftId || pinnedReleaseId || 'release'}-${workflowRun?.id || ''}`}
+                catalog={workflowCatalog}
+                initialWorkflow={activeFlowId}
+                navigate={navigate}
+                draftId={draftId || undefined}
+                execution={workflowRun?.events || []}
+              />
+            )}
+          </>
+        )}
         {tab === 'agents' && state?.catalog && (
           <AgentInventory
             catalog={state.catalog}
@@ -1599,7 +1641,10 @@ export default function Studio() {
           />
         )}
         {tab === 'flows' && state?.catalog && (
-          <WorkflowInventory catalog={state.catalog} navigate={navigate} />
+          <>
+            <button onClick={() => navigate('/workflows/behavior-observation')}>摄像头提醒规则</button>
+            <WorkflowInventory catalog={state.catalog} navigate={navigate} />
+          </>
         )}
         {tab === 'flow-node-detail' &&
           (actionNode ? (
@@ -1624,6 +1669,19 @@ export default function Studio() {
               </p>
             </section>
           ))}
+        {tab === 'flow-detail' && entityId === 'tutoring-blueprint' && (() => {
+          const file = 'policies/solve-tiers.json';
+          const policy = (graphSnapshot?.bundle || (!draftId && !pinnedReleaseId && state?.catalog?.bundle))?.files?.[file];
+          const editable = policy && draftId && draft?.id === draftId && canEdit;
+          return <>
+            {policy && <SolveTiers policy={policy} change={editable ? next => edit(next, file) : undefined}/>}
+            {editable && <button disabled={busy || !dirty} onClick={() => action(save)}>保存解题策略草稿</button>}
+            {!draftId && !pinnedReleaseId && canEdit && <button onClick={() => action(async () => {
+              const current = await api('drafts', 'POST', {});
+              navigate('/workflows/tutoring-blueprint?draft=' + current.id);
+            })}>编辑解题策略</button>}
+          </>;
+        })()}
         {tab === 'flow-detail' && entityId === 'behavior-observation' && (() => {
           const file = 'policies/observation-support.json';
           const policy = (graphSnapshot?.bundle || (!draftId && !pinnedReleaseId && state?.catalog?.bundle))?.files?.[file];
@@ -1767,6 +1825,7 @@ export default function Studio() {
           (tab === 'flow-detail' &&
             state?.catalog &&
             (!(pinnedReleaseId || draftId) || graphSnapshot) &&
+            entityId !== 'behavior-observation' &&
             !workflowCatalog?.workflows[entityId!])) && (
           <section>
             <h2>未找到此配置</h2>

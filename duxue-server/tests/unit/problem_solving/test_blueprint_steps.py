@@ -8,7 +8,7 @@ from app.agent_specs.blueprint_steps import BACKUP, PLANNER_ID
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.definitions import use_definitions
 from app.agent_specs.execution_trace import Recorder
-from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
+from app.application.services.workspace.guardian_mentor import _solve_for_mentor
 from app.infrastructure.ai.components import invoke_json_component
 from app.infrastructure.math_engine.adapter import SubprocessMathEngineAdapter
 from scripts.upgrade_blueprint_steps import upgrade
@@ -176,7 +176,7 @@ def test_t1_contradicted_switches_to_backup_and_reread_dispute_short_circuits(st
 
 
 def test_prepared_worker_stem_resumes_at_selection(staged):
-    from app.application.commands.problem_solving import solve_and_verify_problem
+    from app.application.tools.workflows.problem_solving.pipeline import solve_and_verify_problem
     from app.contexts.problem_solving.domain.dossier import StructuredStem
 
     class Solver:
@@ -220,7 +220,7 @@ def test_reread_checks_words_and_subquestions():
 
 
 def test_completeness_matches_questions_and_requires_explicit_finals():
-    from app.application.commands.problem_solving import _parse_and_verify_route
+    from app.application.tools.workflows.problem_solving.pipeline import _parse_and_verify_route
     from app.contexts.problem_solving.domain.dossier import (
         DossierConfidencePolicy,
         StructuredStem,
@@ -270,7 +270,7 @@ def test_parallel_solver_keeps_fast_answer_before_deadline(staged, use_staged):
     from contextlib import nullcontext
     from threading import Event
 
-    from app.application.commands.problem_solving import solve_and_verify_problem
+    from app.application.tools.workflows.problem_solving.pipeline import solve_and_verify_problem
     from app.contexts.problem_solving.domain.dossier import StructuredStem
     from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 
@@ -633,7 +633,7 @@ def test_mentor_extract_crops_are_authorized_for_primary_only(staged, monkeypatc
 
 
 def test_select_gate_handles_worksheet_batch_short_circuit_and_pre_extracted_bank_lookup(staged):
-    from app.application.commands.problem_solving import execute_blueprint
+    from app.application.tools.workflows.problem_solving.pipeline import execute_blueprint
     from app.contexts.problem_solving.domain.dossier import (
         ProblemDossier,
         StructuredStem,
@@ -726,7 +726,7 @@ def test_select_gate_handles_worksheet_batch_short_circuit_and_pre_extracted_ban
     ]
 
 
-def test_legacy_12_node_blueprint_snapshot_remains_compatible():
+def test_admin_cannot_replace_blueprint_with_legacy_12_node_topology():
     from app.agent_specs import blueprint_steps as steps
     from app.agent_specs.admin_bundle import contract_compatibility
 
@@ -735,13 +735,12 @@ def test_legacy_12_node_blueprint_snapshot_remains_compatible():
     # Force legacy 12-node edges (single unconditional START -> extract, no worksheet_batch)
     record["bundle"]["files"][steps.FLOW_FILE] = steps.workflow(v2_edges=False)
     record["bundle"]["compatibility"] = contract_compatibility(record["bundle"]["files"])
-    catalog = compile_bundle(record["bundle"]).catalog
-    with use_definitions(catalog):
-        assert load_catalog().spec(steps.WORKFLOW_ID).id == steps.WORKFLOW_ID
+    with pytest.raises(ValueError, match="read-only workflow topology mismatch"):
+        compile_bundle(record["bundle"])
 
 
 def test_text_only_extract_preserves_original_options_while_image_uses_transcription(staged, monkeypatch):
-    from app.application.commands.problem_solving import execute_blueprint
+    from app.application.tools.workflows.problem_solving.pipeline import execute_blueprint
     from app.application.ports.problem_solving import QwenProblemSolverGateway
     from app.contexts.problem_solving.domain.dossier import StructuredStem
 

@@ -35,7 +35,7 @@ export function workflowDetailHref(
   if (node?.kind === 'action')
     return `/workflows/${encodeURIComponent(workflowId)}/nodes/${encodeURIComponent(node.id)}${snapshot}`;
   if (node?.ref && (node.kind === 'agent' || node.kind === 'gate'))
-    return `/agents/${encodeURIComponent(node.ref)}${query}`;
+    return `/components/${encodeURIComponent(node.ref)}${query}`;
 }
 
 function mentorBranchLabel(edge: Json) {

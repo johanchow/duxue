@@ -12,7 +12,6 @@ from time import monotonic
 import httpx
 from openai import OpenAI
 
-from app.bootstrap.settings import settings
 from app.infrastructure.ai.errors import ModelTimeBudgetExceeded
 
 _model_deadline: ContextVar[float | None] = ContextVar("model_deadline", default=None)
@@ -90,6 +89,8 @@ def remaining_model_time() -> float | None:
 
 
 def dashscope_client(*, timeout: float | None = None) -> OpenAI:
+    from app.bootstrap.settings import settings
+
     remaining = remaining_model_time()
     kwargs: dict = {"http_client": httpx.Client(trust_env=False, event_hooks={
         "request": [_request_started], "response": [_headers_received],
@@ -108,6 +109,8 @@ def dashscope_client(*, timeout: float | None = None) -> OpenAI:
 
 def bedrock_client(*, timeout: float | None = None, region: str | None = None):
     """Create a boto3 bedrock-runtime client respecting the active model time budget."""
+    from app.bootstrap.settings import settings
+
     try:
         import boto3
         from botocore.config import Config
@@ -138,6 +141,8 @@ def bedrock_client(*, timeout: float | None = None, region: str | None = None):
 
 def provider_configured(provider: str, runtime_settings=None) -> bool:
     """Return True when the requested AI provider has usable runtime credentials/config."""
+    from app.bootstrap.settings import settings
+
     rt = runtime_settings or settings
     normalized = (provider or "dashscope").strip().lower()
     if normalized == "dashscope":

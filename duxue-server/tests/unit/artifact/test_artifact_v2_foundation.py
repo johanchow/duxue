@@ -10,7 +10,6 @@ from sqlalchemy.orm import sessionmaker
 from app.application.commands.edu_contents import publish_content, resolve_content
 from app.application.queries.artifact_library import saved_artifacts
 from app.contexts.artifact_workspace.domain.v2_contract import (
-    ContentRef,
     SourceDefect,
     TaskContract,
     container_kind_for,
@@ -440,7 +439,7 @@ def test_as_block_doc_unifies_story_pages_and_live_talk_report(db_session):
 
 
 def test_workspace_documents_enforces_and_freezes_task_contract():
-    from app.application.capabilities.workspace.education_workspace import Document
+    from app.application.services.workspace.education_workspace import Document
     from app.application.commands.workspace_documents import _enforce_task_contract
 
     contract = TaskContract(

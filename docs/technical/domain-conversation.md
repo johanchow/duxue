@@ -26,7 +26,7 @@
 | 方向 | Domain / 契约 | 集成方式 | 说明 |
 | :--- | :--- | :--- | :--- |
 | 上游 | `Identity & Relationship` | Authorization ACL | 校验 `owner_id`、`owner_role`（`guardian \| ward`）；成人显式携带 `context_ward_id` 时强制校验 `verify_ward_access` |
-| 下游（写委派） | `Tutoring` | 强护栏 Tool 委派（`tutoring.run_homework_turn`） | Ward 作业/答疑意图委派既有 `tutoring_workflow` 执行答案保护与《独立解题凭证》 |
+| 下游（写委派） | `Tutoring` | 应用层直接调用受保护的答疑用例 | 作业启发、题目状态、教学凭证与出口保护 |
 | 下游（写委派） | `ArtifactWorkspace` | Application Command 调用 | 编排产出或修订多形态教育产物时调用 `Create/Publish/ReviseEduArtifact` |
 | 下游（只读） | `ProblemSolving` | Tool ACL | 求解、整页批改核验与变式出题自解自验 |
 | 双向 | `Study` | `GetWardFocusState` ACL + `HelpOfferReady.v1` / `HelpOfferPresented.v1` | 读取 Ward 当前 Sprint 专注态驱动软守护；接收并回执观察求助邀请 |
@@ -136,8 +136,8 @@ stateDiagram-v2
 | 策略项 | `teacher` / `coach` / `guardian`（成人策略） | `ward`（学生策略） |
 | :--- | :--- | :--- |
 | 独立使用前提 | **无需绑定学生**即可直接开启多对话使用工作台（满足 G4 教师独立使用场景） | 绑定自身 Ward 身份 |
-| `problem_solving.solve_and_verify` | 允许（核验结论与推导可直接展示与编排） | 仅内部私有基线，**禁止向 Ward 透出最终答案与完整解法** |
-| `edu.worksheet_grading` / `edu.lesson_pack` | 允许（批改存疑标待复核；出题强制自解自验） | **禁止（RolePolicy 硬剔除）** |
+| `problem.solve_and_verify` | 允许（核验结论与推导可直接展示与编排） | 仅内部私有基线，**禁止向 Ward 透出最终答案与完整解法** |
+| `edu.worksheet_review` / `edu.lesson_pack` | 允许批改报告和自验出题 | 仅可核对自己的已答题项，禁用备课出题 |
 | `ward_context.read_summary` | 仅当线程显式绑定 `context_ward_id` 且通过 `verify_ward_access` 时**严格只读** | 仅隐式读取自身答疑必要上下文 |
 | `edu.creative_studio`（画图/故事/卡片） | 允许 | 允许，但**必经 `ward.anti_ghostwriting`**；专注态偏题先温和提醒 |
 | `edu.interactive_courseware` | 允许（含解题动态演示） | 允许原理演示，作业上下文必经视觉防泄题检查 |
@@ -149,7 +149,7 @@ stateDiagram-v2
 
 ### 3.1 Goal-Driven Agent Loop 时序图（Process Manager）
 
-> 引擎（`agent_runtime/loop.py`）、驾驶舱总控台（`application/agent_entry/`）与业务积木（`application/capabilities/`）的分层架构唯一归属 [design-agent.md §2.1](design-agent.md#21-运行架构引擎--图纸--业务积木)。本节定义动态 Loop 内的错误回流、Gate 反馈改写与保底收敛契约。
+> 引擎（`agent_runtime/loop.py`）、驾驶舱总控台（`application/agent_entry/`）与工具实现（`application/tools/`）的分层架构唯一归属 [design-agent.md §2.1](design-agent.md#21-运行架构引擎--图纸--业务积木)。本节定义动态 Loop 内的错误回流、Gate 反馈改写与保底收敛契约。
 
 ```mermaid
 sequenceDiagram
@@ -159,7 +159,7 @@ sequenceDiagram
     participant ENGINE as agent_runtime/loop.py (动态 Loop 引擎)
     participant REG as agent_runtime/registry.py (SkillRegistry + ToolExecutor)
     participant GATE as agent_runtime/gates.py (protected 硬拦截 / standard 软警示)
-    participant CAP as capabilities/<业务>/ (Tool & Workflow 积木)
+    participant CAP as application/tools/ (原子与专业流程工具)
     participant CV as ConversationThread Commands
     participant Q as 受权上下文查询
 
@@ -211,7 +211,7 @@ sequenceDiagram
 | `agent_runtime/loop.py` | Infrastructure | 零业务逻辑的动态有界循环：管理规划、工具错误回流、Hard Gate 反馈改写与预算耗尽时的保底收敛步 |
 | `agent_runtime/registry.py` | Infrastructure | 统一 `SkillRegistry` / `ToolRegistry` / `ToolExecutor`：Schema 校验、鉴权、超时隔离、闭集 `ToolErrorCode` 翻译与 Langfuse 埋点 |
 | `agent_runtime/gates.py` | Infrastructure | 共用 `GateVerdict` / `GatePolicy` 执行 `protected`（硬拦截）与 `standard`（软警示）门禁 |
-| `capabilities/<业务>/` | Command / Query | 按业务能力垂直内聚的 Python 积木（Tool Handlers + Workflow 节点实现），经 `commands/` 写业务事实 |
+| `application/tools/` | Tool | 绑定可调用的操作，按需委托应用服务与业务命令 |
 | 受权上下文查询 | Query | 按需组合授权的材料、Study、Memory 与 Evaluation 查询 |
 | `ConversationThread Commands` | Command | 短事务管理多对话线程、消息追加与 `history_generation` 守卫 |
 
@@ -233,10 +233,10 @@ sequenceDiagram
 
 #### 第一阶段实现边界
 
-- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/selected_skill.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
+- **调度**　[双端执行入口](../../duxue-server/app/application/agent_entry/turn_runner.py)共用运行引擎、只读工具执行器和能力校验。成人复合任务最多执行三步技能。按技能、去除首尾空白的步骤指令、已授权的有序附件及是否仅作中间材料判重。不同材料或不同交付目标可以复用同一技能。当前一轮只接受一个活动产物版本与修订位置，互动课件仍只有一个异步制作槽位。不同措辞可能指向同一目标，最终由调用上限兜底。
 - **重发与部分交付**　成人线程沿用 `GuardianConversationTurn` 唯一键，提交前锁定线程再读回执，文档和回复一起提交。新回执校验请求摘要、技能选择和历史代次。并发重发可能重复调用模型，已提交的文档只保存一次。课件命令按线程、代次和命令派生键，直接生图按创作步骤与工具参数派生键。后续规划失败时保留已通过核验的成果。清空对话使迟到回复失效。
 - **取消**　[通用循环](../../duxue-server/app/agent_runtime/loop.py)在规划返回和调用工具前检查取消，终态竞争由进程内运行记录的锁裁决。学生端另有持久化命令与 Run 校验。成人端能跨实例读取已提交的对话结果，在途运行仍未实现跨实例取消与恢复。取消不撤销已经提交的领域操作。
-- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权，显式请求返回 501，模型误选时提示当前限制。
+- **学生端**　[对话协调器](../../duxue-server/app/application/agent_entry/companion_coordinator.py)保留教学策略与专注守护。模型仅在存在有效 Sprint 且选择自由创作时额外判断偏题，发出提醒前复查挑战状态。缺失教学策略时回到受保护辅导。带图创作要求防代写审核与绘本生成都支持图片，缺图或审核拒绝时不生成。学生入口没有成人课件写入权。配置允许时可创建经过学生授权审核的原理演示。配置未开放时显式请求返回 501，学生请求成人产物清单返回 403。
 - **学生端只读结果**　普通回复可使用本轮裁剪观察。带附件直答仅在无专注限制时开放，须完成裁剪，并由独立审核结合原图明确排除答案泄露和作业保护场景，否则进入受保护辅导。搜图只展示本轮检索且通过图片审核的照片，审核不通过时保留可用文字。
 
 #### 行动提议与执行授权
@@ -265,7 +265,7 @@ sequenceDiagram
 3. 确认时重验身份、代次、引用、角色、专注策略、预算与当前版本兼容性。权限撤回时拒绝，材料或范围变更时重新提议。条件更新 `pending → accepted` 与写入执行命令同事务，以提议 ID 去重。并发确认、重发与断线恢复返回同一回执。确认和拒绝竞态只允许一个结果。
 4. Runtime 用已校验指令启动既有 Skill，无需模型重新规划。展示进度，允许继续对话。完成后按原会话代次关联产物，失败或取消时返回真实状态，迟到结果不得写回已清空的会话。只有后续可归属的学生表现才进入[教学闭环](domain-tutoring.md#以学生理解证据为驱动的教学闭环)。
 
-**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/selected_skill.py)与[讲解入口](../../duxue-server/app/application/capabilities/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
+**兼容现有课件推荐。** [成人复合入口](../../duxue-server/app/application/agent_entry/adult_turn.py)与[讲解入口](../../duxue-server/app/application/services/workspace/guardian_mentor.py)统一生成 `ActionProposal`。Web 和 App 优先展示新卡片，同一提议只展示一次。迁移期 `recommend_courseware` 仅作旧客户端展示投影。旧按钮须由服务端按来源消息解析并校验唯一有效提议，不能信任客户端回传的提示词或附件。无可靠绑定时要求重新确认，已有课件仍可打开。待两端支持新协议且旧回执可重放后，移除旧字段写入。
 
 ### 3.2 State-change Trigger Matrix
 
@@ -357,15 +357,15 @@ class PresentHelpOfferInput(BaseModel):
 | :--- | :--- | :--- |
 | `process_managers/companion_coordinator.py` | **升级 / 替换为 `EduAgentOrchestrator`** | `planning`/`reflection` 退场后演进为双端统一 Process Manager |
 | `workflows/guardian_experience.py`、`workflows/guardian_mentor.py`、`process_managers/mentor_courseware_orchestrator.py` | **逐步收编进 `EduAgentOrchestrator` 并下线旧编排器** | 本质即通用 Agent 下的「单题直讲」与「动态课件」Skill，避免维护多套平行顶层编排器 |
-| `workflows/tutoring_workflow.py`、`workflows/tutor_loop.py`、`contexts/tutoring/domain/` | **保留，封装为强护栏 Tool（`tutoring.run_homework_turn`）** | 保留经 1600+ 单测与 39+ 离线基准打磨的答案保护状态机、多图隔离与独立泄露裁判，零破坏复用 |
+| `application/services/tutoring/`、`contexts/tutoring/domain/` | 单题教学授权和受保护答疑 | 整页核对优先使用主循环内的批量复算和原图审核，详情见[同步答疑维护入口](design-agent.md#同步答疑的维护入口) |
 
 #### 2. Skill / Tool 的统一规范、四层归属与通用兜底模式（详细 Schema 与 5/11/4 初始清单唯一归属 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)）
 
 | 归属层次 | 代码与配置位置 | 负责内容 |
 | :--- | :--- | :--- |
-| **① 声明、SOP、Schema 与预算** | `duxue-admin` + `app/agent_runtime/config_plane/` | 统一遵循 `tool.schema.json` / `skill.schema.json`；**Skill 仅有一种声明式形态（元数据 + Markdown `instructions`）**，强状态机能力统一封装为 `Tool`（如 `tutoring.run_homework_turn`） |
+| **① 声明、方法、Schema 与预算** | `duxue-admin` + `app/agent_specs/` | Skill 由元数据、教学方法、工具和门禁绑定组成。Python 持有执行顺序和强制授权 |
 | **② 运行时内核与总控策略** | `app/agent_runtime/` + `app/application/agent_entry/` | `agent_runtime/`（零业务逻辑）持有 `primitives.py`、`loop.py`、`graph.py`、`gates.py`、`registry.py`；`agent_entry/` 持有 `RolePolicy` 与对话总控台 |
-| **③ 业务能力积木（按能力垂直内聚）** | `app/application/capabilities/<业务>/` → `app/application/commands/` | 合并原 `tools/` + `workflows/` + `process_managers/` + 业务 wire contracts：答疑归 `capabilities/tutoring/`，课件归 `capabilities/courseware/`，创作归 `capabilities/creative/`，批改/备课归 `capabilities/workspace/`，通用原子工具归 `capabilities/shared_tools/`；写操作一律经对应 Domain Command |
+| **③ 工具与业务服务** | `app/application/tools/`、`services/`、`gates/` | 可调用入口由工具注册表绑定。应用服务与业务门禁独立维护，业务写入经命令层完成。 |
 | **④ 纯无状态外部能力适配** | `duxue-server/app/infrastructure/` + `app/application/ports/` | 生图模型、搜索、Headless 预运行、OSS 读写等基础设施适配器 |
 
 - **渐进式加载与三维度正交解耦（2026-12-01 修订）**：
@@ -374,7 +374,7 @@ class PresentHelpOfferInput(BaseModel):
   | :--- | :--- | :--- | :--- | :--- |
   | **L1. 纯对话 `general`（默认态）** | 轻量问答、联网查证、计算、澄清 | **仅只读基础工具**（`web.search`、`math.compute`、`agent.load_skill`，显式绑定 Ward 时含只读 `ward_context.read_summary`）；**严禁挂接创作/媒体/产物写工具** | **否**（留在聊天流） | 概念解释、教学建议、追问澄清、外部资料检索 |
   | **L2. 通用多模态创作 Skill（`edu.creative_studio`）** | 非强学科核验的长尾内容创作与多模态编排 | 按需加载并解锁正交创作/编译 Tool（`diagram.render_and_verify`、`media.generate_image`、`media.edit_image`、`media.synthesize_speech`、`media.generate_video_clip`、`artifact.create_or_revise`、`artifact.compile_export`） | **是**（通用 Block 组合产物：图/文/表/PPT/音/分镜，支持局部 Patch 与导出） | 架构图/结构图、思维导图、信息图/插画、家长会 PPT、绘本、知识卡片、带配音的图文讲解 |
-  | **L3. 强教学责任 Skills** | 涉及作业答疑、整页批改、自验出题、数理精讲等必须执行确定性核验或答案保护的场景 | 各自专属核验/沙箱 Tool（`problem_solving.solve_and_verify`、`tutoring.run_homework_turn`、`MathStage` 沙箱），并可复用同一套输出/编译 Tool（如幻灯片编译器、PDF 导出器） | **按任务决定**（普通启发式答疑直接交付对话；批改、教案/变式卷、动态课件、含自验题的 PPT 交付 `EduArtifact`） | 学生启发答疑（`edu.homework_tutoring`）、整页批改（`edu.worksheet_grading`）、教案与自验变式题（`edu.lesson_pack`）、数理动态课件（`edu.interactive_courseware`） |
+  | **L3. 强教学责任 Skills** | 涉及作业答疑、整页批改、自验出题、数理精讲等必须执行确定性核验或答案保护的场景 | 各自专属核验/沙箱 Tool（`problem.solve_and_verify`、受保护答疑用例、`MathStage` 沙箱），并可复用同一套输出/编译 Tool（如幻灯片编译器、PDF 导出器） | **按任务决定**（普通启发式答疑直接交付对话；批改、教案/变式卷、动态课件、含自验题的 PPT 交付 `EduArtifact`） | 学生启发答疑（`edu.homework_tutoring`）、整页批改（`edu.worksheet_review`）、教案与自验变式题（`edu.lesson_pack`）、数理动态课件（`edu.interactive_courseware`） |
 
 - **执行期门禁、规划交付契约与混合编排约束**：
   1. **执行与交付处强制核验（不单靠 Planner 选对 Skill）**：同一编译/渲染工具（如幻灯片编译器、图表/海报渲染器）可同时服务无核验需求与强核验需求（例如家长会 PPT vs 含自验变式题的复习 PPT）；凡涉及作业批改、出题或学生作业（即使学生要求“把作业画成海报”），必须在执行层和交付门禁处强制校验对应的核验证据（`VerificationBaseline`）或保护策略（`tutoring.answer_protection`、`ward.anti_ghostwriting`），禁止因路径或输出格式不同而绕过门禁。
@@ -389,7 +389,7 @@ class PresentHelpOfferInput(BaseModel):
      - `media.generate_video_clip`：按需生成短时长视觉概念片段（受角色权限与配额约束）；
      - `artifact.compile_export`：将结构化 `EduArtifact` 确定性编译导出为 `pdf` / `pptx` / `png` / `mp3` / `mp4`；
      - `media.parse_attachment`：解析上传的 PDF / PPTX / DOCX / 音频（ASR）为结构化文本与页图，支撑二次编辑。
-  5. **顶层编排 `edu-skill-runner` 与统一主 Agent `edu.main-agent`（2026-12-09 收敛）**：成人端顶层编排 Workflow 为 `edu-skill-runner`，收敛为单一多模态主 Agent **`edu.main-agent`**（取代原拆分的 `edu.skill-planner` 与 `edu.general-agent`；历史快照仍保持兼容回退）。`edu.main-agent` 直接接收用户文字与本轮受权图片（最多 4 张），依据可见 Skill 目录（与当前角色及 Schema 枚举严格一致）与只读工具白名单（`unit.tools ∩ RolePolicy.base_tools`）统一裁决 `respond`（直接回答）、`call_read_tool`（联网查资料/实拍图或局部放大看图，结果通过 `reply.media[]` 内联展示并回流主 Agent）或 `run_skill`（派发 L2/L3 领域技能并支持多步复合循环）。Admin DAG 拓扑为 `edu-skill-runner.main (edu.main-agent)` → `edu-skill-runner.read_tool (runner.call_read_tool)` / `edu-skill-runner.dispatch_skill (runner.dispatch_skill)`。详细配置契约见 [design-agent.md §4.4–4.5](design-agent.md#44-tool-契约与统一注册演进升级)。
+  5. **主入口**　`edu.main-agent` 接收用户文字、授权图片、会话窗口和当轮可用能力。主循环可直接回答、读取工具或调用场景能力。学生端在出口复核教学授权。具体配置见[运行与配置设计](design-agent.md#同步答疑的维护入口)。
      `sub_goal` 是执行技能时的自包含步骤指令（上限 2400 字）。空字符串和纯空白按未提供处理，执行技能时回退到用户原始请求；结束动作忽略该字段。Admin 输出 Schema 与运行时解析须同时接受这些空值，历史不可变快照保留原协议。
 
 #### 3. 统一跨轮上下文与 Skill 交接契约（Unified Handoff Context，2026-12-07 演进）
@@ -409,7 +409,7 @@ flowchart TD
     D --> A
     A -->|"校验 source_image_refs 均属于当前 thread + owner\neffective_attachments = 本轮新图 或 已校验的历史图"| CAP["4. 统一派发下游 Capability"]
     CAP --> C1["edu.interactive_courseware\n(自包含题干 + 原题图)"]
-    CAP --> C2["edu.worksheet_grading\n(可复用上轮作业页，不再误报 422)"]
+    CAP --> C2["edu.worksheet_review\n(可复用上轮作业页，不再误报 422)"]
     CAP --> C3["edu.lesson_pack / edu.creative_studio\n(拿到原图支撑变式出题与原图批注)"]
     CAP --> C4["edu.general-agent / edu.homework_tutoring\n(按需看图续聊)"]
 ```

@@ -1,5 +1,11 @@
 # 可观测与评测运行
 
+- 2026-12-26 [L2 最小 Loop](../../docs/technical/design-agent.md#l2-最小-agent-loop) 复用生产规划入口，按请求收集内存 Span。验证原生工具要看实际批次、成功结果与回填。英语整页合成样例曾连续未到达图片 Judge，不能用单点 Judge 通过替代整条路径通过。写入前停止仅代表路由成功。
+
+- 2026-12-26 [七类核心质量与体验指标](../../docs/technical/eval-offline.md#34-七类核心质量与体验指标)：在既有 `eval.answer_protection`、`eval.teaching_correctness`、`eval.over_refusal_rate`、`eval.latency_ms`、`eval.cost_per_task` 基础上，补齐 `eval.effective_delivery`（非兜底有效交付）、`eval.first_progress_ms`（首次真实进度）、`eval.truncated`（异常截断）、`eval.model_calls` 与 `eval.total_tokens` 5 个 canonical score；本地 `evals/report.py`、托管 `evals/platform` 与 Admin `evaluation-model.ts` 已同步，远端 Langfuse Score Config 已按授权创建并回读同步至 `evals/langfuse/resources.json`（合计 34 个配置，33 有效 + 1 归档）。
+
+- 2026-12-25 [Gate 契约与单点调试](../../docs/technical/design-agent.md#41-策略检查与显式业务审核分工)。曾因直接采信处理函数返回的 GateOutcome，导致它可替换必经身份和失败策略。执行器须按请求绑定的策略重新裁决。检查 Trace 时区分审核不可用、明确拒绝和覆盖不全，尤其避免旧子检查结果覆盖出口裁决。实模普通科普曾出现不稳定误拦，复测通过不代表误拦已消除。
+
 - 2026-12-23 双队列[指标口径](../../docs/observability.md#41-duxue-serverfastapi--celery)：由 API 观测队列深度，避免 Worker 退出后丢失积压信号；调度任务未执行不等同 Beat 宕机。告警模板未在线导入验收。
 - 2026-12-23 OTLP 导出支持按信号分端点（`OTEL_EXPORTER_OTLP_{LOGS,TRACES,METRICS}_ENDPOINT`），兼容 US 单入口 Grafana Cloud 与 CN 阿里云 SLS + ARMS 分入口部署；未配置的信号不初始化对应 exporter。
 
@@ -207,7 +213,7 @@
 - 2026-12-06，正式 API/Worker 启动崩溃根因是 OpenTelemetry 1.46 移除 SDK 中的 `LoggingHandler`，而 requirements 只有下界。修复改用 `opentelemetry.instrumentation.logging.handler`，显式安装 logging 包，并将 OTEL 发行套件锁定为 SDK/exporter 1.46.1、instrumentation 0.67b1。新增独立进程回归在启用 OTLP 时初始化并实际向内存 exporter 写入日志，避免默认 `OTEL_SDK_DISABLED=true` 漏测启动路径。生产修复镜像也执行同一启动/日志探针。 本轮 30 项相关测试与全量 1334 项单元测试均通过。
 
 - 2026-12-11，按用户确认完成离线评测设计升级（[eval-offline.md](../../docs/technical/eval-offline.md) v2.0）与互动课件 Langfuse 托管评测改造：删除本地 `edu_cases.py` 全部 19 条硬编码用例及 Langfuse `artifact-interactive-courseware` 中 16 条旧格式用例；在 Langfuse 新建 6 个 Score Config（`eval.courseware_soundness`、`eval.courseware_presentation`、`eval.courseware_interactivity`、`eval.first_pass`、`eval.repair_count`、`eval.delivery_grade`）并同步注册至 `resources.json`；在 `evals/platform/courseware.py` 落地进程内 `CoursewareSessionRunner`、双视口离线 Playwright 通用交互探针与解耦式结构化多模态裁判（学科硬门槛与排版软质量严格分分，双层真值对照），并接入统一 `python -m evals run` 入口与效率护栏上报。
-- 2026-12-11（续）：同步完成 1/2/4/5 四项补齐：① [mentor_courseware_adapters.py](../../duxue-server/app/infrastructure/ai/mentor_courseware_adapters.py) 习题课件交互 Prompt 同步为“原题固定 + 舞台可控临时改参探索（四项验收标准）”；② [guardian_experience.py](../../duxue-server/app/application/capabilities/workspace/guardian_experience.py) 增加请求级 `local_image_resolver` `ContextVar` 并接入 `CoursewareSessionRunner`，使带原题图片的课件用例可在进程内把本地图片注入求解器与导演模型；③ 新增 [metrics.py](../../duxue-server/evals/platform/metrics.py) 统计 `eval.cost_per_task`（缺计价返回 `None` 不填 0）及 `eval.abstention_recall` / `eval.over_refusal_rate`（Langfuse Score Config 已建并同步 `resources.json`）；④ [evaluation-model.ts](../../duxue-admin/src/lib/evaluation-model.ts) 接入上述 7 项新指标与查询。
+- 2026-12-11（续）：同步完成 1/2/4/5 四项补齐：① [mentor_courseware_adapters.py](../../duxue-server/app/infrastructure/ai/mentor_courseware_adapters.py) 习题课件交互 Prompt 同步为“原题固定 + 舞台可控临时改参探索（四项验收标准）”；② [guardian_experience.py](../../duxue-server/app/application/services/workspace/guardian_experience.py) 增加请求级 `local_image_resolver` `ContextVar` 并接入 `CoursewareSessionRunner`，使带原题图片的课件用例可在进程内把本地图片注入求解器与导演模型；③ 新增 [metrics.py](../../duxue-server/evals/platform/metrics.py) 统计 `eval.cost_per_task`（缺计价返回 `None` 不填 0）及 `eval.abstention_recall` / `eval.over_refusal_rate`（Langfuse Score Config 已建并同步 `resources.json`）；④ [evaluation-model.ts](../../duxue-admin/src/lib/evaluation-model.ts) 接入上述 7 项新指标与查询。
 - 2026-12-12：完成互动课件体验与稳定性 5 项改造：① [components.py](../../duxue-server/app/infrastructure/ai/components.py) 为流式请求补齐整次总墙钟超时（`deadline = started + timeout`），慢流超时主动断流并触发备用槽切换；② [mentor_courseware_adapters.py](../../duxue-server/app/infrastructure/ai/mentor_courseware_adapters.py) 要求初版 `change_summary` 输出 12–20 字概括短标题、禁生成重复顶栏 `header/h1`、习题课件改为顶部「演示讲解 / 完整解析」模式切换；v1 发布时自动回写短标题并同步工作台会话标题；③ [html_sandbox.py](../../duxue-server/app/infrastructure/media/html_sandbox.py)、[contract.json](../../contracts/render/contract.json)、[MathStageHost.tsx](../../duxue-web/src/renderers/MathStageHost.tsx)、[Artifact.tsx](../../duxue-web/src/Artifact.tsx) 与 [Workspace.tsx](../../duxue-web/src/Workspace.tsx) 落地「点选课件区块 → `@selector` 引用芯片加入对话追问 → 修订后新旧版本对比与接受/退回确认条」。
 
 - 2026-12-12，江苏物理第 14 题创建与动能提示修订用例已写入 Langfuse `artifact-interactive-courseware`，条目 `172a9272-3d8b-5da5-bc91-f01afc44cedc`。原始题图托管在私有评测 OSS 并回读验签，条目 ACTIVE / proposed，协议预校验和托管逐字段回读通过，尚无运行分数。
@@ -216,3 +222,7 @@
 - 2026-12-16　[教育 Agent 本地验收](../../docs/technical/eval-offline.md#统一-agent-与产物的本地评审)改为读取托管用例，避免本地空列表假绿。rev11 的 14 条托管用例原始结果 11 通过，另 3 条补测 1 通过。两组四季追问都误触发防代答。局部修订和运算顺序的判分需要复核，不能用 Judge 的自相矛盾结论直接调整产品。校园记录单把教师说明写为普通正文，批准该段会把结论一同交付。详见本机 output/education-journeys-20261216/index.html。
 
 - 2026-12-18，向 [Langfuse 互动课件集](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/datasets/cmwxf54bg04qfad0emzuk7q99) 写入 `interactive-exploration` 批次 5 条 Ward 三轮用例，已回读并通过 hydrate 和内容摘要校验。使用 `edu_agent_session` 与 `concept_exploration`。ACTIVE / proposed，尚未校准。现有执行器未消费 `stage_actions` 和 `stage_rubric`，接通真实画面回放及加权判分前不可将普通对话跑分视为验收通过。
+
+- 2026-12-24　工具调用按 agent.tool 的 metadata.kind_id 关联。直接复用专业流程内部函数不会经过 ToolExecutor。旧记录缺失状态时展示未记录，样本范围见[工具目录](../../docs/technical/design-admin.md#运行时工具目录)。
+
+- 2026-12-25　[慢请求诊断](../../docs/technical/design-agent.md#独立调试与慢请求定位)直接看 Langfuse。agent.policy 只说明路由和命令约束。学生直答实测遇到供应商超时，HTTP 200 仍可能是兜底文案。限时 Judge 必须把异常传到出口记录实际原因，验收需核对有效正文。Admin 工具详情只保留项目链接。

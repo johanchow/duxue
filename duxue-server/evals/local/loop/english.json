@@ -1,0 +1,14 @@
+{
+  "message": "请核对这整页我已经写好的作业，告诉我哪几题对了。",
+  "images": [
+    "english.png"
+  ],
+  "expect": {
+    "delivery": "worksheet",
+    "required_gates": [
+      "delivery.worksheet"
+    ],
+    "min_checked_rows": 2,
+    "max_duration_seconds": 25
+  }
+}

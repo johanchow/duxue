@@ -7,10 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.agent_specs.configuration import code_contract
 from app.agent_specs.learning_assessment import ASSESSOR, Assessment
+from app.application.tools.atomic.search import LearningPurpose, SearchMode, SearchQuery
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
-    "edu.worksheet_grading",
+    "edu.worksheet_review",
     "edu.lesson_pack",
     "edu.interactive_courseware",
 )
@@ -29,7 +30,7 @@ class SkillSelection(Proposal):
     skill: Literal[
         "general",
         "edu.homework_tutoring",
-        "edu.worksheet_grading",
+        "edu.worksheet_review",
         "edu.lesson_pack",
         "edu.interactive_courseware",
         "edu.creative_studio",
@@ -37,9 +38,9 @@ class SkillSelection(Proposal):
 
 
 class SearchStep(Proposal):
-    mode: Literal["web", "image"] = "web"
-    query: str = Field(min_length=1, max_length=200)
-    learning_purpose: str = Field(min_length=1, max_length=180)
+    mode: SearchMode = "web"
+    query: SearchQuery
+    learning_purpose: LearningPurpose
 
 
 class InspectCropStep(Proposal):
@@ -211,7 +212,7 @@ class MainAgentStep(Proposal):
     skill: (
         Literal[
             "edu.homework_tutoring",
-            "edu.worksheet_grading",
+            "edu.worksheet_review",
             "edu.lesson_pack",
             "edu.interactive_courseware",
             "edu.creative_studio",
@@ -234,6 +235,10 @@ class MainAgentStep(Proposal):
     finish_reason: (
         Literal["all_done", "precondition_unmet", "needs_clarification"] | None
     ) = None
+    problem_complexity: Literal["direct", "standard", "complex"] | None = Field(
+        default=None, description="仅针对单题估计推理复杂度。直接事实或算术 direct，常规推导 standard，需多路核验的综合难题 complex。不授予工具权限。",
+    )
+    off_sprint_topic: bool = Field(default=False, strict=True, description="有专注主题时，判断当前请求是否偏离主题")
     teaching_policy: Literal["homework", "pronunciation", "standard"] | None = Field(
         default=None,
         description="仅 Ward 角色生效：homework（具体习题/作业/待交创作启发引导）、pronunciation（单词/句子发音）、standard（独立科普/概念/自由探索）",
@@ -685,7 +690,10 @@ def contracts(files=None, *, include_audio=True):
         if name == "edu.talk-plan" and not (files and files[path].get("requires_agent_switch") is True):
             doc.pop("requires_agent_switch", None)
         if name == "edu.creative-author" and (
-            not include_audio or (files is not None and "tools/media.generate_audio.json" not in files)
+            not include_audio or (
+                files is not None and "media.generate_audio" not in
+                files[path]["output_schema"]["$defs"]["CreativeToolCall"]["properties"]["tool_id"]["enum"]
+            )
         ):
             definitions = doc["output_schema"]["$defs"]
             definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")

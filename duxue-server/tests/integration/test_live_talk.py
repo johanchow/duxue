@@ -39,7 +39,7 @@ class Calls:
 @pytest.fixture
 def talk(client, db, monkeypatch):
     monkeypatch.setattr(
-        "app.application.capabilities.live_talk.service.plan",
+        "app.application.services.live_talk.service.plan",
         lambda goal: SimpleNamespace(
             preview=goal.objective,
             instructions=goal.objective,
@@ -117,7 +117,7 @@ def test_ownership_and_clear(talk, db):
 
 
 def test_retry_cleanup(talk, db):
-    from app.application.capabilities.live_talk.service import recover
+    from app.application.services.live_talk.service import recover
 
     client, _, calls = talk
     url = start(talk)
@@ -159,7 +159,7 @@ def test_sdk_contract():
 def test_callbacks_and_review(talk, db, monkeypatch):
     from datetime import timedelta
 
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.infrastructure.persistence.models import LiveTalkEvent, now
 
     client, _, calls = talk
@@ -341,7 +341,7 @@ def test_ims_literal_token_and_callback_scope(talk, db, monkeypatch):
 
 
 def test_review_retry_is_scoped_and_does_not_reopen_call(talk, db, monkeypatch):
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.infrastructure.persistence.models import GuardianConversationTurn
 
     client, _, calls = talk
@@ -418,7 +418,7 @@ def test_board_caption_protocol_requires_explicit_template_match(monkeypatch):
 
 
 def test_brief_rounds_freeze_and_report(talk, db, monkeypatch):
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.infrastructure.persistence.models import (
         ArtifactVersion,
         GuardianConversationTurn,
@@ -514,7 +514,7 @@ def test_brief_rounds_freeze_and_report(talk, db, monkeypatch):
     assert db.query(ArtifactVersion).count() == 1
     assert db.query(OutboxEvent).count() == 0
     from app.agent_runtime.registry import ToolContext
-    from app.application.capabilities.shared_tools.core_tools import (
+    from app.application.tools.atomic.operations import (
         handle_artifact_get_view,
     )
 
@@ -534,7 +534,7 @@ def test_brief_rounds_freeze_and_report(talk, db, monkeypatch):
 
 
 def test_answer_during_confirmation_cannot_replace_brief(talk, db, monkeypatch):
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
 
     client, path, _ = talk
     first = client.post(
@@ -568,7 +568,7 @@ def test_review_lease_compares_instants_across_database_timezones(
 
     from sqlalchemy.orm.attributes import set_committed_value
 
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
 
     client, _, _ = talk
     url = start(talk)
@@ -600,7 +600,7 @@ def test_review_lease_compares_instants_across_database_timezones(
 def test_ward_report_is_not_a_creation_and_respects_history_generation(
     talk, db, monkeypatch
 ):
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.infrastructure.persistence.models import (
         CompanionMessage,
         OutboxEvent,
@@ -655,7 +655,7 @@ def test_ward_report_is_not_a_creation_and_respects_history_generation(
 
 
 def test_late_evidence_invalidates_pending_inference(talk, db, monkeypatch):
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.application.commands import live_talk
     from app.infrastructure.persistence.models import LiveTalkReport
 
@@ -694,7 +694,7 @@ def test_opening_line_is_frozen_and_sent_to_ims_only_for_ai_first(talk, monkeypa
     from unittest.mock import Mock
 
     from app.agent_specs.education_workspace import TalkPlan
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
 
     client, base, _ = talk
     sdk = Mock()
@@ -737,7 +737,7 @@ def test_talk_plan_context_and_structured_realtime_prompt(talk, monkeypatch):
 
     from app.agent_specs.contexts import talk_plan as build_talk_plan_context
     from app.agent_specs.education_workspace import TalkPlan
-    from app.application.capabilities.live_talk import service
+    from app.application.services.live_talk import service
     from app.infrastructure.media.ims import IMS
 
     client, base, _ = talk

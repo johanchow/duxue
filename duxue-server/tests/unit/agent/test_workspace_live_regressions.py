@@ -5,9 +5,11 @@ from unittest.mock import Mock
 
 import pytest
 
+from app.application.tools.workflows.problem_solving import verification
+
 from app.agent_specs.education_workspace import SkillChoice
-from app.application.agent_entry.selected_skill import run_adult_composite_turn
-from app.application.capabilities.workspace import education_workspace as workspace
+from app.application.agent_entry.adult_turn import run_adult_composite_turn
+from app.application.services.workspace import education_workspace as workspace
 
 
 @pytest.mark.parametrize("comparison", ["consistent", "incomparable"])
@@ -22,9 +24,9 @@ def test_arithmetic_operator_can_verify_a_surviving_solver_candidate(
     )
     engine = Mock()
     engine.check_arithmetic.return_value = ["equal"]
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("23 + 34 =") == {"main": "57"}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("23 + 34 =") == {"main": "57"}
     engine.check_arithmetic.assert_called_once_with([("23 + 34", "57")], 3)
 
 
@@ -40,9 +42,9 @@ def test_surviving_candidate_without_operator_proof_stays_unverified(
     )
     engine = Mock()
     engine.check_arithmetic.return_value = [verdict]
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("题面缺少必要图形条件") == {}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("题面缺少必要图形条件") == {}
 
 
 def test_disputed_stem_cannot_be_certified_by_arithmetic_fallback(monkeypatch):
@@ -54,9 +56,9 @@ def test_disputed_stem_cannot_be_certified_by_arithmetic_fallback(monkeypatch):
     )
     engine = Mock()
     engine.check_arithmetic.return_value = ["equal"]
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("23 + 34 =") == {}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("23 + 34 =") == {}
     engine.check_arithmetic.assert_not_called()
 
 
@@ -70,9 +72,9 @@ def test_high_confidence_ready_solution_is_verified_without_arithmetic_fallback(
         evidence={"route_count": 2, "comparison": "consistent", "stem_disputed": False},
     )
     engine = Mock()
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("长方形长8米，宽3米，周长是多少？") == {"main": "22米"}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("长方形长8米，宽3米，周长是多少？") == {"main": "22米"}
     engine.check_arithmetic.assert_not_called()
 
 
@@ -99,9 +101,9 @@ def test_dual_route_consistent_solution_without_contradiction_is_verified(
         },
     )
     engine = Mock()
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("长方形长8米，宽3米，周长是多少？") == {"main": "22米"}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("长方形长8米，宽3米，周长是多少？") == {"main": "22米"}
     engine.check_arithmetic.assert_not_called()
 
 
@@ -192,9 +194,9 @@ def test_solution_failing_consensus_guards_stays_unverified(
     )
     engine = Mock()
     engine.check_arithmetic.return_value = ["invalid_input"]
-    monkeypatch.setattr(workspace, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(workspace, "_resolve_math_engine", lambda: engine)
-    assert workspace.verify("长方形长8米，宽3米，周长是多少？") == {}
+    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
+    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
+    assert verification.verify("长方形长8米，宽3米，周长是多少？") == {}
 
 
 def test_assess_forwards_request_and_accepts_partial_verdict_with_scores(monkeypatch):

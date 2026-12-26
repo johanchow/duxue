@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.application.capabilities.tutoring import learning_assessment as assessment
+from app.application.services.tutoring import learning_assessment as assessment
 from app.application.commands import tutoring_assessment as worker
 from app.infrastructure.persistence.models import (
     CompanionCommand,
@@ -198,8 +198,8 @@ def test_unsupported_progress_is_rejected(changes):
 def test_reopened_turn_detects_new_evidence_against_reset_counters(
     db, episode, submission
 ):
-    from app.application.capabilities.tutoring.tutor_turn import TutorTurnCandidate
-    from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
+    from app.application.services.tutoring.tutor_turn import TutorTurnCandidate
+    from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
     from tests.support.fakes import tutor_raw
 
     invocation, _, problem, _ = episode

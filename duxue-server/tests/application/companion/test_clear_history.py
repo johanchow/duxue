@@ -116,3 +116,24 @@ def test_clear_command_validation_and_ward_isolation(db, client):
         assert db.get(type(other), other.id).history_generation == 0
     finally:
         app.dependency_overrides.pop(current_ward, None)
+
+
+def test_clear_during_planning_rejects_uncommitted_new_thread(db):
+    ward = create_ward(db)
+    db.commit()
+    ward_id = ward.id
+
+    class ClearingClassifier(StaticIntentClassifier):
+        def propose(self, **kwargs):
+            assert not db.in_transaction()
+            with Session(bind=db.get_bind()) as clearing_db:
+                clear_history(clearing_db, ward_id=ward_id, command_id=uid())
+            return super().propose(**kwargs)
+
+    with pytest.raises(HTTPException) as error:
+        CompanionCoordinator(db, dispatcher=FakeWorkflowDispatcher(), classifier=ClearingClassifier("tutoring")).handle(
+            ward_id=ward_id, content="问题", thread_id=None, expected_thread_version=0, route_hint=None,
+        )
+    assert error.value.status_code == 409
+    assert db.query(ConversationThread).filter_by(ward_id=ward_id).count() == 0
+    assert db.query(AgentRun).filter_by(ward_id=ward_id).count() == 0

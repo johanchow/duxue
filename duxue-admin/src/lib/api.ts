@@ -1,3 +1,4 @@
+import { traceProjectUrl } from './langfuse';
 import { resolveCatalogSource } from './catalog-source';
 import { evaluationResponse } from './evaluation-api';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -281,6 +282,7 @@ export async function handle(request: Request, parts: string[]) {
           () => serverCall('workflow-descriptions'),
         );
         catalog = selected.catalog;
+        catalog.langfuse_traces = traceProjectUrl();
         const draftCatalog = selected.draftCatalog;
         if (draftCatalog) {
           catalog.source = 'admin-draft';
@@ -455,6 +457,8 @@ export async function handle(request: Request, parts: string[]) {
           (draft.base_bundle?.files?.['workflows/tutoring.json']?.execution === 'turn_graph' &&
            JSON.stringify(data.bundle.files['workflows/tutoring.json']) !==
              JSON.stringify(draft.bundle.files['workflows/tutoring.json'])) ||
+          JSON.stringify(data.bundle.files['policies/solve-tiers.json']) !==
+            JSON.stringify(draft.bundle.files['policies/solve-tiers.json']) ||
           JSON.stringify(data.bundle.files['policies/observation-support.json']) !==
             JSON.stringify(draft.bundle.files['policies/observation-support.json'])
         ) {

@@ -12,12 +12,12 @@ from PIL import Image
 from pptx import Presentation
 
 from app.agent_runtime.registry import ToolContext
-from app.application.capabilities.shared_tools.attachment_parser import (
+from app.application.tools.atomic.attachment_parser import (
     handle_media_parse_attachment,
     parse_attachment_bytes,
 )
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.creative.creative_tools import compile_artifact_bytes
+from app.application.tools.registry import build_default_registries
+from app.application.tools.atomic.creative_tools import compile_artifact_bytes
 
 
 def _sample_png_data_url() -> str:
@@ -153,7 +153,7 @@ def test_parse_attachment_tool_registered_and_validates_errors():
     tool_reg, skill_reg = build_default_registries()
     assert tool_reg.get_spec("media.parse_attachment") is not None
     assert "media.parse_attachment" in skill_reg.get("edu.lesson_pack").tools
-    assert "media.parse_attachment" in skill_reg.get("edu.worksheet_grading").tools
+    assert "media.parse_attachment" in skill_reg.get("edu.worksheet_review").tools
 
     docx_bytes, _ = compile_artifact_bytes(
         title="快速测试", blocks=[{"kind": "text", "text": "Hello K12"}], fmt="docx"

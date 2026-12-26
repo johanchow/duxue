@@ -1,0 +1,10 @@
+{
+  "message": "请用计算工具分别核算 15873 × 361 和 9743 × 752 两个乘积，告诉我结果。",
+  "expect": {
+    "delivery": "direct",
+    "required_tools": [
+      "math.compute"
+    ],
+    "min_batch_size": 2
+  }
+}

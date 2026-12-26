@@ -334,7 +334,7 @@ sequenceDiagram
 
 ##### 第四阶段实现边界
 
-**本轮组合**。成人 Agent 在技能结果通过写入校验后，将可复用的正文、图示、受权图片和音频登记为[本轮片段](../../duxue-server/app/application/capabilities/workspace/fragments.py)。后续创作步骤只收到编号、类型与短预览。作者按所需顺序在候选块中指定 `fragment_ref`。服务端从本轮取回原块，分配新块 ID，忽略模型填入的替代内容，随后核验组合结果。编号过期、类型不符或越权时不接受该引用。原页、批注、教师备注、待复核草稿和互动脚本均不登记。中间步骤无需创建产物。独立交付仍按原有多成果路径执行。
+**本轮组合**。成人 Agent 在技能结果通过写入校验后，将可复用的正文、图示、受权图片和音频登记为[本轮片段](../../duxue-server/app/application/services/workspace/fragments.py)。后续创作步骤只收到编号、类型与短预览。作者按所需顺序在候选块中指定 `fragment_ref`。服务端从本轮取回原块，分配新块 ID，忽略模型填入的替代内容，随后核验组合结果。编号过期、类型不符或越权时不接受该引用。原页、批注、教师备注、待复核草稿和互动脚本均不登记。中间步骤无需创建产物。独立交付仍按原有多成果路径执行。
 
 **局部修订**。成人文档详情的 `revision_anchors` 与块数组位置一一对应。优先用块 ID，旧块使用版本内序号。空值表示不支持或定位有歧义。向 `POST /v1/artifacts/{id}/commands` 提交 `action=revise`、`expected_revision`、`command_id` 和 `instruction` 时，可另带以下字段。
 

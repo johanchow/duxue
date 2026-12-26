@@ -24,7 +24,7 @@ test('gates and workflow actions have shareable details with the same draft', ()
   const judgeGate = { kind: 'gate', ref: 'tutoring.leak-judge' };
   assert.equal(
     workflowDetailHref('tutoring-vet', gate, { implementation: 'code' }),
-    '/agents/tutoring.authority',
+    '/components/tutoring.authority',
   );
   assert.equal(
     workflowDetailHref(
@@ -33,7 +33,7 @@ test('gates and workflow actions have shareable details with the same draft', ()
       { implementation: 'judge' },
       'draft/id',
     ),
-    '/agents/tutoring.leak-judge?draft=draft%2Fid',
+    '/components/tutoring.leak-judge?draft=draft%2Fid',
   );
   assert.equal(
     workflowDetailHref(
@@ -203,15 +203,15 @@ test('workflow cards prefer the snapshot name, then the inventory name, and keep
   );
   assert.equal(
     workflowDetailHref('tutoring', flow.nodes[0]),
-    '/agents/tutoring.turn',
+    '/components/tutoring.turn',
   );
   assert.equal(
     workflowDetailHref('tutoring', flow.nodes[0], undefined, 'draft/id'),
-    '/agents/tutoring.turn?draft=draft%2Fid',
+    '/components/tutoring.turn?draft=draft%2Fid',
   );
   assert.equal(
     workflowDetailHref('tutoring', { kind: 'gate', ref: 'review' }),
-    '/agents/review',
+    '/components/review',
   );
   assert.equal(workflowDetailHref('tutoring', { kind: 'gate' }), undefined);
   assert.equal(workflowDetailHref('tutoring', { kind: 'agent' }), undefined);

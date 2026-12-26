@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.commands.mentor_courseware import (
@@ -259,7 +259,7 @@ def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
         InMemorySpanExporter,
     )
 
-    from app.application.agent_entry.selected_skill import run_adult_composite_turn
+    from app.application.agent_entry.adult_turn import run_adult_composite_turn
     from app.infrastructure.observability import telemetry
 
     monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
@@ -300,7 +300,7 @@ def test_courseware_from_turn_shares_single_root_trace_and_session(monkeypatch):
 
 
 def test_run_initial_records_failure_if_span_wrapper_raises(monkeypatch):
-    from app.application.capabilities.courseware import (
+    from app.application.tools.workflows.courseware import (
         mentor_courseware_orchestrator as mod,
     )
 
@@ -474,7 +474,7 @@ def test_initial_length_truncated_twice_fails_honestly_without_fake_degraded_sum
 
 def test_run_initial_records_failure_if_admin_config_unavailable(monkeypatch):
     from app.agent_specs.release_runtime import AgentConfigurationUnavailable
-    from app.application.capabilities.courseware import (
+    from app.application.tools.workflows.courseware import (
         mentor_courseware_orchestrator as mod,
     )
 

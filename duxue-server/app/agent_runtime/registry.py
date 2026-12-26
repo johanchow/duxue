@@ -159,6 +159,9 @@ class SkillRegistry:
     def get(self, skill_id: str) -> SkillSpec | None:
         return self._skills.get(skill_id)
 
+    def list_specs(self) -> list[SkillSpec]:
+        return list(self._skills.values())
+
     def visible_catalog(self, policy: RolePolicyDecision) -> list[dict[str, str]]:
         return [
             {
@@ -191,6 +194,8 @@ class ToolExecutor:
         def checked_call():
             remaining_model_time()
             try:
+                from app.agent_specs.runtime import notify_node_started
+                notify_node_started("tool." + spec.id)
                 return handler(args, ctx)
             finally:
                 # Includes swallowed provider timeouts and late successful
@@ -218,6 +223,13 @@ class ToolExecutor:
             except TimeoutError:
                 work.cancel()
                 raise
+
+    def execute_many(self, calls, *, ctx, policy, active_tools, timeout):
+        from app.agent_runtime.read_batch import execute_reads
+
+        return execute_reads(
+            calls, executor=self, ctx=ctx, policy=policy, active_tools=active_tools, timeout=timeout
+        )
 
     def execute(
         self,

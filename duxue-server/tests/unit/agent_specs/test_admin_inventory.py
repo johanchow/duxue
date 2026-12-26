@@ -107,3 +107,21 @@ def test_workflow_descriptions_require_admin_and_do_not_compile_a_bundle(client,
     response = client.get(url, headers={"Authorization": "Bearer inventory-test"})
     assert response.status_code == 200
     assert "逐页读卷" in response.json()["edu-worksheet-grading"]
+
+
+def test_tool_inventory_uses_bound_handlers_and_snapshot():
+    from app.api.v1.agent_admin import _catalog
+    from app.agent_specs.configuration import snapshot_bundle
+    from app.application.tools.catalog import bootstrap_tools
+
+    data = _catalog(snapshot_bundle())
+    tools = {row["id"]: row for row in data["runtime_tools"]}
+    assert set(tools) == {doc["id"] for doc in bootstrap_tools().values()}
+    assert tools["math.compute"]["handler"].endswith("atomic.operations.handle_math_compute")
+    assert tools["math.compute"]["skills"]
+    assert tools["media.edit_image"]["model_setting"] == "IMAGE_EDIT_MODEL"
+    assert {row["workflow"] for row in tools.values() if row["workflow"]} == {
+        "interactive-courseware", "tutoring-blueprint"
+    }
+    for row in tools.values():
+        assert bool(row["workflow"]) == (".tools.workflows." in row["handler"])

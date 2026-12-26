@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
+from app.agent_specs.professional import courseware_workflow, workflow_document
 from app.agent_specs.mathstage import (
     AUTHOR,
     AUTHOR_FAST,
@@ -18,74 +19,6 @@ from app.agent_specs.mathstage import (
     SANDBOX,
     contracts,
 )
-
-
-def workflow_document():
-    def node(key, kind, **kwargs):
-        return {"id": FLOW + "." + key, "kind": kind, **kwargs}
-
-    def edge(source, target, condition=None):
-        result = {
-            "from": source if source == "START" else FLOW + "." + source,
-            "to": target if target == "END" else FLOW + "." + target,
-        }
-        if condition:
-            result["condition_id"] = condition
-        return result
-
-    return {
-        "id": FLOW,
-        "kind": "workflow",
-        "handler": FLOW,
-        "entry": FLOW + ".prepare",
-        "nodes": [
-            node("prepare", "action", handler_id="courseware.prepare"),
-            node("plan", "agent", ref=PLAN),
-            node("author_fast", "agent", ref=AUTHOR_FAST),
-            node("author", "agent", ref=AUTHOR),
-            node("author_compact", "agent", ref=AUTHOR),
-            node("revise", "agent", ref=REVISE),
-            node("sandbox", "gate", ref=SANDBOX),
-            node("sandbox_repair", "agent", ref=REVISE),
-            node("reverify", "action", handler_id="courseware.reverify"),
-            node("review", "gate", ref=REVIEW),
-            node("review_repair", "agent", ref=REVISE),
-            node("publish", "action", handler_id="courseware.publish"),
-            node("fail", "action", handler_id="courseware.fail"),
-        ],
-        "edges": [
-            edge("START", "prepare"),
-            edge("prepare", "plan", "initial"),
-            edge("prepare", "revise", "revision"),
-            edge("plan", "author_fast", "initial_fast"),
-            edge("plan", "author", "initial_complex"),
-            edge("author_fast", "sandbox", "author_succeeded"),
-            edge("author_fast", "author_compact", "author_compact_retry"),
-            edge("author_fast", "fail", "author_failed"),
-            edge("author", "sandbox", "author_succeeded"),
-            edge("author", "author_compact", "author_compact_retry"),
-            edge("author", "fail", "author_failed"),
-            edge("author_compact", "sandbox", "author_succeeded"),
-            edge("author_compact", "fail", "author_failed"),
-            edge("revise", "sandbox"),
-            edge("sandbox", "reverify", "sandbox_passed"),
-            edge("sandbox", "sandbox_repair", "sandbox_retry"),
-            edge("sandbox", "fail", "sandbox_failed"),
-            edge("sandbox_repair", "sandbox"),
-            edge("reverify", "review"),
-            edge("review", "publish", "review_passed"),
-            edge("review", "review_repair", "review_retry"),
-            edge("review", "fail", "review_failed"),
-            edge("review_repair", "sandbox"),
-            edge("publish", "END"),
-            edge("fail", "END"),
-        ],
-        "required_gates": [
-            {"ref": SANDBOX, "when": "publishing"},
-            {"ref": REVIEW, "when": "publishing"},
-        ],
-        "limits": {"model_calls": MAX_MODEL_CALLS, "tool_calls": 3},
-    }
 
 
 _LEGACY_MATHSTAGE_FILES = (
@@ -442,47 +375,7 @@ def upgrade_grounding(record):
     _update_plan_prompt(plan, interactions=interactions)
 
     wf_path = f"workflows/{FLOW}.json"
-    wf = files[wf_path]
-    grounding_id = f"{FLOW}.grounding"
-    if not any(n["id"] == grounding_id for n in wf["nodes"]):
-        plan_idx = next(
-            (i for i, n in enumerate(wf["nodes"]) if n["id"] == f"{FLOW}.plan"),
-            0,
-        )
-        wf["nodes"].insert(
-            plan_idx + 1,
-            {
-                "id": grounding_id,
-                "kind": "action",
-                "handler_id": "courseware.grounding",
-                "display_name": "条件求解核验 (ProblemSolving)",
-            },
-        )
-    new_edges = []
-    inserted = False
-    for e in wf["edges"]:
-        if e["from"] == f"{FLOW}.plan" and e["to"] in {f"{FLOW}.author_fast", f"{FLOW}.author"}:
-            if not inserted:
-                new_edges.extend(
-                    [
-                        {"from": f"{FLOW}.plan", "to": grounding_id, "condition_id": "needs_grounding"},
-                        {"from": grounding_id, "to": f"{FLOW}.author_fast", "condition_id": "initial_fast"},
-                        {"from": grounding_id, "to": f"{FLOW}.author", "condition_id": "initial_complex"},
-                        {"from": f"{FLOW}.plan", "to": f"{FLOW}.author_fast", "condition_id": "principle_demo_fast"},
-                        {"from": f"{FLOW}.plan", "to": f"{FLOW}.author", "condition_id": "principle_demo_complex"},
-                    ]
-                )
-                inserted = True
-            continue
-        if e["from"] == grounding_id or e["to"] == grounding_id:
-            continue
-        new_edges.append(e)
-    wf["edges"] = new_edges
-
-    wf_path = f"workflows/{FLOW}.json"
-    if wf_path in files:
-        wf_limits = files[wf_path].setdefault("limits", {})
-        wf_limits["model_calls"] = MAX_MODEL_CALLS
+    files[wf_path] = courseware_workflow()
 
     bundle["compatibility"] = contract_compatibility(files)
     return {

@@ -20,10 +20,10 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.deps import Principal, current_guardian
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
-from app.application.capabilities.workspace.guardian_experience import owns_image
+from app.application.services.workspace.guardian_experience import owns_image
 from app.application.commands.mentor_courseware import (
     CoursewareForbiddenError,
     CoursewareNotFoundError,
@@ -156,6 +156,13 @@ def _should_use_celery(orchestrator) -> bool:
     if os.getenv("COURSEWARE_INLINE_BACKGROUND") == "1":
         return False
     return not os.getenv("PYTEST_CURRENT_TEST") or os.getenv("COURSEWARE_FORCE_CELERY") == "1"
+
+
+def _production_options(commands, orchestrator, trace_ctx, thread_id, *, as_child=False):
+    if commands is not _commands or not _should_use_celery(orchestrator):
+        return {}
+    return {"dispatch": {"thread_id": thread_id, "as_child": as_child,
+                         "traceparent": _inject_traceparent(trace_ctx)}}
 
 
 def _queue_unavailable() -> HTTPException:
@@ -299,6 +306,8 @@ def submit_and_dispatch_revision(
     if _safety.blocks_input(text=cleaned):
         raise HTTPException(400, {"code": "input_safety_blocked", "message": "修订指令未通过安全检查"})
 
+    effective_trace_ctx = trace_ctx if trace_ctx is not None else _capture_trace_context(None)
+    options = _production_options(commands, orchestrator, effective_trace_ctx, thread_id)
     res = commands.request_revision(
         RequestCoursewareRevisionInput(
             guardian_id=guardian_id,
@@ -310,11 +319,10 @@ def submit_and_dispatch_revision(
             expected_state_revision=expected_state_revision,
             target_step_id=target_step_id,
             allow_unverified_override=allow_unverified_override,
-        )
+        ), **options
     )
 
-    if not res.idempotent_replay:
-        effective_trace_ctx = trace_ctx if trace_ctx is not None else _capture_trace_context(None)
+    if not res.idempotent_replay and not options:
         try:
             _dispatch_revision(
                 orchestrator=orchestrator,
@@ -402,6 +410,8 @@ def start_courseware_from_turn(
     prompt = (prompt_text or "").strip() or "请看这张图片，生成分步深度教学课件。"
     if _safety.blocks_input(text=prompt):
         raise HTTPException(400, {"code": "input_safety_blocked", "message": "输入内容未通过安全检查"})
+    trace_ctx = otel_context.get_current()
+    options = _production_options(_commands, _orchestrator, trace_ctx, thread_id, as_child=True)
     res = _commands.create(
         CreateMentorCoursewareInput(
             guardian_id=guardian_id,
@@ -409,10 +419,9 @@ def start_courseware_from_turn(
             prompt_text=prompt[:2400],
             material_refs=list(material_refs),
             attachment_keys=attachment_keys,
-        )
+        ), **options
     )
-    if not res.idempotent_replay:
-        trace_ctx = otel_context.get_current()
+    if not res.idempotent_replay and not options:
         _dispatch_initial(
             commands=_commands,
             orchestrator=_orchestrator,
@@ -438,6 +447,9 @@ def create_courseware(
     if any(not owns_image(principal.user_id, key) or not storage.exists(key) for key in body.attachment_keys):
         raise HTTPException(400, {"code": "invalid_attachment", "message": "无效的图片附件"})
 
+    trace_ctx = _capture_trace_context(request)
+    thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
+    options = _production_options(commands, orchestrator, trace_ctx, thread_id)
     try:
         res = commands.create(
             CreateMentorCoursewareInput(
@@ -447,14 +459,12 @@ def create_courseware(
                 attachment_keys=body.attachment_keys,
                 target_grade_hint=body.target_grade_hint,
                 media_profile=body.media_profile,
-            )
+            ), **options
         )
     except CoursewareDomainError as exc:
         raise _translate_error(exc) from exc
 
-    if not res.idempotent_replay:
-        trace_ctx = _capture_trace_context(request)
-        thread_id = request.headers.get("x-duxue-thread-id") if request is not None else None
+    if not res.idempotent_replay and not options:
         _dispatch_initial(
             commands=commands,
             orchestrator=orchestrator,

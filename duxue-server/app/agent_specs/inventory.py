@@ -161,11 +161,17 @@ WORKFLOW_DESCRIPTIONS.update({
 
 
 def management_inventory(bundle):
+    from app.agent_specs.professional import code_workflows
+
     catalog = load_catalog()
     workflows = {
         key: _artifact_document(spec.model_dump(mode="json", by_alias=True))
         for key, spec in catalog.specs.items()
     }
+    from app.agent_specs.solve_policy import FILE
+    bindings = workflows
+    if FILE in bundle["files"]:
+        workflows = {key: doc for key, doc in bindings.items() if f"workflows/{key}.json" in bundle["files"]}
     files = {
         name: doc
         for name, doc in bundle["files"].items()
@@ -220,6 +226,7 @@ def management_inventory(bundle):
     agents = [item for item in components if item["kind"] == "agent"]
     return {
         "components": components,
+        "code_workflows": [g["id"] for g in code_workflows(bundle["files"]).values()],
         "workflow_descriptions": {
             key: WORKFLOW_DESCRIPTIONS.get(key, "尚未补充简介。") for key in workflows
         },

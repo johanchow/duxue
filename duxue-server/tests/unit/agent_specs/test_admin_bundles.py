@@ -163,7 +163,7 @@ def test_debug_problem_reaches_tutor_and_judge_as_authorized_history(
 ):
     import io
     import json
-    from types import SimpleNamespace
+    from dataclasses import replace
 
     from app.agent_specs import debug_worker
     from app.agent_specs.configuration import snapshot_bundle
@@ -181,7 +181,7 @@ def test_debug_problem_reaches_tutor_and_judge_as_authorized_history(
     monkeypatch.setattr(
         settings_module,
         "settings",
-        SimpleNamespace(dashscope_api_key="unit-test", agent_model_timeout_seconds=8),
+        replace(settings_module.settings, dashscope_api_key="unit-test", agent_model_timeout_seconds=8),
     )
     monkeypatch.setattr(components, "model_call_span", components.model_call_span)
     monkeypatch.setattr(
@@ -315,7 +315,7 @@ def test_complete_artifact_values_do_not_get_filled_from_changed_local_prompt(
 def test_generic_component_debug_uses_published_dynamic_prompt(monkeypatch, capsys):
     import io
     import json
-    from types import SimpleNamespace
+    from dataclasses import replace
 
     from app.agent_specs import debug_worker
     from app.agent_specs.configuration import snapshot_bundle
@@ -353,7 +353,7 @@ def test_generic_component_debug_uses_published_dynamic_prompt(monkeypatch, caps
     monkeypatch.setattr(
         settings_module,
         "settings",
-        SimpleNamespace(dashscope_api_key="unit-test", agent_model_timeout_seconds=8),
+        replace(settings_module.settings, dashscope_api_key="unit-test", agent_model_timeout_seconds=8),
     )
     monkeypatch.setattr(
         debug_worker.sys,

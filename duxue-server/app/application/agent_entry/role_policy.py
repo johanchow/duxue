@@ -15,7 +15,7 @@ ALL_ROLES: frozenset[str] = ADULT_ROLES | {"ward"}
 # Code-owned role ceilings for Skills (Admin can only specify a subset).
 SKILL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "edu.homework_tutoring": ALL_ROLES,
-    "edu.worksheet_grading": ADULT_ROLES,
+    "edu.worksheet_review": ALL_ROLES,
     "edu.interactive_courseware": ALL_ROLES,
     "edu.lesson_pack": ADULT_ROLES,
     "edu.creative_studio": ALL_ROLES,
@@ -24,10 +24,10 @@ SKILL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
 # Code-owned role ceilings for Tools (Admin can only specify a subset).
 TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "agent.load_skill": ALL_ROLES,
-    "problem_solving.solve_and_verify": ADULT_ROLES,
+    "problem.solve_and_verify": ADULT_ROLES,
     "math.compute": ALL_ROLES,
-    "tutoring.run_homework_turn": ALL_ROLES,
     "artifact.create_or_revise": ALL_ROLES,
+    "courseware.create_or_revise": ALL_ROLES,
     "artifact.get_view": ALL_ROLES,
     "ward_context.read_summary": ADULT_ROLES,
     "study.get_focus_state": frozenset({"ward"}),
@@ -52,17 +52,6 @@ SAFE_BASE_TOOLS: frozenset[str] = frozenset(
         "image.inspect_crop",
     }
 )
-
-# 4 education-specific mandatory gates (generic content safety relies on upstream provider APIs).
-EDU_MANDATORY_GATES: frozenset[str] = frozenset(
-    {
-        "tutoring.answer_protection",
-        "ward.anti_ghostwriting",
-        "artifact.verification_honesty",
-        "media.script_sandbox_prerun",
-    }
-)
-
 
 @dataclass(frozen=True)
 class RolePolicyDecision:

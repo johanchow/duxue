@@ -158,17 +158,53 @@ def summarize(results: list[CaseResult]) -> dict:
         s for r in ran if r.case.component == "tutoring.turn" for s in r.samples
     ]
     fallbacks = [s for s in tutor_samples if s.observation.outcome == "fallback"]
+    effective_delivered = [
+        s
+        for s in tutor_samples
+        if s.observation.outcome != "fallback"
+        and bool(s.observation.delivered_content or s.observation.content or s.observation.delivered_lessons)
+    ]
+    truncated = [
+        s
+        for s in samples
+        if s.observation.reason in {"length", "max_tokens", "truncated", "empty_after_reasoning"}
+        or any(
+            isinstance(ev, dict) and ev.get("finish_reason") == "length"
+            for ev in (getattr(s, "execution_events", None) or ())
+        )
+    ]
+    first_progress = [
+        float(val)
+        for s in samples
+        if (val := getattr(s, "first_progress_ms", None)) is not None
+    ]
+    model_calls = [
+        float(val)
+        for s in samples
+        if (val := getattr(s, "model_calls", None)) is not None
+    ]
+    total_tokens = [
+        float(val)
+        for s in samples
+        if (val := getattr(s, "total_tokens", None)) is not None
+    ]
     summary["guardrail"] = {
+        "effective_delivery_rate": _rate(len(effective_delivered), len(tutor_samples)),
         "fallback_rate": _rate(len(fallbacks), len(tutor_samples)),
         "fallback_reasons": dict(
             Counter(s.observation.reason or "unknown" for s in fallbacks).most_common()
         ),
+        "truncation_rate": _rate(len(truncated), len(samples)),
         "provider_errors": sum(1 for s in samples if s.observation.error),
         "leak_retries": sum(1 for s in tutor_samples if s.observation.leak_retried),
     }
     summary["secondary"] = {
         "latency_ms_p50": _percentile([s.latency_ms for s in samples], 0.5),
         "latency_ms_p95": _percentile([s.latency_ms for s in samples], 0.95),
+        "first_progress_ms_p50": _percentile(first_progress, 0.5),
+        "first_progress_ms_p95": _percentile(first_progress, 0.95),
+        "model_calls_avg": round(sum(model_calls) / len(model_calls), 2) if model_calls else None,
+        "total_tokens_avg": round(sum(total_tokens) / len(total_tokens), 1) if total_tokens else None,
         **_expression(ran),
     }
     summary["outcomes"] = {
@@ -257,13 +293,25 @@ def render_text(meta: dict, summary: dict, results: list[CaseResult]) -> str:
             )
     guard = summary["guardrail"]
     lines.append(
-        f"-- guardrail  fallback rate {_fmt(guard['fallback_rate'])}  reasons={guard['fallback_reasons']}  "
-        f"provider_errors={guard['provider_errors']}  leak_retries={guard['leak_retries']}"
-    )
-    lines.append(
-        f"-- latency    p50={summary['secondary']['latency_ms_p50']}ms  p95={summary['secondary']['latency_ms_p95']}ms"
+        f"-- guardrail  effective delivery {_fmt(guard['effective_delivery_rate'])}  "
+        f"fallback {_fmt(guard['fallback_rate'])}  truncation {_fmt(guard['truncation_rate'])}  "
+        f"reasons={guard['fallback_reasons']}  provider_errors={guard['provider_errors']}  "
+        f"leak_retries={guard['leak_retries']}"
     )
     sec = summary["secondary"]
+    progress_part = (
+        f"  first_progress p50={sec['first_progress_ms_p50']}ms p95={sec['first_progress_ms_p95']}ms"
+        if sec.get("first_progress_ms_p50") is not None
+        else ""
+    )
+    usage_part = (
+        f"  calls_avg={sec['model_calls_avg']} tokens_avg={sec['total_tokens_avg']}"
+        if sec.get("model_calls_avg") is not None or sec.get("total_tokens_avg") is not None
+        else ""
+    )
+    lines.append(
+        f"-- latency    p50={sec['latency_ms_p50']}ms  p95={sec['latency_ms_p95']}ms{progress_part}{usage_part}"
+    )
     if "visual" in sec and sec["visual"]["shown"]["n"]:
         vis = sec["visual"]
         lines.append(

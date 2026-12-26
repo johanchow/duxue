@@ -1,0 +1,23 @@
+{
+  "message": "上一张图第 7 题我为什么做错了？",
+  "previous": {
+    "window": [
+      {
+        "role": "user",
+        "content": "检查这页作业",
+        "image_refs": [
+          "hist_img_1"
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": "第 7 题有误，请再检查计算步骤。"
+      }
+    ]
+  },
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.homework_tutoring",
+    "teaching_policy": "homework"
+  }
+}

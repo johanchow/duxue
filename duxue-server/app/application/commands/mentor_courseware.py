@@ -92,6 +92,10 @@ class MentorCoursewareCommandService:
             raise CoursewareForbiddenError()
         return cw
 
+    def production_snapshot(self, courseware_id: UUID):
+        """Internal Worker read. User queries must continue to verify ownership."""
+        return self._repo.get(courseware_id)
+
     def expire_temporary(self):
         return self._repo.expire_temporary()
 
@@ -110,7 +114,7 @@ class MentorCoursewareCommandService:
             photos, cw.thumbnail = load_photos(cw.attachment_keys)
         self._repo.save_cas(cw, expected_state_revision=expected_revision, photos=photos)
 
-    def create(self, cmd: CreateMentorCoursewareInput) -> CreateMentorCoursewareResult:
+    def create(self, cmd: CreateMentorCoursewareInput, *, dispatch=None) -> CreateMentorCoursewareResult:
         sources = tuple(ref.wire() for ref in cmd.material_refs)
         existing = self._repo.get_by_create_command(cmd.guardian_id, cmd.command_id)
         if existing is not None:
@@ -134,7 +138,7 @@ class MentorCoursewareCommandService:
             material_refs=sources,
             target_grade_hint=cmd.target_grade_hint,
         )
-        winner = self._repo.create(cw, command_id=cmd.command_id)
+        winner = self._repo.create(cw, command_id=cmd.command_id, **({"dispatch": dispatch} if dispatch is not None else {}))
         if winner:
             return CreateMentorCoursewareResult(winner.courseware_id, winner.state_revision, winner.status, True)
         return CreateMentorCoursewareResult(
@@ -154,7 +158,7 @@ class MentorCoursewareCommandService:
             self._repo.save_cas(cw, expected_state_revision=prev_rev)
         return cw
 
-    def request_revision(self, cmd: RequestCoursewareRevisionInput) -> RequestRevisionResult:
+    def request_revision(self, cmd: RequestCoursewareRevisionInput, *, dispatch=None) -> RequestRevisionResult:
         cw = self._load_owned(cmd.courseware_id, cmd.guardian_id)
         signature = cmd.model_dump(mode="json", exclude={"guardian_id", "courseware_id", "command_id"})
         if cmd.conversation_id is None:
@@ -186,7 +190,11 @@ class MentorCoursewareCommandService:
             "base_version_no": slot.base_version_no,
             "started_state_revision": slot.started_state_revision,
         }
-        self._repo.save_cas(cw, expected_state_revision=prev_rev)
+        options = {}
+        if dispatch is not None:
+            options["dispatch"] = {**dispatch, "revision_id": slot.revision_id,
+                                   "allow_unverified_override": cmd.allow_unverified_override}
+        self._repo.save_cas(cw, expected_state_revision=prev_rev, **options)
         return RequestRevisionResult(
             courseware_id=cw.courseware_id,
             revision_id=slot.revision_id,

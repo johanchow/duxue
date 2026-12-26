@@ -452,7 +452,7 @@ class CoursewareSessionRunner:
         renderer=None,
         probe_fn=probe_courseware_html,
     ) -> None:
-        from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+        from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
             MentorCoursewareOrchestrator,
         )
         from app.application.commands.mentor_courseware import (
@@ -500,7 +500,7 @@ class CoursewareSessionRunner:
         target_grade_hint: str | None = None,
         assets_dir: Path | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], float, str | None, ProbeResult]:
-        from app.application.capabilities.workspace.guardian_experience import (
+        from app.application.services.workspace.guardian_experience import (
             local_image_resolver,
         )
         from app.application.commands.mentor_courseware import (

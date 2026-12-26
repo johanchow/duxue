@@ -1,5 +1,6 @@
-import pytest
 from uuid import uuid4
+
+import pytest
 
 from app.agent_specs.creative_work import Story
 from app.application.commands import creative_works
@@ -25,8 +26,8 @@ def story(*texts):
 
 @pytest.mark.parametrize("root",["/v1/creative-works","/v1/artifacts"])
 def test_storybook_turn_versions_retries_and_saved_library(client, db, monkeypatch,root):
-    from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
     from app.application.ports.companion import IntentProposal
+    from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
 
     monkeypatch.setattr(
         ModelIntentClassifier,
@@ -143,6 +144,7 @@ def test_homework_classification_cannot_grant_creation():
 
 def test_focus_reminder_follows_active_sprint_into_new_thread(db):
     from types import SimpleNamespace
+
     from app.infrastructure.persistence.models import ConversationThread, Sprint
 
     ward = create_ward(db)
@@ -168,6 +170,7 @@ def test_focus_reminder_follows_active_sprint_into_new_thread(db):
 
 def test_expiry_removes_only_temporary_story_versions(db):
     from datetime import timedelta
+
     from app.infrastructure.persistence.models import (
         ConversationThread,
         CreativeWork,
@@ -198,14 +201,8 @@ def test_expiry_removes_only_temporary_story_versions(db):
 
 
 def test_independent_authorship_gate_stops_before_drawing(monkeypatch):
-    from types import SimpleNamespace
-    from app.agent_specs.catalog import AgentSpec
-    from app.agent_specs.creative_work import GATE, workflow
+    from app.agent_specs.creative_work import GATE
 
-    spec = AgentSpec.model_validate({**workflow(), "version": "test"})
-    monkeypatch.setattr(
-        creative_works, "load_catalog", lambda: SimpleNamespace(spec=lambda name: spec)
-    )
     monkeypatch.setattr(creative_works.components.COMPONENTS, "get", lambda name: name)
     monkeypatch.setattr(creative_works, "build_context", lambda name, payload: payload)
     calls = []
@@ -275,6 +272,7 @@ def test_saved_work_rename_delete_and_undo_no_duplicate_outbox(client, db):
 
 def test_focus_reminder_only_triggers_for_active_sprint(db):
     from types import SimpleNamespace
+
     from app.infrastructure.persistence.models import (
         ConversationThread,
         StudySession,
@@ -298,6 +296,7 @@ def test_focus_reminder_only_triggers_for_active_sprint(db):
 def test_temporary_artifacts_follow_source_thread_lifecycle(db):
     import pytest
     from fastapi import HTTPException
+
     from app.application.commands import conversations, workspace_documents
     from app.application.commands.artifact_workspace import expire_temporary
     from app.infrastructure.persistence.models import (
@@ -375,9 +374,11 @@ def test_ward_image_creation_checks_focus_and_passes_picture(
     client, db, monkeypatch, main, status, off_topic
 ):
     from types import SimpleNamespace
+
     from app.agent_specs.education_workspace import MainAgentStep
     from app.application.agent_entry import companion_coordinator as entry
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.agent_entry import ward_routing
+    from app.application.services.workspace import education_workspace as ws
     from app.application.ports.companion import IntentProposal
     from app.infrastructure.persistence.models import Sprint
 
@@ -389,8 +390,8 @@ def test_ward_image_creation_checks_focus_and_passes_picture(
     key = f"ward/{ward.id}/companion/moon.png"
     images = ["data:image/png;base64,YWJj"]
     monkeypatch.setattr("app.api.v1.companion.storage.exists", lambda _: True)
-    monkeypatch.setattr(entry, "current_turn_images", lambda *_: images)
-    units = dict(entry.load_definitions().units)
+    monkeypatch.setattr(ward_routing, "current_turn_images", lambda *_: images)
+    units = dict(ward_routing.load_definitions().units)
     schema = units["companion.intent"].output_schema
     units["companion.intent"] = SimpleNamespace(output_schema={
         **schema, "properties": {**schema["properties"], "off_sprint_topic": {"type": "boolean"}},
@@ -399,11 +400,15 @@ def test_ward_image_creation_checks_focus_and_passes_picture(
         units["edu.main-agent"] = object()
     else:
         units.pop("edu.main-agent", None)
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
-    monkeypatch.setattr(ws, "run_main_step", lambda **kw: MainAgentStep(
-        action="run_skill", skill="edu.creative_studio", teaching_policy="standard"))
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     topics = []
+    def plan(**kwargs):
+        topics.append(kwargs["previous"].get("sprint_topic"))
+        return MainAgentStep(action="run_skill", skill="edu.creative_studio",
+                             teaching_policy="standard", off_sprint_topic=off_topic)
+    monkeypatch.setattr(ws, "run_main_step", plan)
     def classify(self, **kwargs):
+        assert not main, "the main agent already evaluated Sprint relevance"
         topics.append(kwargs.get("sprint_topic"))
         return IntentProposal(intent="tutoring", teaching_policy="standard",
                               creative_work=True, off_sprint_topic=off_topic)
@@ -473,7 +478,7 @@ def test_ward_catalog_and_explicit_requests_never_enter_adult_courseware(client,
     listing = client.get("/v1/agent/catalog", headers=headers)
     assert listing.status_code == 200
     assert {item["id"] for item in listing.json()["skills"]} == {
-        "edu.homework_tutoring", "edu.creative_studio",
+        "edu.homework_tutoring", "edu.creative_studio", "edu.worksheet_review",
     }
     response = client.post("/v1/agent/turns", headers=headers, json={
         "skill_hint": "edu.interactive_courseware", "content": "演示月相变化",
@@ -486,7 +491,10 @@ def test_ward_catalog_and_explicit_requests_never_enter_adult_courseware(client,
 def test_ward_reference_resolves_only_selected_page_before_authorship(client, db, monkeypatch):
     from app.application.ports.companion import IntentProposal
     from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
-    from app.infrastructure.persistence.models import CompanionMessage, ConversationThread
+    from app.infrastructure.persistence.models import (
+        CompanionMessage,
+        ConversationThread,
+    )
 
     ward = create_ward(db)
     old = ConversationThread(ward_id=ward.id)
@@ -527,10 +535,12 @@ def test_ward_reference_resolves_only_selected_page_before_authorship(client, db
 @pytest.mark.parametrize("mode", ["crop", "photo", "photo_only", "blocked_photo", "first_skill", "legacy_picture"])
 def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
     from types import SimpleNamespace
+
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.agent_entry import companion_coordinator as entry
-    from app.application.capabilities.workspace import education_workspace as ws
-    from app.application.capabilities.shared_tools import core_tools, image_tools
+    from app.application.agent_entry import ward_routing
+    from app.application.tools import registry as core_tools
+    from app.application.tools.atomic import image_tools
+    from app.application.services.workspace import education_workspace as ws
     from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
     from app.infrastructure.persistence.models import CompanionMessage
 
@@ -538,21 +548,27 @@ def test_ward_main_read_results_and_first_skill(client, db, monkeypatch, mode):
     db.commit()
     headers = {"Authorization": "Bearer " + create_access_token(
         user_id=ward.id, role="ward", ward_session_version=1)}
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
     monkeypatch.setattr("app.api.v1.companion.storage.exists", lambda _: True)
-    monkeypatch.setattr(entry, "current_turn_images", lambda *_: ["data:image/png;base64,YWJj"])
+    monkeypatch.setattr(ward_routing, "current_turn_images", lambda *_: ["data:image/png;base64,YWJj"])
     monkeypatch.setattr(QwenLeakJudge, "leaks", lambda *a, **kw: {"leaks": False, "answer_protected": False})
     monkeypatch.setattr(QwenLeakJudge, "visual_leaks", lambda *a, **kw: mode == "blocked_photo")
     saved = []
     monkeypatch.setattr("app.infrastructure.storage.object_storage.save_reviewed_photo",
                         lambda owner, raw: saved.append(raw) or "approved-key")
+    from functools import wraps
+
+    @wraps(core_tools.handle_web_search)
     def search(args, ctx):
         ctx.extras["web_search"] = SimpleNamespace(photo=lambda ref: ("https://example.org", "月面", b"photo"))
         return {"results": [{"photo_ref": "moon", "title": "月面"}]}
     monkeypatch.setattr(core_tools, "handle_web_search", search)
-    monkeypatch.setattr(image_tools, "handle_image_inspect_crop",
-                        lambda args, ctx: {"data_url": "data:image/png;base64,YWJk", "ok": True})
+    @wraps(image_tools.handle_image_inspect_crop)
+    def inspect_crop(args, ctx):
+        return {"data_url": "data:image/png;base64,YWJk", "ok": True}
+
+    monkeypatch.setattr(image_tools, "handle_image_inspect_crop", inspect_crop)
     def choose(**kw):
         if mode in {"first_skill", "legacy_picture"}:
             return MainAgentStep(action="run_skill", skill="edu.creative_studio", teaching_policy="standard")
@@ -596,15 +612,17 @@ def test_ward_main_receives_previous_speaker_and_words(client, db, monkeypatch):
     from types import SimpleNamespace
 
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.agent_entry import companion_coordinator as entry
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.agent_entry import ward_routing
+    from app.application.services.workspace import education_workspace as ws
 
     ward = create_ward(db)
     db.commit()
     headers = {"Authorization": "Bearer " + create_access_token(
         user_id=ward.id, role="ward", ward_session_version=1)}
-    units = {**entry.load_definitions().units, "edu.main-agent": object()}
-    monkeypatch.setattr(entry, "load_definitions", lambda: SimpleNamespace(units=units))
+    units = {**ward_routing.load_definitions().units, "edu.main-agent": object()}
+    monkeypatch.setattr(ward_routing, "load_definitions", lambda: SimpleNamespace(units=units))
+    from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
+    monkeypatch.setattr(QwenLeakJudge, "leaks", lambda self, **kw: {"leaks": False, "answer_protected": False})
     windows = []
 
     def choose(**kw):

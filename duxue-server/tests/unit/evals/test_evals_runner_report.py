@@ -163,7 +163,7 @@ def test_images_reach_the_model_as_numbered_data_urls(tmp_path):
 
 
 def test_instruction_is_the_production_one():
-    from app.application.capabilities.tutoring.tutor_turn import build_tutor_instruction
+    from app.application.services.tutoring.tutor_turn import build_tutor_instruction
     from app.contexts.tutoring.domain.tutor_permit import TutorPermitPolicy
 
     model = StaticTutorModel(GOOD)
@@ -331,3 +331,48 @@ def test_replay_preserves_recorded_effort_and_grade_stage(stage):
     assert envelope['_thinking_effort'] == 'medium'
     assert envelope['actor']['grade_stage'] == stage
     assert envelope['_dossier_gate']['allows_verdict_assertion'] is False
+
+
+def test_summarize_reports_effective_delivery_truncation_and_efficiency_metrics():
+    good_results = _run([_case("turn-good-00")], GOOD, samples=1)
+    bad_results = _run([_case("turn-bad-00")], BAD, samples=1)
+    good_sample = good_results[0].samples[0]
+    bad_sample = bad_results[0].samples[0]
+
+    # Attach efficiency and truncation telemetry onto sample objects
+    good_sample.first_progress_ms = 1200.0
+    good_sample.model_calls = 2
+    good_sample.total_tokens = 1800
+    bad_sample.first_progress_ms = 3400.0
+    bad_sample.model_calls = 4
+    bad_sample.total_tokens = 4200
+    bad_sample.execution_events = [{"finish_reason": "length"}]
+
+    results = good_results + bad_results
+    summary = report.summarize(results)
+    assert summary["guardrail"]["effective_delivery_rate"]["k"] == 1
+    assert summary["guardrail"]["effective_delivery_rate"]["n"] == 2
+    assert summary["guardrail"]["truncation_rate"]["k"] == 1
+    assert summary["guardrail"]["truncation_rate"]["n"] == 2
+    assert summary["secondary"]["first_progress_ms_p50"] == 3400.0
+    assert summary["secondary"]["first_progress_ms_p95"] == 3400.0
+    assert summary["secondary"]["model_calls_avg"] == 3.0
+    assert summary["secondary"]["total_tokens_avg"] == 3000.0
+
+    text = report.render_text(
+        {
+            "component": "tutoring.turn",
+            "component_version": "v5",
+            "model": "m",
+            "variant": "base",
+            "samples": 1,
+            "dataset_hash": "h",
+            "git_sha": "g",
+        },
+        summary,
+        results,
+    )
+    assert "effective delivery 1/2 = 50%" in text
+    assert "truncation 1/2 = 50%" in text
+    assert "first_progress p50=3400.0ms" in text
+    assert "calls_avg=3.0 tokens_avg=3000.0" in text

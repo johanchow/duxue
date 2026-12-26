@@ -56,7 +56,7 @@ def setup_provider(monkeypatch, function):
     monkeypatch.setattr(
         settings_module,
         "settings",
-        SimpleNamespace(dashscope_api_key="unit-test", agent_model_timeout_seconds=8),
+        SimpleNamespace(dashscope_api_key="unit-test", agent_model_timeout_seconds=8, tutoring_assessment_mode="off"),
     )
 
 

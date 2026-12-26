@@ -24,6 +24,16 @@ def live(now):
     )
 
 
+def _queue_production(conn, courseware_id, dispatch):
+    from app.infrastructure.persistence.models import OutboxEvent
+
+    if dispatch is not None:
+        conn.execute(insert(OutboxEvent).values(
+            aggregate_type="InteractiveCourseware", aggregate_id=str(courseware_id),
+            event_type="CoursewareProductionRequested.v1", payload=dispatch,
+        ))
+
+
 class PgCoursewareRepository:
     def __init__(self, db=engine, legacy=None):
         self.legacy = legacy
@@ -96,7 +106,7 @@ class PgCoursewareRepository:
             and_(root.c.owner_id == guardian_id, root.c.command_id == command_id)
         )
 
-    def create(self, courseware, *, command_id):
+    def create(self, courseware, *, command_id, dispatch=None):
         now = datetime.now(timezone.utc)
         try:
             with self.db.begin() as conn:
@@ -119,6 +129,7 @@ class PgCoursewareRepository:
                         expires_at=None,
                     )
                 )
+                _queue_production(conn, courseware.courseware_id, dispatch)
         except IntegrityError:
             winner = self.get_by_create_command(courseware.guardian_id, command_id)
             if winner is None:
@@ -133,7 +144,7 @@ class PgCoursewareRepository:
                 ) from None
             return winner
 
-    def save_cas(self, courseware, *, expected_state_revision, photos=None):
+    def save_cas(self, courseware, *, expected_state_revision, photos=None, dispatch=None):
         now = datetime.now(timezone.utc)
         payload = courseware.to_dict()
         chain = payload.pop("versions")
@@ -181,6 +192,7 @@ class PgCoursewareRepository:
                 )
             if courseware.retention_status == "deleted":
                 return
+            _queue_production(conn, cid, dispatch)
             recorded = set(
                 conn.execute(
                     select(receipts.c.command_id).where(receipts.c.artifact_id == cid)

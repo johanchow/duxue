@@ -67,6 +67,8 @@ class ComponentSpec:
     reasoning_effort: str | None = None
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None
     provider: str = "dashscope"
+    native_tools: tuple[dict, ...] = ()
+    native_tool_choice: str | dict | None = None
 
     @property
     def overridable(self) -> bool:
@@ -202,6 +204,7 @@ class ChatCompletionResult:
     tokens_out: int | None = None
     tokens_reasoning: int | None = None
     tokens_answer: int | None = None
+    native_calls: tuple = ()
 
 
 def _reasoning_tokens(usage: Any) -> int | None:
@@ -264,6 +267,7 @@ def _extract_choice_result(response, *, unwrap_fence: bool) -> ChatCompletionRes
     return ChatCompletionResult(
         raw=_unwrap_json_fence(raw_wire) if unwrap_fence else raw_wire.strip(),
         raw_wire=raw_wire,
+        native_calls=tuple(getattr(choice.message, "tool_calls", None) or ()) if finish_reason == "tool_calls" else (),
         finish_reason=finish_reason,
         stream_completed=finish_reason is not None,
         provider_request_id=getattr(response, "id", None),
@@ -288,11 +292,19 @@ def complete_json_chat(
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None,
     telemetry: dict[str, Any] | None = None,
     provider: str = "dashscope",
+    native_tools: tuple = (),
+    native_tool_choice: str | dict | None = None,
 ) -> ChatCompletionResult:
     """Execute one structured JSON chat completion via the registered provider adapter."""
     from app.infrastructure.ai.providers import PROVIDERS
 
     return PROVIDERS.get(provider).complete_json_chat(
+        **({"native_tools": native_tools} if native_tools else {}),
+        **(
+            {"native_tool_choice": native_tool_choice}
+            if native_tool_choice is not None
+            else {}
+        ),
         client=client,
         timeout=timeout,
         model=model,
@@ -485,6 +497,9 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
         if not provider_configured(spec.provider, runtime_settings):
             raise ModelGatewayError("model_provider_not_configured")
     call_timeout = spec.timeout_seconds or runtime_settings.agent_model_timeout_seconds
+    remaining = remaining_model_time()
+    if remaining is not None:
+        call_timeout = min(call_timeout, remaining)
     if client is None and spec.provider == "dashscope":
         from app.infrastructure.ai.client import dashscope_client
         client = dashscope_client(timeout=call_timeout)
@@ -539,6 +554,8 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
             thinking_budget=resolved_thinking.thinking_budget,
             reasoning_effort=resolved_thinking.reasoning_effort,
             thinking_effort=resolved_thinking.effective_effort,
+            provider=spec.provider, timeout_seconds=call_timeout,
+            max_tokens=spec.max_tokens, temperature=spec.temperature,
             input_payload=None if spec.component_id.startswith("behavior.") else messages,
         ) as telemetry, observe_transport(telemetry):
             telemetry_ref = telemetry
@@ -554,6 +571,12 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                 reasoning_effort=resolved_thinking.reasoning_effort,
                 telemetry=telemetry,
                 provider=spec.provider,
+                **({"native_tools": spec.native_tools} if spec.native_tools else {}),
+                **(
+                    {"native_tool_choice": spec.native_tool_choice}
+                    if spec.native_tool_choice is not None
+                    else {}
+                ),
             )
             raw_seen = completion.raw_wire or completion.raw
             has_user_images = isinstance(user, list) and any(
@@ -562,6 +585,10 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
             raw = completion.raw
             try:
                 def _validate(data):
+                    if unit.id == "tutoring.leak-judge" and spec.operation == "tutor_worksheet_rows":
+                        from app.agent_specs.worksheet_review import RowApproval
+                        RowApproval.model_validate(data)
+                        return
                     if unit.id == "tutoring.turn" and not has_user_images and isinstance(data, dict):
                         data.pop("image_review", None)
                     if isinstance(data, dict) and isinstance(data.get("subproblem_label"), list):
@@ -569,11 +596,23 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                         data["subproblem_label"] = ", ".join(parts) if parts else None
                     return validate_output(unit, data)
 
-                payload, outcome, abrupt_detail = validate_json_completion(
-                    completion,
-                    unit_id=unit.id,
-                    validate_payload=_validate,
-                )
+                if spec.native_tools and completion.native_calls:
+                    from app.infrastructure.ai.native_tools import ReadBatch, decode_calls
+                    calls = decode_calls(completion.native_calls, spec.native_tools)
+                    telemetry["tool_call_count"] = len(calls)
+                    payload, outcome, abrupt_detail = ReadBatch(calls), "ok", None
+                    if len(calls) == 1 and calls[0].tool_id == "pronounce":
+                        args = calls[0].arguments
+                        payload = {"act": "pronounce", "content": args["content"],
+                                   "pronounce": {"lessons": args["lessons"]}}
+                        _validate(payload)
+                    raw = json.dumps({"tools": [call.tool_id for call in calls]})
+                else:
+                    payload, outcome, abrupt_detail = validate_json_completion(
+                        completion,
+                        unit_id=unit.id,
+                        validate_payload=_validate,
+                    )
             except _CompletionClassifiedError as error:
                 repaired_ok = False
                 if (
@@ -703,6 +742,14 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
         raise ModelGatewayError(error.gateway_code, outcome=error.outcome) from error
     except (ModelGatewayError, ModelTimeBudgetExceeded):
         raise
+    except ValueError as error:
+        from app.infrastructure.ai.native_tools import NativeToolValidationError
+
+        if isinstance(error, NativeToolValidationError):
+            telemetry_ref["outcome"] = "schema_error"
+            telemetry_ref["abrupt_detail"] = error.detail
+            raise
+        raise ModelGatewayError("model_transport_failed", outcome="api_error") from error
     except Exception as error:
         telemetry_ref["outcome"] = "api_error"
         if telemetry_ref.get("stream_completed") is None:

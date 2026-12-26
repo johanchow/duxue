@@ -12,8 +12,8 @@ from app.agent_specs.education_workspace import (
     contracts,
 )
 from app.application.agent_entry.role_policy import ADULT_ROLES, evaluate_role_policy
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
-from app.application.capabilities.workspace.education_workspace import planner_allowed_skills
+from app.application.tools.registry import build_default_registries
+from app.application.services.workspace.education_workspace import planner_allowed_skills
 from app.infrastructure.ai.components import (
     _CompletionClassifiedError,
     validate_json_completion,
@@ -74,7 +74,7 @@ def test_contract_error_preserves_validation_detail():
 
 def test_disabled_ward_courseware_never_claims_success_or_overrides_homework(monkeypatch):
     from app.agent_specs.education_workspace import MainAgentStep
-    from app.application.capabilities.workspace import education_workspace as ws
+    from app.application.services.workspace import education_workspace as ws
 
     unit = SimpleNamespace(tools=[], output_schema=MainAgentStep.model_json_schema())
     monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
@@ -92,7 +92,7 @@ def test_disabled_ward_courseware_never_claims_success_or_overrides_homework(mon
 
 
 def test_release_rejects_skill_missing_its_write_handler():
-    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
+    from app.application.skills.catalog import bootstrap_skills, configured_skills
     from copy import deepcopy
 
     skills = deepcopy(bootstrap_skills())

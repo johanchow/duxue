@@ -1,8 +1,8 @@
 from uuid import uuid4
 
 from app.agent_specs.education_workspace import Lesson
-from app.application.capabilities.workspace import education_workspace as ws
-from app.application.capabilities.workspace.guardian_experience import media_prefix
+from app.application.services.workspace import education_workspace as ws
+from app.application.services.workspace.guardian_experience import media_prefix
 from app.infrastructure.persistence.models import (
     ArtifactVersion,
     GuardianConversationTurn,

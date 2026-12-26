@@ -10,8 +10,8 @@ from app.agent_specs.education_workspace import (
     contracts,
     multi_node_workflows,
 )
-from app.application.agent_entry.selected_skill import run_adult_composite_turn
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.agent_entry.adult_turn import run_adult_composite_turn
+from app.application.services.workspace import education_workspace as ws
 
 
 def test_edu_skill_runner_workflow_and_main_agent_contracts_present():
@@ -101,8 +101,11 @@ def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch)
             assert ref == "school_1"
             return ("https://example.org/lilin", "荔林小学官网", b"fake-jpeg")
 
-    from app.application.capabilities.shared_tools import core_tools
+    from app.application.tools import registry as core_tools
 
+    from functools import wraps
+
+    @wraps(core_tools.handle_web_search)
     def fake_web_search(args, ctx):
         searcher = FakeSearcher()
         ctx.extras["web_search"] = searcher
@@ -292,22 +295,13 @@ def test_edu_main_agent_runs_read_tool_and_dispatches_creative_studio(monkeypatc
     assert outcome.completed_skills == ("edu.creative_studio",)
 
 
-def test_homework_turn_tool_timeout_and_friendly_fallback():
-    import json
-    from pathlib import Path
+def test_homework_turn_has_no_nested_command_and_friendly_fallback():
+    from app.application.tools.registry import build_default_registries
+    from app.application.services.tutoring.tutor_turn import fallback_text
 
-    from app.application.capabilities.tutoring.tutor_turn import fallback_text
-
-    tool_path = (
-        Path(__file__).resolve().parents[3]
-        / "app"
-        / "agent_runtime"
-        / "tools"
-        / "tutoring.run_homework_turn.json"
-    )
-    tool_doc = json.loads(tool_path.read_text(encoding="utf-8"))
-    assert tool_doc["timeout_ms"] == 90000
-
+    tools, skills = build_default_registries()
+    assert tools.get_spec("tutoring.run_homework_turn") is None
+    assert "tutoring.run_homework_turn" not in skills.get("edu.homework_tutoring").tools
     msg = fallback_text("model_time_budget_exhausted")
     assert "超时" in msg
     assert "3～5 道题" in msg
@@ -353,7 +347,7 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
         # 1. Guardian: LLM mistakenly outputs teaching_policy="homework" -> stripped to None.
         MainAgentStep(action="respond", answer="这道题答案是 42", teaching_policy="homework"),
         # 2. Ward homework: LLM tries to respond directly -> hard-locked to edu.homework_tutoring.
-        MainAgentStep(action="respond", answer="答案是 42", teaching_policy="homework"),
+        MainAgentStep(action="respond", answer="答案是 42", teaching_policy="homework", problem_complexity="complex"),
         # 3. Ward standard: pure concept question -> allowed to respond directly.
         MainAgentStep(action="respond", answer="天空呈蓝色是因为瑞利散射。", teaching_policy="standard"),
     ]
@@ -371,6 +365,7 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
     assert g_res.answer == "这道题答案是 42"
     assert captured[0][0]["actor_role"] == "guardian"
     assert "ward_policy_instruction" not in captured[0][0]
+    assert "ward_response_contract" not in captured[0][0]
 
     w_hw = ws.run_main_step(
         content="这道数学题选什么",
@@ -383,8 +378,10 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
     assert w_hw.skill == "edu.homework_tutoring"
     assert w_hw.teaching_policy == "homework"
     assert w_hw.answer is None
+    assert w_hw.problem_complexity == "complex"
     assert captured[1][0]["actor_role"] == "ward"
     assert "ward_policy_instruction" in captured[1][0]
+    assert captured[1][0]["ward_response_contract"]["required"] == ["teaching_policy", "action"]
     assert captured[1][1] == ["data:image/jpeg;base64,ward-img"]
 
     w_std = ws.run_main_step(content="天空为什么是蓝色的？", keys=[], owner="w1", role="ward")
@@ -421,12 +418,12 @@ def test_image_review_allows_multiple_subitems_under_same_section_label_and_reje
     import json
     import pytest
 
-    from app.application.capabilities.tutoring.image_review import (
+    from app.application.services.tutoring.image_review import (
         ImageReview,
         ImageReviewProtocolError,
         reconcile_calculations,
     )
-    from app.application.capabilities.tutoring.tutor_turn import fallback_text
+    from app.application.services.tutoring.tutor_turn import fallback_text
 
     ref = "img_34da53a0d24a425cb2ccc0f8"
     report = ImageReview.model_validate({
@@ -473,10 +470,13 @@ def test_image_review_allows_multiple_subitems_under_same_section_label_and_reje
 
 
 def test_ward_read_tool_loop_uses_shared_executor_and_stops_repeating(monkeypatch):
-    from app.application.agent_entry.selected_skill import plan_ward_turn
-    from app.application.capabilities.shared_tools import core_tools
+    from app.application.agent_entry.ward_turn import plan_ward_turn
+    from app.application.tools import registry as core_tools
+
+    from functools import wraps
 
     seen = []
+    @wraps(core_tools.handle_web_search)
     def search(args, ctx):
         assert ctx.actor_role == "ward"
         seen.append(args["query"])
@@ -501,11 +501,11 @@ def test_invalid_locked_skill_rejected_before_model(monkeypatch):
     monkeypatch.setattr(ws, "load_definitions", lambda: SimpleNamespace(units={"edu.main-agent": unit}))
     monkeypatch.setattr(ws, "proposal", lambda *a, **kw: pytest.fail("must reject before calling model"))
     with pytest.raises(PermissionError):
-        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.worksheet_grading")
+        ws.run_main_step(content="观察", role="ward", owner="w", locked_skill="edu.lesson_pack")
 
 
 def test_ward_crop_direct_reply_fails_closed(monkeypatch):
-    from app.application.capabilities.tutoring import direct_reply
+    from app.application.services.tutoring import direct_reply
     for verdict in [None, {"leaks": False}, {"leaks": True}, {"leaks": False, "answer_protected": True}]:
         monkeypatch.setattr(direct_reply, "_check_text_leak", lambda *args, result=verdict: result)
         assert not direct_reply.allow_cropped_reply("候选", "问题", ["image"], ["key"])

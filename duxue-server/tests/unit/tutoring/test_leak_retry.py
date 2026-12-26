@@ -6,10 +6,10 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from app.application.capabilities.tutoring import tutor_loop
-from app.application.capabilities.tutoring.tutor_loop import LEAK_REPAIR, run_tutor_turn
-from app.application.capabilities.tutoring.tutor_tools import TutorToolbox
-from app.application.capabilities.tutoring.tutoring_workflow import TutoringWorkflow
+from app.application.services.tutoring import tutor_loop
+from app.application.services.tutoring.tutor_loop import LEAK_REPAIR, run_tutor_turn
+from app.application.services.tutoring.tutor_tools import TutorToolbox
+from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 from app.contexts.tutoring.domain.tutor_permit import AttemptSummary, TutorPermit
 from tests.support.fakes import StaticLeakJudge, StaticTutorModel, tutor_raw
 
@@ -290,3 +290,18 @@ def test_primary_invalid_candidate_backup_cannot_bypass_leak_judge(monkeypatch):
     assert len(backup.calls) >= 1
     assert result.vetting is not None and result.vetting.failure == "leak_detected"
     assert fallbacks == ["leak_detected"]
+
+
+def test_attempts_and_backup_share_call_ceiling(monkeypatch):
+    original = tutor_loop.call_tutor_model
+    budgets = []
+
+    def consume(*args, **kwargs):
+        budgets.append(kwargs["call_budget"])
+        result = original(*args, **kwargs)
+        return tutor_loop.ModelCall(result.candidate, result.failure, kwargs["call_budget"])
+
+    monkeypatch.setattr(tutor_loop, "call_tutor_model", consume)
+    result, _ = _run(StaticTutorModel(LEAKY, HINT), LeaksWhen("等于 4"), backup_model=StaticTutorModel(HINT))
+    assert budgets == [tutor_loop.load_catalog().spec("tutoring").limits["model_calls"]]
+    assert result.vetting.failure

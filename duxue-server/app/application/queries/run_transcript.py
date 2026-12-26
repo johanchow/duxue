@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from app.application.capabilities.tutoring.tutor_turn import REMINDER
+from app.application.services.tutoring.tutor_turn import REMINDER
 from app.infrastructure.persistence.models import CompanionMessage
 from sqlalchemy.orm import Session
 
@@ -91,6 +91,7 @@ def recent_thread_utterances(
             ), None),
             "attachment_refs": list(row.attachment_refs or []),
             "image_target_refs": (row.interaction_ref or {}).get("image_target_refs", []),
+            "worksheet_counts": (row.interaction_ref or {}).get("worksheet_counts"),
         }
         for row in rows
     ]
@@ -137,6 +138,8 @@ def visible_utterances(
         view: dict = {"author": row.get("author"), "text": row.get("text") or ""}
         if view["author"] == "companion" and row.get("shown_visual_kind"):
             view["shown_visual_kind"] = row["shown_visual_kind"]
+        if view["author"] == "companion" and row.get("worksheet_counts"):
+            view["worksheet_counts"] = row["worksheet_counts"]
         if row.get("image_target_refs"):
             view["image_target_refs"] = list(row["image_target_refs"])
         if row.get("leading_omitted"):

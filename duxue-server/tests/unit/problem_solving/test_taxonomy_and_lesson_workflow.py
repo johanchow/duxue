@@ -5,12 +5,11 @@ lesson_pack revision block preservation.
 
 from __future__ import annotations
 
-import pytest
 
 from app.agent_specs.education_workspace import Lesson, LessonVisual
-from app.application.commands import problem_solving as ps_cmd
+from app.application.tools.workflows.problem_solving import pipeline as ps_cmd
 from app.application.commands.workspace_documents import honest
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.workspace import education_workspace as ws
 from app.contexts.problem_solving.domain.dossier import (
     ProblemProfile,
     StructuredStem,
@@ -262,7 +261,7 @@ def test_summarize_document_includes_review_item_stem_and_student_answer():
 def test_lesson_pack_materializes_svg_diagram_and_illustration_and_reuses_on_revision(
     monkeypatch,
 ):
-    from app.application.capabilities.shared_tools import image_tools
+    from app.application.tools.atomic import image_tools
 
     valid_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120">'
@@ -286,12 +285,13 @@ def test_lesson_pack_materializes_svg_diagram_and_illustration_and_reuses_on_rev
             {
                 **it,
                 "status": "not_applicable",
+                "profile": {"verifiability": "open_rubric"},
                 "needs_manual_review": False,
                 "reference_answers": {},
             }
             for it in items
         ]
-        return out, ()
+        return out, tuple(ws.evidence_digest(item) for item in out)
 
     monkeypatch.setattr(image_tools, "call_image_model", fake_call_image_model)
     monkeypatch.setattr(ws, "verified_blocks", fake_verified_blocks)

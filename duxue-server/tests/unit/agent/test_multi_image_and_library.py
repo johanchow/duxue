@@ -9,7 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.v1.guardian_experience import ExperienceTurnRequest
-from app.application.capabilities.workspace import education_workspace as ws
+from app.application.services.workspace import education_workspace as ws
 from app.application.queries.artifact_library import saved_artifacts
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import EduArtifact
@@ -57,7 +57,7 @@ def test_worksheet_grading_handles_six_pages_in_order():
             owner="u1",
             content="批改全部六页作业",
             keys=keys,
-            skill="edu.worksheet_grading",
+            skill="edu.worksheet_review",
             previous={},
             source_images=fake_images,
         )

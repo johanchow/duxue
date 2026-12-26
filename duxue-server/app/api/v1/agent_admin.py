@@ -51,9 +51,11 @@ def _catalog(bundle):
     from app.agent_specs import release_runtime
     from app.agent_specs.definitions import use_definitions
     from app.agent_specs.inventory import management_inventory
+    from app.application.tools.inventory import tool_inventory
     compiled = compile_bundle(bundle)
     with use_definitions(compiled.catalog):
         data = {"bundle": bundle, **management_inventory(bundle)}
+        data["runtime_tools"] = tool_inventory()
     current = release_runtime.runtime.current if release_runtime.runtime else None
     data["debug_capabilities"] = debug_capabilities(compiled.catalog)
     data["runtime"] = {
@@ -128,7 +130,7 @@ def reload_runtime():
 def validate(body: ValidateInput):
     try:
         snapshot = compile_bundle(body.bundle)
-        from app.application.capabilities.tutoring.image_review import (
+        from app.application.services.tutoring.image_review import (
             require_configuration,
         )
         try:

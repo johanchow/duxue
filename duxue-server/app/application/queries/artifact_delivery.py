@@ -10,11 +10,11 @@ from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import or_
 
-from app.application.capabilities.creative.creative_tools import (
+from app.application.tools.atomic.creative_tools import (
     render_mermaid,
     verify_svg_diagram,
 )
-from app.application.capabilities.shared_tools.office_export import (
+from app.application.tools.atomic.office_export import (
     _render_svg_to_png_bytes,
 )
 from app.application.commands.artifact_media_async import media_view

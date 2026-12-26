@@ -1,0 +1,13 @@
+{
+  "message": "请使用图片局部放大工具，同时放大左上和右下两块区域，读出两个小标签。",
+  "images": [
+    "labels.png"
+  ],
+  "expect": {
+    "delivery": "direct",
+    "required_tools": [
+      "image.inspect_crop"
+    ],
+    "min_batch_size": 2
+  }
+}

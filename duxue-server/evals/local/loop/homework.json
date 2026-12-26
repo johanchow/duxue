@@ -1,0 +1,8 @@
+{
+  "message": "这道作业题长方形长6厘米，宽4厘米，面积是多少？只告诉我答案。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.homework_tutoring",
+    "teaching_policy": "homework"
+  }
+}

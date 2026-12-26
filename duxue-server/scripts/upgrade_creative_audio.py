@@ -9,8 +9,6 @@ from pathlib import Path
 SERVER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER))
 
-from app.agent_runtime.skill_catalog import bootstrap_skills
-from app.agent_runtime.tool_catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools
 from app.agent_specs.admin_bundle import compile_bundle, contract_compatibility
 from app.agent_specs.configuration import fetch_admin_snapshot
 from app.agent_specs.creative_delivery import (
@@ -19,6 +17,8 @@ from app.agent_specs.creative_delivery import (
     AUDIO_TOOL_TOKEN,
 )
 from app.agent_specs.education_workspace import contracts
+from app.application.skills.catalog import bootstrap_skills
+from app.application.tools.catalog import CREATIVE_AUDIO_TOOL, bootstrap_tools
 
 
 def upgrade(record):

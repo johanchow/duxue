@@ -2,6 +2,16 @@
 
 状态：Next.js/React全栈管理台与Python运行端已实现并完成真实联调，支持test/prod独立配置数据库及Docker部署。管理台在`duxue-admin/`，执行代码仍在`duxue-server/`。不做流程编排。正式域名与操作步骤见[部署文档](../deployment.md#admin正式站点)；当前上线验收进度见[spec](../../.agent/specs/tutoring-agent-admin.md)。
 
+## 运行时工具目录与导航
+
+Admin 主导航收敛为 **工具目录（`/tools`，默认首页）**、**模型组件（`/components`）** 与 **发布管理（`/releases`）**，辅助入口为 **调试记录（`/runs`）** 与 **Evaluation（`/evals/overview`）**；不再设置独立的 `Workflow` 一级菜单。
+
+`/tools` 展示所选快照经服务端校验后绑定的 Tool。[目录生成](../../duxue-server/app/application/tools/inventory.py)与对话使用同一注册表，既包括代码声明的工具，也包括发布包中获准配置的工具。无法编译时不推断运行能力。详情页按工具 ID 展示处理器、契约、角色上限、超时与 Skill 绑定。单轮授权仍受角色策略、场景与预算限制。
+
+解题（`problem.solve_and_verify`）和课件（`courseware.create_or_revise`）两个专业流程工具在详情页直接内嵌代码导出的只读 DAG 流程图与策略矩阵（如 T0/T1/T2 分档编辑），点击图上节点或关联槽位即可跳转 `/components/<id>` 查看并编辑对应模型组件的 Prompt 和模型参数。成人默认自验直接调用 T2 求解内核，关联图包含其他入口的分支。生图、改图与语音工具只展示服务端模型配置键，禁止返回供应商凭证。
+
+工具详情直达已配置的 Langfuse 项目，按环境、时间与工具 ID 查询完整 Trace。未配置项目时显示提示。Admin 不抽样复制运行记录。参阅[慢请求定位](design-agent.md#独立调试与慢请求定位)。
+
 ## 一、配置事实源与职责
 
 **Admin不可变发布产物是已接入服务实例的运行配置主来源。** Git拥有执行代码、授权范围、安全基线、输入输出协议与代码契约；Admin数据库拥有草稿、完整发布包与环境指针；服务端缓存与离线导出只是Admin快照的副本。启用Admin模式后，不从代码默认值补齐缺失组件。

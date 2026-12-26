@@ -9,8 +9,8 @@ from typing import Any
 from uuid import UUID
 
 from app.agent_specs.release_runtime import pin_release
-from app.application.capabilities.workspace.guardian_experience import _image
-from app.application.capabilities.workspace.guardian_mentor import _solve_for_mentor
+from app.application.services.workspace.guardian_experience import _image
+from app.application.services.workspace.guardian_mentor import _solve_for_mentor
 from app.application.ports.mentor_courseware import (
     CoursewareIntent,
     CoursewareMediaRenderPort,

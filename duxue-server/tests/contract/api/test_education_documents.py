@@ -1,8 +1,8 @@
 import pytest
 
 from app.agent_specs.education_workspace import Comparison, Lesson, Page
-from app.application.capabilities.workspace import education_workspace as ws
-from app.application.capabilities.workspace.guardian_experience import media_prefix
+from app.application.services.workspace import education_workspace as ws
+from app.application.services.workspace.guardian_experience import media_prefix
 from app.infrastructure.security.tokens import create_access_token
 from tests.support.factories import create_guardian
 
@@ -11,7 +11,7 @@ from tests.support.factories import create_guardian
     "kind,skill",
     [
         ("lesson_pack", "edu.lesson_pack"),
-        ("grading_report", "edu.worksheet_grading"),
+        ("grading_report", "edu.worksheet_review"),
     ],
 )
 def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
@@ -189,8 +189,9 @@ def test_adult_document_lifecycle(client, db, monkeypatch, kind, skill):
 def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
+
+    from app.application.agent_entry import ward_routing
     from app.application.ports.companion import IntentProposal
-    from app.application.agent_entry import companion_coordinator as coordinator
     from app.infrastructure.ai.intent_classifier import ModelIntentClassifier
     from tests.support.factories import create_ward
 
@@ -206,7 +207,7 @@ def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
     invalid = client.post("/v1/agent/turns", headers=headers,
                           json={"content": "测试", "command_id": "invalid-id"})
     assert invalid.status_code == 422
-    defs = coordinator.load_definitions()
+    defs = ward_routing.load_definitions()
     units = dict(defs.units)
     intent = units["companion.intent"]
     schema = dict(intent.output_schema)
@@ -214,7 +215,7 @@ def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
     schema["required"] = [*schema["required"], "teaching_policy"]
     units["companion.intent"] = intent.model_copy(update={"output_schema": schema})
     monkeypatch.setattr(
-        coordinator, "load_definitions", lambda: SimpleNamespace(units=units)
+        ward_routing, "load_definitions", lambda: SimpleNamespace(units=units)
     )
     invalid = client.post("/v1/agent/turns", headers=headers, json={"content":"hello", "command_id":"invalid-id"})
     assert invalid.status_code == 422
@@ -262,9 +263,10 @@ def test_ward_study_control_uses_current_intent_once(client, db, monkeypatch):
 
 
 def test_verification_gate_rejects_a_claim_without_evidence():
-    from app.application.commands.workspace_documents import require_review
-    from app.agent_runtime.gates import GateRunner
     from fastapi import HTTPException
+
+    from app.agent_runtime.gates import GateRunner
+    from app.application.commands.workspace_documents import require_review
 
     fabricated = ws.Document(
         "lesson_pack",
@@ -374,6 +376,7 @@ def test_model_plans_general_search_and_uses_its_result(client, db, monkeypatch)
 
 def test_late_gate_approval_cannot_authorize_a_write():
     from threading import Event
+
     from app.agent_runtime.gates import GateRunner
     release = Event()
     gate = GateRunner({"late": lambda *_: release.wait(1)}, timeout_seconds=0.01)
@@ -407,11 +410,11 @@ def test_adult_composite_turn_delivers_multiple_artifacts_and_courseware(
         if len(completed) == 0:
             return SkillChoice(
                 action="run_skill",
-                skill="edu.worksheet_grading",
+                skill="edu.worksheet_review",
                 sub_goal="逐题批改这页数学作业",
             )
         if len(completed) == 1:
-            assert completed[0]["skill_id"] == "edu.worksheet_grading"
+            assert completed[0]["skill_id"] == "edu.worksheet_review"
             assert completed[0]["summary"]["wrong_count"] == 1
             return SkillChoice(
                 action="run_skill",
@@ -537,7 +540,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     def choose_early(**kwargs):
         completed = kwargs.get("completed_steps") or []
         if not completed:
-            return SkillChoice(action="run_skill", skill="edu.worksheet_grading")
+            return SkillChoice(action="run_skill", skill="edu.worksheet_review")
         assert completed[0]["summary"]["wrong_count"] == 0
         return SkillChoice(
             action="finish",
@@ -567,7 +570,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     monkeypatch.setattr(
         ws,
         "choose_skill",
-        lambda **kwargs: SkillChoice(action="run_skill", skill="edu.worksheet_grading"),
+        lambda **kwargs: SkillChoice(action="run_skill", skill="edu.worksheet_review"),
     )
     r2 = client.post(
         "/v1/agent/turns",
@@ -587,7 +590,7 @@ def test_adult_composite_early_finish_dedup_and_partial_failure(
     def choose_partial(**kwargs):
         completed = kwargs.get("completed_steps") or []
         if not completed:
-            return SkillChoice(action="run_skill", skill="edu.worksheet_grading")
+            return SkillChoice(action="run_skill", skill="edu.worksheet_review")
         return SkillChoice(action="run_skill", skill="edu.lesson_pack")
 
     monkeypatch.setattr(ws, "choose_skill", choose_partial)

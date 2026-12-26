@@ -17,7 +17,7 @@ from app.application.ports.mentor_courseware import (
     PedagogicalJudgeResult,
     ProblemVerificationPort,
 )
-from app.application.capabilities.courseware.mentor_courseware_orchestrator import (
+from app.application.tools.workflows.courseware.mentor_courseware_orchestrator import (
     MentorCoursewareOrchestrator,
 )
 from app.application.queries.mentor_courseware import MentorCoursewareQueryService
@@ -182,7 +182,7 @@ def test_guardian_courseware_api_end_to_end_and_auth_isolation():
 def test_courseware_baseline_uses_mentor_solver_and_resolved_images(monkeypatch):
     from contextlib import nullcontext
 
-    from app.application.commands.problem_solving import VerifiedSolution
+    from app.application.tools.workflows.problem_solving.pipeline import VerifiedSolution
     from app.contexts.problem_solving.domain.dossier import StructuredStem
     from app.infrastructure.ai import mentor_courseware_adapters as adapters
 

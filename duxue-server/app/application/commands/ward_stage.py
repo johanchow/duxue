@@ -6,7 +6,7 @@ from uuid import uuid4
 from app.agent_specs.contexts import build_context
 from app.agent_specs.creative_work import GATE
 from app.agent_specs.verdicts import normalize_judge
-from app.application.capabilities.courseware.mathstage_workflow import (
+from app.application.tools.workflows.courseware.mathstage_workflow import (
     Exploration,
     produce,
 )

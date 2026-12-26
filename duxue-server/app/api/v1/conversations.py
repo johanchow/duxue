@@ -137,7 +137,7 @@ def ward_summary(
 ):
     from app.agent_runtime.registry import ToolContext
     from app.application.agent_entry.role_policy import normalize_role
-    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
+    from app.application.tools.atomic.operations import handle_ward_context_read_summary
     row = thread_for(db, actor, thread_id)
     ctx = ToolContext(actor_id=actor.user_id, actor_role=normalize_role(actor.role),
                       thread_id=row.id, context_ward_id=row.context_ward_id, db=db)

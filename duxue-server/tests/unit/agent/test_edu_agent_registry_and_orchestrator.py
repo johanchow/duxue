@@ -20,7 +20,7 @@ from app.application.commands.creation_footprints import (
     consume_pending_creation_footprints,
     list_evening_creation_footprints,
 )
-from app.application.capabilities.shared_tools.core_tools import build_default_registries
+from app.application.tools.registry import build_default_registries
 from app.infrastructure.persistence.models import (
     ConversationThread,
     DerivedSignal,
@@ -45,8 +45,8 @@ def test_default_registries_validate_adult_and_ward_skill_catalogs():
         "edu.homework_tutoring",
         "edu.interactive_courseware",
         "edu.creative_studio",
+        "edu.worksheet_review",
     }
-    assert "edu.worksheet_grading" not in ward_skill_ids
     assert "edu.lesson_pack" not in ward_skill_ids
 
 
@@ -55,12 +55,12 @@ def test_role_ceiling_rejects_widening_ward_access():
     with pytest.raises(ValueError, match="exceed code ceiling"):
         skill_reg.register_skill(
             {
-                "id": "edu.worksheet_grading",
+                "id": "edu.lesson_pack",
                 "kind": "skill",
                 "display_name": "批改",
                 "description": "批改",
                 "allowed_roles": ["guardian", "ward"],
-                "tools": ["problem_solving.solve_and_verify"],
+                "tools": ["problem.solve_and_verify"],
                 "required_gates": ["artifact.verification_honesty"],
                 "instructions": "test",
             }
@@ -68,7 +68,7 @@ def test_role_ceiling_rejects_widening_ward_access():
     with pytest.raises(ValueError, match="exceed code ceiling"):
         tool_reg.register_spec(
             {
-                "id": "problem_solving.solve_and_verify",
+                "id": "problem.solve_and_verify",
                 "kind": "tool",
                 "owner_domain": "problem_solving",
                 "description": "solve",
@@ -77,7 +77,7 @@ def test_role_ceiling_rejects_widening_ward_access():
                 "input_schema": {"type": "object"},
                 "output_schema": {"type": "object"},
                 "timeout_ms": 5000,
-                "handler_id": "problem_solving.solve_and_verify",
+                "handler_id": "problem.solve_and_verify",
             }
         )
 
@@ -181,7 +181,7 @@ def test_adult_context_ward_id_authorization_and_readonly_summary(client, db):
     assert client.get(url, headers=g_headers).status_code == 200
     client.patch(f"/v1/conversations/{ctx.thread_id}", headers=g_headers, json={"clear_context_ward": True})
     assert client.get(url, headers=g_headers).status_code == 403
-    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
+    from app.application.tools.atomic.operations import handle_ward_context_read_summary
     with pytest.raises(PermissionError):
         handle_ward_context_read_summary({}, ctx)
 
@@ -272,7 +272,7 @@ def test_page_cursor_survives_deletion_of_anchor(client, db):
 
 
 def test_summary_requires_exact_thread_scope(db):
-    from app.application.capabilities.shared_tools.core_tools import handle_ward_context_read_summary
+    from app.application.tools.atomic.operations import handle_ward_context_read_summary
     adult = create_guardian(db)
     wards = [create_ward(db, guardian=adult) for _ in range(2)]
     db.commit()
@@ -282,14 +282,19 @@ def test_summary_requires_exact_thread_scope(db):
             handle_ward_context_read_summary({"ward_id": wards[1].id}, ctx)
 
 
-def test_admin_declarative_skills_keep_code_gate_and_tool_ceilings():
+def test_git_skill_instructions_and_snapshot_permission_ceilings():
     from copy import deepcopy
-    from app.agent_runtime.skill_catalog import bootstrap_skills, configured_skills
+    from app.application.skills.catalog import bootstrap_skills, configured_skills
 
     catalog = deepcopy(bootstrap_skills())
-    grading = catalog["skills/edu.worksheet_grading.json"]
+    key = "skills/edu.worksheet_review.json"
+    grading = catalog[key]
     grading["instructions"] = "逐页核验，并说明存疑题。"
-    assert configured_skills(catalog)["skills/edu.worksheet_grading.json"]["instructions"] == grading["instructions"]
+    grading["description"] = "stale"
+    compiled = configured_skills(catalog)[key]
+    assert compiled["instructions"] == bootstrap_skills()[key]["instructions"]
+    assert compiled["description"] == bootstrap_skills()[key]["description"]
+    assert grading["instructions"] == "逐页核验，并说明存疑题。"
     grading["required_gates"] = []
     with pytest.raises(ValueError):
         configured_skills(catalog)
@@ -317,14 +322,14 @@ def test_orchestrator_accumulates_required_gates_across_multiple_skills():
 
     def planner(state):
         if state["step_index"] == 0:
-            return OrchestratorStep(action="load_skill", skill_id="edu.worksheet_grading")
+            return OrchestratorStep(action="load_skill", skill_id="edu.worksheet_review")
         if state["step_index"] == 1:
             return OrchestratorStep(action="load_skill", skill_id="edu.interactive_courseware")
         return OrchestratorStep(action="respond", content="复合任务完成")
 
     outcome = orch.run(ctx=ctx, message="批改并制作动态课件", planner=planner)
     assert outcome.status == "completed"
-    assert outcome.loaded_skills == ("edu.worksheet_grading", "edu.interactive_courseware")
+    assert outcome.loaded_skills == ("edu.worksheet_review", "edu.interactive_courseware")
     assert {
         "artifact.verification_honesty",
         "media.script_sandbox_prerun",
@@ -334,7 +339,7 @@ def test_orchestrator_accumulates_required_gates_across_multiple_skills():
 def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
     from copy import deepcopy
     from app.agent_specs.web_search import CONTRACT as SEARCH_CONTRACT
-    from app.agent_runtime.tool_catalog import bootstrap_tools, configured_tools
+    from app.application.tools.catalog import bootstrap_tools, configured_tools
 
     catalog = deepcopy(bootstrap_tools())
     assert "tools/media.generate_audio.json" in catalog

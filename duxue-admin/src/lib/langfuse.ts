@@ -368,3 +368,14 @@ export function langfuse() {
   }
   return reader;
 }
+
+export function traceProjectUrl(
+  base = process.env.ADMIN_LANGFUSE_BASE_URL,
+  project = process.env.ADMIN_LANGFUSE_PROJECT_ID,
+) {
+  if (!base || !project || !URL.canParse(base)) return null;
+  const url = new URL(base);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    return null;
+  return url.origin + url.pathname.replace(/\/$/, '') + '/project/' + encodeURIComponent(project) + '/traces';
+}

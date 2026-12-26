@@ -54,7 +54,7 @@ def tutor_turn(*, envelope, instruction, recent_utterances=None, current_images=
     payload = {"contract": "tutor-turn.v4", "instruction": instruction, "context": clean_envelope}
     has_images = current_images or any(row.get("image_urls") for row in recent_utterances or [])
     if has_images and clean_envelope.get("image_review_phase") != "response":
-        from app.application.capabilities.tutoring.image_review import ImageReview
+        from app.application.services.tutoring.image_review import ImageReview
         payload["image_review_rule"] = (
             "仅识题、讲解或给提示且未判断学生作答时，"
             "必须返回 image_review.conclusion=not_checking、questions=[]，"
@@ -109,7 +109,10 @@ def text_judge(*, text, task_title, problem_summary, images=None):
     from app.agent_specs.image_refs import image_manifest
     payload = {"task_title": task_title, "problem": _judge_problem(problem_summary), "reply": text}
     from app.agent_specs.visual_delivery import enabled
-    if enabled():
+    if isinstance(payload["problem"], dict) and payload["problem"].get("delivery_mode") == "fixed_rows":
+        from app.agent_specs.worksheet_review import RowApproval
+        payload["response_schema"] = RowApproval.model_json_schema()
+    elif enabled():
         from app.agent_specs.definitions import load_definitions
         payload["response_schema"] = load_definitions().units["tutoring.leak-judge"].provider_output_schema
     if images:

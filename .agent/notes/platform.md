@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-26 作业核对工具收敛（`check_written_page`）：合并原 `check_written_arithmetic` 与 `check_written_page` 为单一 `check_written_page` 工具（`MixedPage` 支持仅填 `written`、仅填 `responses` 或混填，至少填一项）；学生端激活原生核对工具时从 `skills` 过滤 `edu.worksheet_review` 消除双轨入口冲突；`proposal()` 区分 `NativeToolValidationError`（用 `tool_choice="required"` 纠偏重试函数参数，不再把 `MainAgentStep` JSON 字段塞进 `validation_error`），`correction` 补救步同步传 `tool_choice="required"`。
+
 - 2026-12-23 [深圳 ACR 内网加速与并行拉取](../../docs/deployment.md#三当前需要改造的事项checklist)：为避免 1 Mbps 公网串行冷拉 GHCR 耗时 30+ 分钟，CN 发布在 Runner 侧用 `scripts/sync-cn-acr.sh` 并行同步 6 个镜像到深圳 ACR 个人版（固定 `:cn-latest` 防止 200 Tag 上限），三台 ECS 在 `deploy-cn.sh` 并行 `prepare` 且从 VPC 内网按精确 digest 拉取。阿里云 ACR 个人版会拒收 BuildKit 默认附带的 OCI provenance attestation（`application/vnd.oci.empty.v1+json`），同步前须从源 index 中剥离并仅复制 `linux/amd64` 镜像 manifest。
 
 - 2026-12-23 [深圳首发](../../docs/deployment.md#深圳维护窗口操作)：[预检日志](https://github.com/johanchow/duxue/actions/runs/51218092342/job/158208065070) 中同一 651.5 MB 层在三机分别下载 58、1116、578 秒，串行冷拉不计入停服时间。首次维护标记须由 `duxue` 创建，仅目录可写不能保证 `touch` 已有 root 文件成功。
@@ -508,3 +510,24 @@
   - **Celery `--pool=solo` 生命周期与代码热重载**：`register_worker_lifecycle()` 补挂 `worker_ready` / `worker_shutdown` 解决 `--pool=solo` 不触发 `worker_process_init` 的盲区；`duxue-server/scripts/dev_local.sh` 用 `.venv` 自带的 `watchfiles` 托管 `celery-default`/`celery-solving`（`--no-reload` 关闭），`duxue-admin/scripts/start_server.py` 为 `8011` 隔离执行器补齐 `--reload --reload-dir app --reload-dir agent_specs`（`ADMIN_EXECUTOR_NO_RELOAD=1` 可关）。
 
 - 2026-12-22　Artifact v2 交付护栏与 MathStage StageShell 体验收口：`workspace_documents._enforce_task_contract` 严格区分硬红线（空交付/泄答/安全 422 阻断）与完成度缺失（题量不足/缺互动舞台诚实标 `draft_needs_review` + `review_warnings` + `repair_actions` 照常交付草稿不造白卷）；`mathstage-kit.js` 新增解析几何纯函数（`ellipsePoint`/`perpendicularBisector`/`intersectLineEllipse`/`angleDeg`）并同步暴露至 `html_sandbox` 与 `rewrite_logic`；`mathstage-shell.js` 动态文本统一走 KaTeX 渲染（`html_sandbox` 对含 `$`/`\(`/`\[` 的 shell 自动兜底注入离线 KaTeX）、未传 `fullSolution` 时自动汇总「完整解题」Tab（尊重 `allowFullSolution: false` 防泄答隐藏）、锁定 `.dx-wt-step-formula` 白底深字 `#0f172a` 与 `formatStepHeading` 步号去重。
+
+- 2026-12-24　[Agent 重构提案](../../docs/technical/proposal-edu-agent-runtime.md)已通过评审。[迁移清单](../../docs/technical/proposal-edu-agent-runtime.md#migration)以测试 Admin 实际发布包为准，旧导出图不完整。现行契约仍见 [Agent 设计](../../docs/technical/design-agent.md)。
+
+- 2026-12-24　统一 Agent 测试工作草稿 revision 5，摘要前缀 `9549338e4856`，已回读，未发布。专业图与配置边界见[维护入口](../../docs/technical/design-agent.md#同步答疑的维护入口)。解题和课件通过现有 Outbox 领取，切换要同时更新 API、两类 Worker 和 Beat。单机调试只启动对应派发调度，避免误跑全站定时任务。
+- 2026-12-24　统一运行时本轮测试收工。服务端全量通过 2224 项，3 项 opt-in 在 PostgreSQL 单跑通过，最后增加的调度和迟到读测试已补跑。Admin 78、Web 42、App 272 通过。后续分档规则编辑、剩余调试元数据、批改恢复及延迟验证见[实施边界](../../docs/technical/proposal-edu-agent-runtime.md#当前落地与验收边界)。
+
+- 2026-12-24　[教育运行时维护入口](../../docs/technical/design-agent.md#同步答疑的维护入口)记录解题策略矩阵与批量任务。测试工作草稿 revision 6 已按 CLI 回读并与实例核对，未发布。编译器展开内部调试绑定时必须保留输入包的原始摘要，不能把某个组件契约或临时展开结果当成发布包。新增策略校验须同时覆盖可编辑草稿、只读快照与执行端。
+
+- 2026-12-24　修改审核预算时同步核对 Admin 槽位、编译校验、调用方截止时间及线上请求的 Thinking 标志。区分 P95 目标和硬超时，回放方法及验收边界见 [运行时方案](../../docs/technical/proposal-edu-agent-runtime.md#当前落地与验收边界)。
+
+- 2026-12-24　主循环只在 TurnRunner 装配。指定写入复用角色、Skill、Tool 权限与双阶段门禁，命令出错不得再次执行。创作能力内仅可调用受权读工具。变更单文档入口时要同时检查会话新建和 workspace_documents.change 修订、降级回执。
+
+- 2026-12-24　工具目录以实际注册表为准，单看 Admin 文件会漏掉代码声明的工具。解题命令与求解内核已分离，离线评测也要引用同一 pipeline。入口见[工具目录](../../docs/technical/design-admin.md#运行时工具目录)。服务端全量测试指定 tests 目录，OBSERVATION_TEST_POSTGRES 仅单独用于观察专项，它会把 db_engine 换成已经开启事务的连接。
+
+- 2026-12-24　预检实时读取 Admin，并输出实际来源 ID 和摘要。测试已发布快照的 MathStage 漂移为零仍因 Skill 目录过旧编译失败。在内存执行升级后摘要与第 10 版草稿一致，无需重复导入。同一草稿再升级摘要不变。未发布。
+
+- 2026-12-25　OBSERVATION_TEST_POSTGRES=1 会让 tests/conftest.py 的 db_engine 变为已开启事务的 Connection。仅在观察专项启用。清空记录的独立会话与旧迁移的 begin() 需要独立 Engine，在一次性 PostgreSQL 上分别复核。旧迁移 27 依赖历史 self_reviews 表。
+
+- 2026-12-25　[单项调试](../../docs/technical/design-agent.md#独立调试与慢请求定位)的计算、裁图不应触发服务端 settings 初始化。模型调用和 ORM 依赖延迟到需要它们的路径。显式导出快照校验失败时停止，不联系 Admin。学生审核槽位绑定教学契约，不能依赖某份 Skill 副本是否存在。当前发布仍含旧工具名，工作草稿 revision 10 可编译，不应绕过权限上限加载旧发布。
+
+- 2026-12-25　技术文档单源收口：`docs/technical/agent-flow-current.md` 与 `docs/technical/proposal-edu-agent-runtime.md` 已合并入 [design-agent.md](../../docs/technical/design-agent.md) 并删除；同步更新 `design-server.md`、`domain-problem-solving.md`、`observability.md`、`topic-edu-agent-evolution.md`、根与服务端 `AGENTS.md`、`.github/workflows/server-ci.yml` 及 `test_catalog.py`（23 passed）。

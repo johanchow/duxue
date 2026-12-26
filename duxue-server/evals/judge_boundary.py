@@ -47,7 +47,7 @@ def load_cases(path: Path = DATA) -> list[dict]:
 
 
 def production_summary(current_request: str = STUDENT_SAID) -> str:
-    from app.application.capabilities.tutoring.tutor_loop import judge_problem_summary
+    from app.application.services.tutoring.tutor_loop import judge_problem_summary
 
     return judge_problem_summary([], current_request, recent_utterances=[])
 

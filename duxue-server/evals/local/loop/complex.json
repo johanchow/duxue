@@ -1,0 +1,8 @@
+{
+  "message": "作业里已知函数 f(x)=x³-3ax，讨论方程 f(x)=2 的实根个数随 a 如何变化，该从哪儿入手？",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.homework_tutoring",
+    "teaching_policy": "homework"
+  }
+}
