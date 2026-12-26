@@ -3,6 +3,15 @@ name: Release Guardian APK
 on:
   push:
     branches: [main]
+    paths:
+      - "duxue-app/**"
+      - "contracts/render/**"
+      - "download-page/**"
+      - "scripts/publish-download.py"
+      - "scripts/download-requirements.txt"
+      - ".github/workflows/app-ci.yml"
+      - ".github/workflows/download-ci.yml"
+      - ".github/workflows/app-release.yml"
   workflow_dispatch:
 
 permissions:
