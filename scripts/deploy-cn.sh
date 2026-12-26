@@ -48,6 +48,12 @@ node() {
     remote "$1" "cd '$release' && bash scripts/deploy-cn-node.sh '$1' '$2' '$registry' '$registry_user'"
 }
 
+promote_digest=$(printf '%s' "${PROMOTE_DIGEST:-}" | tr -d '[:space:]')
+if [[ -n $promote_digest && ! $promote_digest =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Invalid PROMOTE_DIGEST (expected 64-char sha256 hex): $promote_digest" >&2
+    exit 1
+fi
+
 stage_and_prepare() {
     local role=$1
     tar -cf - scripts/deploy-cn-node.sh duxue-server/docker-compose{,.math,.sandbox,.guardian-web}.yml \
@@ -93,6 +99,10 @@ node beat stop-beat
 node api stop-online
 node worker drain
 node beat migrate
+if [[ -n $promote_digest ]]; then
+    echo "[beat] activate-promotion ($promote_digest)" >&2
+    remote beat "cd '$release' && bash scripts/deploy-cn-node.sh beat activate-promotion '$promote_digest'"
+fi
 for role in beat worker api; do
     result=$(node "$role" preflight)
     digest=$(printf '%s\n' "$result" | sed -n 's/^Admin配置已验证：//p')
@@ -100,6 +110,10 @@ for role in beat worker api; do
         { echo "Missing or inconsistent Admin release on $role" >&2; exit 1; }
     expected=$digest
 done
+if [[ -n $promote_digest && $expected != "$promote_digest" ]]; then
+    echo "Preflight digest ($expected) does not match PROMOTE_DIGEST ($promote_digest)" >&2
+    exit 1
+fi
 node worker start
 node api start
 recover() {

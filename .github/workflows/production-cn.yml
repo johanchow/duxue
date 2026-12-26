@@ -7,6 +7,11 @@ on:
         required: false
         default: ""
         type: string
+      promote_digest:
+        description: "可选：已暂存到线上 Admin 的目标配置 64 位 SHA-256 摘要，将在维护窗口自动激活；留空不切配置"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -107,4 +112,5 @@ jobs:
           IMAGE_REGISTRY_PASSWORD: ${{ secrets.ACR_PASSWORD }}
           DEPLOY_MODE: deploy-cn
           TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
+          PROMOTE_DIGEST: ${{ inputs.promote_digest }}
         run: bash scripts/deploy-cn.sh

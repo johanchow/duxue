@@ -62,11 +62,27 @@ for item in doc.get("manifests", []):
 print(fallback)
 ' "$src_repo" "$src")
     echo "[acr-sync] $repo <- $copy_src" >&2
-    docker buildx imagetools create -t "$target" "$copy_src" >/dev/null
-    local digest
-    digest=$(docker buildx imagetools inspect "$target" | sed -n 's/^Digest:[[:space:]]*//p' | head -n 1)
-    [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] ||
-        { echo "Missing digest after syncing $repo" >&2; return 1; }
+    local max_attempts=${ACR_SYNC_MAX_ATTEMPTS:-3}
+    local attempt=1
+    local digest=""
+    while true; do
+        if docker buildx imagetools create -t "$target" "$copy_src" >/dev/null; then
+            digest=$(docker buildx imagetools inspect "$target" | sed -n 's/^Digest:[[:space:]]*//p' | head -n 1)
+            if [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                break
+            fi
+            echo "[acr-sync] missing digest after syncing $repo (attempt $attempt/$max_attempts)" >&2
+        else
+            echo "[acr-sync] copy failed for $repo (attempt $attempt/$max_attempts)" >&2
+        fi
+        if (( attempt >= max_attempts )); then
+            echo "Failed to sync $repo after $max_attempts attempts" >&2
+            return 1
+        fi
+        local delay=$(( attempt * 5 ))
+        sleep "$delay"
+        attempt=$(( attempt + 1 ))
+    done
     printf '%s=%s/%s/%s@%s\n' "$key" "$ACR_VPC_REGISTRY" "$ACR_NAMESPACE" "$repo" "$digest"
 }
 

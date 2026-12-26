@@ -144,6 +144,12 @@ PY
         srv --profile tools run --rm --no-deps -T migrate
         control up "${up[@]}"
         ;;
+    beat:activate-promotion)
+        digest=${3:?Missing promotion digest}
+        [[ $digest =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid promotion digest: $digest" >&2; exit 1; }
+        control exec -T admin node ops/setup.cjs activate-promotion \
+            --digest "$digest" --region cn --min-instances 0 --wait-seconds 0
+        ;;
     *:preflight)
         srv run --rm --no-deps -T -e AGENT_PREFLIGHT_REQUIRE_LIVE=1 "$role" python -m app.agent_specs preflight
         ;;

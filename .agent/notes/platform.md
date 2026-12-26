@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-26 [深圳维护窗口自动激活配置与 ACR 重试](../../docs/deployment.md#2-正式维护窗口发布停服约-12-分钟)：`production-cn.yml` / `scripts/deploy-cn.sh` / `scripts/deploy-cn-node.sh` 新增可选 `promote_digest` 输入，在 `beat migrate` 后、`preflight` 前自动于 `admin` 容器内执行 `activate-promotion --region cn --min-instances 0 --wait-seconds 0` 并校验三机 `preflight` 摘要一致，解决破坏性配置契约升级时的停服鸡生蛋问题；`scripts/sync-cn-acr.sh` 单镜像增加最多 3 次自动重试以抵御跨区 HTTP/2 `PROTOCOL_ERROR`。
+
 - 2026-12-26 作业核对工具收敛（`check_written_page`）：合并原 `check_written_arithmetic` 与 `check_written_page` 为单一 `check_written_page` 工具（`MixedPage` 支持仅填 `written`、仅填 `responses` 或混填，至少填一项）；学生端激活原生核对工具时从 `skills` 过滤 `edu.worksheet_review` 消除双轨入口冲突；`proposal()` 区分 `NativeToolValidationError`（用 `tool_choice="required"` 纠偏重试函数参数，不再把 `MainAgentStep` JSON 字段塞进 `validation_error`），`correction` 补救步同步传 `tool_choice="required"`。
 
 - 2026-12-23 [深圳 ACR 内网加速与并行拉取](../../docs/deployment.md#三当前需要改造的事项checklist)：为避免 1 Mbps 公网串行冷拉 GHCR 耗时 30+ 分钟，CN 发布在 Runner 侧用 `scripts/sync-cn-acr.sh` 并行同步 6 个镜像到深圳 ACR 个人版（固定 `:cn-latest` 防止 200 Tag 上限），三台 ECS 在 `deploy-cn.sh` 并行 `prepare` 且从 VPC 内网按精确 digest 拉取。阿里云 ACR 个人版会拒收 BuildKit 默认附带的 OCI provenance attestation（`application/vnd.oci.empty.v1+json`），同步前须从源 index 中剥离并仅复制 `linux/amd64` 镜像 manifest。
