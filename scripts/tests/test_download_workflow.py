@@ -16,7 +16,22 @@ class DownloadWorkflowTest(unittest.TestCase):
         self.workflow = yaml.load((ROOT / ".github/workflows/app-release.yml").read_text(), Loader=yaml.BaseLoader)
 
     def test_every_main_merge_runs_both_gates_and_serializes_production_releases(self):
-        self.assertEqual(self.workflow["on"]["push"], {"branches": ["main"]})
+        self.assertEqual(
+            self.workflow["on"]["push"],
+            {
+                "branches": ["main"],
+                "paths": [
+                    "duxue-app/**",
+                    "contracts/render/**",
+                    "download-page/**",
+                    "scripts/publish-download.py",
+                    "scripts/download-requirements.txt",
+                    ".github/workflows/app-ci.yml",
+                    ".github/workflows/download-ci.yml",
+                    ".github/workflows/app-release.yml",
+                ],
+            },
+        )
         jobs = self.workflow["jobs"]
         self.assertEqual(set(jobs["release"]["needs"]), {"test", "download-test"})
         for gate in ["test", "download-test"]:
