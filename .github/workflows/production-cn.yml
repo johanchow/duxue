@@ -2,9 +2,10 @@ name: Deploy CN
 on:
   workflow_dispatch:
     inputs:
-      confirm:
-        description: "check-cn 仅预检候选配置；deploy-cn 确认已备份、首次旧机已排空，允许停服迁移"
-        required: true
+      version:
+        description: "留空部署 main 最新版本；填写 main 历史 commit SHA（如 26edb3ee）可回滚到指定版本"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -16,25 +17,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  gate:
+  resolve:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      target_sha: ${{ steps.resolve.outputs.target_sha }}
+      need_server: ${{ steps.resolve.outputs.need_server }}
+      need_admin: ${{ steps.resolve.outputs.need_admin }}
+      need_web: ${{ steps.resolve.outputs.need_web }}
+      server: ${{ steps.resolve.outputs.server }}
+      math: ${{ steps.resolve.outputs.math }}
+      sandbox: ${{ steps.resolve.outputs.sandbox }}
+      admin: ${{ steps.resolve.outputs.admin }}
+      executor: ${{ steps.resolve.outputs.executor }}
+      web: ${{ steps.resolve.outputs.web }}
     steps:
-      - env:
-          CONFIRM: ${{ inputs.confirm }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          case "$CONFIRM" in check-cn|deploy-cn) ;; *) exit 1 ;; esac
+      - name: Verify main branch
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: resolve
+        name: Resolve target revision and GHCR release digests
+        env:
+          TARGET_VERSION: ${{ inputs.version }}
+        run: bash scripts/resolve-ghcr-images.sh
+
   server:
-    needs: gate
+    needs: resolve
+    if: needs.resolve.outputs.need_server == 'true'
     uses: ./.github/workflows/server-deploy.yml
   admin:
-    needs: gate
+    needs: resolve
+    if: needs.resolve.outputs.need_admin == 'true'
     uses: ./.github/workflows/admin-deploy.yml
   web:
-    needs: gate
+    needs: resolve
+    if: needs.resolve.outputs.need_web == 'true'
     uses: ./.github/workflows/guardian-web-deploy.yml
+
   deploy:
-    needs: [server, admin, web]
+    needs: [resolve, server, admin, web]
+    if: >-
+      always()
+      && needs.resolve.result == 'success'
+      && (needs.server.result == 'success' || needs.server.result == 'skipped')
+      && (needs.admin.result == 'success' || needs.admin.result == 'skipped')
+      && (needs.web.result == 'success' || needs.web.result == 'skipped')
     environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -44,6 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.resolve.outputs.target_sha }}
           persist-credentials: false
       - name: Sync release images to CN ACR
         env:
@@ -53,12 +91,12 @@ jobs:
           ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
           ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
           ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-          DUXUE_SERVER_IMAGE: ${{ needs.server.outputs.server }}
-          DUXUE_MATH_IMAGE: ${{ needs.server.outputs.math }}
-          DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.server.outputs.sandbox }}
-          DUXUE_ADMIN_IMAGE: ${{ needs.admin.outputs.admin }}
-          DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.admin.outputs.executor }}
-          GUARDIAN_WEB_IMAGE: ${{ needs.web.outputs.web }}
+          DUXUE_SERVER_IMAGE: ${{ needs.server.outputs.server || needs.resolve.outputs.server }}
+          DUXUE_MATH_IMAGE: ${{ needs.server.outputs.math || needs.resolve.outputs.math }}
+          DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.server.outputs.sandbox || needs.resolve.outputs.sandbox }}
+          DUXUE_ADMIN_IMAGE: ${{ needs.admin.outputs.admin || needs.resolve.outputs.admin }}
+          DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.admin.outputs.executor || needs.resolve.outputs.executor }}
+          GUARDIAN_WEB_IMAGE: ${{ needs.web.outputs.web || needs.resolve.outputs.web }}
         run: bash scripts/sync-cn-acr.sh
       - name: Deploy one tested revision
         env:
@@ -67,5 +105,6 @@ jobs:
           IMAGE_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
           IMAGE_REGISTRY_USERNAME: ${{ secrets.ACR_USERNAME }}
           IMAGE_REGISTRY_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-          DEPLOY_MODE: ${{ inputs.confirm }}
+          DEPLOY_MODE: deploy-cn
+          TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
         run: bash scripts/deploy-cn.sh

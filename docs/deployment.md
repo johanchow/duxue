@@ -287,10 +287,14 @@ gh workflow run production-cn.yml --ref main -f confirm=check-cn
 
 #### 2. 正式维护窗口发布（停服约 1~2 分钟）
 
-确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main` → 输入 `deploy-cn`**，或执行：
+确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main`**（**`version` 留空即部署 `main` 最新版本**；填写 `main` 历史 commit SHA 如 `26edb3ee` 可直接回滚到该版本。默认优先复用 GHCR 已构建并通过测试的镜像，仅部署最新版缺失镜像时按需补建），或执行：
 
 ```bash
-gh workflow run production-cn.yml --ref main -f confirm=deploy-cn
+# 部署 main 最新版本
+gh workflow run production-cn.yml --ref main
+
+# 回滚/部署到指定 main 历史版本
+gh workflow run production-cn.yml --ref main -f version=26edb3ee
 ```
 
 * **发布完成后核对**：公网 `https://duxuelai.xyz/api/readyz`、`https://create.duxuelai.xyz/`、`https://admin.duxuelai.xyz/api/health` 均返回 `200`，并在 Admin 核对配置回执与两队列消费正常。
