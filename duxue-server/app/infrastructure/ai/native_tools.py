@@ -111,29 +111,34 @@ def declarations(tool_ids, *, worksheet=False, submission_only=False):
                 }
             )
     if worksheet and "math.compute" in tool_ids:
-        from app.agent_specs.worksheet_review import ArithmeticPage, MixedPage
+        from app.agent_specs.worksheet_review import MixedPage
 
         result.append(
             {
                 "type": "function",
                 "function": {
-                    "name": "check_written_arithmetic",
-                    "description": "学生要求核对一张已答算术作业时单独调用。仅转写图中已写的原式和作答，禁止猜测或代填。total 为整页题数，unreadable 列看不清的题号。选择题、判断题、应用题不用此工具。",
-                    "parameters": ArithmeticPage.model_json_schema(),
-                },
-            }
-        )
-        result.append(
-            {
-                "type": "function",
-                "function": {
                     "name": "check_written_page",
-                    "description": "单张已答混合作业或语言练习整页核对。单独调用。written 仅填已答算式，responses 填其他题的原题、可见作答、核对依据与初判。禁止代填，空白题只计入 total，读不清的题列入 unreadable，复杂或存疑题标 uncertain。纯算术页用 check_written_arithmetic。",
+                    "description": (
+                        "学生展示已写完作答的作业图片并要求核对对错时单独调用。"
+                        "按原图真实可见内容提交：纯算式可填 written（仅数值、算符与等式步骤，由计算器复算），"
+                        "其余已答题填 responses（含原题 task、可见作答 submitted、核对依据 basis 与初判 verdict），"
+                        "written 与 responses 至少填一项。禁止代填或猜测，空白题只计入 total，"
+                        "读不清的题号列入 unreadable，复杂或存疑题标 uncertain。"
+                    ),
                     "parameters": MixedPage.model_json_schema(),
                 },
             }
         )
     return tuple(result)
+
+
+class NativeToolValidationError(ValueError):
+    """Raised when a model emits a native tool call with invalid arguments."""
+
+    def __init__(self, tool_name: str, detail: str):
+        self.tool_name = tool_name
+        self.detail = detail
+        super().__init__(f"invalid native arguments for {tool_name}: {detail}")
 
 
 def decode_calls(raw, tools):
@@ -146,18 +151,30 @@ def decode_calls(raw, tools):
         if not request.id or request.id in ids or name not in schemas:
             raise ValueError("unexpected function call")
         ids.add(request.id)
-        args = json.loads(request.function.arguments)
-        if not Draft202012Validator(schemas[name]).is_valid(args):
-            raise ValueError("invalid native arguments")
+        try:
+            args = json.loads(request.function.arguments)
+        except json.JSONDecodeError as exc:
+            raise NativeToolValidationError(name, f"JSON 解析失败: {exc.msg}") from exc
+        validator = Draft202012Validator(schemas[name])
+        errors = sorted(validator.iter_errors(args), key=lambda e: list(e.path))
+        if errors:
+            first = errors[0]
+            path = ".".join(str(p) for p in first.path) or "<root>"
+            raise NativeToolValidationError(name, f"{path}: {first.message}")
+        if name == "check_written_page" and not args.get("written") and not args.get("responses"):
+            raise NativeToolValidationError(
+                name, "written 和 responses 至少填写一项已作答内容"
+            )
         if name in {
-            "check_written_arithmetic",
             "check_written_page",
             "web_search",
             "pronounce",
             "recall_worksheet_review",
         }:
             if len(raw) != 1:
-                raise ValueError("tool submission must be independent")
+                raise NativeToolValidationError(
+                    name, "该工具必须单独调用，一次只能提交 1 个调用"
+                )
             return (ReadCall(request.id, name, args),)
         if name == "math_compute_batch":
             for i, expr in enumerate(args["expressions"]):

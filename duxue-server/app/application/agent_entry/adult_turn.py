@@ -90,6 +90,7 @@ def run_adult_composite_turn(
     max_skills: int = MAX_SKILLS_PER_TURN,
     command_scope: str | None = None,
     allow_batch_grading: bool = False,
+    runner_factory=TurnRunner,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
     from app.application.agent_entry.handoff_context import (
@@ -558,7 +559,7 @@ def run_adult_composite_turn(
         "courseware.create_or_revise": products.execute,
         "attachment_keys": list(attachments),
     }
-    runner = TurnRunner(
+    runner = runner_factory(
         ToolContext(actor_role=role, actor_id=owner, thread_id=thread_id, extras=composite_extras)
     )
     executable_ids = runner.executable_ids()

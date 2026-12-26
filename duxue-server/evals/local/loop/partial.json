@@ -1,0 +1,14 @@
+{
+  "message": "帮我核对这页算术作业，第二题答案被挡住了，看不清的请跳过。",
+  "images": [
+    "partial.png"
+  ],
+  "expect": {
+    "delivery": "worksheet",
+    "required_gates": [
+      "delivery.worksheet"
+    ],
+    "min_checked_rows": 1,
+    "coverage": "partial"
+  }
+}

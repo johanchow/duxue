@@ -360,6 +360,34 @@ cd duxue-server
 
 `gates [id]` 只读代码目录，无需 Admin 或模型密钥。指定 `--snapshot` 可校验本地导出并查看 Judge 的模型、thinking 和超时配置，示例使用测试夹具。`gate` 单测入口支持直答和整页两条独立路径，默认读取本机测试草稿，也可指定 `--snapshot`。直答样本包含 `question`、`answer` 和可选 `window`，整页样本包含 `question`、`page` 和 `image`。实际调用以 `models` 输出为准，剩余预算可能缩短超时。
 
+#### L2 最小 Agent Loop
+
+[调试适配器](../../duxue-server/app/agent_specs/debug_loop.py) 调用学生 `plan_ward_turn` 或成人 `run_adult_composite_turn`，复用 `TurnRunner`、权限、原生工具声明、并行只读执行、结果回填和实际审核。适合验证修改配置后模型是否选对路径。运行会调用真实模型并产生费用。使用脱敏样例，输出可能包含审核后的答复。配置快照可替代 Admin 连接，模型凭据仍由本地环境提供。
+
+在 `duxue-server/` 下执行。以下示例使用测试夹具固定配置。省略 `--snapshot` 则使用本机测试 Admin 草稿。开发机没有数学执行器 socket 时可按示例选用本地子进程。保持 OpenTelemetry SDK 开启，Loop 使用进程内 Span 收集器，无需启动 Langfuse。
+
+```bash
+export MATH_ENGINE_MODE=subprocess
+snapshot=tests/fixtures/mathstage-admin.json
+.venv/bin/python -m app.agent_specs.debug_unit loop ward evals/local/loop/arithmetic.json --snapshot "$snapshot"
+.venv/bin/python -m app.agent_specs.debug_unit loop teacher evals/local/loop/crop.json --snapshot "$snapshot"
+bash evals/local/loop/run.sh --snapshot "$snapshot" > /tmp/duxue-loop.jsonl
+```
+
+批量脚本逐例启动 CLI，默认跳过联网样例。只有显式传入 `--allow-search` 才允许真实检索。任一断言失败会继续跑剩余样例并最终返回非零退出码。单例角色支持 `ward / guardian / coach / teacher`。
+
+| [样例](../../duxue-server/evals/local/loop/) | 验证范围 |
+| --- | --- |
+| 学生 `knowledge`、`homework`、`complex`、`story`、`pronounce` | 直答与独立审核，作业保护、难题、创作和发音路由 |
+| 学生 `arithmetic`、`english`、`partial` | 合成图片上的整页提交、原图审核、核验数量和部分交付 |
+| 学生 `recall`、`followup` | 注入历史统计及历史图片引用，验证复述与转入辅导，未读取历史原图 |
+| 教师 `calculate`、`crop`、`search`、`teacher` | 批量计算、局部裁图、可选搜索、交互课件 Skill 加载 |
+
+- **输入**。JSON 必填 `message`，可填 `images`、`previous.window`、`protected_problem` 和 `expect`。图片限定样例目录及其子目录内的 PNG、JPEG、WebP，最多 8 张，单张不超过 10 MB。历史上下文由样例提供。写入授权、会话持久化、真实历史归属、客户端 SSE 和后台任务留给端到端评测。
+- **边界**。学生转交专业能力、成人完成 Skill 加载后停止，标记 `stopped_before_write`。此结果须由样例明确预期，证明路由到达边界，不能据此认定解题、发音或课件生成成功。调试器清除命令回调，裁图只接受本地图片序号。模型可见的工具仍按生产权限装配，未授权执行的请求会触发失败。
+- **断言**。`delivery / skill / teaching_policy / coverage` 比较实际路径。`required_gates` 要求对应审核放行，`required_tools` 要求工具执行成功。`min_batch_size` 统计解码后的单批操作数，实际并发看工具的 `start_ms / duration_ms`。`min_checked_rows` 统计已审核题数。`max_model_calls / max_duration_seconds` 约束调用次数与本地耗时。默认禁止兜底，模型截断也判失败。预期拦截须同时指定 `delivery=blocked`、`allow_fallback=true` 并有明确拒绝，超时不会算作拒绝成功。
+- **输出**。每条 JSON 含样例名、配置摘要、模型参数和 Token、`native_batches`、`tools`、`gates`、`output.passed` 与 `output.failures`。未上报的用量记为 `null`。整页如出现 `worksheet_submission_unavailable`，先检查主模型提交证据的步骤。若已出现 `delivery.worksheet`，再看审核裁决及覆盖情况。结构断言不评价知识正确性、网页来源质量和教学效果。
+
 **Langfuse Trace 排查速查**：按会话找到根 `agent.turn`，沿关键路径对照以下观测项（父子与并行 Span 不可直接相加）：
 
 | Observation / Span | 能判断什么 |

@@ -9,7 +9,11 @@ from hashlib import sha256
 from typing import Any
 from fastapi import HTTPException
 
-from app.infrastructure.ai.native_tools import ReadBatch, declarations
+from app.infrastructure.ai.native_tools import (
+    NativeToolValidationError,
+    ReadBatch,
+    declarations,
+)
 from app.agent_specs.catalog import load_catalog
 from app.agent_specs.contexts import build_context
 from app.agent_specs.definitions import load_definitions
@@ -64,11 +68,15 @@ def proposal(unit, payload, images=None):
                 allowed = [t for t in allowed if t == "web.search"]
             if payload.get("worksheet_recall"):
                 allowed.append("recall_worksheet_review")
-            native = declarations(allowed)
-            if payload.get("worksheet_submission") and images:
-                # Submitting evidence remains available after the final read batch.
-                native += declarations(["math.compute"], worksheet=True, submission_only=True)
-            spec = replace(spec, native_tools=native)
+            if payload.get("worksheet_submission_required") and images:
+                native = declarations(["math.compute"], worksheet=True, submission_only=True)
+                spec = replace(spec, native_tools=native, native_tool_choice="required")
+            else:
+                native = declarations(allowed)
+                if payload.get("worksheet_submission") and images:
+                    # Submitting evidence remains available after the final read batch.
+                    native += declarations(["math.compute"], worksheet=True, submission_only=True)
+                spec = replace(spec, native_tools=native)
         if unit == "edu.talk-plan" and state is not None:
             prior_searches = state.get("search_results") or []
             if prior_searches:
@@ -86,6 +94,24 @@ def proposal(unit, payload, images=None):
         except (ModelGatewayError, ValueError) as error:
             if isinstance(error, ModelGatewayError) and str(error) != "invalid_model_candidate":
                 raise
+            if isinstance(error, NativeToolValidationError):
+                corrected = {
+                    **turn_payload,
+                    "validation_error": (
+                        f"上一次调用工具 {error.tool_name} 的参数不符合 Schema（{error.detail}）。"
+                        f"请修正参数后重新调用 {error.tool_name}，不要改为输出普通文本或 JSON。"
+                    ),
+                }
+                retry_spec = (
+                    replace(spec, native_tool_choice="required")
+                    if error.tool_name == "check_written_page" and spec.native_tools
+                    else spec
+                )
+                raw = components.invoke_json_component(
+                    spec=retry_spec,
+                    user=build_context(unit, payload=corrected, images=images),
+                )
+                return raw if isinstance(raw, ReadBatch) else UNITS[unit].model_validate(raw)
             unit_def = load_definitions().units.get(unit)
             schema_props = (
                 unit_def.output_schema.get("properties")
@@ -548,6 +574,7 @@ def run_main_step(
         # The shared output schema also serves adults. Make the student-only
         # requirements explicit on the model wire without changing adult calls.
         payload["ward_response_contract"] = {
+            "applies_when": "not calling a native tool function",
             "required": ["teaching_policy", "action"],
             "properties": {
                 "teaching_policy": {"enum": ["standard", "homework", "pronunciation"]},
@@ -559,9 +586,10 @@ def run_main_step(
             "required_with_sprint_topic": ["off_sprint_topic"],
         }
         payload["ward_policy_instruction"] = (
-            "当前用户为学生（ward），必须填写 teaching_policy："
-            "1) homework：学生要求核对已写答案的整页编号算术作业且提供 check_written_arithmetic 时，优先调用该函数提交原图转写，不输出正文或路由。"
-            "整页混合或语言练习用 check_written_page，不重启单题流程。其他具体习题、作业或待交创作，求思路/求解/校验/答案/选项或继续推导，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
+            "当前用户为学生（ward）：若学生展示已写完作答的作业图片并要求核对对错、且当前提供了 check_written_page，"
+            "直接调用 check_written_page 提交原图可见作答（不输出 JSON，也不路由到 edu.homework_tutoring）。"
+            "不调用原生函数时，必须按以下规则填写 teaching_policy 并返回 JSON："
+            "1) homework：未作答作业、具体习题、或求思路/求解/讲解/追问错题，必须选 action=run_skill 且 skill=edu.homework_tutoring，严禁直接给答案；"
             "2) pronunciation：只想听单词或句子读法，选 action=run_skill 且 skill=edu.homework_tutoring；"
             "3) standard：脱离具体习题的独立科普、概念释义、闲聊或非作业自由创作（可 action=respond 直接回答，或从 skills 中选择可执行的能力。用户明确要求制作可操作的原理演示时选择 edu.interactive_courseware，仅询问概念时直接解释）。"
         )
@@ -576,8 +604,14 @@ def run_main_step(
         if tool_results is not None and locked_skill in (None, "edu.worksheet_review"):
             authorized, _ = general_tool_specs_for(normalized_role, keys=keys, configured_tools=unit.tools)
             payload["worksheet_submission"] = {"math.compute","image.inspect_crop"}.issubset(authorized)
+            if payload["worksheet_submission"] and locked_skill != "edu.worksheet_review":
+                # Avoid dual-entry ambiguity: expose check_written_page directly instead of
+                # advertising edu.worksheet_review in the ward skill catalog.
+                payload["skills"] = [
+                    item for item in payload["skills"] if item["id"] != "edu.worksheet_review"
+                ]
             if tool_results and payload["worksheet_submission"]:
-                payload["worksheet_guidance"] += " 已提供局部读取结果。如为整页核对，现在直接提交核对函数，未辨明处标注待核验。"
+                payload["worksheet_guidance"] += " 已提供局部读取结果。如为作业核对，现在直接调用 check_written_page 提交，未辨明处标注待核验。"
     if (normalized_role == "ward" and not keys and not locked_skill and tool_results == []
             and any(item["id"] == "edu.worksheet_review" for item in catalog)
             and (previous or {}).get("window") and previous["window"][-1].get("worksheet_counts")):
@@ -600,8 +634,12 @@ def run_main_step(
         # Repair only the missing submission within this planner deadline. Keep
         # original images and crop observations, without starting another skill.
         correction = {
-            **payload, "skills": [], "general_tools": [], "general_tool_specs": [],
-            "worksheet_guidance": "已选整页核对。只调用 check_written_arithmetic 或 check_written_page 提交可见作答，禁止再次选择技能。",
+            **payload,
+            "skills": [],
+            "general_tools": [],
+            "general_tool_specs": [],
+            "worksheet_submission_required": True,
+            "worksheet_guidance": "已选作业核对。请立即调用 check_written_page 提交原图可见作答，禁止再次选择技能或输出纯文本。",
         }
         correction.pop("handoff_instruction", None)
         try:
@@ -609,7 +647,7 @@ def run_main_step(
         except (ModelGatewayError, ValueError, TimeoutError) as error:
             raise WorksheetSubmissionUnavailable from error
         if (not isinstance(step, ReadBatch) or len(step.calls) != 1
-                or step.calls[0].tool_id not in {"check_written_arithmetic", "check_written_page"}):
+                or step.calls[0].tool_id != "check_written_page"):
             raise WorksheetSubmissionUnavailable
     if isinstance(step, ReadBatch):
         if len(step.calls) != 1 or step.calls[0].tool_id != "web_search":

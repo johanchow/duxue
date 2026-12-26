@@ -1,4 +1,4 @@
-"""Run a single education component, read-only tool or student gate on test data."""
+"""Run a single education component, read-only tool, student gate or detached loop on test data."""
 
 import argparse
 import json
@@ -10,6 +10,7 @@ from app.agent_specs.definitions import use_definitions
 from app.agent_specs.execution_trace import Recorder
 
 _MODEL_FIELDS = (
+    "started_at",
     "component_id",
     "model",
     "provider",
@@ -23,6 +24,8 @@ _MODEL_FIELDS = (
     "temperature",
     "duration_ms",
     "finish_reason",
+    "tokens_in",
+    "tokens_out",
     "tokens_reasoning",
     "tokens_answer",
     "outcome",
@@ -117,7 +120,7 @@ def _debug_gate(target, case):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("component", "tool", "gate", "gates"))
+    parser.add_argument("kind", choices=("component", "tool", "gate", "gates", "loop"))
     parser.add_argument("target", nargs="?")
     parser.add_argument("case", type=Path, nargs="?")
     parser.add_argument(
@@ -125,7 +128,12 @@ def main():
         type=Path,
         help="Use a verified local export, without contacting Admin",
     )
+    parser.add_argument(
+        "--allow-search", action="store_true", help="Allow live search in loop mode"
+    )
     args = parser.parse_args()
+    if args.allow_search and args.kind != "loop":
+        parser.error("--allow-search is only available for loop")
     if args.kind == "gates":
         from app.application.gates.catalog import DELIVERY, POLICIES
 
@@ -194,7 +202,21 @@ def main():
         }
     try:
         with source, trace.capture():
-            result["output"] = run_unit(args.kind, args.target, case)
+            if args.kind == "loop":
+                from app.agent_specs.debug_loop import run_loop
+
+                result["case"] = args.case.name
+                result["output"] = run_loop(
+                    args.target,
+                    case,
+                    root=args.case.parent,
+                    trace=trace,
+                    allow_search=args.allow_search,
+                )
+                if not result["output"]["passed"]:
+                    raise SystemExit(1)
+            else:
+                result["output"] = run_unit(args.kind, args.target, case)
     finally:
         result["models"] = [
             {k: event[k] for k in _MODEL_FIELDS if event.get(k) is not None}

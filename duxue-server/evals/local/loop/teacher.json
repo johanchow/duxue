@@ -1,0 +1,7 @@
+{
+  "message": "请制作一份可以拖动滑块演示正弦函数周期变化的交互课件。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.interactive_courseware"
+  }
+}

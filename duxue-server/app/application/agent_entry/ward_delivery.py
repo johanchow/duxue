@@ -3,14 +3,13 @@
 from time import perf_counter
 
 from app.application.agent_entry.ward_routing import WardRoute
+from app.application.ports.companion import WorkflowOutcome
 from app.application.services.tutoring.direct_reply import (
     allow_cropped_reply,
     has_protected_problem,
     standard_reply,
 )
-from app.application.ports.companion import WorkflowOutcome
 from app.infrastructure.ai.client import model_time_budget
-
 
 # The teaching loop reserves its last 5 s for review. Keep a separate 5 s
 # margin for persisting and returning the result within a 90 s request target.
@@ -22,6 +21,22 @@ def _dispatch_tutoring(dispatcher, invocation, started):
     remaining = WARD_MODEL_CUTOFF_SECONDS - (perf_counter() - started)
     with model_time_budget(max(0.0, min(TUTORING_MODEL_SECONDS, remaining))):
         return dispatcher.invoke(invocation)
+
+
+def direct_context_allowed(step, reads, content, images, keys, continuing, history_image_ref):
+    if not keys:
+        return history_image_ref == "none"
+    return reads.cropped and not continuing and allow_cropped_reply(step.answer, content, images, keys)
+
+
+def reviewed_direct_answer(step, reads, content, window, keys):
+    from app.application.gates.delivery import UNVERIFIED, approved_text
+
+    answer = step.answer or ""
+    if not keys and answer and not approved_text(answer, content, window):
+        reads.photo_ref = None
+        return UNVERIFIED
+    return answer
 
 
 def deliver_ward_turn(
@@ -82,23 +97,11 @@ def deliver_ward_turn(
         and not structured_command
         and not learner_action
         and not has_protected_problem(db, invocation)
-        and (attachment_keys or route.history_image_ref == "none")
-        and (
-            not attachment_keys
-            or (
-                reads.cropped
-                and not continuing
-                and allow_cropped_reply(main_agent_step.answer, content, route.images, attachment_keys)
-            )
-        )
+        and direct_context_allowed(main_agent_step, reads, content, route.images, attachment_keys,
+                                   continuing, route.history_image_ref)
     ):
-        from app.application.gates.delivery import UNVERIFIED, approved_text
-
         db.commit()
-        answer = main_agent_step.answer or ""
-        if not attachment_keys and answer and not approved_text(answer, content, route.window):
-            answer = UNVERIFIED
-            reads.photo_ref = None
+        answer = reviewed_direct_answer(main_agent_step, reads, content, route.window, attachment_keys)
         outcome = standard_reply(
             invocation,
             answer,

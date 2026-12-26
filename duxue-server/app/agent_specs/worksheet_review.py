@@ -2,18 +2,18 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 
 class WrittenSum(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid")
     number: int = Field(ge=1, le=100)
     expression: str = Field(min_length=1, max_length=120)
     submitted: str = Field(min_length=1, max_length=120)
 
 
 class ArithmeticPage(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="forbid")
     numbering: Literal["printed", "reading_order"] = "printed"
     total: int = Field(ge=1, le=100)
     written: list[WrittenSum] = Field(min_length=1, max_length=40)
@@ -21,7 +21,7 @@ class ArithmeticPage(BaseModel):
 
 
 class WrittenResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     number: int = Field(ge=1, le=100)
     task: str = Field(min_length=1, max_length=300)
     submitted: str = Field(min_length=1, max_length=300)
@@ -31,7 +31,13 @@ class WrittenResponse(BaseModel):
 
 class MixedPage(ArithmeticPage):
     written: list[WrittenSum] = Field(default_factory=list, max_length=40)
-    responses: list[WrittenResponse] = Field(min_length=1, max_length=40)
+    responses: list[WrittenResponse] = Field(default_factory=list, max_length=40)
+
+    @model_validator(mode="after")
+    def _require_any_submission(self):
+        if not self.written and not self.responses:
+            raise ValueError("written 和 responses 至少填写一项已作答内容")
+        return self
 
 
 class RowApproval(BaseModel):

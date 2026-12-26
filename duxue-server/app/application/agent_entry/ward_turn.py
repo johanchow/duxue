@@ -25,14 +25,14 @@ class WardReadResults:
     photo_ref: str | None = None
 
 
-def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None, reads=None):
+def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_skill=None, reads=None, runner_factory=TurnRunner):
     """Only read tools may run during routing. The coordinator owns all writes."""
     from app.agent_specs.education_workspace import MainAgentStep
     from app.application.services.workspace.education_workspace import (
         WorksheetSubmissionUnavailable,
     )
 
-    runner = TurnRunner(
+    runner = runner_factory(
         ToolContext(actor_id=owner, actor_role="ward", extras={"source_images": preloaded_images})
     )
     calls = []
@@ -84,16 +84,12 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                     action="respond", teaching_policy="homework", answer=reads.reviewed_page
                 )
                 return OrchestratorStep(action="respond", content=choice.action)
-            if len(choice.calls) == 1 and choice.calls[0].tool_id in {
-                "check_written_arithmetic",
-                "check_written_page",
-            }:
-                from app.agent_specs.worksheet_review import ArithmeticPage, MixedPage
+            if len(choice.calls) == 1 and choice.calls[0].tool_id == "check_written_page":
+                from app.agent_specs.worksheet_review import MixedPage
                 from app.application.gates.delivery import UNVERIFIED
 
                 if reads is not None and len(keys) == len(preloaded_images) == 1 and preloaded_images[0]:
-                    schema = MixedPage if choice.calls[0].tool_id == "check_written_page" else ArithmeticPage
-                    page = schema.model_validate(choice.calls[0].arguments)
+                    page = MixedPage.model_validate(choice.calls[0].arguments)
                 choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
                 return OrchestratorStep(action="respond", content=choice.action)
             return OrchestratorStep(action="call_tool", calls=choice.calls)

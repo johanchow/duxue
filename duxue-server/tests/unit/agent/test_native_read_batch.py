@@ -141,7 +141,7 @@ def test_numbered_worksheet_main_loop_one_approved_message(monkeypatch):
 
     tools = declarations(["math.compute", "image.inspect_crop"], worksheet=True)
     raw = call(
-        "check_written_arithmetic",
+        "check_written_page",
         total=15,
         unreadable=[14, 15],
         written=[
@@ -694,7 +694,7 @@ def test_worksheet_skill_route_does_not_restart_tutoring(monkeypatch, submit):
         sub_goal="核对",
     )
     request = call(
-        "check_written_arithmetic",
+        "check_written_page",
         total=1,
         written=[{"number": 1, "expression": "1+1", "submitted": "2"}],
     )
@@ -808,3 +808,130 @@ def test_parallel_reads_cannot_shadow_a_write_or_response():
         OrchestratorStep(action="call_tool", tool_id="artifact.create_or_revise", calls=calls)
     with pytest.raises(ValueError):
         OrchestratorStep(action="respond", calls=calls)
+
+
+def test_unified_check_written_page_accepts_arithmetic_or_responses_and_rejects_empty():
+    from app.infrastructure.ai.native_tools import NativeToolValidationError
+
+    tools = declarations(["math.compute", "image.inspect_crop"], worksheet=True)
+    names = [t["function"]["name"] for t in tools]
+    assert "check_written_page" in names
+    assert "check_written_arithmetic" not in names
+
+    # Arithmetic-only works with written[]
+    arith = call(
+        "check_written_page",
+        total=1,
+        written=[{"number": 1, "expression": "2+3", "submitted": "5"}],
+    )
+    assert decode_calls([arith], tools)[0].tool_id == "check_written_page"
+
+    # Non-arithmetic-only works with responses[]
+    lang = call(
+        "check_written_page",
+        total=1,
+        responses=[
+            {
+                "number": 1,
+                "task": "Plural of cat",
+                "submitted": "cats",
+                "verdict": "correct",
+                "basis": "regular plural",
+            }
+        ],
+    )
+    assert decode_calls([lang], tools)[0].tool_id == "check_written_page"
+
+    # Empty submission (neither written nor responses) raises NativeToolValidationError
+    empty = call("check_written_page", total=1)
+    with pytest.raises(NativeToolValidationError) as exc_info:
+        decode_calls([empty], tools)
+    assert exc_info.value.tool_name == "check_written_page"
+
+
+def test_native_tool_validation_error_retries_with_tool_guidance_and_required_choice(monkeypatch):
+    from app.agent_specs.definitions import use_definitions
+    from app.application.services.workspace import education_workspace as ws
+    from app.infrastructure.ai import components
+    from app.infrastructure.ai.native_tools import NativeToolValidationError
+    from tests.support.mathstage import _catalog
+
+    seen = []
+    valid_batch = ws.ReadBatch(
+        decode_calls(
+            [
+                call(
+                    "check_written_page",
+                    total=1,
+                    responses=[
+                        {
+                            "number": 1,
+                            "task": "Plural of cat",
+                            "submitted": "cats",
+                            "verdict": "correct",
+                            "basis": "ok",
+                        }
+                    ],
+                )
+            ],
+            declarations(["math.compute"], worksheet=True),
+        )
+    )
+
+    def fake_invoke(*, spec, user, **kwargs):
+        seen.append((spec, user))
+        if len(seen) == 1:
+            raise NativeToolValidationError("check_written_page", "responses.0.basis: required")
+        return valid_batch
+
+    monkeypatch.setattr(components, "invoke_json_component", fake_invoke)
+    with use_definitions(_catalog()):
+        result = ws.proposal(
+            "edu.main-agent",
+            {
+                "actor_role": "ward",
+                "message": "核对",
+                "general_tools": ["math.compute", "image.inspect_crop"],
+                "worksheet_submission": True,
+            },
+            images=["data:image/png;base64,AA=="],
+        )
+    assert result == valid_batch
+    assert len(seen) == 2
+    retry_spec, retry_user = seen[1]
+    assert retry_spec.native_tool_choice == "required"
+    retry_text = json.dumps(retry_user, ensure_ascii=False)
+    assert "check_written_page" in retry_text
+    assert "required_output_fields" not in retry_text
+
+
+def test_ward_worksheet_submission_hides_duplicate_worksheet_review_skill(monkeypatch):
+    from app.agent_specs.definitions import use_definitions
+    from app.application.services.workspace import education_workspace as ws
+    from tests.support.mathstage import _catalog
+
+    captured = []
+
+    def fake_proposal(unit, payload, images=None):
+        captured.append(payload)
+        return ws.MainAgentStep(
+            action="run_skill",
+            skill="edu.homework_tutoring",
+            teaching_policy="homework",
+            sub_goal="guide",
+        )
+
+    monkeypatch.setattr(ws, "proposal", fake_proposal)
+    with use_definitions(_catalog()):
+        ws.run_main_step(
+            content="核对整页作业",
+            keys=["page-1"],
+            role="ward",
+            owner="w",
+            tool_results=[],
+            preloaded_images=["data:image/png;base64,AA=="],
+        )
+    assert len(captured) == 1
+    skill_ids = [item["id"] for item in captured[0]["skills"]]
+    assert "edu.worksheet_review" not in skill_ids
+    assert captured[0]["worksheet_submission"] is True

@@ -697,13 +697,27 @@ def agent_step_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
                         span.set_attribute("langfuse.observation.metadata.reason_code", reason)
 
 
+_local_agent_tracer: ContextVar[trace.Tracer | None] = ContextVar("local_agent_tracer", default=None)
+
+
+@contextmanager
+def local_agent_tracer(tracer: trace.Tracer):
+    """Scope CLI span collection to this invocation and its copied read contexts."""
+    token = _local_agent_tracer.set(tracer)
+    try:
+        yield
+    finally:
+        _local_agent_tracer.reset(token)
+
+
 @contextmanager
 def edu_agent_span(kind: str, name: str, **attributes: Any) -> Iterator[Any]:
     """Structured span for EduAgentOrchestrator (turn/skill/tool/check) exported to Langfuse."""
     obs_types = {"policy": "span", "turn": "chain", "node": "chain", "skill": "chain", "tool": "tool", "check": "guardrail"}
     if kind not in obs_types:
         raise ValueError("unknown edu agent span kind")
-    with trace.get_tracer("duxue.agent").start_as_current_span(
+    tracer = _local_agent_tracer.get() or trace.get_tracer("duxue.agent")
+    with tracer.start_as_current_span(
         f"agent.{kind}",
         attributes={
             **_agent_context_attrs(),

@@ -1,6 +1,6 @@
 # Agent 运行配置入口
 
-单组件、只读工具和审核使用 [debug_unit](../../docs/technical/design-agent.md#独立调试与慢请求定位)。显式指定 `--snapshot` 只影响该次调试，不更改生产 API 或 Worker 的配置来源。
+单组件、只读工具、审核和最小 Agent Loop 使用 [debug_unit](../../docs/technical/design-agent.md#独立调试与慢请求定位)。显式指定 `--snapshot` 只影响该次调试，不更改生产 API 或 Worker 的配置来源。
 
 ## 配置维护与验收
 

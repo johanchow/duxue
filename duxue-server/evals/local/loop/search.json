@@ -1,0 +1,9 @@
+{
+  "message": "请联网检索中国国家航天局官网最近发布的探月消息，附上来源。",
+  "expect": {
+    "delivery": "direct",
+    "required_tools": [
+      "web.search"
+    ]
+  }
+}

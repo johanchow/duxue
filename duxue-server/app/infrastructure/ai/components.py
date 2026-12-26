@@ -68,6 +68,7 @@ class ComponentSpec:
     thinking_effort: Literal["off", "low", "medium", "high"] | None = None
     provider: str = "dashscope"
     native_tools: tuple[dict, ...] = ()
+    native_tool_choice: str | dict | None = None
 
     @property
     def overridable(self) -> bool:
@@ -292,12 +293,18 @@ def complete_json_chat(
     telemetry: dict[str, Any] | None = None,
     provider: str = "dashscope",
     native_tools: tuple = (),
+    native_tool_choice: str | dict | None = None,
 ) -> ChatCompletionResult:
     """Execute one structured JSON chat completion via the registered provider adapter."""
     from app.infrastructure.ai.providers import PROVIDERS
 
     return PROVIDERS.get(provider).complete_json_chat(
         **({"native_tools": native_tools} if native_tools else {}),
+        **(
+            {"native_tool_choice": native_tool_choice}
+            if native_tool_choice is not None
+            else {}
+        ),
         client=client,
         timeout=timeout,
         model=model,
@@ -565,6 +572,11 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
                 telemetry=telemetry,
                 provider=spec.provider,
                 **({"native_tools": spec.native_tools} if spec.native_tools else {}),
+                **(
+                    {"native_tool_choice": spec.native_tool_choice}
+                    if spec.native_tool_choice is not None
+                    else {}
+                ),
             )
             raw_seen = completion.raw_wire or completion.raw
             has_user_images = isinstance(user, list) and any(
@@ -730,6 +742,14 @@ def invoke_json_component(*, spec: ComponentSpec, user, client=None, settings_ob
         raise ModelGatewayError(error.gateway_code, outcome=error.outcome) from error
     except (ModelGatewayError, ModelTimeBudgetExceeded):
         raise
+    except ValueError as error:
+        from app.infrastructure.ai.native_tools import NativeToolValidationError
+
+        if isinstance(error, NativeToolValidationError):
+            telemetry_ref["outcome"] = "schema_error"
+            telemetry_ref["abrupt_detail"] = error.detail
+            raise
+        raise ModelGatewayError("model_transport_failed", outcome="api_error") from error
     except Exception as error:
         telemetry_ref["outcome"] = "api_error"
         if telemetry_ref.get("stream_completed") is None:

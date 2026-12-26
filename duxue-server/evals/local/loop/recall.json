@@ -1,0 +1,19 @@
+{
+  "message": "上一页是不是全部做对了？",
+  "previous": {
+    "window": [
+      {
+        "role": "assistant",
+        "content": "已核对两题。",
+        "worksheet_counts": [
+          2,
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "delivery": "recall"
+  }
+}

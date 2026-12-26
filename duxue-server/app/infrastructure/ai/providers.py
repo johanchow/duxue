@@ -51,6 +51,7 @@ class ProviderAdapter(Protocol):
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
         native_tools: tuple = (),
+        native_tool_choice: str | dict | None = None,
     ) -> Any: ...
 
 
@@ -158,6 +159,7 @@ class DashScopeAdapter:
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
         native_tools: tuple = (),
+        native_tool_choice: str | dict | None = None,
     ) -> Any:
         from app.infrastructure.ai import components as _components
         from app.infrastructure.ai.components import (
@@ -194,14 +196,23 @@ class DashScopeAdapter:
                     reasoning_effort=reasoning_effort,
                     thinking_effort=None,
                     telemetry=telemetry, native_tools=native_tools,
+                    native_tool_choice=native_tool_choice,
                 )
 
         if native_tools:
+            req_kwargs: dict[str, Any] = dict(
+                model=model,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                tools=list(native_tools),
+                extra_body={"enable_thinking": False},
+            )
+            if native_tool_choice is not None:
+                req_kwargs["tool_choice"] = native_tool_choice
             return _execute_openai_chat(
                 client=client, timeout=timeout, unwrap_fence=True, telemetry=telemetry,
-                request_kwargs=dict(model=model, messages=messages, temperature=temperature,
-                                    max_tokens=max_tokens, tools=list(native_tools),
-                                    extra_body={"enable_thinking": False}),
+                request_kwargs=req_kwargs,
             )
         use_stream = enable_thinking or max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD
         if not use_stream:
@@ -346,6 +357,7 @@ class BedrockAdapter:
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
         native_tools: tuple = (),
+        native_tool_choice: str | dict | None = None,
     ) -> Any:
         from app.infrastructure.ai import components as _components
         from app.infrastructure.ai.components import ChatCompletionResult
@@ -614,6 +626,7 @@ class OpenAICompatAdapter:
         thinking_effort: ThinkingEffort | None = None,
         telemetry: dict[str, Any] | None = None,
         native_tools: tuple = (),
+        native_tool_choice: str | dict | None = None,
     ) -> Any:
         from openai import OpenAI
 
@@ -649,6 +662,7 @@ class OpenAICompatAdapter:
                     reasoning_effort=reasoning_effort,
                     thinking_effort=None,
                     telemetry=telemetry, native_tools=native_tools,
+                    native_tool_choice=native_tool_choice,
                 )
 
         use_stream = max_tokens >= _LONG_OUTPUT_STREAM_THRESHOLD or (
@@ -662,6 +676,8 @@ class OpenAICompatAdapter:
         }
         if native_tools:
             request_kwargs["tools"] = list(native_tools)
+            if native_tool_choice is not None:
+                request_kwargs["tool_choice"] = native_tool_choice
             use_stream = False
         elif self.json_mode == "json_object":
             request_kwargs["response_format"] = {"type": "json_object"}
