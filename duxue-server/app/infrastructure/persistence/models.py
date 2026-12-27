@@ -1127,3 +1127,74 @@ class LiveTalkEvent(Base):
     content: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
+
+
+class CurriculumRelease(Base):
+    __tablename__ = "curriculum_releases"
+    release_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(40), primary_key=True)
+    checksum: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(24), default="published")
+    source_attribution: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CurriculumNode(Base):
+    __tablename__ = "curriculum_nodes"
+    __table_args__ = (
+        Index("ix_curriculum_nodes_subj_grade", "release_version", "subject", "grade_start", "grade_end"),
+        Index("ix_curriculum_nodes_parent", "release_version", "primary_parent_key"),
+    )
+    release_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(40), index=True)
+    level: Mapped[str] = mapped_column(String(24), index=True)
+    primary_parent_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    title: Mapped[str] = mapped_column(String(256))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    grade_start: Mapped[int] = mapped_column(Integer)
+    grade_end: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(24), default="active")
+    aliases: Mapped[list] = mapped_column(JSON, default=list)
+    standard_ref: Mapped[dict] = mapped_column(JSON, default=dict)
+    assessment_rubric: Mapped[dict] = mapped_column(JSON, default=dict)
+    redirect_keys: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class CurriculumRelation(Base):
+    __tablename__ = "curriculum_relations"
+    __table_args__ = (
+        Index("ix_curriculum_relations_target", "release_version", "target_key", "relation_type"),
+    )
+    release_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    target_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    relation_type: Mapped[str] = mapped_column(String(24), primary_key=True)
+    strength: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CurriculumMapping(Base):
+    __tablename__ = "curriculum_mappings"
+    __table_args__ = (
+        UniqueConstraint(
+            "release_version",
+            "edition",
+            "grade",
+            "term",
+            "unit_code",
+            "node_key",
+            name="uq_curriculum_mapping_entry",
+        ),
+        Index("ix_curriculum_mappings_lookup", "release_version", "edition", "grade", "term"),
+        Index("ix_curriculum_mappings_node", "release_version", "node_key"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    release_version: Mapped[str] = mapped_column(String(64))
+    edition: Mapped[str] = mapped_column(String(64))
+    grade: Mapped[int] = mapped_column(Integer)
+    term: Mapped[str] = mapped_column(String(16))
+    unit_code: Mapped[str] = mapped_column(String(80))
+    unit_title: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    node_key: Mapped[str] = mapped_column(String(160))
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
