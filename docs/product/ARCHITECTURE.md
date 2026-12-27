@@ -121,7 +121,8 @@
 | **主动专注挑战（Sprint）** | Ward | **轻量可选** | 口述只读确认、明确开启倒计时、触发专注态软守护；到时不等于作业完成 | [`prd-schedule.md`](prd-schedule.md) / [`domain-study.md`](../technical/domain-study.md) |
 | **晚间客观汇总报告、解题凭证与创作足迹** | Guardian / Coach | **L0/L1 必达交付** | 客观学习活动 + 独立解题凭证 + 好奇心与创作足迹（产品口径收口于首页 PRD） | [`prd-user.md §7.1`](prd-user.md#71-孩子首页晚间客观汇总报告直接呈现) / [`domain-evaluation.md`](../technical/domain-evaluation.md) |
 | **身份认证、家庭共管与设备绑定** | 共同能力 | **基础设施** | Guardian 邮箱验证码登录、共管邀请、Ward 绑定码、读学Eye 绑定 | [`prd-user.md`](prd-user.md) / [`design-app.md`](../technical/design-app.md) |
-| **孩子理解与三层记忆引擎** | 系统纯后端 | **基础设施** | 仅消费客观教学/行为事实与兴趣信号；支持成人端受权只读，严禁隐式写回 | [`prd-memory.md`](prd-memory.md) / [`domain-memory.md`](../technical/domain-memory.md) |
+| **公共 K–12 课标与知识图谱** | 全系统共享 | **基础设施** | 国家课标学科/概念/学习目标、先修依赖与教材映射，支撑备课、解题对齐与学情诊断 | [`domain-curriculum.md`](../technical/domain-curriculum.md) |
+| **孩子理解引擎（记忆与学情诊断）** | 系统纯后端 | **基础设施** | 四域严格隔离（学业/行为/兴趣/偏好）、客观轨迹与覆盖率、教学 Playbook；成人端显式受权只读，严禁隐式写回 | [`prd-memory.md`](prd-memory.md) / [`domain-memory.md`](../technical/domain-memory.md) |
 
 ### 4.2 产品与领域架构图
 
@@ -144,7 +145,7 @@ graph TB
         SUP["Behavior Analysis（桌面物理状态机）"]
         STUDY["Study（可选 Sprint 专注挑战 / HelpOffer）"]
         EVAL["Evaluation（晚间分口径实况单 · 解题凭证 · 创作足迹）"]
-        MEM["Memory（客观事实账本 · 长期画像 · 兴趣信号）"]
+        MEM["Memory（客观事实账本 · 学情轨迹 · 兴趣与教学 Playbook）"]
     end
 
     CAM -->|15s/帧直传 OSS| SUP
@@ -175,7 +176,8 @@ graph TB
 | **主动专注挑战（Sprint）** | [`prd-schedule.md`](prd-schedule.md) | [`domain-study.md`](../technical/domain-study.md) | **原 `Planning` 线上计划与任务池已退场**；仅保留轻量主动 Sprint 与 `HelpOffer` |
 | **学习观察与行为采集** | [`prd-supervise.md`](prd-supervise.md) | [`design-gateway.md`](../technical/design-gateway.md)<br/>[`domain-behavior.md`](../technical/domain-behavior.md) | Go 采集网关主链路已实现，现场长测待完成；云端增量观察按目标设计演进 |
 | **晚间客观汇总报告** | [`prd-user.md §7.1`](prd-user.md#71-孩子首页晚间客观汇总报告直接呈现) | [`domain-evaluation.md`](../technical/domain-evaluation.md) | **原 Ward `Reflection` 每日自述与独立 `prd-evaluate.md` 已移除**；聚焦分口径汇总实况单、独立解题凭证与新增创作足迹 |
-| **孩子理解与记忆系统** | [`prd-memory.md`](prd-memory.md) | [`domain-memory.md`](../technical/domain-memory.md) | **底座已落地**；新增自由创作 `Interest Signal` 与成人端受权只读边界 |
+| **公共 K–12 课标与知识图谱** | 见各教学/记忆 PRD | [`domain-curriculum.md`](../technical/domain-curriculum.md) | **目标设计已确认**；独立支撑域，首期试点初中数学单单元学习目标与先修闭环 |
+| **孩子理解与记忆系统** | [`prd-memory.md`](prd-memory.md) | [`domain-memory.md`](../technical/domain-memory.md) | **初代底座与口语偏好已落地**；目标升级为双通道账本、学习目标状态历史、Knowledge Wiki 与显式覆盖率诊断 |
 
 ---
 
