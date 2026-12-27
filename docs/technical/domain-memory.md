@@ -1,6 +1,6 @@
 # 读学系统 — Memory & Understanding Domain 设计
 
-> 状态：目标设计（v3.0 · 2026-12-27 · 已清理退场的 `Planning` 与 `SelfReview` 遗留设计，与公共 `Curriculum` 域解耦，采用「Evidence Ledger + Learner State/History + Knowledge Wiki」四层架构）
+> 状态：目标设计（v3.1 · 2026-12-27 · 补齐学习目标级 `EvidenceObservation`、拆分客观表现/模型推断/展示三层、`StateHistory` 计数快照、诊断假设与教学干预验证分级、Wiki 失效抑制与全量证据查询解耦）
 > 归属域：`Memory & Understanding`（Core Domain）
 > 关联：[DDD 系统级 Overview](ddd-overview.md) · [Curriculum 公共课标图谱](domain-curriculum.md) · [Conversation 与编排](domain-conversation.md) · [Tutoring Domain](domain-tutoring.md) · [ArtifactWorkspace Domain](domain-artifact-workspace.md) · [Evaluation Domain](domain-evaluation.md) · [服务端物理 Schema](design-server.md) · [记忆 PRD](../product/prd-memory.md)
 
@@ -90,19 +90,20 @@ flowchart LR
 
 | Aggregate Root | 一致性边界 | 业务职责 |
 |---|---|---|
-| `LearningEvidence` | 单条不可变客观事实记录；原子保证来源四元组唯一、主体/域合法及受控 `evidence_refs` | 唯一外部事实入账入口（Append-Only）；明确区分独立能力观测与教学干预过程，严禁更新或覆写历史事实 |
-| `WardObjectiveState` | 单个 `(ward_id, objective_id)` 的当前多维状态 + 对应的 `StateHistoryEntry` 演化历史追加 | 基于归属该目标的独立能力证据更新客观计数、掌握阶梯、证据充分度与最近核验时间；每次有意义的状态跃迁原子追加双时间轴演化记录，守卫“未观察不伪装掌握、单次作答不宣称稳定”不变量 |
-| `WardClaim` | 单个 `(owner_id, domain, claim_type, claim_key)` 的理解主张及其 `ClaimEvidenceLink`（支持/反证） | 管理典型错误认知（`misconception`）、有效教学干预（`intervention_playbook`）、专注行为节律（`behavior_rhythm`）、稳定兴趣主题（`interest_topic`）与显式偏好（`explicit_preference`）；守卫域隔离（`interest` 不可引用或写入 `academic`）、反证即时降级为 `challenged` 与版本化偏好撤回 |
+| `LearningEvidence` | 单条不可变客观事实记录及其学习目标级 `EvidenceObservation` 子项；原子保证来源四元组唯一、主体/域合法及受控 `evidence_refs` | 唯一外部事实入账入口（Append-Only）；支持一道综合题拆解为多个步骤级/LO 级观测（区分独立正确、提示后正确与未评价），严禁整题结果一刀切归因或覆写历史事实 |
+| `WardObjectiveState` | 单个 `(ward_id, objective_id)` 的当前客观表现、预留模型推断槽位 + 对应的 `StateHistoryEntry` 演化历史追加 | 基于归属该目标的 `EvidenceObservation` 维护纯客观计数、覆盖度与最近核验时间；每次有效观测更新原子追加带精简计数快照的双时间轴演化记录，守卫“客观表现与模型推断分离、未观察不伪装掌握”不变量 |
+| `WardClaim` | 单个 `(owner_id, domain, claim_type, claim_key)` 的理解主张及其 `ClaimEvidenceLink`（支持/反证） | 管理典型错误认知（`misconception`）、诊断假设（`diagnostic_hypothesis`，支持跨天证实/证伪生命周期）、教学干预效果（`intervention_playbook`，区分即时响应与后续独立验证）、专注行为节律（`behavior_rhythm`）、稳定兴趣主题（`interest_topic`）与显式偏好（`explicit_preference`）；守卫域隔离（`interest` 不可引用或写入 `academic`）、反证即时降级与版本化偏好撤回 |
 
 ### 2.3 Entity Inventory（域内共享）
 
 | Object | Kind | Identity | 行为与不变量职责 |
 |---|---|---|---|
-| `StateHistoryEntry` | Entity（归属 `WardObjectiveState`） | `history_id` | 记录状态跃迁的 `previous_tier → current_tier`、`effective_at`（实际发生时间）与 `recorded_at`（系统评估时间）、`supporting_evidence_ids`、`counter_evidence_ids`、`assessment_version` 与 `curriculum_version`；用于可靠回答跨月成长曲线并区分“学生进步”与“评估版本变更” |
+| `EvidenceObservation` | Entity（归属 `LearningEvidence`） | `(evidence_id, objective_id, step_ref)` | 记录综合题中单个学习目标的具体观测：`objective_id`、`step_ref`、`independence(independent\|guided\|unobserved)`、`outcome(correct\|incorrect\|partial)`、`dimension(independence\|understanding\|transfer\|retention)` 与可选 `misconception_code`；同一事件内不同 LO 独立归因，并作为未来知识追踪模型（BKT/PFA）的标准化输入契约 |
+| `StateHistoryEntry` | Entity（归属 `WardObjectiveState`） | `history_id` | 每次有效观测或评估变更时追加：记录 `effective_at`（实际发生时间）、`recorded_at`（系统评估时间）、`change_type(new_observation\|reassessment\|challenge)`、精简计数快照 `performance_snapshot`、`estimated_mastery_snapshot`、`trigger_evidence_ids`、`assessment_version` 与 `curriculum_version`；确保即便掌握档位未变（如独立完成率 `1/10 → 5/10`），同档位内的真实进步也能完整回溯 |
 | `ClaimEvidenceLink` | Entity（归属 `WardClaim`） | `(claim_id, learning_event_id, role)` | 维护 `support / counterevidence / ward_confirmation` 三类角色与去重；`academic` 类 Claim 严禁挂载 `domain=interest` 证据 |
-| `ObjectivePerformance` | Value Object | None | 记录分通道客观观测：`independent_success`、`independent_evaluated`、`with_hint_count`、`unresolved_count`、以及可选的 `explanation / transfer / retention` 观测计数；未评价的维度保持 `unobserved`，绝不计为失败 |
+| `ObservedPerformance` | Value Object | None | 纯客观表现统计：`independent(success/evaluated)`、`with_hint_count`、`unresolved_count`、以及可选的 `explanation / transfer / retention` 观测计数；未评价维度保持 `evaluated=0`，绝不计为失败 |
+| `EstimatedMastery` | Value Object | None | 算法推断层（与 `ObservedPerformance` 严格解耦）：`model_name`、`probability`、`status(uncalibrated\|calibrated)`、`parameter_version`；第一期无拟合数据时诚实保持 `model_name=null, status="uncalibrated"` |
 | `EvidenceCoverage` | Value Object | None | 记录 `distinct_days`、`distinct_tasks`、`last_verified_at`、`confidence(low\|medium\|high)` 与 `retention_status(fresh\|unverified)`；长期未观察只标 `unverified` 并记录间隔天数，不武断扣分 |
-| `AssessmentPolicyRef` | Value Object | None | 显式记录评估算法与版本号（如 `v0-evidence-rule`、`bkt-v1`），保证历史重算可审计 |
 
 ### 2.4 Aggregate Internal UML
 
@@ -116,39 +117,54 @@ classDiagram
         +source_four_tuple
         +occurred_at
         +channel
-        +objective_ids
         +payload
+    }
+    class EvidenceObservation {
+        +evidence_id
+        +objective_id
+        +step_ref
+        +dimension
+        +independence
+        +outcome
     }
     class WardObjectiveState {
         +ward_id
         +objective_id
         +curriculum_version
-        +mastery_tier
-        +confidence
-        +record_observation(evidence, policy)
-        +recompute_from_evidence(evidences, policy)
+        +state_version
+        +record_observation(obs, policy)
+        +recompute_from_observations(obs_list, policy)
     }
     class StateHistoryEntry {
         +history_id
         +effective_at
         +recorded_at
-        +previous_tier
-        +current_tier
+        +change_type
+        +performance_snapshot
+        +estimated_mastery_snapshot
         +assessment_version
-        +supporting_evidence_ids
+        +trigger_evidence_ids
     }
-    class ObjectivePerformance {
+    class ObservedPerformance {
         +independent_success
         +independent_evaluated
         +with_hint_count
         +unresolved_count
-        +understanding_obs
+        +explanation_obs
         +transfer_obs
+        +retention_obs
+    }
+    class EstimatedMastery {
+        +model_name
+        +probability
+        +status
+        +parameter_version
     }
     class EvidenceCoverage {
         +distinct_days
         +distinct_tasks
         +last_verified_at
+        +confidence
         +retention_status
     }
     class WardClaim {
@@ -168,8 +184,10 @@ classDiagram
         +role
         +linked_at
     }
+    LearningEvidence "1" *-- "0..*" EvidenceObservation
     WardObjectiveState "1" *-- "0..*" StateHistoryEntry
-    WardObjectiveState *-- ObjectivePerformance
+    WardObjectiveState *-- ObservedPerformance
+    WardObjectiveState *-- EstimatedMastery
     WardObjectiveState *-- EvidenceCoverage
     WardClaim "1" *-- "1..*" ClaimEvidenceLink
     StateHistoryEntry --> LearningEvidence : ID reference
@@ -178,9 +196,15 @@ classDiagram
 
 ### 2.5 Lifecycle State Diagram（`WardClaim` 状态机）
 
+普通理解主张（错因/行为/兴趣/教学干预）采用 `candidate → active → challenged / archived / expired`；诊断假设（`claim_type = diagnostic_hypothesis`）在同聚合内沿用受控生命周期 `candidate → under_review → supported | refuted | expired`，实现跨会话持续验证且避免重复追问已证伪假设。
+
 ```mermaid
 stateDiagram-v2
     [*] --> candidate : 受控客观证据入账
+    candidate --> under_review : 诊断假设进入对话待验证队列
+    under_review --> supported : 独立微验证证实
+    under_review --> refuted : 独立微验证证伪
+    under_review --> expired : 超期未获验证
     candidate --> active : 满足版本化 Policy 门槛（独立会话/无未处理反证）
     candidate --> expired : 样本不足且超窗口
     active --> challenged : 孩子纠正或新反证到达
@@ -191,25 +215,19 @@ stateDiagram-v2
     archived --> active : 再次出现同类客观证据
 ```
 
-### 2.6 掌握度评估两步走策略（Domain Service：`ObjectiveAssessmentService`）
+### 2.6 客观表现、模型推断与展示三层分离（Domain Service：`ObjectiveAssessmentService`）
 
-`ObjectiveAssessmentService` 是纯无状态 Domain Service，负责将归属某 `objective_id` 的独立能力证据转化为 `WardObjectiveState`。本域明确禁止三类不科学做法：**① 禁止把 `ProblemSolving` 的 `T0/T1/T2` AI 求解档位直接当作学生体感难度；② 禁止拍脑袋给提示行为设定任意加减分（如重提示直接扣分）；③ 禁止在无真实拟合数据时对外展示伪精确小数（如 87.2% 或 6.3/10 分）。**
+`ObjectiveAssessmentService` 是纯无状态 Domain Service，负责基于 `EvidenceObservation` 维护 `WardObjectiveState`。本域明确禁止三类不科学做法：**① 禁止把 `ProblemSolving` 的 `T0/T1/T2` AI 求解档位直接当作学生体感难度；② 禁止拍脑袋给提示行为设定任意加减分（如重提示直接扣分）；③ 禁止在第一期无真实拟合数据时自造未经校准的掌握度分数或含糊的经验等级。**
 
-展示层统一使用 **5 档客观掌握状态**，并强制同时附带 `evidence_confidence` 与 `last_verified_at`：
+为消除“客观统计”与“掌握推断”混为一谈，数据结构严格拆为三层：
 
-| `mastery_tier` | 展示名称 | 客观含义 |
-|---|---|---|
-| `unobserved` | 尚未观察 | 缺少有效独立能力证据 |
-| `struggling` | 存在困难 | 多次观察到可定位的独立尝试失败或典型错因 |
-| `guided` | 引导下完成 | 需提示推进，尚未形成稳定独立完成证据 |
-| `independent` | 独立完成 | 跨多个独立日期在常规同类任务中表现出稳定独立完成 |
-| `transferable` | 理解与迁移 | 除独立完成外，具备独立原理解释或变式/新情境迁移成功证据 |
+1. **`ObservedPerformance`（客观表现层 · 一等事实）**：忠实记录独立尝试成功/总评次数、提示辅助次数、未解决次数，以及可选的理解解释、变式迁移、延迟保持观察计数（配合 `EvidenceCoverage` 的 `distinct_days`、`distinct_tasks`、`last_verified_at`）。
+2. **`EstimatedMastery`（模型推断层 · 经校准才启用）**：
+   - **第一期（冷启动）**：诚实置为 `model_name = null, probability = null, status = "uncalibrated"`，不向用户伪造概率或经验分档；同时按 P0 契约完整采集学习目标级 `EvidenceObservation`，确保数据原生适配未来模型输入；
+   - **第二期（数据校准 · 离线评测驱动）**：待积累跨月、多学生的真实独立验证序列后，在独立 Memory 离线评测集上以时间切分回测对比 `历史基线 / Beta-Binomial / pyBKT / PFA / 遗忘扩展`，重点考核 **概率校准度（Calibration）** 与 **假掌握率（False Mastery Rate）**，仅当离线指标显著胜出后启用 `calibrated` 推断并写入 `assessment_version`。
+3. **`Presentation`（展示摘要层 · 只读派生）**：由确定性代码根据 `ObservedPerformance`（以及第二期已校准的 `EstimatedMastery`）生成清晰诚实的展示标签与事实描述（如“暂无观察证据 / 近期多次遇到困难 / 已观察到提示后完成 / 已有单次独立完成（样本尚少）/ 已在多个独立日期稳定独立完成”），**不同受众（学生/家长/教师）按权限分别呈现**。
 
-*注：仅有单次独立成功等稀疏样本时，最高标为 `independent` 且强制 `confidence = low`（说明“已有初步证据，待更多独立样本验证”）。*
-
-**算法演进采用务实两步走**：
-- **第一期（冷启动 · `v0-evidence-rule`）**：不强行套用未经拟合的概率参数，采用 100% 透明的确定性证据统计（独立成功率、跨天数、未解决反证与可选的理解/迁移观察）映射 5 档状态，同时把所有原始双通道证据完整存入 `learning_events`。
-- **第二期（数据校准 · 离线评测驱动）**：待积累足够规模的跨时间真实独立验证序列后，在独立 Memory 离线评测集上用时间切分回测对比 `历史基线 / Beta-Binomial / pyBKT / PFA / 遗忘扩展`，重点考核 **概率校准度（Calibration）** 与 **假掌握率（False Mastery Rate）**，只有离线指标显著胜出后才切换 `assessment_version` 并基于账本重算 `WardObjectiveState`。
+**教学干预效果（`intervention_playbook`）同样严格分级**：不在单次提示成功时直接宣称“某教法有效”，而是按 `WardClaim` 客观区分 `attempted`（尝试过）→ `immediate_response`（干预后有即时正向表现）→ `independent_validated`（后续独立变式验证成功）→ `repeated_support`（多次可比场景复现有效）或 `mixed`（效果矛盾）。
 
 ---
 
@@ -316,8 +334,9 @@ Knowledge Wiki 是 `Memory & Understanding` 的**核心编译读模型**（逻�
 |---|---|---|
 | `ReadWikiIndex(actor, owner_id)` | `Conversation` / `Tutoring` | 1 次主键查询返回 `INDEX.md` 摘要（最终一致），用于对话开场零成本建立全局地图 |
 | `OpenWikiPages(actor, owner_id, paths[], token_budget)` | `Tutoring` / 成人工作台 | Agent 按 `INDEX.md` 或页内 `[[links]]` 按需翻阅 1–3 个具体页面（如某知识点页 + `tutoring_playbook.md`），经角色裁切与预算控制返回 |
-| `QueryTopicWithEvidence(actor, owner_id, topic_or_query, include_evidence=False)` | 成人工作台 / `Evaluation` | **按特定主题检索全部**：支持路径前缀匹配（如 `academic/math/`）或经 `Curriculum.ResolveTopicAliases` + 轻量检索定位相关页及其邻居链接；`include_evidence=True` 时沿 `evidence_ids` 与 `ward_objective_state_history` 拉取**无热窗限制**的完整历史演化与客观证据链 |
-| `DiagnoseSubject(actor, ward_id, subject, grade=None, edition=None)` | 成人工作台 / `Tutoring` / `Evaluation` | **图谱 × 个人状态叠加诊断**：调用 `Curriculum.GetCurriculumSlice` 与 `ListPrerequisites`，结合 L2 `WardObjectiveState` 输出：① **目标覆盖率与未观察盲区**；② **优势表现区**；③ **薄弱项及其上游 `hard` 先修候选假设（Diagnostic Hypotheses）**；④ **配套有效 Playbook**。*严禁单凭 DAG 直接宣判根因；诊断假设交由 `Tutoring` 在自然答疑中通过最小微验证证实或证伪* |
+| `QueryTopicWithEvidence(actor, owner_id, topic_or_query, start_at=None, end_at=None, include_evidence=False)` | 成人工作台 / `Evaluation` | **结构化全量证据与主题检索**：通过 `Curriculum.ResolveTopicAliases` 或路径前缀定位目标，返回关联 Wiki 摘要；当需要**全量历史证据**或**跨月状态轨迹**时，**直接查询 L1 `evidence_observations + learning_events` 与 L2 `ward_objective_state_history`**（支持时间范围与分页），绝不依赖可能经过压缩的 Wiki 正文作为全量证据目录 |
+| `GetLearningTrajectory(actor, ward_id, objective_ids, start_at, end_at)` | 家长报告 / 教师工作台 | 基于 `ward_objective_state_history` 按 `effective_at` 返回 **As Known Then** 的跨月客观表现变化轨迹与对应 `trigger_evidence_ids`（算法升级后的全量重算口径归属离线批处理重放，不在第一期做实时重算引擎） |
+| `DiagnoseSubject(actor, ward_id, subject, grade=None, edition=None)` | 成人工作台 / `Tutoring` / `Evaluation` | **图谱 × 个人状态叠加诊断**：调用 `Curriculum.GetCurriculumSlice`（按唯一 LO 去重）与 `ListPrerequisites`，结合 L2 `WardObjectiveState` 与持久化诊断 `WardClaim` 输出：① **目标覆盖率与未观察盲区**；② **稳定客观表现优势区**；③ **薄弱项、已有 `under_review` 假设与基于 DAG 先修生成的新候选假设**；④ **分级验证过的 Playbook**。*成人调用严格只读；只有产生实际学生证据后，才更新诊断假设的证实/证伪状态* |
 | `ResolveContext(MemoryContextRequest)` | 既有 `ContextBuilder` / `Tutoring` | 向后兼容的最小受权 `MemoryBundle` 装配入口，逐步向 `INDEX.md` + `OpenWikiPages` 收敛 |
 
 **受众裁切规则（在 `MemoryFacade` 代码级强制）**：
@@ -339,7 +358,7 @@ Knowledge Wiki 是 `Memory & Understanding` 的**核心编译读模型**（逻�
 - 来源四元组（全局消费幂等键）：`source_type`、`source_id`、`event_type`、`source_version`
 - `occurred_at`、`source`（`ward | guardian | system | cam`）、`domain`（`academic | behavior | interest | preference`）
 - `channel`（`independent_performance | intervention_process | behavior_observation | explicit_preference | ward_challenge`）
-- `objective_ids`（可选，映射至 `Curriculum` 标准键；未命中允许为空或暂落待归一化队列，不阻塞入账）
+- `observations`（学习目标级观测数组：`[{ objective_id, step_ref, dimension, independence, outcome, misconception_code? }]`，一道综合题按学生实际展示的步骤独立归因；无法归一化时允许为空或暂落待归因队列，不阻塞入账）
 - `confidence`、`scope`、`payload`、`evidence_refs`、`visibility`（`ward | guardian | system`）
 
 **消费语义**：
@@ -402,12 +421,13 @@ class SubjectDiagnosisView(BaseModel):
 
 ### 6.2 Entity-Relationship Diagram（目标持久化结构）
 
-- 图源：本节 Mermaid（目标表共 **8 张**，零新增数据库/图库中间件；实际已迁移物理 Schema 以 [design-server.md](design-server.md) 为准）。
-- 写侧聚合表：`learning_events`、`ward_objective_states`、`ward_objective_state_history`、`ward_claims`、`ward_claim_evidences`；读侧编译表：`memory_wiki_pages`、`memory_wiki_revisions`；投递基础设施：`outbox_events`。
-- 跨域引用：`ward_id / owner_id` 与 `objective_id` 仅为 ID 引用，不跨 `Curriculum` 建强耦合写约束。
+- 图源：本节 Mermaid（目标表共 **9 张**，零新增数据库/图库中间件；实际已迁移物理 Schema 以 [design-server.md](design-server.md) 为准）。
+- 写侧聚合表：`learning_events`、`evidence_observations`、`ward_objective_states`、`ward_objective_state_history`、`ward_claims`、`ward_claim_evidences`；读侧编译表：`memory_wiki_pages`、`memory_wiki_revisions`；投递基础设施：`outbox_events`。
+- 跨域引用：`ward_id / owner_id` 与 `(curriculum_version, objective_id)` 仅为 ID 引用，不跨 `Curriculum` 建强耦合写约束。
 
 ```mermaid
 erDiagram
+    learning_events ||--o{ evidence_observations : "details per LO"
     learning_events ||--o{ ward_claim_evidences : "referenced by"
     ward_claims ||--o{ ward_claim_evidences : "owns"
     ward_objective_states ||--o{ ward_objective_state_history : "appends"
@@ -426,21 +446,33 @@ erDiagram
         timestamptz occurred_at
         varchar source
         float confidence
-        jsonb objective_ids
         jsonb payload
         jsonb evidence_refs
         varchar visibility
+    }
+    evidence_observations {
+        uuid id PK
+        uuid learning_event_id FK
+        uuid owner_id "IDX"
+        varchar objective_id "IDX (ref Curriculum)"
+        varchar curriculum_version
+        varchar step_ref
+        varchar dimension "independence|understanding|transfer|retention"
+        varchar independence "independent|guided|unobserved"
+        varchar outcome "correct|incorrect|partial"
+        varchar misconception_code
+        timestamptz occurred_at "IDX"
     }
     ward_objective_states {
         uuid id PK
         uuid ward_id "UQ"
         varchar objective_id "UQ (ref Curriculum)"
         varchar curriculum_version
-        varchar mastery_tier "unobserved|struggling|guided|independent|transferable"
-        varchar confidence "low|medium|high"
-        varchar assessment_version
-        jsonb performance
+        int state_version
+        jsonb observed_performance
+        jsonb estimated_mastery "model=null,status=uncalibrated in P0/P1"
         jsonb coverage
+        varchar presentation_summary
         timestamptz last_verified_at
         timestamptz updated_at
     }
@@ -451,22 +483,20 @@ erDiagram
         varchar objective_id
         timestamptz effective_at
         timestamptz recorded_at
-        varchar previous_tier
-        varchar current_tier
-        varchar change_type
+        varchar change_type "new_observation|reassessment|challenge"
         varchar assessment_version
         varchar curriculum_version
-        jsonb supporting_evidence_ids
-        jsonb counter_evidence_ids
-        jsonb reason_summary
+        jsonb performance_snapshot
+        jsonb estimated_mastery_snapshot
+        jsonb trigger_evidence_ids
     }
     ward_claims {
         uuid id PK
         uuid owner_id "UQ"
         varchar domain "UQ"
-        varchar claim_type "UQ"
+        varchar claim_type "UQ (misconception|diagnostic_hypothesis|intervention_playbook|behavior_rhythm|interest_topic|explicit_preference)"
         varchar claim_key "UQ"
-        varchar status "candidate|active|challenged|archived|expired"
+        varchar status "candidate|under_review|active|supported|refuted|challenged|archived|expired"
         text statement
         jsonb value
         float confidence
@@ -490,7 +520,9 @@ erDiagram
         jsonb frontmatter
         text markdown
         int version
+        int source_state_version
         boolean dirty
+        timestamptz invalidated_at
         timestamptz compiled_at
     }
     memory_wiki_revisions {
@@ -504,14 +536,15 @@ erDiagram
     }
 ```
 
-### 6.3 异步更新节奏与确定性 Wiki Lint 门禁
+### 6.3 异步更新节奏、失效抑制与确定性 Wiki Lint 门禁
 
-1. **实时快路径**：L1 事实入账 → 立即确定性更新 L2（`ward_objective_states` / `ward_claims`）→ 仅将受影响的目标页、对应学科 `_overview.md` 与 `INDEX.md` 标记为 `dirty = true`（显式偏好与反证挑战同步即时生效）。
-2. **异步整页重编译（Revision over Append）**：Worker 消费 `dirty` 队列，基于该页最新的 L2 结构化状态 + 关联有效证据**整页重写**（消除长期增量修补带来的文本腐化与前后矛盾），同时生成 unified diff 记入 `memory_wiki_revisions`。
-3. **夜间 Dream 低频整理**：只扫描当天残留的 `dirty` 页、处理跨页重复/消歧与刷新长期未验证项的 `retention_status`，不盲目重读无变化学生的全部历史证据。
-4. **提交前确定性 Wiki Lint 门禁**（线上不做同步 LLM 语义 Judge，避免成本与延迟膨胀；语义一致性核验放进离线抽样评测）：
+1. **实时快路径**：L1 事实及 `evidence_observations` 入账 → 立即确定性更新 L2（`ward_objective_states` / `ward_claims` 并递增 `state_version`）→ 标记受影响的目标页、对应学科 `_overview.md` 与 `INDEX.md` 为 `dirty = true`。
+2. **即时失效抑制（防陈旧/已否认结论泄露）**：当发生**学生否认错因（`ChallengeClaim`）、显式偏好撤回、原始证据更正或家长解绑**时，立即设置对应 Wiki 页的 `invalidated_at = now()`（或标记受影响 Claim 失效）。读取时若发现 `invalidated_at > compiled_at` 或 `source_state_version` 落后于安全版本，**严禁继续返回过期旧版 Wiki**，直接抑制被撤回条目或降级返回已授权的 L2 结构化状态。
+3. **异步整页重编译（Revision over Append）**：Worker 消费 `dirty` 队列，由代码直接渲染结构化 Frontmatter 与客观统计段落，仅让受限编译模型串联自然语言叙述与 Playbook 摘要，并写入 unified diff 至 `memory_wiki_revisions`。
+4. **夜间 Dream 低频整理**：只扫描当天残留的 `dirty` 页、处理跨页重复/消歧与刷新长期未验证项的 `retention_status`，不盲目重读无变化学生的全部历史证据。
+5. **提交前确定性 Wiki Lint 门禁**（核心数字与断言已由代码锁定，线上不增加同步/动态 LLM 语义 Judge；语义忠实度监控放进离线定期抽样评测）：
    - 正文与 Frontmatter 引用的每个 `evidence_id` 必须真实存在于同一 `owner_id` 且合法 `domain` 的 `learning_events` 中（物理阻断幻觉与 `interest → academic` 跨域污染）；
-   - Frontmatter 数值指标由代码直接注入，禁止编译模型篡改计数或掌握档位；
+   - Frontmatter 与结构化统计块由代码注入，禁止编译模型篡改计数或推断状态；
    - 校验页内链接合法性、篇幅上限与去人格/临床标签规则。
 
 ### 6.4 安全、数据治理、被遗忘权与离线评测
@@ -533,10 +566,10 @@ erDiagram
 
 | 阶段 | 建设范围 | 退出验收标准 |
 |---|---|---|
-| **P0 · 证据标准与旧债清理** | 对齐 `LearningFactRecorded.v1` 双通道字段（独立尝试 vs 提示过程）与 `CreationFootprintRecorded.v1`；清理退场的 `Planning/SelfReview` 遗留字段与固定空摘要 | 答疑结算与自由创作能准确分通道、分域入账，零跨域污染 |
-| **P1 · 单元级闭环验证** | 对接 `Curriculum` 首个试点单元（初中数学 30–50 个 LO），落地 `ward_objective_states` + `ward_objective_state_history` 与 `v0-evidence-rule` | 能准确区分已观察/困难/引导/独立/未观察，并能回溯跨月状态变化与证据原因 |
-| **P2 · Knowledge Wiki 与学科总结** | 落地 `memory_wiki_pages` / `revisions`、`INDEX.md` + 学科 `_overview.md` + 教学 Playbook、确定性 Lint 门禁与导航式查询 | 答疑开场读 `INDEX.md` 并按需翻页，下一次启发能真实利用历史错因与有效教法 |
-| **P3 · 诊断验证与模型评测** | 接入 `DiagnoseSubject` 候选假设 + 对话内最小微验证；积累独立验证序列后建离线评测集对比 `pyBKT / PFA / 遗忘模型` | 离线回测校准度与假掌握率优于基线后切换 `assessment_version` |
+| **P0 · 证据标准与旧债清理** | 落地 `EvidenceObservation` 学习目标级归因与双通道 `LearningFactRecorded.v1`（对齐未来知识追踪数据输入契约）、`CreationFootprintRecorded.v1`；清理退场的 `Planning/SelfReview` 遗留字段与固定空摘要 | 综合题各步骤能按 LO 独立归因，自由创作零跨域污染 |
+| **P1 · 单元级闭环验证** | 对接 `Curriculum` 首个试点单元（初中数学 30–50 个 LO），落地 `ward_objective_states`（拆 `observed_performance / estimated_mastery=uncalibrated / presentation`）+ `ward_objective_state_history` 计数快照 | 能如实输出客观表现、覆盖率、未观察盲区与跨月同档位进步轨迹 |
+| **P2 · Knowledge Wiki、诊断闭环与干预分级** | 落地 `memory_wiki_pages`（含 `invalidated_at` 失效抑制）/ `revisions`、`INDEX.md` + 学科 `_overview.md` + Playbook、持久化诊断假设生命周期与确定性 Lint 门禁 | 答疑开场读 `INDEX.md` 并按需翻页，反证立即抑制过期 Wiki，诊断假设跨会话可验证 |
+| **P3 · 模型离线评测与校准启用** | 攒够跨月独立验证序列后建离线回测集对比 `pyBKT / PFA / 遗忘模型`；校准度与假掌握率优于基线后再将 `estimated_mastery.status` 切换为 `calibrated` | 离线回测指标达标且全量重算可审计 |
 
 ---
 
@@ -548,20 +581,25 @@ When Memory 消费这些事件并重编译 Wiki
 Then 仅更新 domain=interest 下的 WardClaim 与 interest/ 页面
 And academic 下的 WardObjectiveState 与物理学科 _overview.md 写入次数为 0
 
-Given 某道数学综合题中 Ward 首次独立尝试失败，经 AI 轻提示后完成并独立做对一道变式
+Given 一道二次函数综合题涉及 4 个 LO，Ward 前 3 步独立正确、仅第 4 步（定义域最值）首次独立失败并在 AI 提示后完成且随后独立做对变式
 When Tutoring 发布对应客观事实并经 Memory 消费
-Then 独立能力通道记录首次独立失败与变式独立成功，不给提示行为施加固定扣分
-And 教学干预通道记录该提示方式有效，供 Playbook 编译引用
+Then EvidenceObservation 分别记录前 3 个 LO 为 independent+correct，第 4 个 LO 为首次 independent+incorrect 与后续变式 independent+correct，不误伤前 3 个 LO
+And 教学干预通道将该提示记录为 immediate_response / independent_validated（而非单次即定性为长期有效 Playbook）
 
 Given Ward 仅向读学求助了 4 道二次函数难题（单元共 8 个 LO，其余 4 个未观察）
 When 教师或家长调用 DiagnoseSubject 查询二次函数诊断
 Then 返回显式覆盖率 4/8 并列出 4 个未观察盲区
 And 结合 Curriculum DAG 仅生成候选诊断假设（如“是否卡在配方法或定义域”），不直接断言整科薄弱
 
-Given Ward 的配方法 LO 在 9 月为 struggling、11 月提升为 independent、12 月提升为 transferable
-When 家长查询近三个月学习轨迹与变化原因
-Then 系统从 ward_objective_state_history 按 effective_at 返回完整跃迁时间线与对应 supporting_evidence_ids
-And 不会因期间 Wiki 文案重编译而产生虚假能力变化记录
+Given Ward 连续 3 个月在配方法上的独立完成表现从 1/10 提升至 3/10 再至 5/10（尚未达到更高展示阶段）
+When 家长调用 GetLearningTrajectory 查询近三个月学习轨迹
+Then 系统从 ward_objective_state_history 的计数快照按 effective_at 返回 3 个月清晰上升轨迹与对应 trigger_evidence_ids
+And 不会因未发生档位跃迁而遗漏进步，也不会因 Wiki 重编译产生虚假变化
+
+Given Ward 刚刚在界面否认了某条错误认知（ChallengeClaim），而随后异步 Wiki 编译因 Lint 失败未能发布新版
+When 下一次对话经 MemoryFacade 读取该页 Wiki
+Then 系统检测到 invalidated_at > compiled_at，立即抑制该已否认结论或降级返回已授权 L2 结构化状态
+And 绝不继续向 Agent 暴露已失效的旧版 Wiki 结论
 
 Given Wiki 编译器产出的 academic/math 页面草稿中错误引用了一条 domain=interest 的 evidence_id
 When 提交经过 Deterministic Wiki Lint Gate

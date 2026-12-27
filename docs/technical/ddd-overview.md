@@ -109,7 +109,7 @@ flowchart LR
 | `GetTutoringEvidence`（目标扩展） | Tutoring → Evaluation | 引导、实际尝试、核验范围和来源版本，见[教学证据](domain-tutoring.md#guardian-逐题推导记录查询) |
 | `GetProblemDossier` / 无状态求解核验 | ProblemSolving → Tutoring / EduAgent | 私有解投影与置信度；Ward 侧永不解除答案保护 |
 | `GetNode` / `ListPrerequisites` / `GetCurriculumSlice` / `ResolveTopicAliases`（目标） | Curriculum → ProblemSolving / Tutoring / ArtifactWorkspace / Memory / Evaluation | 公共课标知识节点、先修 DAG、教材切片与别名归一化；纯公共只读，无个人数据 |
-| `MemoryBundle` / `ReadWikiIndex` / `OpenWikiPages` / `DiagnoseSubject` | Memory → Tutoring / Evaluation / 成人工作台（显式受权只读） | 校验 `verify_ward_access`；输出显式覆盖率与候选诊断假设；成人工作台只读不写回 |
+| `MemoryBundle` / `ReadWikiIndex` / `OpenWikiPages` / `GetLearningTrajectory` / `DiagnoseSubject` | Memory → Tutoring / Evaluation / 成人工作台（显式受权只读） | 校验 `verify_ward_access`；全量证据与轨迹直查 L1/L2；输出显式覆盖率与候选诊断假设；成人工作台只读不写回 |
 | `GetRecentReportSummary`（目标） | Evaluation → 成人工作台（显式受权只读） | 仅在显式关联绑定 Ward 时返回摘要，不反写历史报告 |
 
 ## 五、Layered Architecture Map
@@ -153,7 +153,7 @@ API 负责协议接入，不操作 ORM。Domain 不调用模型、数据库或�
 | Tutoring | [domain-tutoring](domain-tutoring.md) | Ward 作业受保护教学、配图/表达与微验证；作为通用 Agent 强护栏 Skill 保留复用 |
 | ArtifactWorkspace | [domain-artifact-workspace](domain-artifact-workspace.md) | `EduArtifact` 多形态产物（泛化既有 `MentorCourseware` 基线）、版本链、Patch 修订、保存与 `MathStage` 隔离渲染 |
 | Evaluation | [domain-evaluation](domain-evaluation.md) | `SelfReview` 退场；聚焦晚间分口径汇总报告、解题凭证与创作足迹 |
-| Memory & Understanding | [domain-memory](domain-memory.md) | 目标设计 v3.0：L1 双通道账本、L2 目标状态与双时间轴历史、L3 Knowledge Wiki 读模型、L4 导航查询与诊断假设；初代底座与口语偏好已落地 |
-| Curriculum | [domain-curriculum](domain-curriculum.md) | 目标设计 v1.0：公共 K–12 课标 `Subject → Concept → LO`、先修 DAG、教材映射与版本演进（首期试点初中数学单单元） |
+| Memory & Understanding | [domain-memory](domain-memory.md) | 目标设计 v3.1：L1 双通道账本与 LO 级 `EvidenceObservation`、L2 客观表现/推断/演化快照、L3 Knowledge Wiki（含失效抑制）、L4 导航查询与诊断假设；初代底座与口语偏好已落地 |
+| Curriculum | [domain-curriculum](domain-curriculum.md) | 目标设计 v1.1：不可变版本快照、`Subject → Concept → LO`（支持多对多 `assesses`）、`requires` 先修 DAG 与版本化教材映射（首期试点初中数学单单元） |
 | Conversation（原 Companion） | [domain-conversation](domain-conversation.md) | `1:N` 多对话与实时对谈（`ConversationThread` / `LiveTalkSession` / `AgentRun` / 交互信封）+ Application 层 `EduAgentOrchestrator` 与代码级 `RolePolicy` |
 | Identity & Relationship | [design-server](design-server.md) | 沿用既有身份/关系/授权，演进支持 `teacher` 角色独立使用工作台 |

@@ -1,6 +1,6 @@
 # 读学系统 — Curriculum（公共课标与知识图谱）Domain 设计
 
-> 状态：目标设计（v1.0 · 2026-12-27）
+> 状态：目标设计（v1.1 · 2026-12-27 · 补齐不可变版本联合主键、`Concept ↔ LO` 多对多关系表及拆分回账本重归因规则）
 > 归属域：`Curriculum`（Supporting Domain）
 > 关联：[DDD 系统级 Overview](ddd-overview.md) · [Memory & Understanding Domain](domain-memory.md) · [ProblemSolving Domain](domain-problem-solving.md) · [Tutoring Domain](domain-tutoring.md) · [ArtifactWorkspace Domain](domain-artifact-workspace.md) · [Evaluation Domain](domain-evaluation.md)
 
@@ -39,7 +39,7 @@ flowchart LR
 | **CurriculumNode** | 公共知识体系中的稳定节点 | 通过 `level` 统一表达三级结构：`subject`（学科）→ `concept`（知识概念）→ `objective`（学习目标 LO） |
 | **Learning Objective (LO)** | 可观察、可评价的原子学习目标 | 拆分原则：**当两个能力可独立掌握、独立出错、且需要不同教学干预时拆分**；个人掌握状态主要挂在 LO 上 |
 | **topic_key / node_key** | 语义稳定的全局唯一标识（**不含年级和教材版本**） | 如 `math.algebra.quadratic.complete_square`；支持跨学段螺旋上升与多教材复用 |
-| **Prerequisite Edge** | 先修依赖有向边（DAG） | 区分 `hard`（硬依赖：缺前置难以掌握）与 `soft`（软依赖：有帮助但非阻断），附教研理由 |
+| **Prerequisite / Relation Edge** | 节点间语义关系边（`curriculum_relations`） | 支持多类关系：`requires`（先修依赖，区分 `hard` / `soft`，严格校验 DAG 无环）、`assesses`（Learning Objective 与多个 Concept 多对多关联）、`related_to`（横向知识关联） |
 | **TextbookMapping** | 教材版本与学段章节视图映射 | 将 `(edition, grade, term, unit)` 映射到标准 `node_key`，换教材不影响知识节点本身 |
 | **AssessmentRubric** | 源自课标学业质量标准的达标描述 | 说明“何种独立表现算达成、何种任务可验迁移、典型误区有哪些”，供教研、解题核验与诊断参考 |
 | **CurriculumRelease** | 公共图谱的不可变发布版本 | 管理版本升级及节点的拆分/合并重定向（`deprecated_by / split_into`），保证历史证据可回溯 |
@@ -58,10 +58,10 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    CR["CurriculumRelease<br/>(Aggregate Root)"] -->|原子校验并发布| CN["CurriculumNode<br/>(Entity)"]
-    CR -->|原子校验无环性| CE["PrerequisiteEdge<br/>(Value Object)"]
-    CR -->|原子校验目标存在| TM["TextbookMapping<br/>(Value Object)"]
-    CR -.->|发布后提供只读查询| Q["Curriculum Query Store<br/>(Published Language)"]
+    CR["CurriculumRelease<br/>(Aggregate Root)"] -->|原子校验并发布| CN["CurriculumNode<br/>(Entity · release_version+node_key)"]
+    CR -->|原子校验 requires 无环性| CE["CurriculumRelation<br/>(Value Object · requires/assesses/related_to)"]
+    CR -->|原子校验目标存在| TM["TextbookMapping<br/>(Value Object · release_version)"]
+    CR -.->|发布后提供版本化只读查询| Q["Curriculum Query Store<br/>(Published Language)"]
 ```
 
 ### 2.2 Aggregate Root Summary
@@ -70,15 +70,15 @@ flowchart LR
 
 | Aggregate Root | 一致性边界 | 业务职责 |
 |---|---|---|
-| `CurriculumRelease` | 单次课标版本发布内的全部节点、先修边、教材映射与节点演进重定向原子校验并提交 | 守卫核心不变量：① **先修边集合严格构成 DAG（无环）**；② 稳定 `node_key` 不可复用，废弃节点必须声明 `replaced_by` 或 `split_into` 目标且目标有效；③ `objective` 节点必须归属有效父 `concept` 并标注课标来源；④ 教材映射引用的 `node_key` 必须处于活跃态 |
+| `CurriculumRelease` | 单次不可变课标版本发布内的全部节点、关系边、教材映射与节点演进重定向原子校验并提交 | 守卫核心不变量：① **`relation_type = requires` 的先修边集合严格构成 DAG（无环）**（不要求 `related_to` 等非先修边无环）；② 历史发布版本不可被覆盖，稳定 `node_key` 不可复用，废弃节点必须声明 `redirect_keys` 且目标有效；③ `objective` 节点须指定 `primary_parent` 供目录导航，并允许通过 `assesses` 关联多个 Concept；④ 教材映射引用的 `node_key` 必须处于同版本活跃态 |
 
 ### 2.3 Entity Inventory（域内共享）
 
 | Object | Kind | Identity | 行为与不变量职责 |
 |---|---|---|---|
-| `CurriculumNode` | Entity（由 `CurriculumRelease` 管控生命周期） | `node_key`（全局稳定，不含年级） | 承载 `level(subject\|concept\|objective)`、`subject`、`parent_key`、`title`、`grade_band`、`status(active\|deprecated)`、`aliases`、`learning_objectives`、`assessment_rubric` 与 `redirect_keys`；`deprecated` 节点不可新增先修边 |
-| `PrerequisiteEdge` | Value Object | None（按 `(prerequisite_key, target_key)` 比较） | 表达先修依赖方向、`strength(hard\|soft)` 与 `reason`；禁止自环，同版本内全图边集不得成环 |
-| `TextbookMapping` | Value Object | None（按 `(edition, grade, term, unit_code, node_key)` 比较） | 将地区/出版社教材目录（如人教版九上第二十二章）映射到活跃 `CurriculumNode` |
+| `CurriculumNode` | Entity（由 `CurriculumRelease` 管控版本快照） | `(release_version, node_key)`（`node_key` 跨版本稳定且不含年级） | 承载 `level(subject\|concept\|objective)`、`subject`、`primary_parent_key`（主目录归属）、`title`、`grade_band`、`status(active\|deprecated)`、`aliases`、`learning_objectives`、`assessment_rubric` 与 `redirect_keys`；`deprecated` 节点不可新增先修边 |
+| `CurriculumRelation` | Value Object | None（按 `(release_version, source_key, target_key, relation_type)` 比较） | 统一表达 `requires`（先修依赖，带 `strength: hard\|soft`）、`assesses`（LO 关联多个 Concept）与 `related_to`（横向关联）及 `reason`；禁止自环，`requires` 子图严禁成环 |
+| `TextbookMapping` | Value Object | None（按 `(release_version, edition, grade, term, unit_code, node_key)` 比较） | 将地区/出版社教材目录（如人教版九上第二十二章）版本化映射到活跃 `CurriculumNode` |
 | `StandardRef` | Value Object | None | 记录法定课标出处（如 `义务教育数学课程标准 2022 · 第四学段/数与代数/函数`），保证每条学习目标可溯源 |
 
 ### 2.4 Aggregate Internal UML
@@ -89,27 +89,31 @@ classDiagram
         +release_version
         +subject
         +status
-        +validate_dag()
+        +validate_requires_dag()
         +validate_redirects()
         +publish()
     }
     class CurriculumNode {
+        +release_version
         +node_key
         +level
-        +parent_key
+        +primary_parent_key
         +title
         +grade_band
         +status
         +aliases
         +redirect_keys
     }
-    class PrerequisiteEdge {
-        +prerequisite_key
+    class CurriculumRelation {
+        +release_version
+        +source_key
         +target_key
+        +relation_type
         +strength
         +reason
     }
     class TextbookMapping {
+        +release_version
         +edition
         +grade
         +term
@@ -122,17 +126,20 @@ classDiagram
         +section_path
     }
     CurriculumRelease "1" *-- "1..*" CurriculumNode
-    CurriculumRelease "1" *-- "0..*" PrerequisiteEdge
+    CurriculumRelease "1" *-- "0..*" CurriculumRelation
     CurriculumRelease "1" *-- "0..*" TextbookMapping
     CurriculumNode *-- StandardRef
 ```
 
 ### 2.5 节点生命周期与版本演进规则
 
-`CurriculumNode` 仅有两态：`active → deprecated`。
-- **禁止物理删除已发布节点**：因下游 `Memory` 的历史证据与演化记录可能长期引用旧 `node_key`；
-- **修订文案、增补别名、调整教材映射**：小版本直接更新，不影响下游引用；
-- **知识点拆分或合并**：将旧节点置为 `deprecated`，在 `redirect_keys` 中明确指向新节点集合（1→N 拆分或 N→1 合并），由版本发布校验闭环；下游 `Memory` 读取或离线重算时通过 `ResolveNodeRedirect` 透明解析，绝不丢失历史证据。
+`CurriculumNode` 仅有两态：`active → deprecated`，且**不同 `release_version` 的快照在数据库中物理共存、互不覆盖**。
+- **禁止物理删除已发布版本或节点**：因下游 `Memory` 的历史证据与演化记录长期引用当时的 `(curriculum_version, objective_id)`，必须保证可按原版本恢复当时的达标标准与教材映射；
+- **修订文案、增补别名、调整教材映射**：发布新版本快照，默认查询切至最新版，历史回放按原 `release_version` 查询；
+- **知识点拆分或合并（重要红线）**：
+  - 将旧节点在新版本置为 `deprecated` 并在 `redirect_keys` 中声明 1→N 拆分或 N→1 合并映射；
+  - **拆分绝不直接继承原掌握状态**：例如旧目标 `二次函数综合应用` 拆分为 `实际建模` 与 `定义域分析` 后，下游 `Memory` 不可直接把原掌握结论复制给两个新目标，而必须回到 L1 历史证据重新归因（有充分证据的新目标更新状态，无证据的保持 `unobserved`）；
+  - **覆盖率去重**：因 LO 允许通过 `assesses` 关联多个 Concept，计算学科覆盖率时必须按唯一 `node_key` 去重计数。
 
 ---
 
@@ -172,18 +179,19 @@ class PublishCurriculumReleaseInput(BaseModel):
 
 | Query | 消费者 | 用途与返回内容 | 新鲜度 |
 |---|---|---|---|
-| `GetNode(node_key, follow_redirect=True)` | 全消费域 | 按稳定键读取节点详情、达标标准、课标来源及当前有效键（已废弃节点自动附带重定向目标） | 强一致 |
-| `ListPrerequisites(node_key, max_depth=2, strength=None)` | `Memory`、`Tutoring` | 通过 DAG 向上游递归查询 1–N 跳先修依赖节点与依赖理由（`hard` / `soft`），用于生成诊断候选假设 | 强一致 |
-| `GetCurriculumSlice(subject, grade_band=None, edition=None, grade=None, term=None)` | `Memory`、`ArtifactWorkspace`、`Evaluation` | 返回指定学科/学段或教材单元下的 `Concept → Learning Objective` 树结构，用于计算覆盖率与辅助备课 | 强一致 |
-| `ResolveTopicAliases(query_text, subject=None, limit=5)` | `Memory`、`ProblemSolving`、`Tutoring` | 结合别名精确匹配与轻量语义相似度，将自然语言题干或口语表述归一化为候选标准 `node_key` 列表（附置信度；无高置信命中允许返回空，不强制硬匹配） | 强一致 |
-| `ListObjectivesByConcept(concept_key)` | `Memory`、`ArtifactWorkspace` | 获取某知识概念下的全部活跃 `Learning Objective`，支撑 Concept 级聚合汇总 | 强一致 |
+| `GetNode(node_key, release_version=None, follow_redirect=True)` | 全消费域 | 按稳定键读取指定版本（默认最新版）节点详情、达标标准、课标来源及重定向目标；支持历史证据按原版本还原当时标准 | 强一致 |
+| `ListPrerequisites(node_key, release_version=None, max_depth=2, strength=None)` | `Memory`、`Tutoring` | 沿 `relation_type = requires` 向上游递归查询 1–N 跳先修依赖节点与依赖理由（`hard` / `soft`），用于生成诊断候选假设 | 强一致 |
+| `GetCurriculumSlice(subject, release_version=None, grade_band=None, edition=None, grade=None, term=None)` | `Memory`、`ArtifactWorkspace`、`Evaluation` | 返回指定版本及学科/学段或教材单元下的 `Concept → Learning Objective` 树结构（含唯一 LO 去重集合），用于计算覆盖率与辅助备课 | 强一致 |
+| `ResolveTopicAliases(query_text, subject=None, release_version=None, limit=5)` | `Memory`、`ProblemSolving`、`Tutoring` | 结合别名精确匹配与轻量语义相似度，将自然语言题干或口语表述归一化为候选标准 `node_key` 列表（附置信度；无高置信命中允许返回空，不强制硬匹配） | 强一致 |
+| `ListObjectivesByConcept(concept_key, release_version=None)` | `Memory`、`ArtifactWorkspace` | 获取某知识概念下全部关联的活跃 `Learning Objective`（包含主目录归属与 `assesses` 多对多关联） | 强一致 |
 
 ```python
 class CurriculumSliceQuery(BaseModel):
     subject: str
+    release_version: str | None = None  # 默认使用该学科最新已发布版本
     grade_band: Literal["primary", "junior_high", "senior_high"] | None = None
-    edition: str | None = None      # 如 "renjiao" / "beishida"
-    grade: int | None = None        # 1..12
+    edition: str | None = None          # 如 "renjiao" / "beishida"
+    grade: int | None = None            # 1..12
     term: Literal["fall", "spring"] | None = None
 ```
 
@@ -195,13 +203,25 @@ class CurriculumSliceQuery(BaseModel):
 
 ```python
 class CurriculumQueryPort(Protocol):
-    def get_node(self, node_key: str, *, follow_redirect: bool = True) -> CurriculumNodeView | None: ...
+    def get_node(
+        self, node_key: str, *, release_version: str | None = None, follow_redirect: bool = True
+    ) -> CurriculumNodeView | None: ...
     def list_prerequisites(
-        self, node_key: str, *, max_depth: int = 2, strength: Literal["hard", "soft"] | None = None
-    ) -> list[PrerequisiteEdgeView]: ...
+        self,
+        node_key: str,
+        *,
+        release_version: str | None = None,
+        max_depth: int = 2,
+        strength: Literal["hard", "soft"] | None = None,
+    ) -> list[CurriculumRelationView]: ...
     def get_curriculum_slice(self, query: CurriculumSliceQuery) -> CurriculumSliceView: ...
     def resolve_topic_aliases(
-        self, query_text: str, *, subject: str | None = None, limit: int = 5
+        self,
+        query_text: str,
+        *,
+        subject: str | None = None,
+        release_version: str | None = None,
+        limit: int = 5,
     ) -> list[TopicAliasMatch]: ...
 ```
 
@@ -223,51 +243,55 @@ class CurriculumQueryPort(Protocol):
 ### 6.2 Entity-Relationship Diagram
 
 - 图源：本节 Mermaid（目标持久化结构，待迁移落地后同步至 [design-server.md](design-server.md)）。
-- 本域拥有 **4 张表**：`curriculum_releases`（发布元信息与聚合根持久化）、`curriculum_nodes`、`curriculum_edges`、`curriculum_mappings`。无跨表外键指向其他域。
+- 本域拥有 **4 张表**：`curriculum_releases`、`curriculum_nodes`、`curriculum_relations`、`curriculum_mappings`；全部采用 `release_version` 参与联合主键，确保历史发布快照物理不可变、可完整还原。无跨表外键指向其他域。
 
 ```mermaid
 erDiagram
-    curriculum_releases ||--o{ curriculum_nodes : "publishes (subject, release_version)"
-    curriculum_nodes ||--o{ curriculum_edges : "prerequisite_key"
-    curriculum_nodes ||--o{ curriculum_edges : "target_key"
+    curriculum_releases ||--o{ curriculum_nodes : "publishes (release_version)"
+    curriculum_releases ||--o{ curriculum_relations : "publishes (release_version)"
+    curriculum_releases ||--o{ curriculum_mappings : "publishes (release_version)"
+    curriculum_nodes ||--o{ curriculum_relations : "source_key"
+    curriculum_nodes ||--o{ curriculum_relations : "target_key"
     curriculum_nodes ||--o{ curriculum_mappings : "node_key"
 
     curriculum_releases {
         varchar release_version PK
         varchar subject PK
         varchar checksum
-        varchar status
+        varchar status "published|superseded"
         timestamptz published_at
     }
     curriculum_nodes {
+        varchar release_version PK, FK
         varchar node_key PK
         varchar subject
         varchar level "subject|concept|objective"
-        varchar parent_key FK
+        varchar primary_parent_key
         varchar title
         varchar grade_band
         varchar status "active|deprecated"
-        varchar release_version
         jsonb aliases
         jsonb standard_ref
         jsonb assessment_rubric
         jsonb redirect_keys
     }
-    curriculum_edges {
-        varchar prerequisite_key PK, FK
-        varchar target_key PK, FK
-        varchar strength "hard|soft"
+    curriculum_relations {
+        varchar release_version PK, FK
+        varchar source_key PK
+        varchar target_key PK
+        varchar relation_type PK "requires|assesses|related_to"
+        varchar strength "hard|soft|null"
         text reason
-        varchar release_version
     }
     curriculum_mappings {
         uuid id PK
+        varchar release_version FK
         varchar edition
         int grade
         varchar term
         varchar unit_code
         varchar unit_title
-        varchar node_key FK
+        varchar node_key
         int sort_order
     }
 ```
@@ -296,10 +320,10 @@ When 调用 PublishCurriculumRelease
 Then 系统在领域校验阶段拒绝整批发布并返回环路路径
 And 线上已有版本的只读查询不受影响
 
-Given 旧学习目标 math.quadratic.vertex_and_min 在新版本中被拆分为两个独立目标
-When 发布新版本将旧节点置为 deprecated 并配置 split_into 重定向
-Then 旧节点不会被物理删除
-And 下游通过 GetNode(old_key, follow_redirect=true) 可准确获得新目标映射
+Given 旧版本 math-2026.1 的学习目标 math.quadratic.vertex_and_min 在 math-2027.1 中被拆分为两个独立目标
+When 发布新版本 math-2027.1 将旧节点置为 deprecated 并配置 redirect_keys
+Then math-2026.1 的原节点定义与教材映射仍完整保留，可通过 GetNode(old_key, release_version="math-2026.1") 还原
+And 下游不会直接把旧掌握状态复制继承给两个新目标，而是按历史证据重新归因
 
 Given 一位未绑定任何学生的教师在工作台按“人教版九年级上·二次函数”备课
 When ArtifactWorkspace 调用 CurriculumQueryPort.get_curriculum_slice
