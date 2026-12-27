@@ -76,7 +76,7 @@ flowchart LR
 
 | Object | Kind | Identity | 行为与不变量职责 |
 |---|---|---|---|
-| `CurriculumNode` | Entity（由 `CurriculumRelease` 管控版本快照） | `(release_version, node_key)`（`node_key` 跨版本稳定且不含年级） | 承载 `level(subject\|concept\|objective)`、`subject`、`primary_parent_key`（主目录归属）、`title`、`grade_band`、`status(active\|deprecated)`、`aliases`、`learning_objectives`、`assessment_rubric` 与 `redirect_keys`；`deprecated` 节点不可新增先修边 |
+| `CurriculumNode` | Entity（由 `CurriculumRelease` 管控版本快照） | `(release_version, node_key)`（`node_key` 跨版本稳定且不含年级） | 承载 `level(subject\|concept\|objective)`、`subject`、`primary_parent_key`（主目录归属）、`title`、`grade_start`/`grade_end`（建议年级区间 `1..12`，单年级取同值，跨年级或教材错位取区间）、`status(active\|deprecated)`、`aliases`、`learning_objectives`、`assessment_rubric` 与 `redirect_keys`；`deprecated` 节点不可新增先修边 |
 | `CurriculumRelation` | Value Object | None（按 `(release_version, source_key, target_key, relation_type)` 比较） | 统一表达 `requires`（先修依赖，带 `strength: hard\|soft`）、`assesses`（LO 关联多个 Concept）与 `related_to`（横向关联）及 `reason`；禁止自环，`requires` 子图严禁成环 |
 | `TextbookMapping` | Value Object | None（按 `(release_version, edition, grade, term, unit_code, node_key)` 比较） | 将地区/出版社教材目录（如人教版九上第二十二章）版本化映射到活跃 `CurriculumNode` |
 | `StandardRef` | Value Object | None | 记录法定课标出处（如 `义务教育数学课程标准 2022 · 第四学段/数与代数/函数`），保证每条学习目标可溯源 |
@@ -99,7 +99,8 @@ classDiagram
         +level
         +primary_parent_key
         +title
-        +grade_band
+        +grade_start
+        +grade_end
         +status
         +aliases
         +redirect_keys
@@ -181,7 +182,7 @@ class PublishCurriculumReleaseInput(BaseModel):
 |---|---|---|---|
 | `GetNode(node_key, release_version=None, follow_redirect=True)` | 全消费域 | 按稳定键读取指定版本（默认最新版）节点详情、达标标准、课标来源及重定向目标；支持历史证据按原版本还原当时标准 | 强一致 |
 | `ListPrerequisites(node_key, release_version=None, max_depth=2, strength=None)` | `Memory`、`Tutoring` | 沿 `relation_type = requires` 向上游递归查询 1–N 跳先修依赖节点与依赖理由（`hard` / `soft`），用于生成诊断候选假设 | 强一致 |
-| `GetCurriculumSlice(subject, release_version=None, grade_band=None, edition=None, grade=None, term=None)` | `Memory`、`ArtifactWorkspace`、`Evaluation` | 返回指定版本及学科/学段或教材单元下的 `Concept → Learning Objective` 树结构（含唯一 LO 去重集合），用于计算覆盖率与辅助备课 | 强一致 |
+| `GetCurriculumSlice(subject, release_version=None, grade=None, cumulative=False, edition=None, term=None)` | `Memory`、`ArtifactWorkspace`、`Evaluation` | 返回指定版本及学科/年级或教材单元下的 `Concept → Learning Objective` 树结构（含唯一 LO 去重集合）：指定 `edition` 时走 `curriculum_mappings` 精确教材单元；未指定 `edition` 时按 `grade_start <= grade AND grade_end >= grade`（或 `cumulative=True` 时 `grade_start <= grade`）精准切片 | 强一致 |
 | `ResolveTopicAliases(query_text, subject=None, release_version=None, limit=5)` | `Memory`、`ProblemSolving`、`Tutoring` | 结合别名精确匹配与轻量语义相似度，将自然语言题干或口语表述归一化为候选标准 `node_key` 列表（附置信度；无高置信命中允许返回空，不强制硬匹配） | 强一致 |
 | `ListObjectivesByConcept(concept_key, release_version=None)` | `Memory`、`ArtifactWorkspace` | 获取某知识概念下全部关联的活跃 `Learning Objective`（包含主目录归属与 `assesses` 多对多关联） | 强一致 |
 
@@ -189,9 +190,9 @@ class PublishCurriculumReleaseInput(BaseModel):
 class CurriculumSliceQuery(BaseModel):
     subject: str
     release_version: str | None = None  # 默认使用该学科最新已发布版本
-    grade_band: Literal["primary", "junior_high", "senior_high"] | None = None
+    grade: int | None = None            # 1..12；无 edition 时按 grade_start/grade_end 过滤
+    cumulative: bool = False            # True 时返回截至 grade 的累计范围（grade_start <= grade）
     edition: str | None = None          # 如 "renjiao" / "beishida"
-    grade: int | None = None            # 1..12
     term: Literal["fall", "spring"] | None = None
 ```
 
@@ -268,7 +269,8 @@ erDiagram
         varchar level "subject|concept|objective"
         varchar primary_parent_key
         varchar title
-        varchar grade_band
+        int grade_start "1..12"
+        int grade_end "1..12"
         varchar status "active|deprecated"
         jsonb aliases
         jsonb standard_ref
