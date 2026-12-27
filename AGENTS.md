@@ -91,7 +91,8 @@ duxue/                          # 项目根目录
 | MathStage 全学科交互引擎专题 | [`docs/technical/topic-mathstage-interactive.md`](docs/technical/topic-mathstage-interactive.md) | ①层单一标准 Web 主路径（原生 SVG/Canvas 2D + HTML 控件 + Pointer Events + 按需离线扩展库）、11 类标准交互枚举与 Playwright 原生交互烟测 |
 | 答疑离线评测设计 | [`docs/technical/eval-offline.md`](docs/technical/eval-offline.md) | 冒烟式离线评测、与生产同源的重放判分、数据集构造与复核、三级指标与不确定性、variant 与发布阈值 |
 | 评估与复盘 Domain 设计 | [`docs/technical/domain-evaluation.md`](docs/technical/domain-evaluation.md) | 即时自评、证据版本化复盘、报告与行动采纳 |
-| 孩子理解与记忆 Domain 设计 | [`docs/technical/domain-memory.md`](docs/technical/domain-memory.md) | 事实事件账本、Signal/Claim、三层记忆与表映射、更新/衰减、答疑情境记忆与数据删除边界 |
+| 公共课标与知识图谱 Domain 设计 | [`docs/technical/domain-curriculum.md`](docs/technical/domain-curriculum.md) | 公共 K–12 课标 `Subject → Concept → Learning Objective`、先修 DAG、教材映射与版本演进（独立 Supporting Domain） |
+| 孩子理解与记忆 Domain 设计 | [`docs/technical/domain-memory.md`](docs/technical/domain-memory.md) | L1 双通道事实账本、L2 目标状态与演化历史、L3 Knowledge Wiki 读模型、L4 导航查询与诊断假设、受权只读与被遗忘权 |
 | VLM 分析指南 | [`duxue-server/docs/qwen3vl-student-behavior-guide.md`](duxue-server/docs/qwen3vl-student-behavior-guide.md) | Qwen3-VL 行为分析 Prompt 设计与字段定义 |
 
 ### 读学Eye（标准摄像头 + 采集网关）

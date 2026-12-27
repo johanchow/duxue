@@ -24,6 +24,7 @@
 | 解题与辅导分链路 | [domain-problem-solving.md](../docs/technical/domain-problem-solving.md) |
 | 回答形状与配图 | [domain-tutoring-presentation.md](../docs/technical/domain-tutoring-presentation.md) |
 | Evaluation | [domain-evaluation.md](../docs/technical/domain-evaluation.md) |
+| Curriculum（公共课标图谱） | [domain-curriculum.md](../docs/technical/domain-curriculum.md) |
 | Memory | [domain-memory.md](../docs/technical/domain-memory.md) |
 | 行为观察 | [domain-behavior.md](../docs/technical/domain-behavior.md) |
 

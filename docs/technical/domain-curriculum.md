@@ -1,0 +1,307 @@
+# 读学系统 — Curriculum（公共课标与知识图谱）Domain 设计
+
+> 状态：目标设计（v1.0 · 2026-12-27）
+> 归属域：`Curriculum`（Supporting Domain）
+> 关联：[DDD 系统级 Overview](ddd-overview.md) · [Memory & Understanding Domain](domain-memory.md) · [ProblemSolving Domain](domain-problem-solving.md) · [Tutoring Domain](domain-tutoring.md) · [ArtifactWorkspace Domain](domain-artifact-workspace.md) · [Evaluation Domain](domain-evaluation.md)
+
+---
+
+## 一、边界、上下游与统一语言
+
+### 1.1 职责与非目标
+
+**职责**：`Curriculum` 是全系统共享的**静态公共课程知识体系（Supporting Domain）**，以中国大陆 K–12 国家课程标准（《义务教育课程方案和课程标准（2022年版）》《普通高中课程标准（2017年版2020年修订）》）为顶层依据，维护结构化的学科知识体系、可观察可评价的学习目标（Learning Objective）、先修依赖有向无环图（DAG）、教材版本映射与课标达标要求，并以稳定的只读 Query（Published Language）向上游与下游各 Core Domain 提供统一知识坐标。
+
+**非目标**：
+- 不存储任何具体学生（Ward）或教师（Educator）的个人记忆、学习证据、掌握度状态或诊断记录（归属 [Memory & Understanding](domain-memory.md)）；
+- 不拥有具体题目档案、求解路线或变式题生成（归属 [ProblemSolving](domain-problem-solving.md) 与 [ArtifactWorkspace](domain-artifact-workspace.md)）；
+- 不直接决定教学对话步骤、答案保护或最终诊断结论（仅提供结构化知识关系与候选先修假设依据，由消费方在业务上下文中裁决）；
+- 不将教材章节顺序等同于知识本身——知识点标识不包含年级号或教材版本号，教材目录仅作为外挂视图映射。
+
+### 1.2 上下游与集成方式
+
+```mermaid
+flowchart LR
+    EDU[教研维护 / Git 课标基线] -->|PublishCurriculumRelease| CU[Curriculum / Supporting]
+    CU -->|Published Language 只读 Query| PS[ProblemSolving / Core]
+    CU -->|Published Language 只读 Query| TU[Tutoring / Core]
+    CU -->|Published Language 只读 Query| AW[ArtifactWorkspace / Core]
+    CU -->|Published Language 只读 Query| MU[Memory & Understanding / Core]
+    CU -->|Published Language 只读 Query| EV[Evaluation / Core]
+```
+
+*全系统 Domain Map 唯一维护于 [ddd-overview.md](ddd-overview.md)。本域不消费任何学生运行态事件，对全系统零循环依赖。*
+
+### 1.3 统一语言（Ubiquitous Language）
+
+| 术语 | 本域定义 | 说明与边界 |
+|---|---|---|
+| **CurriculumNode** | 公共知识体系中的稳定节点 | 通过 `level` 统一表达三级结构：`subject`（学科）→ `concept`（知识概念）→ `objective`（学习目标 LO） |
+| **Learning Objective (LO)** | 可观察、可评价的原子学习目标 | 拆分原则：**当两个能力可独立掌握、独立出错、且需要不同教学干预时拆分**；个人掌握状态主要挂在 LO 上 |
+| **topic_key / node_key** | 语义稳定的全局唯一标识（**不含年级和教材版本**） | 如 `math.algebra.quadratic.complete_square`；支持跨学段螺旋上升与多教材复用 |
+| **Prerequisite Edge** | 先修依赖有向边（DAG） | 区分 `hard`（硬依赖：缺前置难以掌握）与 `soft`（软依赖：有帮助但非阻断），附教研理由 |
+| **TextbookMapping** | 教材版本与学段章节视图映射 | 将 `(edition, grade, term, unit)` 映射到标准 `node_key`，换教材不影响知识节点本身 |
+| **AssessmentRubric** | 源自课标学业质量标准的达标描述 | 说明“何种独立表现算达成、何种任务可验迁移、典型误区有哪些”，供教研、解题核验与诊断参考 |
+| **CurriculumRelease** | 公共图谱的不可变发布版本 | 管理版本升级及节点的拆分/合并重定向（`deprecated_by / split_into`），保证历史证据可回溯 |
+
+---
+
+## 二、领域模型（Domain Model）
+
+`Curriculum` 是以只读查询为主、受控版本发布的轻量级 Supporting Domain。遵循 [DDD 规范](../../.cursor/skills/domain-driven-design/SKILL.md) 的务实原则，不为简单静态词表制造繁琐的逐节点写仪式，仅围绕真实不变量设立核心写聚合。
+
+### 2.1 Aggregate Map
+
+- 图源：本节 Mermaid。
+- 写聚合数量：**1 个 Aggregate Root**（`CurriculumRelease`）。
+- 一致性边界：每次课标图谱变更（新增/修订节点、先修边、教材映射或节点拆分/合并）作为一次版本化发布原子校验并生效；只读视图直接从已发布快照提供查询。
+
+```mermaid
+flowchart LR
+    CR["CurriculumRelease<br/>(Aggregate Root)"] -->|原子校验并发布| CN["CurriculumNode<br/>(Entity)"]
+    CR -->|原子校验无环性| CE["PrerequisiteEdge<br/>(Value Object)"]
+    CR -->|原子校验目标存在| TM["TextbookMapping<br/>(Value Object)"]
+    CR -.->|发布后提供只读查询| Q["Curriculum Query Store<br/>(Published Language)"]
+```
+
+### 2.2 Aggregate Root Summary
+
+本域共拥有 **1 个 Aggregate Root**：
+
+| Aggregate Root | 一致性边界 | 业务职责 |
+|---|---|---|
+| `CurriculumRelease` | 单次课标版本发布内的全部节点、先修边、教材映射与节点演进重定向原子校验并提交 | 守卫核心不变量：① **先修边集合严格构成 DAG（无环）**；② 稳定 `node_key` 不可复用，废弃节点必须声明 `replaced_by` 或 `split_into` 目标且目标有效；③ `objective` 节点必须归属有效父 `concept` 并标注课标来源；④ 教材映射引用的 `node_key` 必须处于活跃态 |
+
+### 2.3 Entity Inventory（域内共享）
+
+| Object | Kind | Identity | 行为与不变量职责 |
+|---|---|---|---|
+| `CurriculumNode` | Entity（由 `CurriculumRelease` 管控生命周期） | `node_key`（全局稳定，不含年级） | 承载 `level(subject\|concept\|objective)`、`subject`、`parent_key`、`title`、`grade_band`、`status(active\|deprecated)`、`aliases`、`learning_objectives`、`assessment_rubric` 与 `redirect_keys`；`deprecated` 节点不可新增先修边 |
+| `PrerequisiteEdge` | Value Object | None（按 `(prerequisite_key, target_key)` 比较） | 表达先修依赖方向、`strength(hard\|soft)` 与 `reason`；禁止自环，同版本内全图边集不得成环 |
+| `TextbookMapping` | Value Object | None（按 `(edition, grade, term, unit_code, node_key)` 比较） | 将地区/出版社教材目录（如人教版九上第二十二章）映射到活跃 `CurriculumNode` |
+| `StandardRef` | Value Object | None | 记录法定课标出处（如 `义务教育数学课程标准 2022 · 第四学段/数与代数/函数`），保证每条学习目标可溯源 |
+
+### 2.4 Aggregate Internal UML
+
+```mermaid
+classDiagram
+    class CurriculumRelease {
+        +release_version
+        +subject
+        +status
+        +validate_dag()
+        +validate_redirects()
+        +publish()
+    }
+    class CurriculumNode {
+        +node_key
+        +level
+        +parent_key
+        +title
+        +grade_band
+        +status
+        +aliases
+        +redirect_keys
+    }
+    class PrerequisiteEdge {
+        +prerequisite_key
+        +target_key
+        +strength
+        +reason
+    }
+    class TextbookMapping {
+        +edition
+        +grade
+        +term
+        +unit_code
+        +node_key
+    }
+    class StandardRef {
+        +standard_name
+        +year
+        +section_path
+    }
+    CurriculumRelease "1" *-- "1..*" CurriculumNode
+    CurriculumRelease "1" *-- "0..*" PrerequisiteEdge
+    CurriculumRelease "1" *-- "0..*" TextbookMapping
+    CurriculumNode *-- StandardRef
+```
+
+### 2.5 节点生命周期与版本演进规则
+
+`CurriculumNode` 仅有两态：`active → deprecated`。
+- **禁止物理删除已发布节点**：因下游 `Memory` 的历史证据与演化记录可能长期引用旧 `node_key`；
+- **修订文案、增补别名、调整教材映射**：小版本直接更新，不影响下游引用；
+- **知识点拆分或合并**：将旧节点置为 `deprecated`，在 `redirect_keys` 中明确指向新节点集合（1→N 拆分或 N→1 合并），由版本发布校验闭环；下游 `Memory` 读取或离线重算时通过 `ResolveNodeRedirect` 透明解析，绝不丢失历史证据。
+
+---
+
+## 三、Application Commands
+
+本域写操作仅由受控的教研发布流程（Git 源同步 CLI 或 Admin 发布入口）触发，不向学生或普通成人端开放写接口。
+
+### 3.1 State-change Trigger Matrix
+
+| Trigger and source | Interface / entrypoint | Receiving Command | Aggregate / domain method | Local domain event | Outbox / query | Consistency, idempotency, failure |
+|---|---|---|---|---|---|---|
+| 教研提交新课标包（Git manifest / Admin 发布） | CLI / Internal Admin Endpoint | `PublishCurriculumRelease` | `CurriculumRelease.validate_dag()` → `validate_redirects()` → `publish()` | `CurriculumReleasePublished` | 原子刷新只读表与别名索引；可选通知下游做离线重映射检查 | 单本地事务；按 `subject + release_version` 幂等；DAG 成环或断链直接拒绝整批发布，保持上一稳定版本不变 |
+
+### 3.2 `PublishCurriculumRelease`
+
+```python
+class PublishCurriculumReleaseInput(BaseModel):
+    actor_id: str
+    subject: str
+    release_version: str        # 如 "math-2026.1"
+    nodes: list[dict]
+    edges: list[dict]
+    mappings: list[dict]
+    checksum: str               # Git 源文件 SHA-256，用于幂等校验
+```
+
+- **授权**：仅允许系统发布角色 / 教研管理员；
+- **事务边界**：单个本地数据库事务，验证通过后原子更新版本记录与对应学科的节点、边及映射；
+- **幂等性**：相同 `(subject, release_version, checksum)` 重复发布无副作用；同版本号不同 `checksum` 返回冲突（409）；
+- **失败行为**：发现环路、孤立父节点、无效 `redirect_keys` 或缺失课标出处时整批回滚，返回结构化诊断错误列表。
+
+---
+
+## 四、Query Side / CQRS（Published Language）
+
+`Curriculum` 对外暴露强一致的只读 Query Port（进程内 Python Port；未来可按需暴露只读内部 API），是 `Memory`、`ProblemSolving`、`Tutoring`、`ArtifactWorkspace` 和 `Evaluation` 的统一知识查询入口：
+
+| Query | 消费者 | 用途与返回内容 | 新鲜度 |
+|---|---|---|---|
+| `GetNode(node_key, follow_redirect=True)` | 全消费域 | 按稳定键读取节点详情、达标标准、课标来源及当前有效键（已废弃节点自动附带重定向目标） | 强一致 |
+| `ListPrerequisites(node_key, max_depth=2, strength=None)` | `Memory`、`Tutoring` | 通过 DAG 向上游递归查询 1–N 跳先修依赖节点与依赖理由（`hard` / `soft`），用于生成诊断候选假设 | 强一致 |
+| `GetCurriculumSlice(subject, grade_band=None, edition=None, grade=None, term=None)` | `Memory`、`ArtifactWorkspace`、`Evaluation` | 返回指定学科/学段或教材单元下的 `Concept → Learning Objective` 树结构，用于计算覆盖率与辅助备课 | 强一致 |
+| `ResolveTopicAliases(query_text, subject=None, limit=5)` | `Memory`、`ProblemSolving`、`Tutoring` | 结合别名精确匹配与轻量语义相似度，将自然语言题干或口语表述归一化为候选标准 `node_key` 列表（附置信度；无高置信命中允许返回空，不强制硬匹配） | 强一致 |
+| `ListObjectivesByConcept(concept_key)` | `Memory`、`ArtifactWorkspace` | 获取某知识概念下的全部活跃 `Learning Objective`，支撑 Concept 级聚合汇总 | 强一致 |
+
+```python
+class CurriculumSliceQuery(BaseModel):
+    subject: str
+    grade_band: Literal["primary", "junior_high", "senior_high"] | None = None
+    edition: str | None = None      # 如 "renjiao" / "beishida"
+    grade: int | None = None        # 1..12
+    term: Literal["fall", "spring"] | None = None
+```
+
+---
+
+## 五、Interface Contracts
+
+当前为模块化单体，域间集成以 Python Port 协议为准：
+
+```python
+class CurriculumQueryPort(Protocol):
+    def get_node(self, node_key: str, *, follow_redirect: bool = True) -> CurriculumNodeView | None: ...
+    def list_prerequisites(
+        self, node_key: str, *, max_depth: int = 2, strength: Literal["hard", "soft"] | None = None
+    ) -> list[PrerequisiteEdgeView]: ...
+    def get_curriculum_slice(self, query: CurriculumSliceQuery) -> CurriculumSliceView: ...
+    def resolve_topic_aliases(
+        self, query_text: str, *, subject: str | None = None, limit: int = 5
+    ) -> list[TopicAliasMatch]: ...
+```
+
+**版本兼容规则**：
+- 下游写入持久化记录时必须同时记录 `objective_id`（即 `node_key`）与当时的 `curriculum_version`；
+- 查询已废弃节点时默认返回重定向映射信息，确保跨学年历史数据仍可读、可统计。
+
+---
+
+## 六、Infrastructure Mapping
+
+### 6.1 Ports and Adapters
+
+| Port owned by Domain/Application | Concrete adapter | Protocol / dependency | Configuration / secret boundary | Resilience / fallback |
+|---|---|---|---|---|
+| `CurriculumReleaseRepository` | SQLAlchemy / PostgreSQL adapter | PostgreSQL 16 | Git 仓库静态课标文件经发布 CLI 导入，无外部密钥 | 本地事务原子提交；校验失败整批回滚 |
+| `CurriculumQueryPort` | SQLAlchemy 只读查询 + 进程内版本号缓存 | PostgreSQL 16（含 `WITH RECURSIVE` DAG 查询） | 只读公共数据，按 `release_version` 失效缓存 | 节点数千级规模，单次递归查询毫秒级；无需独立图数据库 |
+
+### 6.2 Entity-Relationship Diagram
+
+- 图源：本节 Mermaid（目标持久化结构，待迁移落地后同步至 [design-server.md](design-server.md)）。
+- 本域拥有 **4 张表**：`curriculum_releases`（发布元信息与聚合根持久化）、`curriculum_nodes`、`curriculum_edges`、`curriculum_mappings`。无跨表外键指向其他域。
+
+```mermaid
+erDiagram
+    curriculum_releases ||--o{ curriculum_nodes : "publishes (subject, release_version)"
+    curriculum_nodes ||--o{ curriculum_edges : "prerequisite_key"
+    curriculum_nodes ||--o{ curriculum_edges : "target_key"
+    curriculum_nodes ||--o{ curriculum_mappings : "node_key"
+
+    curriculum_releases {
+        varchar release_version PK
+        varchar subject PK
+        varchar checksum
+        varchar status
+        timestamptz published_at
+    }
+    curriculum_nodes {
+        varchar node_key PK
+        varchar subject
+        varchar level "subject|concept|objective"
+        varchar parent_key FK
+        varchar title
+        varchar grade_band
+        varchar status "active|deprecated"
+        varchar release_version
+        jsonb aliases
+        jsonb standard_ref
+        jsonb assessment_rubric
+        jsonb redirect_keys
+    }
+    curriculum_edges {
+        varchar prerequisite_key PK, FK
+        varchar target_key PK, FK
+        varchar strength "hard|soft"
+        text reason
+        varchar release_version
+    }
+    curriculum_mappings {
+        uuid id PK
+        varchar edition
+        int grade
+        varchar term
+        varchar unit_code
+        varchar unit_title
+        varchar node_key FK
+        int sort_order
+    }
+```
+
+### 6.3 异步投递、安全与可观测性
+
+- **异步投递**：课标发布为低频同步命令，第一阶段不引入 Outbox 异步总线；版本更新后由受控维护脚本按需触发历史证据重映射检查。
+- **安全与数据治理**：本域全部为公开教学标准与教研知识，不含任何 PII 或未成年人个人数据；写入口仅限内部教研发布权限，全系统业务模块只读。
+- **可观测性**：记录 `curriculum.release.published`、`curriculum.alias.unmapped_rate`（未命中标准节点的比例，用于持续反哺图谱补齐与别名优化）。
+
+---
+
+## 七、分阶段建设策略与验收场景
+
+### 7.1 分阶段建设原则（避免大而全空转）
+
+1. **P0（验证闭环）**：以 2022 版数学课标为依据，先精修**初中数学 1 个完整单元（如「二次函数」及其直接先修链，约 30～50 个 Learning Objective）**，配齐 `hard/soft` 先修边、常见误区与课标依据，跑通 `ProblemSolving` 映射 → `Memory` 状态更新 → 诊断假设验证全链路；
+2. **P1（核心学科主干）**：扩展至初中/高中数学主干（300～500 个核心 LO），同步验证人教版与北师大版映射；
+3. **P2（多学科扩展）**：按真实用户频次依次扩充物理、化学、英语、语文等学科主干，参考开源结构化课标数据（如 `china-skill-taxonomy`）经教研审核后版本化入库。
+
+### 7.2 验收场景
+
+```gherkin
+Given 教研提交了一份包含先修环路（A -> B -> A）的数学课标发布包
+When 调用 PublishCurriculumRelease
+Then 系统在领域校验阶段拒绝整批发布并返回环路路径
+And 线上已有版本的只读查询不受影响
+
+Given 旧学习目标 math.quadratic.vertex_and_min 在新版本中被拆分为两个独立目标
+When 发布新版本将旧节点置为 deprecated 并配置 split_into 重定向
+Then 旧节点不会被物理删除
+And 下游通过 GetNode(old_key, follow_redirect=true) 可准确获得新目标映射
+
+Given 一位未绑定任何学生的教师在工作台按“人教版九年级上·二次函数”备课
+When ArtifactWorkspace 调用 CurriculumQueryPort.get_curriculum_slice
+Then 无需访问 Memory 域即可获得该单元全部标准 Learning Objective 与达标要求
+```
