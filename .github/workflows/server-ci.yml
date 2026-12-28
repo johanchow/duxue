@@ -9,6 +9,12 @@ on:
       - "duxue-gateway/**"
       - "docs/technical/design-agent.md"
       - ".github/workflows/server-ci.yml"
+      - ".github/workflows/server-deploy*.yml"
+      - ".github/workflows/admin-deploy.yml"
+      - ".github/workflows/guardian-web-deploy.yml"
+      - ".github/workflows/production-cn.yml"
+      - "scripts/deploy-cn*.sh"
+      - "scripts/resolve-cn-acr-images.sh"
 permissions:
   contents: read
 

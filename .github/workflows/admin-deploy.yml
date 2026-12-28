@@ -1,42 +1,46 @@
-name: Build Admin
+name: Build Admin (CN)
 on:
   push:
     branches: [main]
     paths: ['duxue-admin/**', 'duxue-server/app/**', 'duxue-server/agent_specs/**', 'duxue-server/requirements.txt', '.github/workflows/admin-deploy.yml', '.github/workflows/admin-ci.yml']
-  workflow_call:
-    outputs:
-      admin:
-        value: ${{ jobs.build.outputs.admin }}
-      executor:
-        value: ${{ jobs.build.outputs.executor }}
+  workflow_dispatch:
+
 permissions:
   contents: read
-  packages: write
 jobs:
   test:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/admin-ci.yml
   build:
     needs: test
     runs-on: ubuntu-latest
-    outputs:
-      admin: ghcr.io/${{ github.repository_owner }}/duxue-admin@${{ steps.admin.outputs.digest }}
-      executor: ghcr.io/${{ github.repository_owner }}/duxue-agent-executor@${{ steps.executor.outputs.digest }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Check Shenzhen ACR configuration
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+        run: |
+          [[ $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]
+          [[ $ACR_NAMESPACE =~ ^[a-z0-9][a-z0-9._-]*$ ]]
       - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
       - id: admin
         uses: docker/build-push-action@v6
         with:
           context: duxue-admin
           file: duxue-admin/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           push: true
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: ghcr.io/${{ github.repository_owner }}/duxue-admin:${{ github.sha }}
+          tags: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-admin:${{ github.sha }}
           cache-from: type=gha,scope=admin
           cache-to: type=gha,mode=max,scope=admin
       - id: executor
@@ -44,8 +48,11 @@ jobs:
         with:
           context: .
           file: duxue-admin/Dockerfile.executor
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           push: true
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: ghcr.io/${{ github.repository_owner }}/duxue-agent-executor:${{ github.sha }}
+          tags: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-agent-executor:${{ github.sha }}
           cache-from: type=gha,scope=agent-executor
           cache-to: type=gha,mode=max,scope=agent-executor

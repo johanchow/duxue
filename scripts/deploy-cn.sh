@@ -9,11 +9,11 @@ case "${DEPLOY_MODE:-}" in
 esac
 release_sha=${TARGET_SHA:-$GITHUB_SHA}
 [[ $GITHUB_REF == refs/heads/main && $release_sha =~ ^[0-9a-f]{40}$ ]]
-registry=${IMAGE_REGISTRY:-ghcr.io}
-registry_user=${IMAGE_REGISTRY_USERNAME:-${GITHUB_ACTOR:-}}
-registry_password=${IMAGE_REGISTRY_PASSWORD:-${GHCR_TOKEN:-}}
-[[ $registry =~ ^(ghcr\.io|[a-z0-9-]+-vpc\.[a-z0-9-]+\.(personal\.cr\.)?aliyuncs\.com)$ ]] ||
-    { echo "Invalid IMAGE_REGISTRY: $registry" >&2; exit 1; }
+registry=${IMAGE_REGISTRY:?Missing Shenzhen ACR VPC registry}
+registry_user=${IMAGE_REGISTRY_USERNAME:?Missing image registry username}
+registry_password=${IMAGE_REGISTRY_PASSWORD:?Missing image registry password}
+[[ $registry =~ ^[a-z0-9-]+-vpc\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]] ||
+    { echo "Invalid Shenzhen ACR VPC IMAGE_REGISTRY: $registry" >&2; exit 1; }
 [[ $registry_user =~ ^[a-zA-Z0-9_.@+-]+$ && -n $registry_password ]] ||
     { echo "Missing or invalid image registry credentials" >&2; exit 1; }
 release="/home/duxue/releases/$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -24,7 +24,8 @@ printf '%s\n' "${DEPLOY_KNOWN_HOSTS:?}" > "$tmp/known_hosts"
 unset DEPLOY_SSH_PRIVATE_KEY
 for key in DUXUE_SERVER_IMAGE DUXUE_MATH_IMAGE DUXUE_HTML_SANDBOX_IMAGE \
     DUXUE_ADMIN_IMAGE DUXUE_ADMIN_EXECUTOR_IMAGE GUARDIAN_WEB_IMAGE; do
-    [[ ${!key} =~ ^(ghcr\.io|[a-z0-9-]+-vpc\.[a-z0-9-]+\.(personal\.cr\.)?aliyuncs\.com)/[a-zA-Z0-9_.-]+/duxue-[a-z-]+@sha256:[0-9a-f]{64}$ ]] ||
+    image=${!key:-}
+    [[ $image == "$registry/"* && ${image#"$registry/"} =~ ^[a-zA-Z0-9_.-]+/duxue-[a-z-]+@sha256:[0-9a-f]{64}$ ]] ||
         { echo "Missing or invalid image digest: $key" >&2; exit 1; }
     printf '%s=%s\n' "$key" "${!key}" >> "$tmp/images.env"
 done
@@ -78,7 +79,7 @@ for i in "${!roles[@]}"; do
     cat "$tmp/$role.err" >&2
     cat "$tmp/$role.log"
 done
-unset registry_password IMAGE_REGISTRY_PASSWORD GHCR_TOKEN
+unset registry_password IMAGE_REGISTRY_PASSWORD
 (( failed == 0 )) || exit 1
 
 for role in "${roles[@]}"; do

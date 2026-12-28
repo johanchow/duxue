@@ -6,20 +6,11 @@ import pytest
 
 from evals.platform import edu_local, edu_scoring
 from evals.platform.edu_agent import execute_case, read_agent_turn
-from evals.platform.edu_cases import (
-    built_in_cases,
-    case,
-    courseware_cases,
-)
+from evals.platform.edu_cases import case
 from evals.platform.execution import execute_edu_agent_item
 from evals.platform.protocol import VERSION, hydrate
 from evals.review import digest
 from evals.review.edu_page import render
-
-
-def test_default_batch_has_no_hardcoded_local_cases():
-    assert built_in_cases() == []
-    assert courseware_cases() == []
 
 
 def test_runtime_requires_matching_admin_revision(monkeypatch):

@@ -2,20 +2,22 @@ name: Deploy CN
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "正式发布或执行不停服预检"
+        type: choice
+        options: [deploy-cn, check-cn]
+        default: deploy-cn
       version:
-        description: "留空部署 main 最新版本；填写 main 历史 commit SHA（如 26edb3ee）可回滚到指定版本"
-        required: false
-        default: ""
+        description: "留空使用 main 最新版本，也可填写已保留 ACR 镜像的历史 commit SHA"
         type: string
+        default: ""
       promote_digest:
-        description: "可选：已暂存到线上 Admin 的目标配置 64 位 SHA-256 摘要，将在维护窗口自动激活；留空不切配置"
-        required: false
-        default: ""
+        description: "正式发布时可选，已暂存到线上 Admin 的目标配置 SHA-256 摘要"
         type: string
+        default: ""
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: production-cn
@@ -24,14 +26,9 @@ concurrency:
 jobs:
   resolve:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
+    timeout-minutes: 5
     outputs:
       target_sha: ${{ steps.resolve.outputs.target_sha }}
-      need_server: ${{ steps.resolve.outputs.need_server }}
-      need_admin: ${{ steps.resolve.outputs.need_admin }}
-      need_web: ${{ steps.resolve.outputs.need_web }}
       server: ${{ steps.resolve.outputs.server }}
       math: ${{ steps.resolve.outputs.math }}
       sandbox: ${{ steps.resolve.outputs.sandbox }}
@@ -39,70 +36,40 @@ jobs:
       executor: ${{ steps.resolve.outputs.executor }}
       web: ${{ steps.resolve.outputs.web }}
     steps:
-      - name: Verify main branch
-        run: test "$GITHUB_REF" = refs/heads/main
+      - name: Verify main branch and ACR configuration
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
       - id: resolve
-        name: Resolve target revision and GHCR release digests
+        name: Resolve tested Shenzhen ACR release images
         env:
           TARGET_VERSION: ${{ inputs.version }}
-        run: bash scripts/resolve-ghcr-images.sh
-
-  server:
-    needs: resolve
-    if: needs.resolve.outputs.need_server == 'true'
-    uses: ./.github/workflows/server-deploy.yml
-  admin:
-    needs: resolve
-    if: needs.resolve.outputs.need_admin == 'true'
-    uses: ./.github/workflows/admin-deploy.yml
-  web:
-    needs: resolve
-    if: needs.resolve.outputs.need_web == 'true'
-    uses: ./.github/workflows/guardian-web-deploy.yml
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_VPC_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+        run: bash scripts/resolve-cn-acr-images.sh
 
   deploy:
-    needs: [resolve, server, admin, web]
-    if: >-
-      always()
-      && needs.resolve.result == 'success'
-      && (needs.server.result == 'success' || needs.server.result == 'skipped')
-      && (needs.admin.result == 'success' || needs.admin.result == 'skipped')
-      && (needs.web.result == 'success' || needs.web.result == 'skipped')
+    needs: resolve
     environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve.outputs.target_sha }}
           persist-credentials: false
-      - name: Sync release images to CN ACR
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
-          ACR_VPC_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
-          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
-          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
-          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-          DUXUE_SERVER_IMAGE: ${{ needs.server.outputs.server || needs.resolve.outputs.server }}
-          DUXUE_MATH_IMAGE: ${{ needs.server.outputs.math || needs.resolve.outputs.math }}
-          DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.server.outputs.sandbox || needs.resolve.outputs.sandbox }}
-          DUXUE_ADMIN_IMAGE: ${{ needs.admin.outputs.admin || needs.resolve.outputs.admin }}
-          DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.admin.outputs.executor || needs.resolve.outputs.executor }}
-          GUARDIAN_WEB_IMAGE: ${{ needs.web.outputs.web || needs.resolve.outputs.web }}
-        run: bash scripts/sync-cn-acr.sh
       - name: Deploy one tested revision
         env:
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
@@ -110,7 +77,13 @@ jobs:
           IMAGE_REGISTRY: ${{ vars.ACR_VPC_REGISTRY }}
           IMAGE_REGISTRY_USERNAME: ${{ secrets.ACR_USERNAME }}
           IMAGE_REGISTRY_PASSWORD: ${{ secrets.ACR_PASSWORD }}
-          DEPLOY_MODE: deploy-cn
+          DEPLOY_MODE: ${{ inputs.mode }}
           TARGET_SHA: ${{ needs.resolve.outputs.target_sha }}
           PROMOTE_DIGEST: ${{ inputs.promote_digest }}
+          DUXUE_SERVER_IMAGE: ${{ needs.resolve.outputs.server }}
+          DUXUE_MATH_IMAGE: ${{ needs.resolve.outputs.math }}
+          DUXUE_HTML_SANDBOX_IMAGE: ${{ needs.resolve.outputs.sandbox }}
+          DUXUE_ADMIN_IMAGE: ${{ needs.resolve.outputs.admin }}
+          DUXUE_ADMIN_EXECUTOR_IMAGE: ${{ needs.resolve.outputs.executor }}
+          GUARDIAN_WEB_IMAGE: ${{ needs.resolve.outputs.web }}
         run: bash scripts/deploy-cn.sh

@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_only_manual_coordinator_can_deploy_cn():
+def test_cn_build_and_deploy_use_only_acr_while_us_uses_ghcr():
     workflows = ROOT / ".github/workflows"
     release = yaml.load((workflows / "production-cn.yml").read_text(), Loader=yaml.BaseLoader)
     assert set(release["on"]) == {"workflow_dispatch"}
@@ -19,18 +19,33 @@ def test_only_manual_coordinator_can_deploy_cn():
     jobs = release["jobs"]
     assert any('test "$GITHUB_REF" = refs/heads/main' in step.get("run", "")
                for step in jobs["resolve"]["steps"])
-    assert set(jobs["deploy"]["needs"]) == {"resolve", "server", "admin", "web"}
-    assert "needs.resolve.result == 'success'" in jobs["deploy"]["if"]
-    for name in ("server", "admin", "web"):
-        job = release["jobs"][name]
-        assert job["needs"] == "resolve"
-        assert job["if"] == f"needs.resolve.outputs.need_{name} == 'true'"
-        build = (ROOT / job["uses"]).read_text()
-        assert "workflow_call:" in build and "push:" in build
-        assert "DEPLOY_SSH" not in build and "environment: production" not in build
+    assert jobs["deploy"]["needs"] == "resolve"
+    assert all("uses" not in job for job in jobs.values())
+    assert any("resolve-cn-acr-images.sh" in step.get("run", "") for step in jobs["resolve"]["steps"])
+    assert "ghcr" not in (workflows / "production-cn.yml").read_text().lower()
+    for name in ("server", "admin", "guardian-web"):
+        build_file = workflows / f"{name}-deploy.yml"
+        source = build_file.read_text()
+        build = yaml.load(source, Loader=yaml.BaseLoader)
+        assert set(build["on"]) == {"push", "workflow_dispatch"}
+        assert build["jobs"]["build"]["needs"] == "test"
+        assert "ACR_REGISTRY" in source and "ACR_NAMESPACE" in source
+        assert "ghcr" not in source.lower() and "DEPLOY_SSH" not in source
+        build_steps = build["jobs"]["build"]["steps"]
+        for step in build_steps:
+            if step.get("uses", "").startswith("docker/build-push-action"):
+                assert step["with"]["platforms"] == "linux/amd64"
+                assert step["with"]["provenance"] == "false"
+                assert step["with"]["sbom"] == "false"
+        if name == "guardian-web":
+            smoke = next(i for i, step in enumerate(build_steps) if "image-smoke.sh" in step.get("run", ""))
+            publish = next(i for i, step in enumerate(build_steps) if "docker push" in step.get("run", ""))
+            assert smoke < publish
+    us = (workflows / "server-deploy-us.yml").read_text()
+    assert "ghcr.io" in us and "ACR_REGISTRY" not in us
 
 
-@pytest.mark.parametrize("failure", ["", "prepare", "drain", "preflight", "public", "check", "invalid"])
+@pytest.mark.parametrize("failure", ["", "prepare", "drain", "preflight", "public", "check", "invalid", "foreign_image"])
 def test_release_order_and_failure_fences(tmp_path, failure):
     # Substitute only the network boundary; run the real dispatcher and tar staging.
     ssh = tmp_path / "ssh"
@@ -59,16 +74,18 @@ elif [[ $action == drain && $FAIL == drain ]]; then exit 1; fi
     env = {
         "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(log), "FAIL": failure,
         "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "1",
-        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_ACTOR": "test", "GHCR_TOKEN": "mock",
+        "GITHUB_RUN_ATTEMPT": "1", "IMAGE_REGISTRY": "registry-vpc.cn-shenzhen.aliyuncs.com",
+        "IMAGE_REGISTRY_USERNAME": "test", "IMAGE_REGISTRY_PASSWORD": "mock",
         "DEPLOY_SSH_PRIVATE_KEY": "mock", "DEPLOY_KNOWN_HOSTS": "mock",
         "DEPLOY_MODE": {"check": "check-cn", "invalid": "oops"}.get(failure, "deploy-cn"),
     }
     for key in ("DUXUE_SERVER", "DUXUE_MATH", "DUXUE_HTML_SANDBOX", "DUXUE_ADMIN",
                 "DUXUE_ADMIN_EXECUTOR", "GUARDIAN_WEB"):
-        env[f"{key}_IMAGE"] = "ghcr.io/test/duxue-test@sha256:" + "a" * 64
+        registry = "ghcr.io" if failure == "foreign_image" else env["IMAGE_REGISTRY"]
+        env[f"{key}_IMAGE"] = f"{registry}/test/duxue-test@sha256:" + "a" * 64
     result = subprocess.run(["bash", "scripts/deploy-cn.sh"], cwd=ROOT, env=env, check=False)
     assert (result.returncode == 0) == (failure in ("", "check"))
-    if failure == "invalid":
+    if failure in {"invalid", "foreign_image"}:
         assert not log.exists()
         return
     steps = log.read_text().splitlines()
@@ -146,78 +163,86 @@ exit 1
     }
 
 
-@pytest.mark.parametrize("fail_repo", ["", "duxue-html-sandbox"])
-def test_sync_cn_acr_copies_all_images_in_parallel_and_emits_vpc_digests(tmp_path, fail_repo):
+@pytest.mark.parametrize("mode", ["latest", "historical", "manual_build", "missing", "mismatched_registry"])
+def test_resolve_cn_acr_emits_only_complete_immutable_release(tmp_path, mode):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "test")
+    git("config", "user.email", "test@example.invalid")
+    for path in ("duxue-server/a", "duxue-admin/a", "duxue-web/a"):
+        dest = repo / path
+        dest.parent.mkdir(exist_ok=True)
+        dest.write_text("initial")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    first = git("rev-parse", "HEAD")
+    (repo / "duxue-web/a").write_text("web changed")
+    git("commit", "-qam", "change web")
+    web = git("rev-parse", "HEAD")
+    (repo / "notes").write_text("docs only")
+    git("add", "notes")
+    git("commit", "-qm", "change docs")
+    head = git("rev-parse", "HEAD")
+
     docker = tmp_path / "docker"
     docker.write_text("""#!/usr/bin/env bash
-if [[ $1 == login ]]; then
-    cat >/dev/null
-    exit 0
+set -eu
+[[ $1 == buildx && $2 == imagetools && $3 == inspect ]]
+echo "$4" >> "$LOG"
+if [[ $4 == */duxue-html-sandbox:* && $MODE == missing ]]; then exit 1; fi
+if [[ $4 =~ /(duxue-server|duxue-math|duxue-html-sandbox): && $MODE == manual_build ]]; then
+    if [[ $4 != *":$HEAD_SHA" ]]; then exit 1; fi
+elif [[ $4 == */duxue-guardian-web:* && $MODE != historical ]]; then
+    [[ $4 == *":$WEB" ]]
+else
+    [[ $4 == *":$FIRST" ]]
 fi
-if [[ $1 == buildx && $2 == imagetools && $3 == inspect && $4 == --raw ]]; then
-    cat <<'JSON'
-{"manifests":[
-  {"digest":"sha256:1111111111111111111111111111111111111111111111111111111111111111","platform":{"os":"linux","architecture":"amd64"}},
-  {"digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222","platform":{"os":"unknown","architecture":"unknown"},"annotations":{"vnd.docker.reference.type":"attestation-manifest"}}
-]}
-JSON
-    exit 0
-fi
-if [[ $1 == buildx && $2 == imagetools && $3 == create ]]; then
-    target=$5
-    src=$6
-    if [[ $src != *"@sha256:1111111111111111111111111111111111111111111111111111111111111111" ]]; then
-        echo "expected concrete amd64 manifest, got $src" >&2
-        exit 1
-    fi
-    if [[ -n $FAIL_REPO && $target == *"/$FAIL_REPO:"* ]]; then
-        echo "simulated copy error" >&2
-        exit 1
-    fi
-    echo "$target" >> "$LOG"
-    exit 0
-fi
-if [[ $1 == buildx && $2 == imagetools && $3 == inspect ]]; then
-    printf 'Name:   %s\\nDigest: sha256:%064d\\n' "$4" 9
-    exit 0
-fi
-exit 2
+printf 'Digest: sha256:%064d\n' 9
 """)
     docker.chmod(0o700)
-    log = tmp_path / "targets"
-    out_env = tmp_path / "github_env"
-    public_reg = "crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com"
-    vpc_reg = "crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com"
+    log = tmp_path / "registry-reads"
+    output = tmp_path / "github-output"
+    public = "registry.cn-shenzhen.personal.cr.aliyuncs.com"
+    vpc = "registry-vpc.cn-shenzhen.personal.cr.aliyuncs.com"
     env = {
-        "PATH": f"{tmp_path}:{os.environ['PATH']}", "LOG": str(log), "FAIL_REPO": fail_repo,
-        "SYNC_OUTPUT_ENV": str(out_env), "GITHUB_ACTOR": "test", "GHCR_TOKEN": "mock-ghcr",
-        "ACR_REGISTRY": public_reg, "ACR_VPC_REGISTRY": vpc_reg, "ACR_NAMESPACE": "duxue-server",
-        "ACR_USERNAME": "ops@aliyun.com", "ACR_PASSWORD": "mock-acr-password",
+        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "LOG": str(log), "MODE": mode, "FIRST": first, "WEB": web,
+        "GITHUB_SHA": head, "HEAD_SHA": head, "GITHUB_OUTPUT": str(output),
+        "ACR_REGISTRY": public, "ACR_NAMESPACE": "duxue-server",
+        "ACR_VPC_REGISTRY": "other-vpc.cn-shenzhen.personal.cr.aliyuncs.com" if mode == "mismatched_registry" else vpc,
+        "TARGET_VERSION": first[:12] if mode == "historical" else "",
     }
-    repos = {
-        "DUXUE_SERVER_IMAGE": "duxue-server",
-        "DUXUE_MATH_IMAGE": "duxue-math",
-        "DUXUE_HTML_SANDBOX_IMAGE": "duxue-html-sandbox",
-        "DUXUE_ADMIN_IMAGE": "duxue-admin",
-        "DUXUE_ADMIN_EXECUTOR_IMAGE": "duxue-agent-executor",
-        "GUARDIAN_WEB_IMAGE": "duxue-guardian-web",
-    }
-    for key, repo in repos.items():
-        env[key] = f"ghcr.io/johanchow/{repo}@sha256:" + "a" * 64
-    result = subprocess.run(["bash", "scripts/sync-cn-acr.sh"], cwd=ROOT, env=env, check=False)
-    if fail_repo:
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/resolve-cn-acr-images.sh")], cwd=repo, env=env,
+        check=False, capture_output=True, text=True,
+    )
+    if mode in {"missing", "mismatched_registry"}:
         assert result.returncode != 0
-        assert not out_env.exists()
+        assert not output.exists()
+        assert ("duxue-html-sandbox" if mode == "missing" else "ACR_VPC_REGISTRY") in result.stderr
+        if mode == "mismatched_registry":
+            assert not log.exists()
         return
-    assert result.returncode == 0
-    assert set(log.read_text().splitlines()) == {
-        f"{public_reg}/duxue-server/{repo}:cn-latest" for repo in repos.values()
+
+    assert result.returncode == 0, result.stderr
+    repos = {
+        "server": "duxue-server", "math": "duxue-math", "sandbox": "duxue-html-sandbox",
+        "admin": "duxue-admin", "executor": "duxue-agent-executor", "web": "duxue-guardian-web",
     }
-    emitted = dict(line.split("=", 1) for line in out_env.read_text().splitlines())
-    expected_digest = "sha256:" + "0" * 63 + "9"
-    assert emitted == {
-        key: f"{vpc_reg}/duxue-server/{repo}@{expected_digest}" for key, repo in repos.items()
+    expected = {key: f"{vpc}/duxue-server/{name}@sha256:{9:064d}" for key, name in repos.items()}
+    assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+        "target_sha": first if mode == "historical" else head, **expected,
     }
+    refs = log.read_text().splitlines()
+    assert all(ref.startswith(f"{public}/duxue-server/") for ref in refs)
+    if mode == "manual_build":
+        assert {ref.split("/")[-1] for ref in refs if ref.endswith(f":{head}")} == {
+            f"{repos[key]}:{head}" for key in ("server", "math", "sandbox")
+        }
 
 
 def test_node_profiles_keep_browsers_off_api_and_beat():

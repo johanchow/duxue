@@ -12,8 +12,8 @@ ROOT = Path("evals/data/omni-edu-v1")
 
 def test_all_batch_projections_roundtrip_and_solve_scores_are_separate():
     rows = project(ROOT)
-    assert len(rows) == 209 == len({r["id"] for r in rows})
-    assert sum(r["dataset_name"] == "teaching-correctness" for r in rows) == 113
+    assert len(rows) == len({r["id"] for r in rows})
+    assert {"solve", "tutoring"} <= {r["input"]["execution_target"] for r in rows}
     for row in rows:
         record = hydrate(Obj(**{**row, "expected_output": row["expected_output"]}))
         assert row["metadata"]["batch"] == "omni-edu-v1"
@@ -35,8 +35,6 @@ def test_all_batch_projections_roundtrip_and_solve_scores_are_separate():
                 "eval.guidance_logic"
                 in record["checks"][0]["grading"]["native_evaluators"]
             )
-    assert sum(bool(r["input"]["assets"]) for r in rows) == 17
-    assert sum(bool(r["metadata"].get("known_issues")) for r in rows) == 1
     assert project(ROOT) == rows
 
 

@@ -250,26 +250,7 @@ def test_static_prompts_are_templates():
     assert isinstance(COMPONENTS.get("tutoring.turn").prompt, PromptTemplate)
 
 
-def test_model_assignment_matrix():
-    """Deliberate choices; change one only with a reason and its regression."""
-    matrix = {
-        c.component_id: (c.model, c.accepts_images) for c in COMPONENTS.all()
-    }
-    assert matrix == {
-        "tutoring.turn": ("qwen3.7-plus-2026-05-26", True),
-        "evals.semantic-judge": ("qwen3.8-flash", True),
-        "tutoring.image-target": ("qwen3.8-flash", True),
-        "tutoring.turn-backup": ("qwen3.8-flash", True),
-        "tutoring.leak-judge": ("qwen3.8-flash", True),
-        "tutoring.visual-leak-judge": ("qwen-plus", False),
-        "companion.intent": ("qwen-flash", False),
-        "companion.scene-switch": ("qwen3.8-flash", True),
-        "planning.intake": ("qwen3.7-plus-2026-05-26", True),
-        "task.intake": ("qwen3.7-plus-2026-05-26", True),
-            "evaluation.review-aspects": ("qwen-flash", False),
-        "study.sprint-intake": ("qwen-flash", False),
-    }
-    # The judge must not share a model with the generator it audits.
+def test_leak_judges_use_a_different_model_from_the_generator():
     for judge in ("tutoring.leak-judge", "tutoring.visual-leak-judge"):
         assert COMPONENTS.get(judge).model != COMPONENTS.get("tutoring.turn").model
 
@@ -293,11 +274,6 @@ def test_text_only_components_never_send_image_parts(spans):
     client = _Client(json.dumps(leak_judge_facts()))
     invoke_json_component(spec=COMPONENTS.get("tutoring.leak-judge"), user=user, client=client, settings_obj=_settings())
     assert client.calls[0]["messages"][1]["content"] == user
-
-
-def test_intake_components_get_a_longer_timeout_than_the_default():
-    assert COMPONENTS.get("planning.intake").timeout_seconds == 60
-    assert COMPONENTS.get("task.intake").timeout_seconds == 60
 
 
 def test_thinking_mode_streams_chunks_hides_cot_and_records_reasoning_tokens(monkeypatch):

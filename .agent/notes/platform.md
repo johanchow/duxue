@@ -533,3 +533,7 @@
 - 2026-12-25　[单项调试](../../docs/technical/design-agent.md#独立调试与慢请求定位)的计算、裁图不应触发服务端 settings 初始化。模型调用和 ORM 依赖延迟到需要它们的路径。显式导出快照校验失败时停止，不联系 Admin。学生审核槽位绑定教学契约，不能依赖某份 Skill 副本是否存在。当前发布仍含旧工具名，工作草稿 revision 10 可编译，不应绕过权限上限加载旧发布。
 
 - 2026-12-25　技术文档单源收口：`docs/technical/agent-flow-current.md` 与 `docs/technical/proposal-edu-agent-runtime.md` 已合并入 [design-agent.md](../../docs/technical/design-agent.md) 并删除；同步更新 `design-server.md`、`domain-problem-solving.md`、`observability.md`、`topic-edu-agent-evolution.md`、根与服务端 `AGENTS.md`、`.github/workflows/server-ci.yml` 及 `test_catalog.py`（23 passed）。
+
+- 2026-12-28　清理只固定内部超时、数据集数量或前端源码写法的测试。保留工具注册契约、答案审核模型隔离和评测数据往返验证，避免正常调参、扩充样本或等价重构触发误报。
+
+- 2026-12-28　CN 的三个构建流程测试后直推深圳 ACR，Deploy CN 读取提交标签并输出同一 ACR 实例的 VPC 摘要，任何镜像缺失都在维护前停止。US 服务端继续使用 GHCR。切换及回滚依据见[部署手册](../../docs/deployment.md#深圳维护窗口操作)。
