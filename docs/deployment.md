@@ -43,8 +43,8 @@ flowchart TB
     end
 
     subgraph CICD["GitHub Actions 发布链路"]
-        GHBuild["Build Server / Admin / Web<br/>(push main → GHCR 主源)"]
-        GHDeploy["Deploy CN（手动维护窗口）<br/>scripts/sync-cn-acr.sh 剥离 attestation<br/>并行同步 6 镜像 → 深圳 ACR"]
+        GHBuild["Build Server / Admin / Web (CN)<br/>测试通过后直推深圳 ACR"]
+        GHDeploy["Deploy CN（手动维护窗口）<br/>查询深圳 ACR 的 6 个镜像摘要"]
     end
 
     subgraph VPC["阿里云 华南1（深圳） · VPC vpc-wz9qrngh6gifk6fugxx3y"]
@@ -93,8 +93,8 @@ flowchart TB
     Gateway -- "HTTPS" --> Nginx1
     App & Gateway -. "公网预签名 URL 直传/下载" .-> OSS
 
-    GHBuild --> GHDeploy
-    GHDeploy -- "公网推送 :cn-latest<br/>(仅 linux/amd64 manifest)" --> ACR
+    GHBuild -- "公网直推 :commit-sha<br/>(linux/amd64)" --> ACR
+    GHDeploy -- "按提交查询镜像摘要" --> ACR
     ACR -. "VPC 内网并行拉取<br/>(@sha256 精确摘要)" .-> ECS1 & ECS2 & ECS3
 
     API & Worker & Solver & Admin & Migrate -- "VPC 内网 :5432" --> RDS
@@ -116,7 +116,7 @@ flowchart TB
 | **阿里云 RDS PostgreSQL** | 主备高可用版；承载业务库 `duxue-prod` 与管理库 `duxue-admin-prod` | 三台 ECS 全部走 **VPC 内网 `:5432`**；按进程约束连接池（API `5+3`，两个 Worker 各 `2+1`） |
 | **阿里云 Redis 7.0** | 云原生标准主备版（1 GB，1 主 1 备）；承载 Celery Broker、课件进度/缓存、未来限流与共享会话 | **VPC 内网 `:6379`**（未开公网）；ECS 安全组授权；专用账号 `duxue_prod` + 逻辑库 `/0` + 键/频道前缀 `duxue:prod:` |
 | **阿里云 OSS** | 业务 Bucket、摄像头帧 Bucket（`OSS_BUCKET_CAMERA`）、下载页 Bucket（`duxue-download-page`） | 服务端走深圳内网 `oss-cn-shenzhen-internal.aliyuncs.com`；App/网关走公网预签名 URL 直传 |
-| **阿里云深圳 ACR** | 免费**个人版**实例；命名空间 `duxue-server`（自动创建私有仓库）；仅做中国区发布镜像加速 | GitHub Runner 走公网 `crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com` 推送；三机走 **VPC 内网** `crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com` 并行拉取 |
+| **阿里云深圳 ACR** | 免费**个人版**实例；命名空间 `duxue-server`（自动创建私有仓库）；保存中国区发布镜像 | GitHub Runner 走公网 `crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com` 推送；三机走 **VPC 内网** `crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com` 并行拉取 |
 
 #### 自建 ECS 节点（3 台按职责物理隔离，公网带宽均为 1 Mbps）
 
@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 2.5 维护窗口发布流程
 
-1. **镜像同步与三机并行准备（不停服）**：`Deploy CN` 调用 3 个构建流产出 6 个 GHCR 不可变摘要 → `scripts/sync-cn-acr.sh` 剥离 BuildKit OCI attestation 后并行同步至深圳 ACR（固定标签 `:cn-latest`）→ `scripts/deploy-cn.sh` 在 `beat` / `worker` / `api` **三机并行**打包配置、从 ACR VPC 内网按精确 `@sha256:...` 拉取镜像并验证 DB/Redis 连通性及三机 `backend` 哈希一致。准备失败不动线上服务。
+1. **查找镜像与三机并行准备（不停服）**：CN 构建在测试通过后把 6 个 `linux/amd64` 镜像按提交直接推到深圳 ACR，关闭 ACR 个人版不接受的 BuildKit attestation。Guardian Web 在推送前做镜像冒烟。手动 `Deploy CN` 只从 ACR 解析已发布的镜像摘要，同组镜像必须来自同一个构建提交。任何一组缺失时停止。镜像齐备后，`scripts/deploy-cn.sh` 在 `beat` / `worker` / `api` 三机并行打包配置、从 ACR VPC 内网按精确 `@sha256:...` 拉取并验证 DB/Redis 连通性和三机 `backend` 哈希一致。准备失败时线上继续运行。
 2. **开启维护并停服排空**：`api` 与 `beat` 写入 `/var/www/duxue-maintenance/active`（Nginx 返回 `503`）→ 停止 `beat` → 停止 `duxue-web` 与 `api` → 检查 `worker` 与 `solving-worker` 无在途/预取/计划任务且 Redis `duxue:prod:` 两队列与 `unacked` 为空后停止 Worker（队列未排空则中止发布，绝不清队列）。
 3. **单点迁移与三机实时预检**：`duxue-schedule` 单点迁移管理库与业务库并启动新 `duxue-admin` → 三台节点各自使用新镜像运行 `AGENT_PREFLIGHT_REQUIRE_LIVE=1 python -m app.agent_specs preflight`，并校验三机返回的 Admin 配置摘要完全一致。
 4. **有序启动与公网验收**：依次启动 `worker`（含沙箱与 `inspect ping`）→ `api` + `web`（校验本机 `/readyz` 与 `:3031`）→ `beat`（校验本机 Admin 健康后启动）→ 解除两机维护标记 → 公网 HTTPS 探测 `duxuelai.xyz/api/readyz`、`create.duxuelai.xyz/`、`admin.duxuelai.xyz/api/health`。
@@ -245,7 +245,7 @@ sequenceDiagram
 | **单点 API / Web / Beat，无自动高可用** | 任一节点硬件故障或每次 `deploy-cn` 都会造成短暂全站不可用（约 1~2 分钟） | 测试与早期阶段可接受计划内低峰停服；数据全在托管 RDS/Redis/OSS，重建节点即可恢复 |
 | **单并发 `-c 1` 下长任务可能阻塞同队列短任务** | `celery` 队列同时承载课件（1~3 分钟）与短维护任务，单槽位被长任务占用时会延迟短任务 | `prefetch=1` + 课件 `300s/360s` 软硬超时释放卡死槽位；独立解题已拆到 `solving` 队列 |
 | **三端绑定全量发布** | `Deploy CN` 每次同时构建并停服更新 Server + Admin + Web，仅改前端文案时节奏偏慢 | 利用 GitHub Actions GHA 缓存 + ACR 增量层，单次总耗时可控；后续可按需支持独立静态/Web 发布 |
-| **ACR 个人版无官方 SLA 且单仓限 200 Tag** | 极端情况下可能限流或维护 | GHCR 仍为唯一构建主源；同步固定覆盖 `:cn-latest` 不撞 200 Tag 上限；必要时可临时切回 GHCR |
+| **ACR 个人版无官方 SLA 且单仓限 200 Tag** | 极端情况下可能限流或维护 | 按提交保留镜像标签。定期清理超出回滚范围的标签，保留正在运行的摘要、最近可回滚版本及其依赖的各组构建标签 |
 | **阿里云托管 Redis 账号无键级 ACL** | 同一实例内读写账号可跨逻辑库访问其他项目数据 | 仅自己信任的生产项目共享实例，测试环境强制隔离到开发者本机独立 Redis（`16380`） |
 | **ECS 公网带宽 1 Mbps** | 服务端公网下载大文件或同步吐出大体积媒体受限 | 业务对象/图片全部走 OSS 预签名直传与内网 Endpoint；镜像拉取走 ACR VPC 内网 |
 
@@ -265,29 +265,33 @@ sequenceDiagram
 
 | GitHub Actions 显示名称 | 文件 | 触发条件 | 作用 |
 |---|---|---|---|
-| **`Deploy CN`** | `production-cn.yml` | 手动选择 `main`，输入 `check-cn` 或 `deploy-cn` | 串联构建 6 个镜像 → 并行同步深圳 ACR → 三机并行 VPC 内网预检/停服部署 |
-| **`Build Server`** | `server-deploy.yml` | `duxue-server/**` 合入 `main` 或被 `Deploy CN` 调用 | 测试并构建推送 `duxue-server` / `duxue-math` / `duxue-html-sandbox` 至 GHCR |
-| **`Build Admin`** | `admin-deploy.yml` | `duxue-admin/**` 等合入 `main` 或被 `Deploy CN` 调用 | 测试并构建推送 `duxue-admin` / `duxue-agent-executor` 至 GHCR |
-| **`Build Guardian Web`** | `guardian-web-deploy.yml` | `duxue-web/**` 合入 `main` 或被 `Deploy CN` 调用 | 构建推送 `duxue-guardian-web` 至 GHCR 并执行镜像冒烟 |
+| **`Deploy CN`** | `production-cn.yml` | 手动选择 `main`，输入 `check-cn` 或 `deploy-cn` | 解析 6 个已构建的 ACR 镜像 → 三机并行 VPC 内网预检及按需部署 |
+| **`Build Server (CN)`** | `server-deploy.yml` | `duxue-server/**` 合入 `main` 或手动选择 `main` | 测试并构建推送 `duxue-server` / `duxue-math` / `duxue-html-sandbox` 至深圳 ACR |
+| **`Build Admin (CN)`** | `admin-deploy.yml` | `duxue-admin/**` 等合入 `main` 或手动选择 `main` | 测试并构建推送 `duxue-admin` / `duxue-agent-executor` 至深圳 ACR |
+| **`Build Guardian Web (CN)`** | `guardian-web-deploy.yml` | `duxue-web/**` 合入 `main` 或手动选择 `main` | 构建推送 `duxue-guardian-web` 至深圳 ACR，推送前执行镜像冒烟 |
 | `Server CI` / `Admin CI` / `Guardian Web CI` | `*-ci.yml` | PR / 推送 | 仅跑单测、浏览器回归与构建验证，不部署 |
 | `app-ci.yml` / `app-release.yml` | App 工作流 | PR / `main` 推送 | Flutter 测试、签名 APK、发布下载页与版本元数据至 OSS |
 | `download-ci.yml` / `sites-pages.yml` | 静态站点工作流 | 下载页 / `sites/**` 变更 | 下载页回归 / 演示页发布至 GitHub Pages |
 
 ### 深圳维护窗口操作
 
+CN 镜像由 GitHub Runner 构建并推到深圳 ACR，由 ECS 经 ACR 内网拉取。US 服务端仍通过 `server-deploy-us.yml` 使用 GHCR。CN 构建与发布读取 GitHub 已有的 `ACR_REGISTRY`、`ACR_VPC_REGISTRY`、`ACR_NAMESPACE` 变量和 `ACR_USERNAME`、`ACR_PASSWORD` secrets。
+
+首次合入直推改动会触发三组构建。等构建成功后，先用 `check-cn` 验证摘要解析与内网拉取。历史回滚仅覆盖 ACR 中仍保留完整镜像的版本。切换时记录正在运行的镜像组合，优先保留这些摘要和需要回滚的提交对应标签。
+
 #### 1. 日常零停服预检（推荐发版前或改配置后先跑）
 
 在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main` → 输入 `check-cn`**，或命令行执行：
 
 ```bash
-gh workflow run production-cn.yml --ref main -f confirm=check-cn
+gh workflow run production-cn.yml --ref main -f mode=check-cn
 ```
 
-* 效果：完整构建镜像、同步到深圳 ACR、三机并行从 ACR VPC 内网拉取并校验 `.env.prod.next` 的 DB/Redis 连通性；**不停服、不切配置、不迁移**。
+* 效果：查找已构建的 ACR 镜像，三机并行从 ACR VPC 内网拉取并校验 `.env.prod.next` 的 DB/Redis 连通性；**不停服、不切配置、不迁移**。
 
 #### 2. 正式维护窗口发布（停服约 1~2 分钟）
 
-确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main`**（**`version` 留空即部署 `main` 最新版本**；填写 `main` 历史 commit SHA 如 `26edb3ee` 可直接回滚到该版本。默认优先复用 GHCR 已构建并通过测试的镜像，仅部署最新版缺失镜像时按需补建），或执行：
+确认已选低峰窗口、无需要人工干预的长任务及必要备份后，在 GitHub Actions 点击 **`Deploy CN` → Run workflow → 分支 `main`**（**`version` 留空即部署 `main` 最新版本**；填写 ACR 已保留完整镜像的 `main` 历史 commit SHA 可选择该版本。缺镜像时在维护窗口前停止，`main` 最新版可以重跑相应 CN 构建），或执行：
 
 ```bash
 # 部署 main 最新版本
@@ -300,7 +304,7 @@ gh workflow run production-cn.yml --ref main -f version=26edb3ee
 gh workflow run production-cn.yml --ref main -f promote_digest=<64位配置SHA-256>
 ```
 
-* 当传入 `promote_digest` 时，`deploy-cn.sh` 会在 `beat migrate`（新 Admin/Executor 启动）之后、三机 `preflight` 之前自动执行 `activate-promotion --digest <sha256> --region cn --min-instances 0 --wait-seconds 0`，并校验三机 `preflight` 摘要与之完全一致；跨区同步深圳 ACR 时单镜像自动最多重试 3 次，抵御偶发 HTTP/2 断流。
+* 当传入 `promote_digest` 时，`deploy-cn.sh` 会在 `beat migrate`（新 Admin/Executor 启动）之后、三机 `preflight` 之前自动执行 `activate-promotion --digest <sha256> --region cn --min-instances 0 --wait-seconds 0`，并校验三机 `preflight` 摘要与之完全一致。
 
 * **发布完成后核对**：公网 `https://duxuelai.xyz/api/readyz`、`https://create.duxuelai.xyz/`、`https://admin.duxuelai.xyz/api/health` 均返回 `200`，并在 Admin 核对配置回执与两队列消费正常。
 

@@ -1,4 +1,4 @@
-name: Build Server
+name: Build Server (CN)
 
 on:
   push:
@@ -6,26 +6,19 @@ on:
     paths:
       - "duxue-server/**"
       - ".github/workflows/server-deploy.yml"
-  workflow_call:
-    outputs:
-      server:
-        value: ${{ jobs.build.outputs.server }}
-      math:
-        value: ${{ jobs.build.outputs.math }}
-      sandbox:
-        value: ${{ jobs.build.outputs.sandbox }}
+  workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write
 
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/duxue-server
-  MATH_IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/duxue-math
-  HTML_SANDBOX_IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/duxue-html-sandbox
+  IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-server
+  MATH_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-math
+  HTML_SANDBOX_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-html-sandbox
 
 jobs:
   test:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/server-ci.yml
     permissions:
       contents: read
@@ -33,22 +26,29 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
-    outputs:
-      server: ${{ env.IMAGE_NAME }}@${{ steps.server.outputs.digest }}
-      math: ${{ env.MATH_IMAGE_NAME }}@${{ steps.math.outputs.digest }}
-      sandbox: ${{ env.HTML_SANDBOX_IMAGE_NAME }}@${{ steps.sandbox.outputs.digest }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Check Shenzhen ACR configuration
+        env:
+          ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
+          ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
+        run: |
+          [[ $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]
+          [[ $ACR_NAMESPACE =~ ^[a-z0-9][a-z0-9._-]*$ ]]
       - uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ vars.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
       - id: server
         uses: docker/build-push-action@v6
         with:
           context: duxue-server
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           push: true
           tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
       - name: Build and publish isolated math executor
@@ -57,6 +57,9 @@ jobs:
         with:
           context: duxue-server
           file: duxue-server/math_executor/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           push: true
           tags: ${{ env.MATH_IMAGE_NAME }}:${{ github.sha }}
       - name: Build and publish isolated HTML sandbox
@@ -65,5 +68,8 @@ jobs:
         with:
           context: duxue-server
           file: duxue-server/html_sandbox_executor/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
           push: true
           tags: ${{ env.HTML_SANDBOX_IMAGE_NAME }}:${{ github.sha }}
