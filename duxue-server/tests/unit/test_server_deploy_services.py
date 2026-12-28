@@ -17,6 +17,8 @@ def test_cn_build_and_deploy_use_only_acr_while_us_uses_ghcr():
     assert set(release["on"]) == {"workflow_dispatch"}
     assert release["concurrency"]["cancel-in-progress"] == "false"
     jobs = release["jobs"]
+    assert jobs["resolve"]["environment"] == "production"
+    assert jobs["deploy"]["environment"] == "production"
     assert any('test "$GITHUB_REF" = refs/heads/main' in step.get("run", "")
                for step in jobs["resolve"]["steps"])
     assert jobs["deploy"]["needs"] == "resolve"
@@ -29,6 +31,9 @@ def test_cn_build_and_deploy_use_only_acr_while_us_uses_ghcr():
         build = yaml.load(source, Loader=yaml.BaseLoader)
         assert set(build["on"]) == {"push", "workflow_dispatch"}
         assert build["jobs"]["build"]["needs"] == "test"
+        assert build["jobs"]["build"]["environment"] == "production"
+        for val in build.get("env", {}).values():
+            assert "ACR_" not in val
         assert "ACR_REGISTRY" in source and "ACR_NAMESPACE" in source
         assert "ghcr" not in source.lower() and "DEPLOY_SSH" not in source
         build_steps = build["jobs"]["build"]["steps"]

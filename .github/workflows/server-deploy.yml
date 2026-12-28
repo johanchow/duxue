@@ -11,11 +11,6 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-server
-  MATH_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-math
-  HTML_SANDBOX_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-html-sandbox
-
 jobs:
   test:
     if: github.ref == 'refs/heads/main'
@@ -25,8 +20,13 @@ jobs:
 
   build:
     needs: test
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-server
+      MATH_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-math
+      HTML_SANDBOX_IMAGE_NAME: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-html-sandbox
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -35,8 +35,14 @@ jobs:
           ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
           ACR_NAMESPACE: ${{ vars.ACR_NAMESPACE }}
         run: |
-          [[ $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]
-          [[ $ACR_NAMESPACE =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+          if [[ ! $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]; then
+            echo "Invalid or missing ACR_REGISTRY: '${ACR_REGISTRY}'" >&2
+            exit 1
+          fi
+          if [[ ! $ACR_NAMESPACE =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "Invalid or missing ACR_NAMESPACE: '${ACR_NAMESPACE}'" >&2
+            exit 1
+          fi
       - uses: docker/login-action@v3
         with:
           registry: ${{ vars.ACR_REGISTRY }}
