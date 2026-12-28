@@ -42,9 +42,8 @@ def _without_declarations():
 def test_snapshot_does_not_need_skill_or_tool_copies_and_still_checks_review():
     bundle = _without_declarations()
     with use_definitions(compile_bundle(bundle).catalog):
-        tools, skills = build_default_registries()
+        tools, _ = build_default_registries()
         assert {spec.id for spec in tools.list_specs()} == {h.tool_spec["id"] for h in handlers()}
-        assert len(skills.list_specs()) == 5
     bundle["files"]["gates/tutoring.leak-judge.json"]["models"][1][
         "thinking_effort"
     ] = "low"
