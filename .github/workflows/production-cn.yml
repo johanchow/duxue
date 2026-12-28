@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   resolve:
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -41,7 +42,10 @@ jobs:
           ACR_REGISTRY: ${{ vars.ACR_REGISTRY }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
-          [[ $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]
+          if [[ ! $ACR_REGISTRY =~ ^[a-z0-9-]+\.cn-shenzhen\.(personal\.cr\.)?aliyuncs\.com$ ]]; then
+            echo "Invalid or missing ACR_REGISTRY: '${ACR_REGISTRY}'" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
