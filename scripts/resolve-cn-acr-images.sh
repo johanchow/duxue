@@ -74,13 +74,13 @@ resolve_group() {
 
 server=$(resolve_group server \
     server=duxue-server math=duxue-math sandbox=duxue-html-sandbox \
-    -- duxue-server .github/workflows/server-deploy.yml)
+    -- duxue-server .github/workflows/server-deploy.yml .github/workflows/cn-managed-build.yml scripts/cn-managed-build.sh)
 admin=$(resolve_group admin \
     admin=duxue-admin executor=duxue-agent-executor \
     -- duxue-admin duxue-server/app duxue-server/agent_specs duxue-server/requirements.txt \
-    .github/workflows/admin-deploy.yml .github/workflows/admin-ci.yml)
+    .github/workflows/admin-deploy.yml .github/workflows/admin-ci.yml .github/workflows/cn-managed-build.yml scripts/cn-managed-build.sh)
 web=$(resolve_group web \
     web=duxue-guardian-web \
-    -- duxue-web .github/workflows/guardian-web-deploy.yml .github/workflows/guardian-web-ci.yml)
+    -- duxue-web .github/workflows/guardian-web-deploy.yml .github/workflows/guardian-web-ci.yml .github/workflows/cn-managed-build.yml scripts/cn-managed-build.sh)
 
 printf 'target_sha=%s\n%s\n%s\n%s\n' "$target_sha" "$server" "$admin" "$web" >> "$output_file"

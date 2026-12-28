@@ -6,6 +6,8 @@ on:
     paths:
       - "duxue-server/**"
       - ".github/workflows/server-deploy.yml"
+      - .github/workflows/cn-managed-build.yml
+      - scripts/cn-managed-build.sh
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,7 @@ jobs:
       contents: read
 
   build:
+    if: vars.CN_ACR_MANAGED_BUILD != 'true'
     needs: test
     environment: production
     runs-on: ubuntu-latest
@@ -79,3 +82,12 @@ jobs:
           sbom: false
           push: true
           tags: ${{ env.HTML_SANDBOX_IMAGE_NAME }}:${{ github.sha }}
+
+  build-in-acr:
+    if: vars.CN_ACR_MANAGED_BUILD == 'true'
+    needs: test
+    permissions:
+      contents: write
+    uses: ./.github/workflows/cn-managed-build.yml
+    with:
+      group: server
