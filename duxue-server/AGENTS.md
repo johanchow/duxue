@@ -13,6 +13,7 @@
 | 分层、表、API、队列、测试目录 | [服务端设计](../docs/technical/design-server.md)；Context 清单以 [DDD 概览](../docs/technical/ddd-overview.md) 为准 |
 | 某个 Context 的业务不变量 | 下表对应的 `domain-*.md` |
 | 答疑质量、数据集、发布阈值 | [离线评测设计](../docs/technical/eval-offline.md) |
+| Memory 质量保证、虚拟学生与评测门禁 | [Memory 质量保证设计](../docs/technical/eval-memory.md) |
 | 启动、迁移、联调库 | [服务端 README](README.md) |
 
 | Context | 设计 |
@@ -24,6 +25,7 @@
 | 解题与辅导分链路 | [domain-problem-solving.md](../docs/technical/domain-problem-solving.md) |
 | 回答形状与配图 | [domain-tutoring-presentation.md](../docs/technical/domain-tutoring-presentation.md) |
 | Evaluation | [domain-evaluation.md](../docs/technical/domain-evaluation.md) |
+| Curriculum（公共课标图谱） | [domain-curriculum.md](../docs/technical/domain-curriculum.md) |
 | Memory | [domain-memory.md](../docs/technical/domain-memory.md) |
 | 行为观察 | [domain-behavior.md](../docs/technical/domain-behavior.md) |
 

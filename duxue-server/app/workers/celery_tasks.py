@@ -196,36 +196,20 @@ def assess_tutoring(limit: int = 5) -> int:
 @celery_app.task(name="duxue.consume_memory_facts")
 @_observed_task
 def consume_memory_facts(limit: int = 100) -> int:
-    """Consume versioned facts without letting Memory republish their source event."""
-    db = SessionLocal(); consumed = 0
+    """Consume versioned LearningFactRecorded.v1 events into Memory v3.1 & compile dirty Wiki pages."""
+    from app.application.commands.memory_worker import (
+        compile_pending_wiki_pages,
+        consume_pending_learning_facts,
+    )
+
+    db = SessionLocal()
     try:
-        pending = db.query(OutboxEvent).filter(
-            OutboxEvent.event_type == "LearningFactRecorded.v1",
-            OutboxEvent.status == "pending", OutboxEvent.available_at <= now(),
-        ).order_by(OutboxEvent.created_at, OutboxEvent.id).with_for_update(skip_locked=True)
-        service = SqlAlchemyMemoryCommandService(db)
-        for _ in range(limit):
-            row = pending.first()
-            if row is None:
-                break
-            row.attempts += 1
-            try:
-                with db.begin_nested():
-                    fact = LearningFactRecorded.model_validate(row.payload)
-                    service.ingest_learning_fact(fact)
-                    if fact.event_type == "tutoring.session_closed":
-                        service.settle_tutoring_episode(fact.source_id, version=fact.source_version)
-            except Exception:  # noqa: BLE001 - retain the claim while scheduling this event's retry
-                row.available_at = now() + timedelta(minutes=min(60, 2 ** min(row.attempts, 6)))
-                if row.attempts >= 8:
-                    row.status = "failed"
-            else:
-                row.status = "published"
-                row.published_at = now()
-                consumed += 1
-            db.commit()
+        consumed = consume_pending_learning_facts(db, limit=limit)
+        if consumed > 0:
+            compile_pending_wiki_pages(db)
         return consumed
-    finally: db.close()
+    finally:
+        db.close()
 
 
 @celery_app.task(name="duxue.evolve_memory_signals")

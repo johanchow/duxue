@@ -1,741 +1,619 @@
-# 读学系统 — Memory & Understanding Bounded Context
+# 读学系统 — Memory & Understanding Domain 设计
 
-> 状态：已对齐教育通用 Agent 演进 · 版本：v2.5（2026-11-27）
-> 适用范围：`duxue-server` 中 Ward 客观学习证据、情境记忆、独立兴趣信号（含自由创作 `CreationFootprintRecorded.v1`）与长期画像投影；原 `Planning` 消费方与 `SelfReview` 隔离依赖随二者退场逐步清理；向成人工作台（Teacher / Coach / Guardian）提供**显式受权、严格只读**的 `MemoryBundle` 查询（严禁隐式写回）。
-> 关联：[DDD 系统级 Overview](ddd-overview.md) · [教育通用 Agent 架构](domain-conversation.md) · [陪伴编排](domain-conversation.md) · [Tutoring Context](domain-tutoring.md) · [Evaluation Context](domain-evaluation.md) · [服务端物理 Schema](design-server.md) · [记忆 PRD](../product/prd-memory.md)
+> 状态：目标设计（v3.1 · 2026-12-27 · 补齐学习目标级 `EvidenceObservation`、拆分客观表现/模型推断/展示三层、`StateHistory` 计数快照、诊断假设与教学干预验证分级、Wiki 失效抑制与全量证据查询解耦）
+> 归属域：`Memory & Understanding`（Core Domain）
+> 关联：[DDD 系统级 Overview](ddd-overview.md) · [Curriculum 公共课标图谱](domain-curriculum.md) · [Conversation 与编排](domain-conversation.md) · [Tutoring Domain](domain-tutoring.md) · [ArtifactWorkspace Domain](domain-artifact-workspace.md) · [Evaluation Domain](domain-evaluation.md) · [服务端物理 Schema](design-server.md) · [记忆 PRD](../product/prd-memory.md)
+
+---
 
 ## 一、边界、上下游与统一语言
 
-本 Context 的责任是把其他业务 Context 已确认的学习事实，转换为可追溯、可校正、最小化召回的理解；它不拥有计划、任务、答疑会话、报告或运行时 Working Memory，也不让模型直接写入事实、画像或 Policy。
+### 1.1 职责与非目标
+
+**职责**：`Memory & Understanding` 的最终目标是建立一个**持续演化、有客观证据支撑、能够指导下一次教学与学情诊断的个体理解模型（Learner Model）**。它消费上游业务域在本地事务中确认的客观事实与创作足迹，将其沉淀为不可变证据账本、结构化学习目标状态与演化历史、跨目标认知/教学主张，并编译为按学科和主题组织的 Knowledge Wiki，经受权只读门面（`MemoryFacade`）服务伴学启发、晚间汇报与成人受权教研。
+
+**非目标**：
+- **不拥有公共课程知识体系**：学科分类、Learning Objective 定义、先修 DAG 与教材映射归属独立的 [Curriculum Domain](domain-curriculum.md)，本域仅按 `objective_id + curriculum_version` 引用；
+- **不拥有运行态工作记忆（Working Memory）**：单次对话窗口、当前活跃题推理态、图片引用与 `AgentRun` 运行态归属 `Conversation` / `Tutoring` 运行时；
+- **不直接消费原始聊天逐字稿或模型猜测**：原始消息、模型候选、安全拒绝与内部 Trace 都不是 Memory；模型无权直接写回事实账本或覆盖长期状态；
+- **不替算法违背“零前置负担”**：严禁为消除样本偏差而向学生强加定期考卷或打卡任务；系统诚实呈现已观察覆盖率与未观察盲区；
+- **不存人格/临床标签，不反向修改上游业务状态**；成人工作台关联学生时严格只读，零隐式写回。
+
+### 1.2 上下游与集成方式
 
 ```mermaid
 flowchart LR
-    PL[Planning Context]
-    TU[Tutoring Context]
-    BA[Behavior Analysis]
-    ER[Evaluation & Reflection]
-    MC[Memory & Understanding Context]
-    CO[Companion Orchestration]
-
-    PL -->|LearningFactRecorded.v1| MC
-    TU -->|LearningFactRecorded.v1| MC
-    BA -->|LearningFactRecorded.v1| MC
-    MC -->|authorized MemoryBundle ACL| CO
-    MC -->|authorized MemoryBundle ACL| PL
-    MC -->|authorized MemoryBundle ACL| ER
+    CU[Curriculum / Supporting] -->|Published Language 只读 Query| MU[Memory & Understanding / Core]
+    TU[Tutoring / Core] -->|LearningFactRecorded.v1| MU
+    DI[Device & Ingestion / Supporting] -->|既有采集 LearningFactRecorded.v1| MU
+    BA[Behavior Analysis / Supporting] -->|客观行为事实| MU
+    AW[ArtifactWorkspace / Core] -->|CreationFootprintRecorded.v1| MU
+    MU -->|MemoryBundle / Wiki / 诊断假设 只读 ACL| TU
+    MU -->|MemoryBundle 只读 ACL| EV[Evaluation / Core]
+    MU -->|显式受权只读 ACL（零写回）| CV[Conversation / 成人工作台]
 ```
 
-这是 Memory & Understanding Context 的邻接图；全系统 Domain Inventory、Context Map 与跨 Context 写入所有权由 [DDD 系统级 Overview](ddd-overview.md) 唯一维护。上游拥有业务状态，Memory 只保存有独立用途的可追溯证据和派生理解；Companion、Planning 与 Evaluation & Reflection 经 `MemoryFacade` 的受权 Query 边界读取最小 `MemoryBundle`。今日总结由 Evaluation 自己提供受权 Query，Companion 按需调用；Planning 需要相关自述时也调用 Evaluation Query，而不是查询 Memory 中的总结副本。
+*全系统 Domain Inventory、Domain Map 与跨域契约目录唯一维护于 [ddd-overview.md](ddd-overview.md)。*
 
-| 术语 | Context 内定义 | 所有权 |
+### 1.3 四条不可违反的核心红线
+
+1. **双通道证据分离**：严格区分**独立能力证据**（首次独立尝试、独立解释、独立变式、延迟复测）与**教学干预证据**（提示次数、提示类型、纠错反应、有效类比）。AI 代劳的推理绝不计入学生独立表现，求助行为也不直接作为负向扣分惩罚。
+2. **四正交域物理隔离**：记忆主体（`owner_id + owner_type`，当前主建 `ward`，预留独立的 `educator` 工作台偏好空间）内部严格分 4 个域：
+   - `academic`：客观学业认知（仅接受核验后的教学/解题事实）；
+   - `behavior`：客观桌面行为与专注节律（来自读学 Eye / Sprint）；
+   - `interest`：好奇心提问与自由创作足迹（**物理禁止污染 `academic`**）；
+   - `preference`：显式交互偏好（如口语纠正时机，不能充当能力证据）。
+3. **直面样本选择偏差（Selection Bias）与核验诚实**：学生主动求助的答疑样本天然集中在难题上，不能单独代表整科真实水平。系统必须把**覆盖率（Coverage）**、**未观察（Unobserved）**和**证据充分度（Confidence）**与掌握表现并行呈现；长期未观察优先降低当前判断新鲜度（`retention: unverified`），不直接断言“已遗忘”。
+4. **成人受权只读与主体隔离**：成人（Guardian / Teacher / Coach）访问学生记忆必须实时校验 `guardian_ward_relations` 绑定关系，解绑立即失效；成人试用、批改或备课绝不隐式写入该生记忆。
+
+### 1.4 统一语言（Ubiquitous Language）
+
+| 术语 | 本域定义 | DDD 归属 |
 |---|---|---|
-| Learning Fact | 已确认、不可变、可定位来源的学习发生事实 | 上游 Context 产生；Memory 持久化证据副本 |
-| Learning Evidence | 不可变、可定位、来源幂等的证据 Aggregate；物理记录名为 `learning_events` | Memory Evidence Ledger |
-| Episodic Memory | 近 5 天内可召回的具体经历摘要 | Memory |
-| Derived Signal | 有证据、置信度、状态与有效期的可校正理解 | Memory |
-| Long-Term Profile | Active 长期 Signal 的可重算读模型 | Memory Query Side |
-| Working Memory | 当前 Run 的可恢复运行状态 | Companion Runtime，不是本 Context 写 Aggregate |
+| **LearningEvidence** | 不可变、来源幂等的客观学习事实账本（物理表 `learning_events`） | Aggregate Root（L1） |
+| **WardObjectiveState** | 学生在单个公共 `Learning Objective` 上的结构化认知状态与历史轨迹 | Aggregate Root（L2） |
+| **WardClaim** | 跨目标或非课标维度的有证据理解主张（错因、有效教法、行为节律、稳定兴趣、显式偏好） | Aggregate Root（L2） |
+| **Knowledge Wiki** | 从 L1 + L2 编译生成的 Markdown 活文档树（`INDEX.md` / 学科总览 / 目标页 / Playbook） | CQRS 编译读模型（L3） |
+| **MemoryFacade** | 唯一对外受权只读门面，负责 ACL、导航式 Wiki 读取、诊断假设与预算裁剪 | Application Query / ACL（L4） |
 
-Planning、Tutoring 与 Behavior Analysis 在各自 Use Case 的本地事务中发布有 Memory 消费用途的版本化 `LearningFactRecorded.v1`。Memory Consumer Adapter 负责 transport/schema 校验、去重和投递，`IngestLearningFact` 再以来源四元组 `source_type + source_id + event_type + source_version` 幂等写入本地 Evidence Ledger。跨 Context 不共享 Aggregate，也不直接改写彼此业务表。
+---
 
-Evaluation 拥有 Ward 今日总结的原话、六维整理、确认与修订；六维定义只在 [Evaluation & Reflection](domain-evaluation.md) 维护。近期总结直接从该 Context 的受权 Query 召回，不因提交或修订总结而在 Memory 建立 `daily_review`、复制六维条目或自动生成 Signal。将来若有明确的跨日判断用途，应另行定义最小证据契约与修订失效规则；模型候选、未确认转写、提示语和系统自动建议都不是 Ward 事实。
+## 二、领域模型（Domain Model）
 
-## 二、领域模型与 Aggregate
+Memory 内部按 **L1 事实账本 → L2 结构化状态与演化历史 → L3 Knowledge Wiki 读模型 → L4 受权查询与诊断** 组织。其中 **L1、L2 属于写侧 Domain 层**，**L3、L4 属于 CQRS 读侧**，全部留在 `Memory & Understanding` 单一 Domain 内，不拆分多余子域。
+
+### 2.1 Aggregate Map
+
+- 图源：本节 Mermaid。
+- 写聚合数量：**3 个 Aggregate Roots**（`LearningEvidence`、`WardObjectiveState`、`WardClaim`）。
+- 跨聚合一律按 ID 引用；L3 `Knowledge Wiki` 是可从 L1 + L2 完整重算的编译读模型，绝不能作为写侧权威反向改写 L1 或 L2。
 
 ```mermaid
 flowchart LR
-    LE[LearningEvidence<br/>Aggregate Root]
-    EM[EpisodicMemory Aggregate]
-    DS[DerivedSignal Aggregate]
-    LP[(LongTermProfileView)]
-    MB[MemoryBundle<br/>Query response DTO]
+    LE["LearningEvidence<br/>(Aggregate Root · L1 不可变账本)"]
+    WOS["WardObjectiveState<br/>(Aggregate Root · L2 目标状态与历史)"]
+    WC["WardClaim<br/>(Aggregate Root · L2 错因/教法/行为/兴趣/偏好)"]
+    WIKI[("Knowledge Wiki Pages & Revisions<br/>(CQRS 编译读模型 · L3)")]
+    FAC["MemoryFacade / DiagnoseSubject<br/>(Authorized Query · L4)"]
 
-    LE -->|EvidenceLink| EM
-    LE -->|SignalEvidenceLink| DS
-    EM -->|recent episodes| MB
-    DS -->|Active Signals| MB
-    DS -->|active + long_term only| LP
-    LP -->|profile projection| MB
+    LE -->|ID 引用 · 独立能力通道| WOS
+    LE -->|ID 引用 · 干预/行为/兴趣/偏好通道| WC
+    WOS -->|状态变更触发 dirty| WIKI
+    WC -->|主张变更触发 dirty| WIKI
+    LE -.->|证据 ID 溯源校验| WIKI
+    WOS & WC & WIKI --> FAC
 ```
 
-`LearningEvidence` 是 Evidence Ledger 的轻量 Aggregate Root；其物理 append-only 记录名为 `learning_events`。`LongTermProfileView` 是可重算 Projection；`MemoryBundle` 是 Query 根据授权和预算临时装配的 response DTO，不是 Projection，二者都不能反向写入 Aggregate。
+### 2.2 Aggregate Root Summary
 
-### 2.1 LearningEvidence Aggregate：不可变证据账本
+本域共拥有 **3 个 Aggregate Roots**：
 
-`LearningEvidence` 是每条已确认事实的轻量 Aggregate Root，不取代上游业务主表。它在本 Context 内原子保证不可变、来源四元组唯一、Ward/visibility 合法及受控 evidence reference；唯一外部写入口是 `IngestLearningFact` 或本 Context 的 `RecordSignalChallengeEvidence`。其稳定字段为 `ward_id`、`source_type`、`source_id`、`source_version`、`event_type`、`occurred_at`、`scope`、`source`、`confidence`、`payload`、`evidence_refs`、`visibility` 与 `retention_policy`。`source` 只能是 `ward`、`guardian`、`system` 或 `cam`；服务端 VLM/归并结果以 `system` 写入并带 `confidence`。
+| Aggregate Root | 一致性边界 | 业务职责 |
+|---|---|---|
+| `LearningEvidence` | 单条不可变客观事实记录及其学习目标级 `EvidenceObservation` 子项；原子保证来源四元组唯一、主体/域合法及受控 `evidence_refs` | 唯一外部事实入账入口（Append-Only）；支持一道综合题拆解为多个步骤级/LO 级观测（区分独立正确、提示后正确与未评价），严禁整题结果一刀切归因或覆写历史事实 |
+| `WardObjectiveState` | 单个 `(ward_id, objective_id)` 的当前客观表现、预留模型推断槽位 + 对应的 `StateHistoryEntry` 演化历史追加 | 基于归属该目标的 `EvidenceObservation` 维护纯客观计数、覆盖度与最近核验时间；每次有效观测更新原子追加带精简计数快照的双时间轴演化记录，守卫“客观表现与模型推断分离、未观察不伪装掌握”不变量 |
+| `WardClaim` | 单个 `(owner_id, domain, claim_type, claim_key)` 的理解主张及其 `ClaimEvidenceLink`（支持/反证） | 管理典型错误认知（`misconception`）、诊断假设（`diagnostic_hypothesis`，支持跨天证实/证伪生命周期）、教学干预效果（`intervention_playbook`，区分即时响应与后续独立验证）、专注行为节律（`behavior_rhythm`）、稳定兴趣主题（`interest_topic`）与显式偏好（`explicit_preference`）；守卫域隔离（`interest` 不可引用或写入 `academic`）、反证即时降级与版本化偏好撤回 |
 
-物理约束为 `UNIQUE(source_type, source_id, event_type, source_version)`，并保留 append-only `learning_events` 记录；其与 Episode/Signal identity 和证据角色约束由 [20260907_13_memory_aggregate_lifecycle.py](../../duxue-server/migrations/versions/20260907_13_memory_aggregate_lifecycle.py) 维护。重复投递的最终幂等保证在 Evidence Ledger 的该数据库唯一键，而非 Consumer 的内存状态。
+### 2.3 Entity Inventory（域内共享）
 
-### 2.2 EpisodicMemory Aggregate
+| Object | Kind | Identity | 行为与不变量职责 |
+|---|---|---|---|
+| `EvidenceObservation` | Entity（归属 `LearningEvidence`） | `(evidence_id, objective_id, step_ref)` | 记录综合题中单个学习目标的具体观测：`objective_id`、`step_ref`、`independence(independent\|guided\|unobserved)`、`outcome(correct\|incorrect\|partial)`、`dimension(independence\|understanding\|transfer\|retention)` 与可选 `misconception_code`；同一事件内不同 LO 独立归因，并作为未来知识追踪模型（BKT/PFA）的标准化输入契约 |
+| `StateHistoryEntry` | Entity（归属 `WardObjectiveState`） | `history_id` | 每次有效观测或评估变更时追加：记录 `effective_at`（实际发生时间）、`recorded_at`（系统评估时间）、`change_type(new_observation\|reassessment\|challenge)`、精简计数快照 `performance_snapshot`、`estimated_mastery_snapshot`、`trigger_evidence_ids`、`assessment_version` 与 `curriculum_version`；确保即便掌握档位未变（如独立完成率 `1/10 → 5/10`），同档位内的真实进步也能完整回溯 |
+| `ClaimEvidenceLink` | Entity（归属 `WardClaim`） | `(claim_id, learning_event_id, role)` | 维护 `support / counterevidence / ward_confirmation` 三类角色与去重；`academic` 类 Claim 严禁挂载 `domain=interest` 证据 |
+| `ObservedPerformance` | Value Object | None | 纯客观表现统计：`independent(success/evaluated)`、`with_hint_count`、`unresolved_count`、以及可选的 `explanation / transfer / retention` 观测计数；未评价维度保持 `evaluated=0`，绝不计为失败 |
+| `EstimatedMastery` | Value Object | None | 算法推断层（与 `ObservedPerformance` 严格解耦）：`model_name`、`probability`、`status(uncalibrated\|calibrated)`、`parameter_version`；第一期无拟合数据时诚实保持 `model_name=null, status="uncalibrated"` |
+| `EvidenceCoverage` | Value Object | None | 记录 `distinct_days`、`distinct_tasks`、`last_verified_at`、`confidence(low\|medium\|high)` 与 `retention_status(fresh\|unverified)`；长期未观察只标 `unverified` 并记录间隔天数，不武断扣分 |
 
-| 项目 | 设计 |
-|---|---|
-| Identity | `memory_type + aggregate_ref + aggregate_version` |
-| 内部 Entity | `EpisodicMemoryEvidenceLink`，关联多个 `LearningEvidence` |
-| Value Object | `TutoringEpisodePayload`、`Outcome`、`DecayWindow` |
-| 不变量 | 摘要必须关联至少一条证据；同一证据不得重复关联；原始对话不复制入摘要 |
-| 行为 | `settle()`、`attach_evidence()`、`archive()` |
-| 领域事件 | `EpisodicMemorySettled`、`EpisodicMemoryArchived` |
-| Repository Port | `EpisodicMemoryRepository` |
-
-`tutoring_episode` 是该 Aggregate 的逻辑类型：保存受控题目引用、Ward 可观察尝试、实际支持、结果与下一步；其幂等键为 `tutoring_episode + tutoring_session_id + session_version`。今日总结有独立的权威记录与版本生命周期，不是本 Aggregate 的逻辑类型。
-
-#### 2.2.1 Internal UML 与 Entity Inventory
+### 2.4 Aggregate Internal UML
 
 ```mermaid
 classDiagram
-    class EpisodicMemory {
-        +memory_type
-        +aggregate_ref
-        +aggregate_version
-        +summary
-        +event_date
-        +settle(payload)
-        +attach_evidence(event_id, role)
-        +archive(now)
-    }
-    class EpisodicMemoryEvidenceLink {
-        +learning_event_id
-        +evidence_role
-        +linked_at
-    }
-    class TutoringEpisodePayload {
-        +subject
-        +skill_keys
-        +ward_attempts
-        +support_given
-        +next_step
-        +validate()
-    }
-    class Outcome {
-        +result
-        +observed_at
-        +confidence
-    }
-    class DecayWindow {
-        +hot_until
-        +expires_at
-        +policy_version
-    }
     class LearningEvidence {
-        <<Aggregate Root; append-only>>
+        +evidence_id
+        +owner_id
+        +domain
+        +event_type
+        +source_four_tuple
+        +occurred_at
+        +channel
+        +payload
     }
-    EpisodicMemory "1" *-- "1..*" EpisodicMemoryEvidenceLink
-    EpisodicMemory *-- TutoringEpisodePayload
-    TutoringEpisodePayload *-- Outcome
-    EpisodicMemory *-- DecayWindow
-    EpisodicMemoryEvidenceLink --> LearningEvidence : ID reference only
-```
-
-图中只包含本 Aggregate 的领域对象；当前 Episode 持有 `TutoringEpisodePayload`。`LearningEvidence` 属于独立 Evidence Ledger Aggregate，只通过 ID 引用。
-
-| 对象 | 类型与 Identity | 关键领域属性 | 主要领域方法 | 不变量职责 |
-|---|---|---|---|---|
-| `EpisodicMemory` | Aggregate Root；`memory_type + aggregate_ref + aggregate_version` | `ward_id`、`memory_type`、`aggregate_ref`、`summary`、`event_date`、`decay_window`、`archived_at` | `settle(payload)`、`attach_evidence(event_id, role)`、`archive(now)` | 原子保证至少一条证据、证据去重、受控摘要不复制原始对话，并决定何时归档 |
-| `EpisodicMemoryEvidenceLink` | Child Entity；`episodic_memory_id + learning_event_id` | `learning_event_id`、`evidence_role`、`linked_at` | `matches(event_id)` | 无独立写入口；由 Root 判断重复并维护链接生命周期 |
-| `TutoringEpisodePayload` | Value Object；无 Identity | `subject`、`skill_keys`、`ward_attempts`、`support_given`、`next_step`、受控题目引用 | `validate()`、`with_outcome(outcome)` | 构造时保证字段受控、可解释且不含原始逐字对话 |
-| `Outcome` | Value Object；无 Identity | `result`、`observed_at`、`confidence` | `validate()` | 结果必须带可观察时间与置信度，不把推测伪装成事实 |
-| `DecayWindow` | Value Object；无 Identity | `hot_until`、`expires_at`、`policy_version` | `contains(at)`、`is_expired(at)` | 时间窗口合法，且衰减策略可追溯到版本 |
-
-这里的“属性”是会影响领域决策、生命周期或不变量的状态，不是 `episodic_memories` 的逐列 ORM 映射；持久化字段仍以 `design-server.md` 为准。
-
-### 2.2.2 今日总结与 Memory 的边界
-
-`self_reviews`、版本化原话与 `self_review_aspects` 是 Evaluation 的权威记录。六维 `dimension` 属于 Evaluation 的条目分类，不是 Memory 的 `signal_type`，也不需要在 `learning_events` 增加六列。Ward 的“已理解”“方法有效”“下次想做”均是自述，不等于能力、效果或已执行行动。
-
-Companion 在 Ward 主动回顾、继续复盘或答疑问题与过去总结相关时，经 Evaluation 的 `GetRecentSelfReviews` 受权 Query 读取少量已确认条目；Planning 仅在 Ward 明确请求相关计划时读取 `next_intent`。查询按 Ward、日期范围、主题/任务关联及当前确认版本过滤，返回日期、维度、陈述、原话定位和版本；只供模型上下文或 Ward 展示，不作为写入其他 Aggregate 的依据。今天的主客观对照使用 Evaluation 本地当前总结，不绕经 Memory。
-
-Evaluation 的同日修订原子更新当前版本；查询立即返回最高已确认版本，没有条目时返回空条目，不从旧版补齐。旧版本由 Evaluation 保留用于审计与报告溯源，不参与默认召回。Memory 当前不因总结提交或修订生成 Evidence、Episode、Signal 或画像更新。将来若跨日 Signal 确需引用自述，必须先定义最小来源引用、独立样本和旧版失效/重评契约，不把原话或六维条目批量复制进 Memory。
-
-| Evaluation 条目维度 | Memory 用途边界 |
-|---|---|
-| `understanding`、`strategy`、`time_help` | Evaluation Query 可提供近期自述线索；若要提出 `knowledge_gap`、`effective_strategy` 或 `estimation_bias` Candidate，仍需相应受控答疑/执行证据，单日自述不能证明能力、方法效果或归因。 |
-| `affect`、`context` | 仅由 Evaluation 按授权和必要性提供近期情境，不默认推导人格、心理或家庭画像。 |
-| `next_intent` | 由 Evaluation 在 Ward 继续复盘或明确请求排计划时提供“孩子说过的意向”；不创建系统锦囊、不自动变更计划，也不当作已执行行动。 |
-
-多日一致的自述仍是主观证据；长期 Signal 需满足各自 Policy 的独立样本、反证和 Ward 确认门槛。特别是 `reflection_accuracy_trend` 必须使用可比的自述与客观指标，并显式记录方法/样本，不从一次“感觉和观察不同”推断孩子自评不准。
-
-### 2.3 DerivedSignal Aggregate
-
-| 项目 | 设计 |
-|---|---|
-| Identity | `ward_id + signal_type + scope + dimension_key` |
-| 内部 Entity | `SignalEvidenceLink`，带 support / counterevidence / ward_confirmation 角色 |
-| Value Object | `SignalValue`、`SignalScope`、`SignalStatus`、`Confidence`、`ValidityWindow` |
-| 不变量 | 每个 Signal 有证据；Candidate 不可作为确定结论；只有 `long_term + active` 可投影 Profile |
-| 行为 | `propose()`、`activate()`、`challenge()`、`expire()` |
-| 领域事件 | `SignalProposed`、`SignalActivated`、`SignalChallenged`、`SignalExpired` |
-| Repository Port | `DerivedSignalRepository` |
-
-```mermaid
-stateDiagram-v2
-    [*] --> Candidate : controlled evidence arrives
-    Candidate --> Active : Policy threshold met<br/>and required Ward confirmation
-    Candidate --> Expired : insufficient evidence + expiry
-    Active --> Challenged : counterevidence / Ward denial
-    Challenged --> Active : re-evaluation meets Policy
-    Active --> Expired : no support / retention expiry
-    Challenged --> Expired : review window ends
-    Expired --> [*]
-
-    note right of Candidate
-        Model may propose only.
-        Never projected as a conclusion.
-    end note
-    note right of Active
-        Only active + long_term
-        can enter Profile.
-    end note
-```
-
-晋升门槛由版本化 Policy 计算：独立会话数、证据可靠度、时间衰减、Ward 确认与反证。模型只能提出 Candidate。
-
-受控 `signal_type` 为：`focus_endurance_baseline`、`estimation_bias`、`knowledge_gap`、`effective_strategy`、`stable_interest`、`planning_preference` 与 `reflection_accuracy_trend`。每种 `value` 需保留样本数、窗口与计算方法；不得将具体卡点描述为能力或人格标签。
-
-#### 2.3.1 Internal UML 与 Entity Inventory
-
-```mermaid
-classDiagram
-    class DerivedSignal {
+    class EvidenceObservation {
+        +evidence_id
+        +objective_id
+        +step_ref
+        +dimension
+        +independence
+        +outcome
+    }
+    class WardObjectiveState {
         +ward_id
-        +signal_type
-        +scope
-        +dimension_key
+        +objective_id
+        +curriculum_version
+        +state_version
+        +record_observation(obs, policy)
+        +recompute_from_observations(obs_list, policy)
+    }
+    class StateHistoryEntry {
+        +history_id
+        +effective_at
+        +recorded_at
+        +change_type
+        +performance_snapshot
+        +estimated_mastery_snapshot
+        +assessment_version
+        +trigger_evidence_ids
+    }
+    class ObservedPerformance {
+        +independent_success
+        +independent_evaluated
+        +with_hint_count
+        +unresolved_count
+        +explanation_obs
+        +transfer_obs
+        +retention_obs
+    }
+    class EstimatedMastery {
+        +model_name
+        +probability
         +status
+        +parameter_version
+    }
+    class EvidenceCoverage {
+        +distinct_days
+        +distinct_tasks
+        +last_verified_at
         +confidence
-        +policy_version
+        +retention_status
+    }
+    class WardClaim {
+        +owner_id
+        +domain
+        +claim_type
+        +claim_key
+        +status
+        +statement
         +propose(evidence)
         +activate(policy)
-        +challenge(statement)
+        +challenge(counter_evidence)
         +expire(now)
     }
-    class SignalEvidenceLink {
+    class ClaimEvidenceLink {
         +learning_event_id
         +role
         +linked_at
-        +note
     }
-    class SignalValue {
-        +value
-        +sample_size
-        +window
-        +calculation_method
-    }
-    class SignalScope {
-        +time_horizon
-        +subject
-        +scenario
-    }
-    class Confidence {
-        +score
-        +basis
-    }
-    class ValidityWindow {
-        +observed_from
-        +expires_at
-    }
-    class LearningEvidence {
-        <<Aggregate Root; append-only>>
-    }
-    DerivedSignal "1" *-- "1..*" SignalEvidenceLink
-    DerivedSignal *-- SignalValue
-    DerivedSignal *-- SignalScope
-    DerivedSignal *-- Confidence
-    DerivedSignal *-- ValidityWindow
-    SignalEvidenceLink --> LearningEvidence : ID reference only
+    LearningEvidence "1" *-- "0..*" EvidenceObservation
+    WardObjectiveState "1" *-- "0..*" StateHistoryEntry
+    WardObjectiveState *-- ObservedPerformance
+    WardObjectiveState *-- EstimatedMastery
+    WardObjectiveState *-- EvidenceCoverage
+    WardClaim "1" *-- "1..*" ClaimEvidenceLink
+    StateHistoryEntry --> LearningEvidence : ID reference
+    ClaimEvidenceLink --> LearningEvidence : ID reference
 ```
 
-`SignalEvidenceLink` 是可区分、可追溯的子实体；它不拥有也不复制 `LearningEvidence`。
+### 2.5 Lifecycle State Diagram（`WardClaim` 状态机）
 
-| 对象 | 类型与 Identity | 关键领域属性 | 主要领域方法 | 不变量职责 |
-|---|---|---|---|---|
-| `DerivedSignal` | Aggregate Root；`ward_id + signal_type + scope + dimension_key` | `ward_id`、`signal_type`、`scope`、`dimension_key`、`status`、`confidence`、`policy_version` | `propose(evidence)`、`attach_evidence(event_id, role)`、`activate(policy)`、`challenge(statement)`、`expire(now)` | 原子保证每项结论有证据、Candidate 不作为确定结论、只有 `long_term + active` 可进入 Profile |
-| `SignalEvidenceLink` | Child Entity；`derived_signal_id + learning_event_id + role` | `learning_event_id`、`role`、`linked_at`、`note` | `matches(event_id, role)`、`is_counterevidence()` | 无独立写入口；由 Root 保持支持、反证与 Ward 确认的语义和去重 |
-| `SignalValue` | Value Object；无 Identity | `value`、`sample_size`、`window`、`calculation_method` | `validate_controlled_value()` | 每个值必须说明样本、窗口和方法，不能把单次表现写成稳定特质 |
-| `SignalScope` | Value Object；无 Identity | `time_horizon`、`subject`、`scenario` | `is_long_term()` | Scope 与受控信号类型兼容，决定是否具备画像候选资格 |
-| `Confidence` | Value Object；无 Identity | `score`、`basis` | `meets(threshold)` | 分数在合法范围，且不可脱离证据基础解释 |
-| `ValidityWindow` | Value Object；无 Identity | `observed_from`、`expires_at` | `contains(at)`、`is_expired(at)` | 有效期不能早于观察起点；到期后不可维持 Active |
-
-`SignalStatus` 是有限状态 Value Object（`candidate`、`active`、`challenged`、`expired`）；允许的转换及其 Policy guard 以生命周期图为唯一说明，不在 Application Service 中以 if/else 复制。
-
-### 2.4 Domain Services
-
-`SignalEvolutionService` 只计算晋升、反证、衰减和到期资格；`EpisodicSettlementPolicy` 只决定哪些相关事实可结算为同一情境。两者不处理 HTTP、鉴权、事务、Worker 调度或 ORM。
-
-### 2.5 从事实到最小上下文的数据流
+普通理解主张（错因/行为/兴趣/教学干预）采用 `candidate → active → challenged / archived / expired`；诊断假设（`claim_type = diagnostic_hypothesis`）在同聚合内沿用受控生命周期 `candidate → under_review → supported | refuted | expired`，实现跨会话持续验证且避免重复追问已证伪假设。
 
 ```mermaid
-flowchart LR
-    UC[Upstream Use Case]
-    BS[Upstream Aggregate]
-    OB[Upstream Outbox]
-    CA[Memory Consumer Adapter]
-    ILF[IngestLearningFact Use Case]
-    LE[LearningEvidence Aggregate]
-    CW[Memory Workers]
-    EP[(Episodic Memory<br/>hot window)]
-    SG[(Derived Signals)]
-    PF[(Long-term Profile<br/>rebuildable view)]
-    MF[MemoryFacade<br/>ACL · redaction · budgets]
-    CE[ContextEnvelope]
-
-    UC -->|same transaction| BS
-    UC -->|same transaction: LearningFactRecorded.v1| OB
-    OB -->|retryable delivery| CA
-    CA -->|validated envelope| ILF
-    ILF -->|local transaction: append once| LE
-    LE -->|replay / evidence lookup| CW
-    CW -->|settle with evidence links| EP
-    CW -->|propose / challenge / evolve| SG
-    SG -->|active + long_term only| PF
-    EP --> MF
-    SG --> MF
-    PF --> MF
-    MF -->|minimum authorized bundle| CE
+stateDiagram-v2
+    [*] --> candidate : 受控客观证据入账
+    candidate --> under_review : 诊断假设进入对话待验证队列
+    under_review --> supported : 独立微验证证实
+    under_review --> refuted : 独立微验证证伪
+    under_review --> expired : 超期未获验证
+    candidate --> active : 满足版本化 Policy 门槛（独立会话/无未处理反证）
+    candidate --> expired : 样本不足且超窗口
+    active --> challenged : 孩子纠正或新反证到达
+    challenged --> active : 经独立新证据重新评估通过
+    active --> archived : 长期无复发且已有正向独立替代证据
+    active --> expired : 超过有效留存窗口
+    challenged --> expired : 复核窗口结束
+    archived --> active : 再次出现同类客观证据
 ```
 
-上游业务主表仍是业务状态的唯一事实源；`learning_events` 是 Memory 本地的可追溯证据副本。上游绝不直接写入它；Worker 只触发 Memory Use Case，派生结果可重放、可校正，且不会反向改写上游 Aggregate。
+### 2.6 客观表现、模型推断与展示三层分离（Domain Service：`ObjectiveAssessmentService`）
 
-## 三、Command Side / Application Use Cases
+`ObjectiveAssessmentService` 是纯无状态 Domain Service，负责基于 `EvidenceObservation` 维护 `WardObjectiveState`。本域明确禁止三类不科学做法：**① 禁止把 `ProblemSolving` 的 `T0/T1/T2` AI 求解档位直接当作学生体感难度；② 禁止拍脑袋给提示行为设定任意加减分（如重提示直接扣分）；③ 禁止在第一期无真实拟合数据时自造未经校准的掌握度分数或含糊的经验等级。**
 
-| Command / Use Case | Actor 与前置条件 | 事务与 Aggregate | 结果与幂等 |
-|---|---|---|---|
-| `IngestLearningFact` | Memory Consumer Adapter 已校验的受支持事件 | 幂等创建 `LearningEvidence` Aggregate | 重复来源四元组无副作用；失败进入重试/对账 |
-| `SettleEpisodicMemory` | Outbox Worker；相关事实已到达 | 写一个 `EpisodicMemory` 与证据链接 | 发布 `EpisodicMemorySettled`；按聚合版本幂等 |
-| `ProposeCandidateSignal` | 受控 Worker；证据与类型受 Policy 校验 | 写一个 `DerivedSignal` | Candidate 不能直接改变 Profile |
-| `ChallengeSignal` | Ward 纠正服务；Ward 可见且有权限 | 调用 `signal.challenge()` | 追加反证链接并发布 `SignalChallenged` |
-| `EvolveSignals` | 每日 Worker | 逐个加载 Signal 并调用领域行为 | 状态变化发布事件；可重试 |
-| `RebuildLongTermProfile` | Projection Worker | 不修改 Signal Aggregate | 从 Active 长期 Signal 完整覆盖 Profile View |
+为消除“客观统计”与“掌握推断”混为一谈，数据结构严格拆为三层：
 
-Application Service 负责授权、命令形状、事务、Repository 与 Outbox；领域规则只在 Aggregate 或 Domain Service 中执行。上游业务 Context 只发布 `LearningFactRecorded.v1`，不直接调用这些写 Use Case。
+1. **`ObservedPerformance`（客观表现层 · 一等事实）**：忠实记录独立尝试成功/总评次数、提示辅助次数、未解决次数，以及可选的理解解释、变式迁移、延迟保持观察计数（配合 `EvidenceCoverage` 的 `distinct_days`、`distinct_tasks`、`last_verified_at`）。
+2. **`EstimatedMastery`（模型推断层 · 经校准才启用）**：
+   - **第一期（冷启动）**：诚实置为 `model_name = null, probability = null, status = "uncalibrated"`，不向用户伪造概率或经验分档；同时按 P0 契约完整采集学习目标级 `EvidenceObservation`，确保数据原生适配未来模型输入；
+   - **第二期（数据校准 · 离线评测驱动）**：待积累跨月、多学生的真实独立验证序列后，在独立 Memory 离线评测集上以时间切分回测对比 `历史基线 / Beta-Binomial / pyBKT / PFA / 遗忘扩展`，重点考核 **概率校准度（Calibration）** 与 **假掌握率（False Mastery Rate）**，仅当离线指标显著胜出后启用 `calibrated` 推断并写入 `assessment_version`。
+3. **`Presentation`（展示摘要层 · 只读派生）**：由确定性代码根据 `ObservedPerformance`（以及第二期已校准的 `EstimatedMastery`）生成清晰诚实的展示标签与事实描述（如“暂无观察证据 / 近期多次遇到困难 / 已观察到提示后完成 / 已有单次独立完成（样本尚少）/ 已在多个独立日期稳定独立完成”），**不同受众（学生/家长/教师）按权限分别呈现**。
 
-### 3.1 状态变更触发矩阵
+**教学干预效果（`intervention_playbook`）同样严格分级**：不在单次提示成功时直接宣称“某教法有效”，而是按 `WardClaim` 客观区分 `attempted`（尝试过）→ `immediate_response`（干预后有即时正向表现）→ `independent_validated`（后续独立变式验证成功）→ `repeated_support`（多次可比场景复现有效）或 `mixed`（效果矛盾）。
 
-这里的事件有两种严格不同的含义：`LearningFactRecorded.v1` 是**跨 Context
-Integration Event**；`EpisodicMemorySettled`、`SignalActivated` 等是本 Context
-Aggregate 产生的 **Domain Event**。前者由接收方的 Application Event Handler
-转译成本地命令；后者在本地事务提交后才可被投影、同 Context Worker 或 Outbox
-处理，不能绕过 Application 层直接改表。
+---
 
-| 触发与来源 | Adapter / 入口 | Memory Application Command / Handler | Domain 调用与原子边界 | 本地领域事件 | 后续 Outbox / Projection | 一致性、幂等与失败 |
+## 三、Application Commands
+
+### 3.1 State-change Trigger Matrix
+
+| Trigger and source | Interface / entrypoint | Receiving Command | Aggregate / domain method | Local domain event | Outbox / query | Consistency, idempotency, failure |
 |---|---|---|---|---|---|---|
-| Planning、Tutoring、Behavior Analysis 发布 `LearningFactRecorded.v1` | Consumer Adapter 验证 transport/schema 后投递 | `IngestLearningFact` 校验版本、来源四元组与 ACL | create `LearningEvidence`；原子保证 append-only 与来源去重 | `LearningEvidenceRecorded`（本地） | 标记可被结算 Worker 处理 | 四元组唯一；未知 schema 死信/人工对账；重复投递无副作用 |
-| 会话关闭、关联事实到达或周期性结算窗口 | Scheduler / Outbox Worker | `SettleEpisodicMemory` 选择同一 `aggregate_ref` 的证据并开启本地事务 | `EpisodicSettlementPolicy.decide()` → load/create `EpisodicMemory` → `attach_evidence()` → `settle(payload)` | `EpisodicMemorySettled` | 同 Context 结算/信号 Worker；更新 `EpisodicMemoryView` | 以 `memory_type + aggregate_ref + aggregate_version` 幂等；失败重试并可由 Ledger 重放 |
-| 已结算的情境、或受控证据窗口达到候选阈值 | Local Domain-Event Dispatcher / Worker | `ProposeCandidateSignal` | `SignalEvolutionService` 计算资格 → load/create `DerivedSignal` → `propose()` / `attach_evidence()` | `SignalProposed` | 更新 Candidate View；**不**更新 Profile | Policy/version 和 Signal identity 幂等；候选失败不影响 Evidence Ledger |
-| Ward 明确纠正 / 否认 | 受权 API / UI Command Adapter | `ChallengeSignal` 先把 Ward 陈述记录为可追溯证据，再处理命令 | load Signal → `attach_evidence(ward_fact, counterevidence)` → `challenge(statement)` | `SignalChallenged` | Profile Worker 移除其 Active 长期投影 | Ward、visibility、Signal 归属必须校验；重复命令按 evidence role 去重 |
-| 每日衰减或新证据改变资格 | Scheduler / Worker | `EvolveSignals` | `SignalEvolutionService.evaluate()` → `activate(policy)` 或 `expire(now)` | `SignalActivated` / `SignalExpired` | 触发/排队 `RebuildLongTermProfile` | 每个 Signal 独立事务；可重复扫描；Policy 版本进入审计 |
-| Signal 状态变化或每日全量重建 | Projection Worker | `RebuildLongTermProfile` | 不加载或修改 Signal Aggregate；只读取 Active long-term Signal | 无 | 完整覆盖 `LongTermProfileView` | 最终一致；可从 Active Signal 全量重建，失败不回写 Signal |
-| 热窗口到期 | Scheduler / Worker | `ArchiveEpisodicMemory` | load `EpisodicMemory` → `archive(now)` | `EpisodicMemoryArchived` | 从热查询投影移除，按留存政策处理 | 幂等归档；删除仍必须走受控清理流程 |
+| 上游发布 `LearningFactRecorded.v1` | Outbox Consumer Adapter | `IngestLearningFact` | 创建 `LearningEvidence`（来源四元组去重、ACL 与通道校验） | `LearningEvidenceRecorded` | 触发同域 `UpdateObjectiveState` / `UpsertClaim` | 本地事务；按四元组幂等；未知 schema 进 `dead`，基础设施错误指数退避重试 |
+| `ArtifactWorkspace` 发布 `CreationFootprintRecorded.v1` | Outbox Consumer Adapter | `IngestInterestSignal` | 创建 `LearningEvidence(domain=interest)` + `WardClaim.propose()` | `InterestSignalRecorded` | 标记 `interest/*` Wiki 页为 `dirty`；**严禁触碰 `academic`** | 本地事务；按 `artifact_id + version_no` 幂等 |
+| 含 `objective_ids` 的新学业证据入账或重放 | Local Worker / Command | `UpdateObjectiveState` | `ObjectiveAssessmentService.evaluate()` → `WardObjectiveState.record_observation()`（原子追加 `StateHistoryEntry`） | `ObjectiveStateChanged` | 标记对应目标页、所属学科 `_overview.md` 与 `INDEX.md` 为 `dirty` | 单 `(ward_id, objective_id)` 独立事务；按 `evidence_id` 幂等；`FOR UPDATE SKIP LOCKED` 防并发覆盖 |
+| 学生显式修改交互偏好（如口语纠正时机） | FastAPI Endpoint (`PUT /v1/agent/feedback-preference`) | `RecordPreferenceChange` | 锁 `Ward` 行校验 `expected_version` → 追加 `LearningEvidence(domain=preference)` + 更新 `WardClaim` | `PreferenceChanged` | 同步刷新 `playbooks/explicit_preferences.md` | 强一致本地事务；重试幂等，版本冲突返回 409 |
+| 学生明确纠正/否认某条理解主张 | 受权 API Adapter | `ChallengeClaim` | 追加 `claim.ward_challenged` 证据 → `WardClaim.challenge()` | `ClaimChallenged` | 立即标记关联 Wiki 页为 `dirty` 并同步降级展示 | 本地事务；校验归属与可见性，按 `(claim_id, evidence_id)` 去重 |
+| Wiki 页面被标为 `dirty` | Async Worker | `CompileWikiPage` | 不修改 L1/L2；读取 L2 状态与关联证据 → 生成 Staged Markdown → 经确定性 **Wiki Lint Gate** → 原子写 `memory_wiki_pages` 与 `memory_wiki_revisions` | 无（CQRS 读侧更新） | 刷新对应页及父级 `_overview.md` / `INDEX.md` | 乐观锁 `version + 1`；Lint 失败保留上一有效版本并记告警，不破坏 L1/L2 |
+| 每日低峰定时调度 | Celery Beat Scheduler | `RunDreamConsolidation` | 仅扫描 `dirty` 页与到期 Claim → 执行跨页 Lint 去重消歧、刷新 `retention_status` 与 `INDEX.md` | `ClaimExpired`（按需） | 批量增量收敛 Wiki，不盲目重读无变化学生的全部历史 | 按 `owner_id` 独立分片事务，可中断重入 |
 
-“事实 → 情境记忆”不是先写一个普通 Memory、再把它升级为 Episode 的隐含两级流程。
-`tutoring_episode` 从一开始就是 `EpisodicMemory.memory_type`：Application Service
-根据结算 Policy 将多条事实归并为该 Aggregate，并同步调用 `attach_evidence()` 与
-`settle()`。若未来引入“草稿摘要”生命周期，必须新增其 Aggregate/状态/命令，不能把
-它偷偷塞进 `settle()`。
-
-### 3.1.1 Memory Evolution 核心用例契约
-
-下列用例共同构成“证据升级为可校正理解”的闭环。它们不是一个跨数据库事务；每一步均有
-自己的事务、幂等键和失败恢复边界。
-
-| Use Case | 触发与授权 | 输入与本地事务 | 决策结果 / 幂等键 |
-|---|---|---|---|
-| `CloseTutoringSession` | Ward 明确结束，或受权 UI 发出 `close` 指令；由 Tutoring Context 拥有 | 关闭 `TutoringSession`，同事务记录 `tutoring.session_closed` Fact 与 Outbox | 一次会话关闭只发布一个关闭 Fact；未关闭、暂停或失联不等同于关闭 |
-| `IngestLearningFact` | Memory Consumer 接到 `LearningFactRecorded.v1` | 校验 schema、ACL、来源四元组，创建 `LearningEvidence` | `source_type + source_id + event_type + source_version`；重复投递无副作用 |
-| `SettleEpisodicMemory` | 收到关闭 Fact 或结算 Worker 扫描到可结算来源 | 按 `EpisodicSettlementPolicy` 加载/创建 Episode，并附加证据链接 | `memory_type + aggregate_ref + aggregate_version`；重试只补齐遗漏链接 |
-| `ProposeCandidateSignal` | Episode 已结算，或证据窗口满足候选资格 | `SignalEvolutionService` 检查可用证据，创建/补充 `DerivedSignal` | Signal identity；只能写 `candidate`，不改变 Profile |
-| `EvolveSignals` | 定时 Worker 或新证据触发 | 按版本化 Policy 激活、挑战或过期 Signal | 每个 Signal 独立事务；Policy 版本与评估时间进入审计 |
-| `RebuildLongTermProfile` | Signal 状态变化或定时全量任务 | 仅读取 `active + long_term` Signals，完整覆盖 Profile View | 可从 Signals 重建；不回写 Signal 或 Evidence Ledger |
-
-#### 3.1.2 Episode 与 Signal Policy
-
-`EpisodicSettlementPolicy` 的职责是**归并已发生的事实**，不是推测孩子状态。首个
-`tutoring_episode` 的结算必须同时满足：同一 Ward、同一 `tutoring_session_id`、存在
-`tutoring.session_closed` Fact，且至少有一条受控互动 Fact（Ward 尝试、实际提示、理解确认
-或已验证工具结果）。`paused`、无活动或客户端断连只可触发提醒/恢复策略，不能隐式结算
-为关闭。
-
-`SignalEvolutionPolicy` 的职责是**评估理解主张的证据资格**。它按 `signal_type` 配置
-最小独立 Episode 数、可靠度、观察窗口、反证规则与是否需要 Ward 确认。Policy 评估的
-“独立”至少要求不同的 `aggregate_ref`（通常是不同答疑会话）；同一会话中的多条消息只能
-丰富一个 Episode，不能凑晋升次数。
-
-Ward 总结不结算为 Episode。若将来要根据总结与受控答疑/执行事实形成跨日 Signal，必须明确区分自述、观察及反证来源；不能擅自改写 Ward 原话或把观察覆盖成主观感受。
-
-
-| Signal 类型 | 可提出 Candidate 的最低条件 | `long_term` Active 的典型 guard |
-|---|---|---|
-| `knowledge_gap`、`estimation_bias` | 一个已结算 Episode 中存在受控、可定位的证据 | 多个独立 Episode 在窗口内一致，且无未处理反证 |
-| `effective_strategy` | 至少一个 Episode 显示策略被实际采用和观察到结果 | 至少两个独立 Episode 支持；结果可靠度达到该策略的阈值 |
-| `planning_preference`、`stable_interest` | Ward 陈述或多次可观察选择 | 跨日期/场景的一致证据；主观偏好默认要求 Ward 确认 |
-| `focus_endurance_baseline`、`reflection_accuracy_trend` | 足够的可比较样本与明确计算方法 | 样本数、时间窗口、置信区间满足 Policy；不能从单次表现推断 |
-
-`recent` 与 `long_term` 是不同的 Signal scope，也是 Signal identity 的一部分。Policy 应从
-已结算 Episode 为 `long_term` scope **另行提出** Candidate，而非将一个 `recent` Signal
-原地改名升级。只有 `status = active` 且 `scope = long_term` 的 Signal 可参与
-`LongTermProfileView` 重建。Ward 否认或新反证会立即把 Signal 转为 `challenged`；Profile
-随后最终一致地移除该投影。
-
-#### 3.1.3 异步投递与恢复契约
-
-| 异步步骤 | 生产者 → 接收方 | 幂等 / 顺序 | 失败、对账与重放 |
-|---|---|---|---|
-| 稳定 Fact 投递 | Planning / Tutoring / Behavior Analysis 本地事务 → `outbox_events` → Memory Consumer Adapter | 来源四元组；同一来源对象按 `source_version` 有序处理 | 投递失败保留待发送记录并退避重试；未知 schema 死信，人工对账后才可重放 |
-| Fact 入账 | Consumer Adapter → `IngestLearningFact` | Evidence Ledger 的来源四元组唯一约束 | 重复投递无副作用；可根据 Outbox 与 Ledger 对账并补投 |
-| Episode 结算 | 关闭 Fact / Scheduler → `SettleEpisodicMemory` | `memory_type + aggregate_ref + aggregate_version`，证据链接去重 | 从 Ledger 重放；不能靠重新读取原始聊天补造证据 |
-| Signal / Profile 投影 | 本地 Episode 或 Signal 事件 → Worker / Projection | Signal identity；Profile 是全量覆盖式读模型 | 单个 Signal 失败可独立重试；Profile 可从 Active long-term Signals 全量重建 |
-
-### 3.2 关键因果链时序图
-
-#### 3.2.0 从 Ward 消息到 Episode、Signal 与 Profile
+### 3.2 核心异步因果链时序图（从答疑事实到 L2 状态与 L3 Wiki）
 
 ```mermaid
 sequenceDiagram
-    participant W as Ward App / ASR
-    participant I as CompanionTurnEndpoint
-    participant C as CompanionCoordinator
-    participant T as Tutoring Workflow
-    participant V as PolicyValidator
-    participant A as Tutoring Application Service
-    participant S as TutoringSession Aggregate
-    participant O as Tutoring Outbox
+    participant U as Tutoring / Upstream
+    participant OB as Upstream Outbox
     participant CA as Memory Consumer Adapter
-    participant H as IngestLearningFact Handler
-    participant L as LearningEvidence Aggregate
-    participant JOB as Memory Worker
-    participant SW as SettleEpisodicMemory
-    participant SP as EpisodicSettlementPolicy
-    participant E as EpisodicMemory Aggregate
-    participant EW as Signal Evolution Commands
-    participant DP as SignalEvolutionPolicy
-    participant D as DerivedSignal Aggregate
-    participant P as LongTermProfileView
+    participant ING as IngestLearningFact
+    participant LE as LearningEvidence (L1)
+    participant CU as CurriculumQueryPort
+    participant UPD as UpdateObjectiveState
+    participant WOS as WardObjectiveState (L2)
+    participant WK as CompileWikiPage (Worker)
+    participant LG as Deterministic Wiki Lint Gate
+    participant WIKI as memory_wiki_pages & revisions (L3)
 
-    W->>I: POST /companion/turn
-    I->>C: HandleCompanionTurn(ward, content, directive)
-    C->>T: RunInvocation(one authorized tutoring Run)
-    T->>A: StartOrResumeTutoring / ApplyTutorTurn
-    A->>S: load by study_session_id， verify Ward and status
-    alt session absent, belongs to another Ward, or already closed
-        S-->>A: reject command
-        A-->>T: safe WorkflowOutcome
-        T-->>C: no business mutation
-        C-->>I: response / clarification
-        I-->>W: no Fact, no Memory
-    else session is usable
-        T->>V: validate safety, action, tool budget, state patch
-        alt rejected or no verified learning occurrence
-            V-->>T: reject / safe fallback
-            T-->>C: safe WorkflowOutcome + Trace metadata
-            C-->>I: response
-            I-->>W: no Fact, no Memory
-        else verified attempt, actual hint, or explicit close
-            V-->>T: ValidatedTutorTurn
-            T->>A: typed local command
-            A->>S: apply_turn() or close()
-            S-->>A: local domain event / stable fact reference
-            A->>O: one local transaction: persist session + Fact + Outbox
-            A-->>T: WorkflowOutcome
-            T-->>C: validated outcome
-            C-->>I: Thread / Run response
-            I-->>W: display response
+    U->>OB: 本地事务写入业务状态 + LearningFactRecorded.v1
+    OB-->>CA: 异步投递（退避重试）
+    CA->>ING: 校验 envelope/schema
+    ING->>LE: 按来源四元组幂等写入不可变账本
+    ING-->>WK: 提交后触发本地后续任务
 
-            O-->>CA: LearningFactRecorded.v1 (retryable delivery)
-            CA->>H: verified envelope
-            H->>H: validate schema, ACL, source four-tuple
-            H->>L: create once by source four-tuple
+    WK->>CU: GetNode / ResolveTopicAliases（核验有效 objective_id）
+    WK->>UPD: UpdateObjectiveState(ward_id, objective_id, evidence_id)
+    UPD->>WOS: 加载聚合 + record_observation() + 追加 StateHistoryEntry
+    WOS-->>UPD: ObjectiveStateChanged（标目标页、学科页、INDEX 为 dirty）
 
-            opt Fact is tutoring.session_closed
-                JOB->>SW: SettleEpisodicMemory
-                SW->>L: select same Ward + tutoring_session_id facts
-                SW->>SP: decide eligibility and aggregate_ref
-                alt closed Fact plus at least one interaction Fact
-                    SP-->>SW: controlled TutoringEpisodePayload
-                    SW->>E: load/create， attach evidence， settle()
-                    E-->>SW: EpisodicMemorySettled
-                    SW-->>JOB: after commit via local outbox
-                    JOB->>EW: ProposeCandidateSignal
-                    EW->>DP: evaluate candidate eligibility across Episodes
-                    opt minimum independent evidence is met
-                        DP-->>EW: candidate proposal
-                        EW->>D: propose() / attach_evidence()
-                        D-->>EW: SignalProposed (candidate)
-                    end
-                    JOB->>EW: EvolveSignals on scheduled evaluation
-                    EW->>DP: evaluate activation / challenge / expiry
-                    opt scope is long_term and all guards are met
-                        DP-->>EW: activate
-                        EW->>D: activate(policy)
-                        D-->>EW: SignalActivated
-                        EW->>P: rebuild from active + long_term Signals
-                    end
-                else incomplete or ineligible evidence
-                    SP-->>SW: defer， await more valid evidence
-                end
-            end
-        end
+    WK->>WK: 读取 L2 状态 + 关联 L1 证据，编译新 Markdown 草案
+    WK->>LG: 确定性校验（evidence_id 真实性、同 owner、同 domain、禁词/结构）
+    alt Lint 通过
+        LG-->>WK: allow
+        WK->>WIKI: 乐观锁提交新页 + 写入 unified diff revision
+    else Lint 拒绝
+        LG-->>WK: deny（记录观测告警，保留旧版 Wiki）
     end
 ```
 
-关键边界：原始消息、模型候选、安全拒绝和 Trace 都不是 Memory。只有目标 Context 已验证、
-并随本地业务事务写出的 Fact 才能进入 Evidence Ledger；一个会话的 Facts 只会先结算为
-一个 Episode，跨 Episode 的证据才可支持 Signal。
-
-该图刻意把关闭表达为 `tutoring.session_closed` Fact，而不是 Worker 对所有开放会话的猜测。
-Outbox 投递、Fact 入账、Episode 结算、Signal 演进与 Profile 重建均是可重试的本地事务；
-重复消息或重复投递分别由来源四元组、Episode identity 和 Signal identity 处理。
-
 | Participant | Canonical type | Owned responsibility |
 |---|---|---|
-| Ward App / ASR | Actor | 发起受权学习交互 |
-| CompanionTurnEndpoint | Interface | 转换 HTTP/SSE 输入，不直接写领域状态 |
-| CompanionCoordinator | Process Manager | 路由一次受权 Run，不拥有 Tutoring 或 Memory Aggregate |
-| Tutoring Workflow | Process Manager | 协调受限辅导流程 |
-| Tutoring Application Service | Command | 校验并在 Tutoring 本地事务写入稳定 Fact 与 Outbox |
-| PolicyValidator | Domain Service | 校验辅导行为与状态变更规则 |
-| TutoringSession | Aggregate Root | 守卫会话归属与状态 |
-| Tutoring Outbox | Infrastructure | 可靠投递跨 Context `LearningFactRecorded.v1` |
-| Memory Consumer Adapter | Interface | 验证 transport/schema、去重投递 `IngestLearningFact` |
-| IngestLearningFact | Command | ACL、来源四元组幂等和本地事务 |
-| LearningEvidence / EpisodicMemory / DerivedSignal | Aggregate Root | 分别保证证据、情境、理解主张的不变量 |
-| Memory Worker | Infrastructure | 投递结算、候选与演进命令 |
-| SettleEpisodicMemory / Signal Evolution Commands | Command | 分别结算情境、提出候选和评估 Signal，每次独立提交 |
-| EpisodicSettlementPolicy / SignalEvolutionPolicy | Domain Service | 判断结算资格和信号演进条件 |
-| LongTermProfileView | Query | 从 Active long-term Signal 重建读模型 |
+| Tutoring / Upstream | Actor | 在自有事务中确认并发布稳定客观事实 |
+| Upstream Outbox | Infrastructure | 可靠异步投递，不共享事务 |
+| Memory Consumer Adapter | Interface | 协议与 Schema 校验，不解释业务规则 |
+| IngestLearningFact / UpdateObjectiveState | Command | 鉴权、幂等、协调本地事务与聚合调用 |
+| LearningEvidence / WardObjectiveState | Aggregate Root | 分别守卫账本不可变性与目标状态/演化历史不变量 |
+| CurriculumQueryPort | Query（外部只读 Port） | 提供标准 `objective_id`、课标要求与重定向解析 |
+| CompileWikiPage | Infrastructure → Command | 异步按 `dirty` 整页重编译 L3 Wiki 读模型 |
+| Deterministic Wiki Lint Gate | Application Gate | 写前硬校验引用真实性与域隔离 |
+| memory_wiki_pages & revisions | Query Store | 持久化当前 Wiki 树与版本 Diff |
 
-#### 3.2.1 跨 Context 事实入账与情境结算
+---
 
-```mermaid
-sequenceDiagram
-    participant U as Upstream Context
-    participant O as Upstream Outbox
-    participant A as Memory Consumer Adapter
-    participant H as IngestLearningFact Handler
-    participant L as LearningEvidence Aggregate
-    participant JOB as Memory Worker
-    participant W as SettleEpisodicMemory
-    participant P as EpisodicSettlementPolicy
-    participant M as EpisodicMemory Aggregate
-    participant MO as Memory Outbox / Projection
+## 四、Query Side / CQRS：Knowledge Wiki 与诊断假设流
 
-    U->>O: commit stable LearningFactRecorded.v1
-    O-->>A: deliver integration event
-    A->>H: verified envelope + schema version
-    H->>H: deduplicate source four-tuple / ACL
-    H->>L: create once in local transaction
-    H-->>A: consumption recorded
-    Note over L,W: Evidence is a local Aggregate， its recorded event may trigger local work only.
-    JOB->>W: SettleEpisodicMemory
-    W->>L: select eligible related evidence
-    W->>P: decide(event IDs, aggregate_ref)
-    P-->>W: settlement decision + controlled payload
-    W->>M: load/create by identity
-    W->>M: attach_evidence(eventId, role)
-    W->>M: settle(payload)
-    M-->>W: EpisodicMemorySettled
-    W->>MO: atomically save Aggregate + local event/outbox
-    MO-->>W: update EpisodicMemoryView / queue local signal work
+### 4.1 L3 Knowledge Wiki 目录树与表达规范
+
+Knowledge Wiki 是 `Memory & Understanding` 的**核心编译读模型**（逻辑上为每个 `owner_id` 维护一棵 Markdown 文件树，物理上以“1 页 = 1 行”存在 `memory_wiki_pages` 表中，唯一键 `(owner_id, path)`）：
+
+```text
+<owner_id>/
+├── INDEX.md                              # 【总导航地图】全量目录 + 各学科一句话摘要 + 活跃重点（开场常驻，≤600 tokens）
+├── academic/                             # 【客观学业 Wiki · 严禁引用 interest 证据】
+│   ├── math/
+│   │   ├── _overview.md                  # 数学学科总结（覆盖率分布 + 优先关注点 + 共性习惯 + 学科 Playbook + 子页索引）
+│   │   ├── quadratic.complete_square.md  # Learning Objective 活文档
+│   │   └── ...
+│   ├── chinese/_overview.md
+│   └── english/_overview.md
+├── playbooks/                            # 【Work-Centric 跨学科教学法与显式偏好】
+│   ├── tutoring_playbook.md              # 什么启发步长、类比与提示方式对该生最有效
+│   └── explicit_preferences.md           # 显式偏好（如口语纠正时机）
+├── behavior/                             # 【L0 读学 Eye 客观行为与专注节律】
+│   └── focus_rhythm.md
+└── interest/                             # 【好奇心与自由创作 Wiki · 与学业物理隔离】
+    ├── _overview.md                      # 稳定兴趣图谱（可用于教学生活化类比）
+    └── <interest_slug>.md
 ```
 
-| Participant | Canonical type | Owned responsibility |
+**页面格式规范（YAML Frontmatter + 结构化 Markdown 正文）**：
+- **Frontmatter（由代码直接从 L2 写入，绝不由模型手写统计数字）**：`owner_id`、`domain`、`level(index|subject|concept|objective)`、`objective_id`、`curriculum_version`、`mastery_tier`、`confidence`、`last_verified_at`、`evidence_ids`、`version`；
+- **Markdown 正文（由受限编译 Prompt 基于 L2 状态与证据生成，支持 `[[path]]` 双向链接与 `[ev_xxx]` 证据引用）**：聚焦 **当前理解、典型错因、有效教法（Teaching Playbook）、关联主题、演进摘要**。
+
+### 4.2 导航式查询与学科诊断原语（`MemoryFacade`）
+
+`MemoryFacade` 是唯一的对外受权 Query 边界，同时支持**对话热启动导航**、**按主题全量检索**与**学情诊断假设生成**：
+
+| Query | 消费者 | 行为与新鲜度 |
 |---|---|---|
-| Upstream Context | Actor | 已在自己的事务中发布稳定 Integration Event |
-| Upstream Outbox | Infrastructure | 重试投递，不共享事务给 Memory |
-| Memory Consumer Adapter | Interface | 传输验证与投递，不解释业务意图 |
-| IngestLearningFact | Command | 校验 ACL/版本/幂等并创建 LearningEvidence |
-| LearningEvidence / EpisodicMemory | Aggregate Root | 保证证据不可变性及 Episode 结算不变量 |
-| Memory Worker | Infrastructure | 触发可重试的结算命令 |
-| SettleEpisodicMemory | Command | 加载证据并提交情境与本地事件 |
-| EpisodicSettlementPolicy | Domain Service | 决定证据是否可归并为受控 Episode |
-| Memory Outbox / Projection | Infrastructure | 提交后驱动本地投影或后续工作 |
+| `ReadWikiIndex(actor, owner_id)` | `Conversation` / `Tutoring` | 1 次主键查询返回 `INDEX.md` 摘要（最终一致），用于对话开场零成本建立全局地图 |
+| `OpenWikiPages(actor, owner_id, paths[], token_budget)` | `Tutoring` / 成人工作台 | Agent 按 `INDEX.md` 或页内 `[[links]]` 按需翻阅 1–3 个具体页面（如某知识点页 + `tutoring_playbook.md`），经角色裁切与预算控制返回 |
+| `QueryTopicWithEvidence(actor, owner_id, topic_or_query, start_at=None, end_at=None, include_evidence=False)` | 成人工作台 / `Evaluation` | **结构化全量证据与主题检索**：通过 `Curriculum.ResolveTopicAliases` 或路径前缀定位目标，返回关联 Wiki 摘要；当需要**全量历史证据**或**跨月状态轨迹**时，**直接查询 L1 `evidence_observations + learning_events` 与 L2 `ward_objective_state_history`**（支持时间范围与分页），绝不依赖可能经过压缩的 Wiki 正文作为全量证据目录 |
+| `GetLearningTrajectory(actor, ward_id, objective_ids, start_at, end_at)` | 家长报告 / 教师工作台 | 基于 `ward_objective_state_history` 按 `effective_at` 返回 **As Known Then** 的跨月客观表现变化轨迹与对应 `trigger_evidence_ids`（算法升级后的全量重算口径归属离线批处理重放，不在第一期做实时重算引擎） |
+| `DiagnoseSubject(actor, ward_id, subject, grade=None, edition=None)` | 成人工作台 / `Tutoring` / `Evaluation` | **图谱 × 个人状态叠加诊断**：调用 `Curriculum.GetCurriculumSlice`（按唯一 LO 去重）与 `ListPrerequisites`，结合 L2 `WardObjectiveState` 与持久化诊断 `WardClaim` 输出：① **目标覆盖率与未观察盲区**；② **稳定客观表现优势区**；③ **薄弱项、已有 `under_review` 假设与基于 DAG 先修生成的新候选假设**；④ **分级验证过的 Playbook**。*成人调用严格只读；只有产生实际学生证据后，才更新诊断假设的证实/证伪状态* |
+| `ResolveContext(MemoryContextRequest)` | 既有 `ContextBuilder` / `Tutoring` | 向后兼容的最小受权 `MemoryBundle` 装配入口，逐步向 `INDEX.md` + `OpenWikiPages` 收敛 |
 
-#### 3.2.2 Ward 纠正与长期画像收敛
+**受众裁切规则（在 `MemoryFacade` 代码级强制）**：
+- **学生（Ward）**：注入 `playbooks/` 与当前问题相关的局部理解以调整启发步长，不向学生展示内部诊断评价文案或分数；
+- **家长（Guardian）**：晚报与隐私页按 `academic / behavior / interest` 严格分口径只读展示，显式标注覆盖率与证据来源；
+- **教师 / 伴学师（Teacher / Coach）**：绑定校验通过后只读开放 `INDEX.md`、`academic/`、`playbooks/` 与 `DiagnoseSubject`（并可按需扩展班级级结构化查询 L2 `ward_objective_states`），**零写入权限**。
 
-```mermaid
-sequenceDiagram
-    participant W as Ward UI
-    participant I as Command Adapter
-    participant H as ChallengeSignal Handler
-    participant L as LearningEvidence Aggregate
-    participant S as DerivedSignal Aggregate
-    participant O as Memory Outbox
-    participant P as Profile Projection Worker
-    participant V as LongTermProfileView
+---
 
-    W->>I: ChallengeSignal(signalId, statement)
-    I->>H: authenticated typed command
-    H->>L: RecordSignalChallengeEvidence
-    H->>S: load authorized Signal
-    H->>S: attach_evidence(wardFact, counterevidence)
-    H->>S: challenge(statement)
-    S-->>H: SignalChallenged
-    H->>O: atomically persist Signal + event/outbox
-    O-->>P: deliver local projection work
-    P->>V: rebuild from active long-term Signals
-```
+## 五、Interface & Event Contracts
 
-| Participant | Canonical type | Owned responsibility |
-|---|---|---|
-| Ward UI | Actor | 提出对自身 Signal 的纠正 |
-| Command Adapter | Interface | 鉴权并转换为 `ChallengeSignal` 输入 |
-| ChallengeSignal Handler | Use Case | 在同一 Memory 本地事务记录纠正证据、加载 Signal 并调用领域行为 |
-| LearningEvidence / DerivedSignal | Aggregate Root | 保证纠正证据不可变，及 Signal 状态/反证不变量 |
-| Memory Outbox / Profile Worker | Infrastructure | 提交后触发可重试投影 |
-| LongTermProfileView | Query | 仅由 Active long-term Signal 重建 |
+当前为模块化单体，以下接口为进程内 Python Port；外部 HTTP 仅开放经过明确授权的少量偏好/隐私端点，不向 App 直接暴露内部聚合或账本写接口。
 
-#### 3.2.3 Ward 总结的直接召回
+### 5.1 LearningFactRecorded.v1：入站 Integration Event
 
-| Participant | Canonical type | Owned responsibility |
-|---|---|---|
-| Ward / Companion | Actor / Interface | 触发回顾、答疑或相关计划请求；传入受权身份与当前上下文 |
-| Companion ContextBuilder | Query caller | 按需请求少量相关总结，控制 item/token 预算 |
-| Evaluation `GetRecentSelfReviews` | Query | 校验 Ward/角色/用途，筛选最高已确认版本及相关条目 |
-| `SelfReviewView` | Read Model | 返回日期、版本、维度、陈述和可定位原话引用 |
-| Tutoring / Planning 模型调用 | Infrastructure | 只使用被允许的自述上下文，不产生自动计划或长期结论 |
+该 Published Language 目录归属 [ddd-overview.md](ddd-overview.md)，本域为消费者。最小 envelope 包含：
+- `schema_version`（`"LearningFactRecorded.v1"`）、`payload_schema_version`
+- `ward_id`（目标扩展兼容 `owner_id + owner_type`）
+- 来源四元组（全局消费幂等键）：`source_type`、`source_id`、`event_type`、`source_version`
+- `occurred_at`、`source`（`ward | guardian | system | cam`）、`domain`（`academic | behavior | interest | preference`）
+- `channel`（`independent_performance | intervention_process | behavior_observation | explicit_preference | ward_challenge`）
+- `observations`（学习目标级观测数组：`[{ objective_id, step_ref, dimension, independence, outcome, misconception_code? }]`，一道综合题按学生实际展示的步骤独立归因；无法归一化时允许为空或暂落待归因队列，不阻塞入账）
+- `confidence`、`scope`、`payload`、`evidence_refs`、`visibility`（`ward | guardian | system`）
 
-```mermaid
-sequenceDiagram
-    actor Ward
-    participant CO as Companion Query caller
-    participant ER as Evaluation GetRecentSelfReviews Query
-    participant RV as SelfReviewView
-    participant AI as Tutoring or Planning model
-    Ward->>CO: 回顾或提出相关答疑/计划问题
-    CO->>ER: ward + actor + use case + date/topic/task + budget
-    ER->>RV: 读取当前最高已确认版本
-    RV-->>ER: 相关条目、日期、版本、原话定位
-    ER-->>CO: 受权的最小自述上下文
-    opt 当前问题确需该信息
-        CO->>AI: 限量注入，标记为 Ward 自述
-    end
-```
+**消费语义**：
+- 重复来源四元组无副作用，不重复计权；同一来源对象按 `source_version` 有序处理，旧版晚到不覆盖新版；
+- 未知 schema、主体不匹配或越权字段归为不可重试错误并进入死信对账，禁止猜测解析；
+- 历史遗留的 `self_review.submitted` 与 `focus_kit.adopted` 仅按原有审计与删除规则保留，不触发任何 L2 状态或 L3 Wiki 更新。
 
-查询没有跨 Context 写入事务。Ward 修订后，Evaluation 的当前版本立即成为查询结果；旧版仅供授权审计和报告溯源。查询失败返回缺失状态，调用方不从旧 Episode 或原始聊天回退补造总结。
+### 5.2 CreationFootprintRecorded.v1：创作与兴趣信号
 
-## 四、CQRS Query Model
+由 `ArtifactWorkspace` 在 Ward 主动保存或结算自由探索/创作作品时发布，幂等键为 `artifact_id + version_no`：
+- 仅进入 `domain = interest` 账本，更新 `interest/` 下的 `WardClaim` 与 Wiki 页；
+- **强不变量**：代码级阻断 `CreationFootprintRecorded.v1` 修改任何 `WardObjectiveState` 或 `academic/` 页面，且明确标明“作品中的 AI 协作内容不代表孩子独立学科作答”。
 
-| Query Model | 消费者 | 来源 | 新鲜度 |
-|---|---|---|---|
-| `EpisodicMemoryView` | 受权领域服务 | `EpisodicMemory` 投影 | Outbox 后最终一致，近 5 天热窗口 |
-| `ActiveSignalView` | ContextBuilder / 领域服务 | Active `DerivedSignal` | 状态变更后最终一致 |
-| `LongTermProfileView` | 报告与受权业务服务 | Active 长期 Signal 的重算投影 | 每日或状态变化后最终一致；不得用于强一致写决策 |
-| `MemoryBundle`（response DTO） | Companion、Planning、Evaluation & Reflection | Query 按 use case 装配上述 View；不含 Working Memory | 单次查询快照，受 item/token 预算 |
-
-Ward 总结不进入 `EpisodicMemoryView` 或 `MemoryBundle`；它由 Evaluation 的 `GetRecentSelfReviews` 受权 Query 提供。Guardian 不通过该 Query 读取总结原话，其可见内容由 Evaluation 报告契约决定。候选 Signal 和过期情境不进入默认 Bundle。
-
-`MemoryFacade.resolve_context(request)` 是 Memory 数据的跨 Context 受权 Query 边界：执行 Ward/角色/`visibility` 授权、结构化优先筛选、脱敏、证据投影与预算裁剪。它不暴露 Aggregate、完整原始对话、未经验证长期结论或 Working Memory；Working Memory 仍由 Companion Runtime 自己拥有。Evaluation 自己的数据经其 Query 边界读取，不能让 `MemoryFacade` 越界读取 Evaluation ORM。
-
-## 五、接口与事件契约
-
-当前为模块化单体，以下为 Python Port；未来可原样暴露为内部 HTTP/gRPC，但不是 App 公共 API。
+### 5.3 MemoryContextRequest → MemoryBundle 与诊断契约
 
 ```python
-class MemoryCommandService(Protocol):
-    def ingest_learning_fact(self, event: LearningFactRecorded) -> LearningEvidence: ...
-    def settle_episodic_memory(self, event_ids: list[UUID], aggregate_ref: str) -> UUID: ...
-    def challenge_signal(self, signal_id: UUID, ward_statement: str) -> UUID: ...
-
-class MemoryQueryService(Protocol):
-    def resolve_context(self, request: MemoryContextRequest) -> MemoryBundle: ...
+class SubjectDiagnosisView(BaseModel):
+    ward_id: str
+    subject: str
+    curriculum_version: str
+    observed_objectives: int
+    total_objectives_in_scope: int          # 显式覆盖率，直面样本偏差
+    tier_distribution: dict[str, int]       # 各 mastery_tier 数量分布
+    strengths: list[dict]                   # 有充分证据的稳定优势
+    needs_attention: list[dict]             # 薄弱目标（含错因与证据数）
+    unobserved_sections: list[str]          # 诚实标注盲区
+    diagnostic_hypotheses: list[dict]       # 结合 DAG 先修生成的候选假设 + 建议微验证方向
+    effective_playbooks: list[str]          # 该学科已验证有效的教学方式
+    freshness: Literal["current", "eventually_consistent", "empty"]
 ```
-
-### 5.1 `LearningFactRecorded.v1`：入站 Integration Event
-
-该 Published Language 的目录归属 [DDD Overview](ddd-overview.md)；Memory 是接收方。最小 envelope 为 `source_type`、`source_id`、`source_version`、`event_type`、`occurred_at`、`ward_id`、`visibility`、受控 `evidence_refs`、`payload_schema_version` 与 `payload`。Consumer Adapter 仅验证 transport/schema 并去重投递；`IngestLearningFact` 负责将上游语言经 ACL 转换为本地 `LearningEvidence`。
-
-当前范围不为今日总结定义 `self_review.confirmed` 入站 Memory Fact；提交、确认和修订由 Evaluation 持有，并通过其 Query 立即可读。若未来跨日 Signal 确需自述证据，再单独定义最小事实契约、来源版本、修订失效和删除规则；不得仅为近期召回复制整段总结或六维条目。
-
-已有 `self_review.submitted` 是旧协议事实，只含日期和 `feeling`，不能据此构造六维条目、总结摘要或长期 Signal。Evaluation 的新提交和旧兼容路径均已停止新投递该事实；历史记录只按既有审计和删除规则处理，不作为召回来源。旧 `focus_kit.adopted` 若在历史账本出现，同样只保留既有审计/删除处理，不触发新 Episode、Signal 或计划行为。
-
-未知版本、Ward 不匹配、不可见引用或无效 payload 返回可重试/不可重试分类：前者退避重试，后者进入死信并人工对账；不得猜测解析。来源四元组是消费幂等键，同一来源对象按 `source_version` 有序处理。
-
-### 5.2 `MemoryContextRequest → MemoryBundle`
-
-`MemoryContextRequest` 必须包含 `actor_id`、`actor_role`、`ward_id`、`use_case`、`visibility_scope`、`item_budget` 与 `token_budget`。授权失败返回 `Forbidden`，预算为零或没有可见证据时返回结构正确的空 Bundle，投影未赶上时返回明确 freshness 标记；不得因查询失败回退为原始聊天或 Aggregate。
-
-`MemoryBundle` 仅含经允许的 Episodic/Signal/Profile 摘要、来源可追溯 ID 与 freshness，不含 `LearningEvidence.payload` 原文、其他 Ward 数据、Working Memory 或 Aggregate 内部状态。`ChallengeSignal` 由受权 Ward 对自己的 Signal 发起；它在同一 Memory 本地事务中调用 `RecordSignalChallengeEvidence`，再调用 `DerivedSignal.challenge()`，重复键为 `signal_id + correction_evidence_id`。
 
 ### 多来源事实与个性化使用（目标扩展）
 
-**首个落地偏好**　学生在对话输入区选择“口语纠正偏好”。`GET /v1/agent/feedback-preference` 读取本人当前值与版本。`PUT` 提交 `expected_version` 及 `timing`，支持 `after_speaking`、`immediate` 或显式 `null` 撤回。服务端从当前学生凭据确定主体，锁定学生行后将 `memory.feedback_changed` 直接追加到 Memory 自有账本。重试同一次更改返回已有版本，过期且不一致的写入返回 409。始终读取最新版本，包括撤回记录。
+**首个落地偏好**：学生在对话输入区选择“口语纠正偏好”。`GET /v1/agent/feedback-preference` 读取本人当前值与版本；`PUT` 提交 `expected_version` 及 `timing`，支持 `after_speaking`、`immediate` 或显式 `null` 撤回。服务端从当前学生凭据确定主体，锁定学生行后将 `memory.feedback_changed` 直接追加到 Memory 自有账本。重试同一次更改返回已有版本，过期且不一致的写入返回 409。始终读取最新版本，包括撤回记录。
 
-仅在学生本人标记的口语练习中，`MemoryFacade` 向教学上下文提供纠正时机与当轮指令优先标志，普通问答、预测和观察不读取偏好。读取数据库失败时回滚查询保存点并使用空记忆，权限拒绝仍生效。此偏好不进入能力画像或教学许可。没有音频级证据时不评价发音。
+仅在学生本人标记的口语练习中，`MemoryFacade` 向教学上下文提供纠正时机与当轮指令优先标志，普通问答、预测和观察不读取偏好。读取数据库失败时回滚查询保存点并使用空记忆，权限拒绝仍生效。此偏好落在 `domain = preference`，不进入能力画像或教学许可；没有音频级证据时不评价发音。
 
-沿用 §3 的消费命令、§5.1 的来源四元组及 §5.2 的授权 Query。多种表达形式通过带版本的事实载荷描述，不按学科新建聚合。新增载荷版本必须声明可消费字段与兼容范围，旧消费者不能猜测含义。
+多来源证据沿用来源四元组幂等、版本化载荷与显式授权 Query，不按学科新建聚合：
 
 | 上游依据 | 允许的用途 | 禁止推断 |
 |---|---|---|
-| Tutoring 确认的表达、提示和核验范围 | 在可比情境中调节下一步帮助，保留是否获得提示 | 一次局部正确推断长期掌握 |
-| 主动保存或修订的创作足迹 | 独立兴趣信号，可用于选择例子 | 作品中的 AI 内容属于孩子独立作答 |
-| 经授权的观察事实 | 补充活动背景并标明覆盖范围 | 静止、离屏或拖动等同于理解、失败或分心 |
+| Tutoring 确认的独立尝试、提示与核验范围 | 分别更新独立能力通道与教学干预 Playbook，保留是否获得提示 | 单次局部正确推断长期稳定掌握；重提示直接当作能力扣分 |
+| 主动保存或修订的创作足迹 | 独立 `interest` 信号，用于举例类比与晚间创作足迹 | 作品中的 AI 内容属于孩子独立作答，或据此推算学科掌握度 |
+| 经授权的 L0 读学 Eye 观察事实 | 补充 `behavior` 专注节律并标明观察覆盖范围 | 静止、离屏或停笔直接等同于理解、失败或分心 |
+| 学生显式纠正（Challenge）与偏好变更 | 立即降级对应 `WardClaim` 或调节交互方式 | 偏好改变教学答案保护红线，或充当能力证据 |
 
-同源重复交付不增加证据权重。旧版晚到不覆盖已接受的新版；更正后依来源重算受影响的判断，重算未完成时抑制冲突摘要。解绑立即停止向该成人返回数据，主体删除依 §6 清理并防止重放恢复。偏好只调整交互方式，不能改变教学保护或充当能力证据。成人试用、预览与共讲不得隐式写入个人记忆。
+---
 
-## 六、基础设施、留存与删除
+## 六、Infrastructure Mapping
 
-### 6.1 Ports 与 Adapters
+### 6.1 Ports and Adapters
 
-| Port owner | Concrete adapter / dependency | 失败策略 |
-|---|---|---|
-| `LearningEvidenceRepository`、`EpisodicMemoryRepository`、`DerivedSignalRepository` | SQLAlchemy / PostgreSQL | 仅 Application 依赖 Port；事务失败回滚并由入口决定重试 |
-| `IntegrationEventConsumer` | Outbox consumer / queue transport | 校验 schema、来源四元组去重；可重试失败退避，不可解析事件死信 |
-| `LocalEventPublisher`、`ProjectionStore` | Transactional Outbox、投影存储 | 仅提交后分发；投影失败不回写 Aggregate，可重建 |
-| `MemoryFacade` Query Port | ACL、Projection/read-model store | 失败返回安全空 Bundle / 明确 freshness，不返回原始事实 |
-
-### 6.2 持久化与事务
-
-物理表、索引与外键仍以 [design-server.md](design-server.md) 为唯一事实源。目标映射为：`LearningEvidence → learning_events`、`EpisodicMemory → episodic_memories + episodic_memory_events`、`DerivedSignal → derived_signals + derived_signal_events`、`LongTermProfileView → long_term_profiles`、本地/跨 Context 投递 → `outbox_events`。所有新外键为 `NO ACTION`；普通删除被拒绝。
-
-每个 Aggregate 有独立 Repository Port。`IngestLearningFact` 原子写入 `LearningEvidence` 与消费结果；`SettleEpisodicMemory`、`ChallengeSignal`、`EvolveSignals` 各自拥有本地事务并原子保存 Aggregate 与本地 Domain Event/Outbox。`RebuildLongTermProfile` 只写 Projection。来源四元组、Episode identity、Signal identity 和证据链接唯一键均应由数据库约束兜底。
-
-`source_*`、Episode identity/window、`dimension_key` 与证据角色唯一约束由服务端 Alembic 迁移维护；自述版本和条目归 Evaluation 所有，参见 [Evaluation & Reflection](domain-evaluation.md)。六维条目不映射到 Memory 表，也不建立 `daily_review` Episode。新库升级与既有库增量升级均须验证；Memory 现有证据仍可重放自身的 Episode、Signal 与 Profile。
-
-### 6.3 异步投递与 Projection
-
-| 事件 / Job | 生产者 | Consumer → 本地意图 | 幂等、顺序与恢复 |
+| Port owned by Domain/Application | Concrete adapter | Protocol / dependency | 失败与弹性策略 |
 |---|---|---|---|
-| `LearningFactRecorded.v1` | 上游 Context Use Case + Outbox | Consumer Adapter → `IngestLearningFact` | 来源四元组；按来源版本有序；死信、对账、从上游 Outbox 补投 |
-| `LearningEvidenceRecorded`、`EpisodicMemorySettled` | Memory 本地事务 | Worker → `SettleEpisodicMemory` / `ProposeCandidateSignal` | 本地事件不跨 Context；按 Aggregate identity 去重，可从 Ledger 重放 |
-| `SignalActivated`、`SignalChallenged`、`SignalExpired` | Memory 本地事务 | Projection Worker → `RebuildLongTermProfile` | Profile 全量覆盖；最终一致，可从 Active long-term Signal 重建 |
+| `LearningEvidenceRepository`、`WardObjectiveStateRepository`、`WardClaimRepository` | SQLAlchemy / PostgreSQL adapter | PostgreSQL 16 | 本地事务原子提交；失败回滚交由入口/Worker 退避重试 |
+| `MemoryWikiStore`（Query / Read-Model Port） | SQLAlchemy / PostgreSQL（含全文/可选 `pgvector`） | PostgreSQL 16 | 读失败返回安全空视图 + `freshness="empty"`；写失败保留旧版 Wiki，不回写 L1/L2 |
+| `CurriculumQueryPort` | 同进程只读适配器 | `Curriculum` 域只读库/版本缓存 | 归一化未命中允许暂落 `unmapped`，不阻断事实入账 |
+| `WikiCompilerGateway` | 服务端模型网关（受限编译组件） | 经 Admin 配置槽位调用 | 仅后台异步调用；超时/失败保持 `dirty=true` 下次重试，不影响前台对话 |
+| `IntegrationEventConsumer` | Transactional Outbox + Celery Worker | PostgreSQL + Redis/Celery | `FOR UPDATE SKIP LOCKED` 并发消费；可重试错误指数退避，累计 8 次失败后进入 `dead`，非法负载直接进 `dead` 告警 |
 
-### 6.4 安全、数据治理与可观测性
+### 6.2 Entity-Relationship Diagram（目标持久化结构）
 
-| Concern | Boundary / retention | Evidence |
+- 图源：本节 Mermaid（目标表共 **9 张**，零新增数据库/图库中间件；实际已迁移物理 Schema 以 [design-server.md](design-server.md) 为准）。
+- 写侧聚合表：`learning_events`、`evidence_observations`、`ward_objective_states`、`ward_objective_state_history`、`ward_claims`、`ward_claim_evidences`；读侧编译表：`memory_wiki_pages`、`memory_wiki_revisions`；投递基础设施：`outbox_events`。
+- 跨域引用：`ward_id / owner_id` 与 `(curriculum_version, objective_id)` 仅为 ID 引用，不跨 `Curriculum` 建强耦合写约束。
+
+```mermaid
+erDiagram
+    learning_events ||--o{ evidence_observations : "details per LO"
+    learning_events ||--o{ ward_claim_evidences : "referenced by"
+    ward_claims ||--o{ ward_claim_evidences : "owns"
+    ward_objective_states ||--o{ ward_objective_state_history : "appends"
+    memory_wiki_pages ||--o{ memory_wiki_revisions : "audits"
+
+    learning_events {
+        uuid id PK
+        uuid owner_id
+        varchar owner_type "ward|educator"
+        varchar domain "academic|behavior|interest|preference"
+        varchar channel "independent|intervention|behavior|preference|challenge"
+        varchar event_type
+        varchar source_type "UQ4"
+        uuid source_id "UQ4"
+        int source_version "UQ4"
+        timestamptz occurred_at
+        varchar source
+        float confidence
+        jsonb payload
+        jsonb evidence_refs
+        varchar visibility
+    }
+    evidence_observations {
+        uuid id PK
+        uuid learning_event_id FK
+        uuid owner_id "IDX"
+        varchar objective_id "IDX (ref Curriculum)"
+        varchar curriculum_version
+        varchar step_ref
+        varchar dimension "independence|understanding|transfer|retention"
+        varchar independence "independent|guided|unobserved"
+        varchar outcome "correct|incorrect|partial"
+        varchar misconception_code
+        timestamptz occurred_at "IDX"
+    }
+    ward_objective_states {
+        uuid id PK
+        uuid ward_id "UQ"
+        varchar objective_id "UQ (ref Curriculum)"
+        varchar curriculum_version
+        int state_version
+        jsonb observed_performance
+        jsonb estimated_mastery "model=null,status=uncalibrated in P0/P1"
+        jsonb coverage
+        varchar presentation_summary
+        timestamptz last_verified_at
+        timestamptz updated_at
+    }
+    ward_objective_state_history {
+        uuid id PK
+        uuid state_id FK
+        uuid ward_id
+        varchar objective_id
+        timestamptz effective_at
+        timestamptz recorded_at
+        varchar change_type "new_observation|reassessment|challenge"
+        varchar assessment_version
+        varchar curriculum_version
+        jsonb performance_snapshot
+        jsonb estimated_mastery_snapshot
+        jsonb trigger_evidence_ids
+    }
+    ward_claims {
+        uuid id PK
+        uuid owner_id "UQ"
+        varchar domain "UQ"
+        varchar claim_type "UQ (misconception|diagnostic_hypothesis|intervention_playbook|behavior_rhythm|interest_topic|explicit_preference)"
+        varchar claim_key "UQ"
+        varchar status "candidate|under_review|active|supported|refuted|challenged|archived|expired"
+        text statement
+        jsonb value
+        float confidence
+        timestamptz expires_at
+        timestamptz updated_at
+    }
+    ward_claim_evidences {
+        uuid id PK
+        uuid claim_id FK
+        uuid learning_event_id FK
+        varchar role "support|counterevidence|ward_confirmation"
+        timestamptz created_at
+    }
+    memory_wiki_pages {
+        uuid id PK
+        uuid owner_id "UQ"
+        varchar path "UQ"
+        varchar domain
+        varchar level "index|subject|concept|objective|playbook"
+        varchar objective_id
+        jsonb frontmatter
+        text markdown
+        int version
+        int source_state_version
+        boolean dirty
+        timestamptz invalidated_at
+        timestamptz compiled_at
+    }
+    memory_wiki_revisions {
+        uuid id PK
+        uuid page_id FK
+        int version
+        text unified_diff
+        varchar trigger_reason
+        jsonb trigger_evidence_ids
+        timestamptz created_at
+    }
+```
+
+### 6.3 异步更新节奏、失效抑制与确定性 Wiki Lint 门禁
+
+1. **实时快路径**：L1 事实及 `evidence_observations` 入账 → 立即确定性更新 L2（`ward_objective_states` / `ward_claims` 并递增 `state_version`）→ 标记受影响的目标页、对应学科 `_overview.md` 与 `INDEX.md` 为 `dirty = true`。
+2. **即时失效抑制（防陈旧/已否认结论泄露）**：当发生**学生否认错因（`ChallengeClaim`）、显式偏好撤回、原始证据更正或家长解绑**时，立即设置对应 Wiki 页的 `invalidated_at = now()`（或标记受影响 Claim 失效）。读取时若发现 `invalidated_at > compiled_at` 或 `source_state_version` 落后于安全版本，**严禁继续返回过期旧版 Wiki**，直接抑制被撤回条目或降级返回已授权的 L2 结构化状态。
+3. **异步整页重编译（Revision over Append）**：Worker 消费 `dirty` 队列，由代码直接渲染结构化 Frontmatter 与客观统计段落，仅让受限编译模型串联自然语言叙述与 Playbook 摘要，并写入 unified diff 至 `memory_wiki_revisions`。
+4. **夜间 Dream 低频整理**：只扫描当天残留的 `dirty` 页、处理跨页重复/消歧与刷新长期未验证项的 `retention_status`，不盲目重读无变化学生的全部历史证据。
+5. **提交前确定性 Wiki Lint 门禁**（核心数字与断言已由代码锁定，线上不增加同步/动态 LLM 语义 Judge；语义忠实度监控放进离线定期抽样评测）：
+   - 正文与 Frontmatter 引用的每个 `evidence_id` 必须真实存在于同一 `owner_id` 且合法 `domain` 的 `learning_events` 中（物理阻断幻觉与 `interest → academic` 跨域污染）；
+   - Frontmatter 与结构化统计块由代码注入，禁止编译模型篡改计数或推断状态；
+   - 校验页内链接合法性、篇幅上限与去人格/临床标签规则。
+
+### 6.4 安全、数据治理、被遗忘权与离线评测
+
+| Concern | 边界与机制 | 留存、删除与度量 |
 |---|---|---|
-| Authorization | `MemoryFacade` 与 `ChallengeSignal` 校验 actor、Ward、visibility；不跨 Ward 返回 Bundle | 授权拒绝审计、越权告警 |
-| Sensitive evidence | Bundle 脱敏、预算裁剪；不返回原始对话/模型 trace | redaction 测试、payload 访问审计 |
-| Ward 今日总结 | 原话、已确认条目和版本只由 Evaluation 保存与受权查询；Memory 不为近期召回保存总结副本 | 越权读取、修订后立即返回当前版本、敏感条目泄露测试 |
-| Retention / deletion | 停止 Run/Worker 后按政策删除 Projection/可删除关联；不依赖 Cascade；Working Memory 由 Companion Runtime 清理 | 删除作业审计、遗留记录对账 |
-| Operations | 透传 correlation ID；记录消费滞后、死信、投影 freshness、重放次数与幂等冲突 | 指标、日志、追踪与告警 |
+| Authorization | `MemoryFacade` 校验 `actor_id`、`actor_role`、`guardian_ward_relations` 与 `visibility`；成人工作台锁定只读 | 解绑立即失效；越权告警与审计日志 |
+| Retention & Deletion（被遗忘权） | Guardian 发起“重置学习记忆”或“注销账号”时：先停在途任务、写删除墓碑防止残留 Outbox 重放复活，再按序物理擦除 L3（`memory_wiki_*`）→ L2（`ward_*`）→ L1（`learning_events`） | 不依赖数据库级联删除；记录删除完成审计与零残留对账 |
+| Offline Evaluation（Memory 离线评测） | 建立时间切分回测集（历史 N 月预测下月独立验证表现），与答疑离线评测解耦并行维护 | 核心指标：**概率校准度（Calibration）**、**假掌握率（False Mastery Rate）**、覆盖率、分学科/分年级分组表现及 Wiki 证据语义抽检准确率 |
+| Observability | 透传 correlation ID；采集 Outbox 滞后、死信数、`dirty` 积压、Wiki Lint 拦截率、诊断覆盖率与查询耗时 | Grafana / Langfuse 指标与告警 |
 
-### 6.5 当前实现差距
+### 6.5 当前实现现状与分阶段演进路径
 
-通用 `LearningFactRecorded.v1` 仍可读取历史 `self_review.submitted`，但 Evaluation 不再新投递，Memory 不以其生成总结 Episode 或六维 Signal。近期总结由 Evaluation 的 `GetRecentSelfReviews` 从当前确认版本直接召回，按 Ward、日期、任务和用途限制，供相关答疑/计划使用。`payload_schema_version` 是其他入站事实的目标契约字段，当前通用 Outbox envelope 尚未提供；历史事实继续遵守原有审计与删除处理。
+截至当前基线，服务端 [app/application/commands/memory.py](../../duxue-server/app/application/commands/memory.py) 与 [models.py](../../duxue-server/app/infrastructure/persistence/models.py) 已落地初代底座：`learning_events`、`outbox_events`、`episodic_memories`、`derived_signals`、`long_term_profiles`、`SqlAlchemyMemoryFacade` 及**口语纠正偏好**（`memory.feedback_changed`）。
+
+既有实现与本目标设计的主要差距在于：① `episodic_memories` 仍采用 5 天热窗且 `settle_tutoring_episode` 写入固定摘要与空 `raw_cues`；② `derived_signals` 与 `long_term_profiles` 仍保留退场的 `planning_preference / estimation_bias / reflection_accuracy_trend` 字段；③ 尚未接入 `Curriculum` 学习目标对齐、双通道状态演化历史及 Knowledge Wiki。
+
+按“小闭环先验证”原则分四阶段演进（测试期遵循单一现行契约，迁移后同步清理旧退场表/列）：
+
+| 阶段 | 建设范围 | 退出验收标准 |
+|---|---|---|
+| **P0 · 证据标准与旧债清理** | 落地 `EvidenceObservation` 学习目标级归因与双通道 `LearningFactRecorded.v1`（对齐未来知识追踪数据输入契约）、`CreationFootprintRecorded.v1`；清理退场的 `Planning/SelfReview` 遗留字段与固定空摘要 | 综合题各步骤能按 LO 独立归因，自由创作零跨域污染 |
+| **P1 · 单元级闭环验证** | 对接 `Curriculum` 首个试点单元（初中数学 30–50 个 LO），落地 `ward_objective_states`（拆 `observed_performance / estimated_mastery=uncalibrated / presentation`）+ `ward_objective_state_history` 计数快照 | 能如实输出客观表现、覆盖率、未观察盲区与跨月同档位进步轨迹 |
+| **P2 · Knowledge Wiki、诊断闭环与干预分级** | 落地 `memory_wiki_pages`（含 `invalidated_at` 失效抑制）/ `revisions`、`INDEX.md` + 学科 `_overview.md` + Playbook、持久化诊断假设生命周期与确定性 Lint 门禁 | 答疑开场读 `INDEX.md` 并按需翻页，反证立即抑制过期 Wiki，诊断假设跨会话可验证 |
+| **P3 · 模型离线评测与校准启用** | 攒够跨月独立验证序列后建离线回测集对比 `pyBKT / PFA / 遗忘模型`；校准度与假掌握率优于基线后再将 `estimated_mastery.status` 切换为 `calibrated` | 离线回测指标达标且全量重算可审计 |
+
+---
 
 ## 七、验收场景
 
 ```gherkin
-Given 一个 Candidate Signal 仅有关联学习证据
-When Companion 请求长期画像
-Then 该 Signal 不出现在 LongTermProfileView
+Given Ward 在自由探索中主动保存了 3 个天文主题互动作品（CreationFootprintRecorded.v1）
+When Memory 消费这些事件并重编译 Wiki
+Then 仅更新 domain=interest 下的 WardClaim 与 interest/ 页面
+And academic 下的 WardObjectiveState 与物理学科 _overview.md 写入次数为 0
 
-Given Ward 否认一个 Active Signal
-When ChallengeSignal 成功处理
-Then Signal 变为 Challenged 并保留反证链接
-And Profile Worker 不再将其投影为 Active 长期理解
+Given 一道二次函数综合题涉及 4 个 LO，Ward 前 3 步独立正确、仅第 4 步（定义域最值）首次独立失败并在 AI 提示后完成且随后独立做对变式
+When Tutoring 发布对应客观事实并经 Memory 消费
+Then EvidenceObservation 分别记录前 3 个 LO 为 independent+correct，第 4 个 LO 为首次 independent+incorrect 与后续变式 independent+correct，不误伤前 3 个 LO
+And 教学干预通道将该提示记录为 immediate_response / independent_validated（而非单次即定性为长期有效 Playbook）
 
-Given 同一 LearningFactRecorded.v1 被重复投递
-When IngestLearningFact 重试
-Then Evidence Ledger 只保留一条对应事实
-And 不会重复结算同一情境记忆
+Given Ward 仅向读学求助了 4 道二次函数难题（单元共 8 个 LO，其余 4 个未观察）
+When 教师或家长调用 DiagnoseSubject 查询二次函数诊断
+Then 返回显式覆盖率 4/8 并列出 4 个未观察盲区
+And 结合 Curriculum DAG 仅生成候选诊断假设（如“是否卡在配方法或定义域”），不直接断言整科薄弱
 
-Given Ward 今天的总结只确认了理解和感受两个条目
-When Companion 经 Evaluation 的 GetRecentSelfReviews 召回相关总结
-Then 只返回当前确认版本的这两个条目和可定位的原话引用
-And MemoryBundle 不包含该总结的副本或由此自动生成的长期结论
+Given Ward 连续 3 个月在配方法上的独立完成表现从 1/10 提升至 3/10 再至 5/10（尚未达到更高展示阶段）
+When 家长调用 GetLearningTrajectory 查询近三个月学习轨迹
+Then 系统从 ward_objective_state_history 的计数快照按 effective_at 返回 3 个月清晰上升轨迹与对应 trigger_evidence_ids
+And 不会因未发生档位跃迁而遗漏进步，也不会因 Wiki 重编译产生虚假变化
 
-Given Ward 修订今日总结，将版本一改为版本二
-When Ward 再次查看总结或提出相关答疑问题
-Then Evaluation Query 返回版本二的相关条目
-And 旧版本仅供授权审计和报告溯源，不进入默认模型上下文
+Given Ward 刚刚在界面否认了某条错误认知（ChallengeClaim），而随后异步 Wiki 编译因 Lint 失败未能发布新版
+When 下一次对话经 MemoryFacade 读取该页 Wiki
+Then 系统检测到 invalidated_at > compiled_at，立即抑制该已否认结论或降级返回已授权 L2 结构化状态
+And 绝不继续向 Agent 暴露已失效的旧版 Wiki 结论
+
+Given Wiki 编译器产出的 academic/math 页面草稿中错误引用了一条 domain=interest 的 evidence_id
+When 提交经过 Deterministic Wiki Lint Gate
+Then 门禁直接拦截该草案并保留上一有效版本
+And 记录告警日志，不污染线上 Wiki
+
+Given 成人（Teacher/Guardian）在工作台显式绑定 Ward 进行备课、批改与出题
+When 调用 MemoryFacade 读取 INDEX.md、学科总结或诊断视图
+Then 校验绑定关系通过后仅返回只读视图
+And 该 Ward 的 learning_events、ward_objective_states 与 memory_wiki_pages 写入次数均为 0
+And 一旦解除绑定，后续读取立即返回权限拒绝
+
+Given Ward 在口语练习中将偏好设为 after_speaking（v1），随后显式撤回为 null（v2）
+When 口语练习读取反馈偏好
+Then 返回最新版本 v2（timing=null）
+And 过期 expected_version 写入返回 409，普通非口语问答不读取该偏好
 ```

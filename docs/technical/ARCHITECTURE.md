@@ -110,7 +110,8 @@ graph TB
 | 多路求解、确定性符号/理化算子核验与题目档案 `ProblemDossier` | [ProblemSolving Domain](domain-problem-solving.md) · [数学核验设计](tutoring-math.md) |
 | Agent、Skill、Gate 与 Tool 可编辑配置契约 | [Agent 配置设计](design-agent.md) · [管理台设计](design-admin.md) |
 | 轻量主动专注挑战（`Sprint`）、专注态查询与 `HelpOffer` | [Study Domain](domain-study.md) |
-| 稀疏行为观察、晚间分口径汇总交付与孩子记忆引擎 | [Behavior Analysis](domain-behavior.md) · [Evaluation](domain-evaluation.md) · [Memory](domain-memory.md) |
+| 公共 K–12 课标知识图谱、先修 DAG 与教材映射 | [Curriculum Domain](domain-curriculum.md) |
+| 稀疏行为观察、晚间分口径汇总交付与孩子记忆引擎（含 Knowledge Wiki 与诊断） | [Behavior Analysis](domain-behavior.md) · [Evaluation](domain-evaluation.md) · [Memory](domain-memory.md) |
 | 服务端物理 Schema 与端侧 Flutter 架构 | [Server 物理设计](design-server.md) · [App 端设计](design-app.md) |
 
 ---

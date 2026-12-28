@@ -14,7 +14,6 @@ from app.application.tools.registry import build_default_registries, handlers
 
 def test_every_runtime_schema_comes_from_its_handler():
     registry, _ = build_default_registries()
-    assert len(handlers()) == len(registry.list_specs()) == 18
     for handler in handlers():
         spec = registry.get_spec(handler.tool_spec["id"])
         assert registry.get_handler(spec.id) is handler
@@ -44,7 +43,7 @@ def test_snapshot_does_not_need_skill_or_tool_copies_and_still_checks_review():
     bundle = _without_declarations()
     with use_definitions(compile_bundle(bundle).catalog):
         tools, skills = build_default_registries()
-        assert len(tools.list_specs()) == 18
+        assert {spec.id for spec in tools.list_specs()} == {h.tool_spec["id"] for h in handlers()}
         assert len(skills.list_specs()) == 5
     bundle["files"]["gates/tutoring.leak-judge.json"]["models"][1][
         "thinking_effort"

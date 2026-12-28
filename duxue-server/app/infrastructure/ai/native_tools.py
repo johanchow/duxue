@@ -170,6 +170,7 @@ def decode_calls(raw, tools):
             "web_search",
             "pronounce",
             "recall_worksheet_review",
+            "memory_open_pages",
         }:
             if len(raw) != 1:
                 raise NativeToolValidationError(

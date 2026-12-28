@@ -525,7 +525,7 @@ def build_grading_overlay_annotations(
     return avoid_boxes, annotations
 
 
-_DEFAULT_BAILIAN_IMAGE_MODEL = "qwen-image-3.0"
+_DEFAULT_BAILIAN_IMAGE_MODEL = "qwen-image-3.0-pro"
 
 
 def _resolve_image_provider_config(

@@ -44,19 +44,23 @@ class WardContextReadSummaryArgs(TypedDict, total=False):
     __pydantic_config__ = ConfigDict(extra="forbid")
     ward_id: str
     limit: int
+    subject: str
+    grade: int
+    edition: str
 
 
 @tool(
     "ward_context.read_summary",
     domain="memory",
-    description="显式受权只读已绑定学生近期卡点与报告摘要（零写入）。",
+    description="显式受权只读已绑定学生的记忆目录、学科覆盖率与诊断假设摘要（零写入）。",
     timeout_ms=3000,
     roles=("teacher", "coach", "guardian"),
 )
 def handle_ward_context_read_summary(
     args: WardContextReadSummaryArgs, ctx: ToolContext
 ) -> dict[str, Any]:
-    """Strictly read-only summary for an explicitly bound Ward. Never writes to Memory."""
+    """Strictly read-only summary + optional subject diagnosis for an explicitly bound Ward."""
+    from app.application.queries.memory_v3 import MemoryV3QueryService
     from app.infrastructure.persistence.models import (
         ConversationThread,
         GuardianWard,
@@ -98,9 +102,16 @@ def handle_ward_context_read_summary(
         .limit(limit)
         .all()
     )
-    return {
+    v3 = MemoryV3QueryService(ctx.db)
+    wiki_index = v3.read_wiki_index(
+        actor_id=str(ctx.actor_id),
+        actor_role=ctx.actor_role,  # type: ignore[arg-type]
+        ward_id=str(ward_id),
+    )
+    result: dict[str, Any] = {
         "ward_id": str(ward_id),
         "read_only": True,
+        "wiki_index": wiki_index,
         "recent_learning_events": [
             {
                 "event_type": e.event_type,
@@ -113,6 +124,99 @@ def handle_ward_context_read_summary(
             for e in events
         ],
     }
+    subject = args.get("subject")
+    if subject:
+        result["diagnosis"] = v3.diagnose_subject(
+            actor_id=str(ctx.actor_id),
+            actor_role=ctx.actor_role,  # type: ignore[arg-type]
+            ward_id=str(ward_id),
+            subject=str(subject),
+            grade=args.get("grade"),
+            edition=args.get("edition"),
+        )
+    return result
+
+
+def _resolve_memory_target_ward(ctx: ToolContext) -> str:
+    if ctx.db is None:
+        raise PermissionError("database session required for memory access")
+    if ctx.actor_role == "ward":
+        return str(ctx.actor_id)
+    if ctx.actor_role in ADULT_ROLES and ctx.context_ward_id:
+        return str(ctx.context_ward_id)
+    raise PermissionError("bound ward_id is required for adult memory access")
+
+
+class MemoryOpenPagesArgs(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+    paths: Required[list[str]]
+    token_budget: int
+
+
+@tool(
+    "memory.open_pages",
+    domain="memory",
+    description="按需翻阅学生 Knowledge Wiki 的指定页面（如学科总览、具体知识点页或教学 Playbook；只读且自动抑制失效内容）。",
+    timeout_ms=2500,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
+def handle_memory_open_pages(
+    args: MemoryOpenPagesArgs, ctx: ToolContext
+) -> dict[str, Any]:
+    from app.application.queries.memory_v3 import MemoryV3QueryService
+
+    ward_id = _resolve_memory_target_ward(ctx)
+    paths = [str(p).strip() for p in (args.get("paths") or []) if str(p).strip()][:6]
+    budget = max(256, min(int(args.get("token_budget", 1600)), 6000))
+    return MemoryV3QueryService(ctx.db).open_wiki_pages(
+        actor_id=str(ctx.actor_id),
+        actor_role=ctx.actor_role,  # type: ignore[arg-type]
+        ward_id=ward_id,
+        paths=paths,
+        token_budget=budget,
+    )
+
+
+class MemoryQueryTopicArgs(TypedDict, total=False):
+    __pydantic_config__ = ConfigDict(extra="forbid")
+    topic: Required[str]
+    subject: str
+    include_evidence: bool
+    include_trajectory: bool
+    limit: int
+
+
+@tool(
+    "memory.query_topic",
+    domain="memory",
+    description="按主题或学习目标直查结构化客观表现、全量 L1 观测证据与跨月进步轨迹（只读）。",
+    timeout_ms=3000,
+    roles=("teacher", "coach", "guardian", "ward"),
+)
+def handle_memory_query_topic(
+    args: MemoryQueryTopicArgs, ctx: ToolContext
+) -> dict[str, Any]:
+    from app.application.queries.memory_v3 import MemoryV3QueryService
+
+    ward_id = _resolve_memory_target_ward(ctx)
+    v3 = MemoryV3QueryService(ctx.db)
+    res = v3.query_topic_with_evidence(
+        actor_id=str(ctx.actor_id),
+        actor_role=ctx.actor_role,  # type: ignore[arg-type]
+        ward_id=ward_id,
+        topic_or_query=str(args["topic"]),
+        subject=args.get("subject"),
+        include_evidence=bool(args.get("include_evidence", True)),
+        limit=max(1, min(int(args.get("limit", 20)), 100)),
+    )
+    if args.get("include_trajectory") and res["matched_objectives"]:
+        res["trajectory"] = v3.get_learning_trajectory(
+            actor_id=str(ctx.actor_id),
+            actor_role=ctx.actor_role,  # type: ignore[arg-type]
+            ward_id=ward_id,
+            objective_ids=res["matched_objectives"],
+        )
+    return res
 
 
 class MathComputeArgs(TypedDict, total=False):

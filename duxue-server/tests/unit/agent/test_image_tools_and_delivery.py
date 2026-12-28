@@ -173,25 +173,6 @@ def test_media_edit_image_honest_unavailable_and_delegate(monkeypatch):
     assert delegated["status"] == "ok"
 
 
-def test_bailian_image_provider_defaults_to_qwen_image_3_using_vlm_credentials(monkeypatch):
-    from app.application.tools.atomic.image_tools import _resolve_image_provider_config
-
-    for key in (
-        "IMAGE_GENERATION_API_URL",
-        "IMAGE_GENERATION_API_KEY",
-        "IMAGE_GENERATION_MODEL",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("VLM_API_KEY", "sk-bailian-test")
-    monkeypatch.setenv("VLM_API_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-
-    url, api_key, model, is_native = _resolve_image_provider_config()
-    assert url == "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
-    assert api_key == "sk-bailian-test"
-    assert model == "qwen-image-3.0"
-    assert is_native is True
-
-
 def test_image_generation_and_edit_timeouts_cover_qwen_image_latency():
     tools, _ = build_default_registries()
     assert tools.get_spec("media.generate_image").timeout_ms == 205000

@@ -9,6 +9,8 @@ from app.application.tools.atomic.operations import (
     handle_artifact_create_or_revise,
     handle_artifact_get_view,
     handle_math_compute,
+    handle_memory_open_pages,
+    handle_memory_query_topic,
     handle_study_get_focus_state,
     handle_ward_context_read_summary,
 )
@@ -65,6 +67,8 @@ def handlers():
         handle_image_inspect_crop,
         handle_load_skill,
         handle_math_compute,
+        handle_memory_open_pages,
+        handle_memory_query_topic,
         handle_media_edit_image,
         handle_media_generate_audio,
         handle_media_generate_image,

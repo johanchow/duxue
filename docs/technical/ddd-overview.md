@@ -1,6 +1,6 @@
 # 读学系统 — DDD 系统级 Overview
 
-> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除；各领域实现状态见对应文档） · 版本 v3.3 · 2026-12-17。
+> 状态：目标设计（已对齐教育通用 Agent 演进，`Planning`/`Reflection` 已移除，新增 `Curriculum` 公共课标支撑域并升级 `Memory` 四层与 Knowledge Wiki 架构；各领域实现状态见对应文档） · 版本 v3.4 · 2026-12-27。
 > 方法：[domain-driven-design skill](../../.cursor/skills/domain-driven-design/SKILL.md)。
 > 本文唯一维护全系统 Domain Inventory、Domain Map 与跨领域稳定契约目录。Domain 就是业务边界，Core/Supporting/Generic 是分类；不再嵌套 Subdomain / Bounded Context。既有代码目录名 contexts 不因此要求重命名。
 
@@ -29,7 +29,7 @@
 
 ## 二、Domain Inventory
 
-全系统共 **10 个活跃 Domain**（原 `Planning` 已彻底退场；原 `Companion Orchestration` 收缩为管理线程与实时对谈生命周期的 `Conversation`，避免与 `Tutoring` 重叠）：
+全系统共 **11 个活跃 Domain**（原 `Planning` 已彻底退场；原 `Companion Orchestration` 收缩为管理线程与实时对谈生命周期的 `Conversation`，避免与 `Tutoring` 重叠；新增 `Curriculum` 公共课标支撑域与 `Memory & Understanding` 公私分离）：
 
 | # | Domain | 类型 | 拥有的语言、模型与规则 / 非目标 | 上游 / 下游与集成 |
 |---|---|---|---|---|
@@ -41,8 +41,9 @@
 | 6 | ArtifactWorkspace | Core | `EduArtifact`（泛化既有 `MentorCourseware`）、不可变 `ArtifactVersion`、`ArtifactBlock`/`Patch`、核验诚实状态、Undo/Redo 与资产保留生命周期；承载动态课件、批改单、教案变式卷与 Ward 创意作品 | Identity / EduAgent Commands → 本域（与 ProblemSolving 零直接依赖）；Ward 创作发布 `CreationFootprintRecorded.v1` → Evaluation & Memory |
 | 7 | Behavior Analysis | Supporting | ObservationWindow、ObservationDay、物理活动与被动学段；不判断主观感受、作业完成或掌握 | Device Query → 本域；`ObservationRevisionPublished.v1` + Query ACL → Study/Evaluation |
 | 8 | Evaluation | Core | 晚间客观汇总报告（有证据的学习活动、独立解题凭证、好奇心与创作足迹）；原 Ward `SelfReview` 自述已退场；不反写画像 | Behavior/Study/Tutoring/ArtifactWorkspace → 本域；授权报告 Query → Guardian/Coach 与成人工作台（只读） |
-| 9 | Memory & Understanding | Core | LearningEvidence、EpisodicMemory、`Interest Signal`（含自由创作足迹）与长期客观画像；不拥有 Runtime Working Memory；严禁成人工作台隐式写回 | 已确认客观事实与兴趣信号 → 本域；`MemoryBundle` Query ACL → Tutoring/Evaluation 及显式受权成人工作台（严格只读） |
+| 9 | Memory & Understanding | Core | 四层个体理解模型：L1 `LearningEvidence` 不可变双通道事实账本、L2 `WardObjectiveState`（含双时间轴演化历史）与 `WardClaim`（错因/教学干预/行为/兴趣/偏好）、L3 `Knowledge Wiki`（CQRS 编译读模型：`INDEX.md`/学科总结/目标页/Playbook）、L4 `MemoryFacade` 只读导航与诊断假设；不拥有公共课标图谱或 Runtime Working Memory；严禁成人工作台隐式写回 | `Curriculum` 只读 Query + 已确认客观事实与创作足迹 → 本域；`MemoryBundle` / Wiki / `DiagnoseSubject` 只读 ACL → Tutoring/Evaluation 及显式受权成人工作台（严格只读） |
 | 10 | Conversation（原 Companion） | Supporting | 双端对话管理。`LiveTalkSession` 与 `ConversationThread` 是独立聚合根。线程（按 `owner_id + owner_role` 支持 `1:N` 多对话，默认 1 个、按需新建/切换/删除）、`AgentRun`、`history_generation` 与关闭词汇表交互信封；Application 层由 `EduAgentOrchestrator` + `RolePolicy` 编排；不拥有 `EduArtifact`、`TutoringSession` 或业务教学规则 | Identity/Study/Memory/Evaluation 只读 ACL；委派 Tutoring / ArtifactWorkspace / ProblemSolving |
+| 11 | Curriculum | Supporting | 公共 K–12 课标与知识图谱：`CurriculumRelease`、`CurriculumNode`（`Subject → Concept → Learning Objective`，稳定 ID 不含年级）、先修依赖 DAG（`hard/soft`）、教材版本映射与达标要求；不存任何具体学生个人状态或记忆 | 教研发布 → 本域；Published Language 只读 Query → ProblemSolving / Tutoring / ArtifactWorkspace / Memory / Evaluation（零循环依赖） |
 
 `EduAgentOrchestrator` 是 Application 的 Process Manager，不是额外 Domain 或 Aggregate Root。Working Memory 属于运行态上下文。`LearningFactRecorded.v1` 与 `CreationFootprintRecorded.v1` 是 Published Language。
 
@@ -53,6 +54,7 @@
 ```mermaid
 flowchart LR
     IR[Identity & Relationship / Generic]
+    CU[Curriculum / Supporting<br/>课标 · Concept · LO · 先修 DAG · 教材映射]
     DI[Device & Ingestion / Supporting]
     ST[Study / Core]
     TU[Tutoring / Core<br/>作业启发 · 答案保护 · 凭证]
@@ -60,10 +62,11 @@ flowchart LR
     AW[ArtifactWorkspace / Core<br/>产物版本 · 来源 · 受众视图]
     BA[Behavior Analysis / Supporting]
     EV[Evaluation / Core]
-    MU[Memory & Understanding / Core]
+    MU[Memory & Understanding / Core<br/>L1 账本 · L2 状态历史 · L3 Wiki · L4 Facade]
     CV[Conversation / Supporting<br/>Thread/Run · EduAgentOrchestrator · RolePolicy]
 
     IR -->|authorization ACL| DI & ST & TU & PS & AW & BA & EV & MU & CV
+    CU -->|目标 Published Language 只读 Query| PS & TU & AW & MU & EV
     DI -->|目标 Evidence Query ACL| BA
     DI -->|既有采集 LearningFactRecorded.v1| MU
     BA -->|目标 ObservationRevisionPublished.v1 + Query ACL| ST & EV
@@ -78,7 +81,7 @@ flowchart LR
     TU -->|教学事实 / 凭证 Query ACL| EV
     TU -->|LearningFactRecorded.v1| MU
     AW -->|目标 CreationFootprintRecorded.v1| EV & MU
-    MU -->|MemoryBundle 只读 ACL| CV & TU & EV
+    MU -->|MemoryBundle / Wiki / 诊断假设 只读 ACL| CV & TU & EV
     EV -->|目标 近期报告只读 ACL| CV
 ```
 
@@ -105,7 +108,8 @@ flowchart LR
 | `GetArtifactDelivery`（目标） | ArtifactWorkspace → Conversation / Web / App | 按受众和用途收窄内容，受限字段不得交给客户端自行过滤 |
 | `GetTutoringEvidence`（目标扩展） | Tutoring → Evaluation | 引导、实际尝试、核验范围和来源版本，见[教学证据](domain-tutoring.md#guardian-逐题推导记录查询) |
 | `GetProblemDossier` / 无状态求解核验 | ProblemSolving → Tutoring / EduAgent | 私有解投影与置信度；Ward 侧永不解除答案保护 |
-| `MemoryBundle` | Memory → Tutoring / Evaluation / 成人工作台（显式受权只读） | 校验 `verify_ward_access`；成人工作台只读不写回 |
+| `GetNode` / `ListPrerequisites` / `GetCurriculumSlice` / `ResolveTopicAliases`（目标） | Curriculum → ProblemSolving / Tutoring / ArtifactWorkspace / Memory / Evaluation | 公共课标知识节点、先修 DAG、教材切片与别名归一化；纯公共只读，无个人数据 |
+| `MemoryBundle` / `ReadWikiIndex` / `OpenWikiPages` / `GetLearningTrajectory` / `DiagnoseSubject` | Memory → Tutoring / Evaluation / 成人工作台（显式受权只读） | 校验 `verify_ward_access`；全量证据与轨迹直查 L1/L2；输出显式覆盖率与候选诊断假设；成人工作台只读不写回 |
 | `GetRecentReportSummary`（目标） | Evaluation → 成人工作台（显式受权只读） | 仅在显式关联绑定 Ward 时返回摘要，不反写历史报告 |
 
 ## 五、Layered Architecture Map
@@ -149,6 +153,7 @@ API 负责协议接入，不操作 ORM。Domain 不调用模型、数据库或�
 | Tutoring | [domain-tutoring](domain-tutoring.md) | Ward 作业受保护教学、配图/表达与微验证；作为通用 Agent 强护栏 Skill 保留复用 |
 | ArtifactWorkspace | [domain-artifact-workspace](domain-artifact-workspace.md) | `EduArtifact` 多形态产物（泛化既有 `MentorCourseware` 基线）、版本链、Patch 修订、保存与 `MathStage` 隔离渲染 |
 | Evaluation | [domain-evaluation](domain-evaluation.md) | `SelfReview` 退场；聚焦晚间分口径汇总报告、解题凭证与创作足迹 |
-| Memory & Understanding | [domain-memory](domain-memory.md) | 客观证据账本、Episode/Signal/Profile；新增自由创作 `Interest Signal` 与成人受权只读 |
+| Memory & Understanding | [domain-memory](domain-memory.md) | 目标设计 v3.1：L1 双通道账本与 LO 级 `EvidenceObservation`、L2 客观表现/推断/演化快照、L3 Knowledge Wiki（含失效抑制）、L4 导航查询与诊断假设；初代底座与口语偏好已落地 |
+| Curriculum | [domain-curriculum](domain-curriculum.md) | 目标设计 v1.1：不可变版本快照、`Subject → Concept → LO`（支持多对多 `assesses`）、`requires` 先修 DAG 与版本化教材映射（首期试点初中数学单单元） |
 | Conversation（原 Companion） | [domain-conversation](domain-conversation.md) | `1:N` 多对话与实时对谈（`ConversationThread` / `LiveTalkSession` / `AgentRun` / 交互信封）+ Application 层 `EduAgentOrchestrator` 与代码级 `RolePolicy` |
 | Identity & Relationship | [design-server](design-server.md) | 沿用既有身份/关系/授权，演进支持 `teacher` 角色独立使用工作台 |
