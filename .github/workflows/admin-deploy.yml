@@ -2,7 +2,7 @@ name: Build Admin (CN)
 on:
   push:
     branches: [main]
-    paths: ['duxue-admin/**', 'duxue-server/app/**', 'duxue-server/agent_specs/**', 'duxue-server/requirements.txt', '.github/workflows/admin-deploy.yml', '.github/workflows/admin-ci.yml']
+    paths: ['duxue-admin/**', 'duxue-server/app/**', 'duxue-server/agent_specs/**', 'duxue-server/requirements.txt', '.github/workflows/admin-deploy.yml', '.github/workflows/admin-ci.yml', '.github/workflows/cn-managed-build.yml', 'scripts/cn-managed-build.sh']
   workflow_dispatch:
 
 permissions:
@@ -12,6 +12,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/admin-ci.yml
   build:
+    if: vars.CN_ACR_MANAGED_BUILD != 'true'
     needs: test
     environment: production
     runs-on: ubuntu-latest
@@ -63,3 +64,12 @@ jobs:
           tags: ${{ vars.ACR_REGISTRY }}/${{ vars.ACR_NAMESPACE }}/duxue-agent-executor:${{ github.sha }}
           cache-from: type=gha,scope=agent-executor
           cache-to: type=gha,mode=max,scope=agent-executor
+
+  build-in-acr:
+    if: vars.CN_ACR_MANAGED_BUILD == 'true'
+    needs: test
+    permissions:
+      contents: write
+    uses: ./.github/workflows/cn-managed-build.yml
+    with:
+      group: admin

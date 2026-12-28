@@ -7,6 +7,8 @@ on:
       - duxue-web/**
       - .github/workflows/guardian-web-ci.yml
       - .github/workflows/guardian-web-deploy.yml
+      - .github/workflows/cn-managed-build.yml
+      - scripts/cn-managed-build.sh
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,7 @@ jobs:
       ref: ${{ github.sha }}
 
   build:
+    if: vars.CN_ACR_MANAGED_BUILD != 'true'
     needs: test
     environment: production
     runs-on: ubuntu-24.04
@@ -68,3 +71,12 @@ jobs:
         run: bash duxue-web/tests/image-smoke.sh "$IMAGE_NAME:$GITHUB_SHA"
       - name: Publish verified image
         run: docker push "$IMAGE_NAME:$GITHUB_SHA"
+
+  build-in-acr:
+    if: vars.CN_ACR_MANAGED_BUILD == 'true'
+    needs: test
+    permissions:
+      contents: write
+    uses: ./.github/workflows/cn-managed-build.yml
+    with:
+      group: web

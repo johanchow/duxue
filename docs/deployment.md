@@ -43,7 +43,7 @@ flowchart TB
     end
 
     subgraph CICD["GitHub Actions 发布链路"]
-        GHBuild["Build Server / Admin / Web (CN)<br/>测试通过后直推深圳 ACR"]
+        GHBuild["Build Server / Admin / Web (CN)<br/>测试通过后发布到深圳 ACR"]
         GHDeploy["Deploy CN（手动维护窗口）<br/>查询深圳 ACR 的 6 个镜像摘要"]
     end
 
@@ -93,7 +93,7 @@ flowchart TB
     Gateway -- "HTTPS" --> Nginx1
     App & Gateway -. "公网预签名 URL 直传/下载" .-> OSS
 
-    GHBuild -- "公网直推 :commit-sha<br/>(linux/amd64)" --> ACR
+    GHBuild -- "发布 :commit-sha<br/>(linux/amd64)" --> ACR
     GHDeploy -- "按提交查询镜像摘要" --> ACR
     ACR -. "VPC 内网并行拉取<br/>(@sha256 精确摘要)" .-> ECS1 & ECS2 & ECS3
 
@@ -208,9 +208,9 @@ sequenceDiagram
 | 类型 | 名称 | 用途 |
 |---|---|---|
 | **Secret** | `DEPLOY_SSH_PRIVATE_KEY` | 三台 ECS 共用部署账号 `duxue` 的 SSH 私钥 |
-| **Secret** | `ACR_USERNAME` / `ACR_PASSWORD` | 深圳 ACR 个人版固定访问凭证（Runner 推送 + 三机 VPC 拉取） |
+| **Secret** | `ACR_USERNAME` / `ACR_PASSWORD` | 深圳 ACR 个人版固定访问凭证（发布镜像标签及三机 VPC 拉取） |
 | **Variable** | `DEPLOY_KNOWN_HOSTS` | 三台 ECS 公网 IP 独立核实的 OpenSSH 主机公钥 |
-| **Variable** | `ACR_REGISTRY` | `crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com`（公网推送） |
+| **Variable** | `ACR_REGISTRY` | `crpi-1wd75qgmlpdsj7o1.cn-shenzhen.personal.cr.aliyuncs.com`（公网访问） |
 | **Variable** | `ACR_VPC_REGISTRY` | `crpi-1wd75qgmlpdsj7o1-vpc.cn-shenzhen.personal.cr.aliyuncs.com`（三机内网拉取） |
 | **Variable** | `ACR_NAMESPACE` | `duxue-server` |
 
@@ -218,7 +218,7 @@ sequenceDiagram
 
 ### 2.5 维护窗口发布流程
 
-1. **查找镜像与三机并行准备（不停服）**：CN 构建在测试通过后把 6 个 `linux/amd64` 镜像按提交直接推到深圳 ACR，关闭 ACR 个人版不接受的 BuildKit attestation。Guardian Web 在推送前做镜像冒烟。手动 `Deploy CN` 只从 ACR 解析已发布的镜像摘要，同组镜像必须来自同一个构建提交。任何一组缺失时停止。镜像齐备后，`scripts/deploy-cn.sh` 在 `beat` / `worker` / `api` 三机并行打包配置、从 ACR VPC 内网按精确 `@sha256:...` 拉取并验证 DB/Redis 连通性和三机 `backend` 哈希一致。准备失败时线上继续运行。
+1. **查找镜像与三机并行准备（不停服）**：CN 构建在测试通过后将 6 个 `linux/amd64` 镜像按提交发布到深圳 ACR。Guardian Web 的容器冒烟通过后才发布提交标签。手动 `Deploy CN` 只从 ACR 解析已发布的镜像摘要，同组镜像必须来自同一个构建提交。任何一组缺失时停止。镜像齐备后，`scripts/deploy-cn.sh` 在 `beat` / `worker` / `api` 三机并行打包配置、从 ACR VPC 内网按精确 `@sha256:...` 拉取并验证 DB/Redis 连通性和三机 `backend` 哈希一致。准备失败时线上继续运行。
 2. **开启维护并停服排空**：`api` 与 `beat` 写入 `/var/www/duxue-maintenance/active`（Nginx 返回 `503`）→ 停止 `beat` → 停止 `duxue-web` 与 `api` → 检查 `worker` 与 `solving-worker` 无在途/预取/计划任务且 Redis `duxue:prod:` 两队列与 `unacked` 为空后停止 Worker（队列未排空则中止发布，绝不清队列）。
 3. **单点迁移与三机实时预检**：`duxue-schedule` 单点迁移管理库与业务库并启动新 `duxue-admin` → 三台节点各自使用新镜像运行 `AGENT_PREFLIGHT_REQUIRE_LIVE=1 python -m app.agent_specs preflight`，并校验三机返回的 Admin 配置摘要完全一致。
 4. **有序启动与公网验收**：依次启动 `worker`（含沙箱与 `inspect ping`）→ `api` + `web`（校验本机 `/readyz` 与 `:3031`）→ `beat`（校验本机 Admin 健康后启动）→ 解除两机维护标记 → 公网 HTTPS 探测 `duxuelai.xyz/api/readyz`、`create.duxuelai.xyz/`、`admin.duxuelai.xyz/api/health`。
@@ -268,16 +268,32 @@ sequenceDiagram
 | **`Deploy CN`** | `production-cn.yml` | 手动选择 `main`，输入 `check-cn` 或 `deploy-cn` | 解析 6 个已构建的 ACR 镜像 → 三机并行 VPC 内网预检及按需部署 |
 | **`Build Server (CN)`** | `server-deploy.yml` | `duxue-server/**` 合入 `main` 或手动选择 `main` | 测试并构建推送 `duxue-server` / `duxue-math` / `duxue-html-sandbox` 至深圳 ACR |
 | **`Build Admin (CN)`** | `admin-deploy.yml` | `duxue-admin/**` 等合入 `main` 或手动选择 `main` | 测试并构建推送 `duxue-admin` / `duxue-agent-executor` 至深圳 ACR |
-| **`Build Guardian Web (CN)`** | `guardian-web-deploy.yml` | `duxue-web/**` 合入 `main` 或手动选择 `main` | 构建推送 `duxue-guardian-web` 至深圳 ACR，推送前执行镜像冒烟 |
+| **`Build Guardian Web (CN)`** | `guardian-web-deploy.yml` | `duxue-web/**` 合入 `main` 或手动选择 `main` | 构建 `duxue-guardian-web`，容器冒烟通过后发布提交标签 |
 | `Server CI` / `Admin CI` / `Guardian Web CI` | `*-ci.yml` | PR / 推送 | 仅跑单测、浏览器回归与构建验证，不部署 |
 | `app-ci.yml` / `app-release.yml` | App 工作流 | PR / `main` 推送 | Flutter 测试、签名 APK、发布下载页与版本元数据至 OSS |
 | `download-ci.yml` / `sites-pages.yml` | 静态站点工作流 | 下载页 / `sites/**` 变更 | 下载页回归 / 演示页发布至 GitHub Pages |
 
 ### 深圳维护窗口操作
 
-CN 镜像由 GitHub Runner 构建并推到深圳 ACR，由 ECS 经 ACR 内网拉取。US 服务端仍通过 `server-deploy-us.yml` 使用 GHCR。CN 构建与发布读取 GitHub 已有的 `ACR_REGISTRY`、`ACR_VPC_REGISTRY`、`ACR_NAMESPACE` 变量和 `ACR_USERNAME`、`ACR_PASSWORD` secrets。
+ECS 经深圳 ACR 内网拉取 CN 镜像。CN 构建默认由 GitHub 托管 Runner 直推深圳 ACR，也可按下节切换到深圳 ACR 托管构建。US 服务端仍通过 `server-deploy-us.yml` 使用 GHCR。CN 构建与发布读取 GitHub 已有的 `ACR_REGISTRY`、`ACR_VPC_REGISTRY`、`ACR_NAMESPACE` 变量和 `ACR_USERNAME`、`ACR_PASSWORD` secrets。
 
-首次合入直推改动会触发三组构建。等构建成功后，先用 `check-cn` 验证摘要解析与内网拉取。历史回滚仅覆盖 ACR 中仍保留完整镜像的版本。切换时记录正在运行的镜像组合，优先保留这些摘要和需要回滚的提交对应标签。
+#### 深圳 ACR 托管构建
+
+三组测试通过后，GitHub Actions 从通过测试的提交生成各自的构建分支。ACR 在国内构建并推送 `cn-candidate`。Actions 核对镜像架构、源码提交、当次运行标识和摘要，Guardian Web 继续执行容器冒烟。通过后在同一个 ACR 仓库为已验证的镜像摘要发布提交标签，这一步只提交 manifest。ECS 发布继续使用原有 `check-cn` 和维护窗口流程。
+
+在深圳 ACR 个人版的六个正式私有仓库分别绑定 `johanchow/duxue`，打开「代码变更自动构建镜像」，关闭「海外机器构建」。为每仓添加下表的 Branch 规则，镜像版本统一填 `cn-candidate`。Actions 首次写入各构建分支后，若控制台要求从列表选择分支，可据此添加规则，再重跑对应构建。不得在控制台手动为候选镜像打提交标签。
+
+| ACR 仓库 | Branch | 构建上下文 | Dockerfile 文件名 |
+|---|---|---|---|
+| `duxue-server` | `acr-build-cn-server` | `/duxue-server/` | `Dockerfile` |
+| `duxue-math` | `acr-build-cn-server` | `/duxue-server/` | `Dockerfile.cn-math` |
+| `duxue-html-sandbox` | `acr-build-cn-server` | `/duxue-server/` | `Dockerfile.cn-sandbox` |
+| `duxue-admin` | `acr-build-cn-admin` | `/duxue-admin/` | `Dockerfile` |
+| `duxue-agent-executor` | `acr-build-cn-admin` | `/` | `Dockerfile.cn-executor` |
+| `duxue-guardian-web` | `acr-build-cn-web` | `/duxue-web/` | `Dockerfile` |
+
+- 生成分支由 Actions 写入，允许其更新这三个分支。源代码和 US 构建继续使用标准 Dockerfile。生成分支内的 Python、Node 基础镜像使用已和官方 `linux/amd64` manifest 摘要核对的镜像代理。升级基础镜像时同步更新 [构建脚本](../scripts/cn-managed-build.sh)。
+- 配置好 ACR 后，将仓库级 Actions 变量 `CN_ACR_MANAGED_BUILD` 设为 `true`。手动从 `main` 运行三组 Build CN，确认每组都已发布提交标签，再运行 `check-cn` 验证摘要解析及三机内网拉取。遇到 ACR 克隆超时，等 ACR 中的任务结束，重新运行对应的 GitHub 构建。若需要恢复 GitHub Runner 直推，将变量设为 `false`。历史回滚要求 ACR 中保留整套镜像。
 
 #### 1. 日常零停服预检（推荐发版前或改配置后先跑）
 
