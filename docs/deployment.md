@@ -294,7 +294,6 @@ ECS 经深圳 ACR 内网拉取 CN 镜像。CN 构建默认由 GitHub 托管 Runn
 
 - 生成分支由 Actions 写入，允许其更新这三个分支。源代码和 US 构建继续使用标准 Dockerfile。生成分支内的 Python、Node 基础镜像使用已和官方 `linux/amd64` manifest 摘要核对的镜像代理。升级基础镜像时同步更新 [构建脚本](../scripts/cn-managed-build.sh)。
 - 配置好 ACR 后，将仓库级 Actions 变量 `CN_ACR_MANAGED_BUILD` 设为 `true`。手动从 `main` 运行三组 Build CN，确认每组都已发布提交标签，再运行 `check-cn` 验证摘要解析及三机内网拉取。遇到 ACR 克隆超时，等 ACR 中的任务结束，重新运行对应的 GitHub 构建。若需要恢复 GitHub Runner 直推，将变量设为 `false`。历史回滚要求 ACR 中保留整套镜像。
-- 阿里云已公告逐步下线个人版代码源绑定和托管构建。当前实例试验已跑通，启用前在六个正式仓分别确认该能力可用。见 [个人版功能调整公告](https://www.alibabacloud.com/help/en/acr/product-overview/product-change-container-registry-acr-personal-edition-product-function-adjustment-announcement)。
 
 #### 1. 日常零停服预检（推荐发版前或改配置后先跑）
 

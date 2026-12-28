@@ -538,4 +538,4 @@
 
 - 2026-12-28　CN 的三个构建流程测试后直推深圳 ACR，Deploy CN 读取提交标签并输出同一 ACR 实例的 VPC 摘要，任何镜像缺失都在维护前停止。US 服务端继续使用 GHCR。切换及回滚依据见[部署手册](../../docs/deployment.md#深圳维护窗口操作)。
 
-- 2026-12-29　深圳 ACR 个人版试验仓已构建并入库 HTML Sandbox（199 秒）和 Server（日志 341 秒，镜像层上传 58.6 秒），固定 Branch 规则已验证可由 GitHub 推送触发。正式切换、候选摘要晋升和回滚按[部署手册](../../docs/deployment.md#深圳-acr-托管构建)操作。
+- 2026-12-29　深圳 ACR 个人版试验仓已构建并入库 HTML Sandbox（199 秒）和 Server（日志 341 秒，镜像层上传 58.6 秒），Guardian Web 首次克隆超时，重试后成功入库 103.828 MB 镜像。固定 Branch 规则也已验证可由 GitHub Actions 默认令牌推送触发。正式切换、候选摘要晋升和回滚按[部署手册](../../docs/deployment.md#深圳-acr-托管构建)操作。
