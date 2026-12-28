@@ -9,6 +9,8 @@ Enforces hard code-level educational redlines before emitting LearningFactRecord
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Callable, Literal
 
 from sqlalchemy.orm import Session
@@ -274,3 +276,68 @@ def publish_problem_settlement_observations(
         )
         published += 1
     return published
+
+
+_JSON_BLOCK_RE = re.compile(r"\{[\s\S]*\}")
+
+
+def make_llm_observation_extractor(
+    *,
+    model: str = "qwen3.8-flash",
+    subject: str = "math",
+    timeout: float = 25.0,
+) -> SemanticExtractorFn:
+    """Shared production & eval SemanticExtractorFn backed by the configured DashScope LLM.
+
+    All outputs still pass through the deterministic code redlines in
+    `extract_problem_observations()` (AI reveal -> unobserved, hints -> guided ceiling,
+    Curriculum objective_id validation).
+    """
+    from app.infrastructure.ai.client import dashscope_client
+
+    client = dashscope_client(timeout=timeout)
+
+    def _extract(
+        problem: TutoringProblem,
+        messages: list[TutoringMessage],
+        curriculum: CurriculumQueryService,
+    ) -> list[dict[str, Any]]:
+        slice_data = curriculum.get_curriculum_slice(subject=subject)
+        catalog_lines = [f"- {n.node_key}: {n.title}" for n in slice_data.objectives]
+        transcript_lines = [
+            f"[{m.role} | kind={m.evidence_kind or 'msg'}] {m.content}"
+            for m in messages
+        ]
+        prompt = (
+            "你是教育测评专家。请根据以下学生与AI的答疑片段，提取学生在本题中体现出的学习目标观察（EvidenceObservation）。\n"
+            "严格规则：\n"
+            "1. 只能从给定的【可选学习目标目录】中选择 objective_id，严禁编造目录之外的 ID。\n"
+            "2. 如果对话属于闲聊、情绪表达或与给定数学目录无关的科普探索，返回空数组 {\"observations\": []}。\n"
+            "3. independence 只能取 \"independent\"（学生独立尝试，无前置引导）、\"guided\"（经AI提示引导后作答）或 \"unobserved\"（AI已直接给出答案，学生只是复述）。\n"
+            "4. outcome 只能取 \"correct\"（正确）、\"incorrect\"（错误，含漏看定义域、符号错、公式错、部分关键步骤错）或 \"partial\"。\n"
+            "5. 若同一步骤或同一题涉及多个学习目标或多阶段表现（如先独立失败、提示后做对），请分别输出多条观察，用不同 step_ref 区分。\n"
+            "6. 只输出纯 JSON：{\"observations\": [{\"objective_id\": \"...\", \"step_ref\": \"step_1\", \"dimension\": \"independence\", \"independence\": \"...\", \"outcome\": \"...\", \"misconception_code\": null}]}\n\n"
+            f"【题目摘要】\n{problem.summary or ''}\n\n"
+            "【可选学习目标目录】\n" + "\n".join(catalog_lines) + "\n\n"
+            "【对话记录】\n" + "\n".join(transcript_lines)
+        )
+        resp = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0,
+            max_tokens=512,
+            response_format={"type": "json_object"},
+            extra_body={"enable_thinking": False},
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        m = _JSON_BLOCK_RE.search(raw)
+        if not m:
+            return []
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            return []
+        obs = data.get("observations")
+        return obs if isinstance(obs, list) else []
+
+    return _extract

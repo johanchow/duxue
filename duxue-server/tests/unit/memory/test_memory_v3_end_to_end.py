@@ -282,6 +282,12 @@ def test_domain_isolation_wiki_lint_invalidation_acl_and_purge():
     )
     assert opened["pages"][0]["suppressed_stale_wiki"] is True
     assert opened["pages"][0]["source"] == "l2_fallback_invalidated"
+    assert "切勿沿用旧标签" in opened["pages"][0]["markdown"]
+    assert "需针对性定位卡点" not in opened["pages"][0]["markdown"]
+
+    idx_after_challenge = qry.read_wiki_index(actor_id=ward_id, actor_role="ward", ward_id=ward_id)
+    assert idx_after_challenge["source"] == "l2_fallback"
+    assert "切勿沿用旧薄弱标签" in idx_after_challenge["markdown"]
 
     # 3. Unbinding teacher immediately revokes read access
     db.query(GuardianWard).filter_by(guardian_id=teacher_id, ward_id=ward_id).delete()

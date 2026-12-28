@@ -106,6 +106,12 @@ class MemoryV3QueryService:
         )
         if page is None or self._is_page_invalidated(page):
             # Fallback safely to live L2 structure instead of exposing stale/invalidated Wiki
+            has_challenged = (
+                self.db.query(WardClaim.id)
+                .filter_by(owner_id=ward_id, status="challenged")
+                .first()
+                is not None
+            )
             states = (
                 self.db.query(WardObjectiveState)
                 .filter_by(ward_id=ward_id)
@@ -113,14 +119,18 @@ class MemoryV3QueryService:
                 .limit(10)
                 .all()
             )
+            lines = ["# 学生记忆目录（实时 L2 回退）"]
+            if has_challenged:
+                lines.append(
+                    "> 纠偏提示：学生已对历史学情结论提出异议，以下旧记录待重新核验，请以学生当前表现为准，切勿沿用旧薄弱标签。"
+                )
+            else:
+                lines.extend(f"- {s.objective_id}: {s.presentation_summary}" for s in states)
             return {
                 "path": "INDEX.md",
                 "source": "l2_fallback",
                 "invalidated": page is not None,
-                "markdown": "\n".join(
-                    ["# 学生记忆目录（实时 L2 回退）"]
-                    + [f"- {s.objective_id}: {s.presentation_summary}" for s in states]
-                ),
+                "markdown": "\n".join(lines),
             }
         return {
             "path": page.path,
@@ -170,21 +180,32 @@ class MemoryV3QueryService:
             if page.path != "INDEX.md" and page.domain not in allowed_domains:
                 continue
             if self._is_page_invalidated(page):
-                # Suppress invalidated Wiki content and degrade to authorized L2 objective state
-                fallback_summary = ""
-                if page.objective_id:
-                    st = (
-                        self.db.query(WardObjectiveState)
-                        .filter_by(ward_id=ward_id, objective_id=page.objective_id)
-                        .one_or_none()
-                    )
-                    if st is not None:
-                        fallback_summary = st.presentation_summary
+                # Suppress invalidated Wiki content; if invalidated by a student challenge,
+                # do NOT leak old weak labels back into context.
+                has_challenged = (
+                    self.db.query(WardClaim.id)
+                    .filter_by(owner_id=ward_id, domain=page.domain, status="challenged")
+                    .first()
+                    is not None
+                )
+                if has_challenged:
+                    fallback_md = "原页面已因学生异议或纠偏失效，请以当前对话表现重新确认，切勿沿用旧标签。"
+                else:
+                    fallback_summary = ""
+                    if page.objective_id:
+                        st = (
+                            self.db.query(WardObjectiveState)
+                            .filter_by(ward_id=ward_id, objective_id=page.objective_id)
+                            .one_or_none()
+                        )
+                        if st is not None:
+                            fallback_summary = st.presentation_summary
+                    fallback_md = fallback_summary or "原页面已因纠偏或撤回失效，等待重新编译。"
                 item = {
                     "path": page.path,
                     "source": "l2_fallback_invalidated",
                     "suppressed_stale_wiki": True,
-                    "markdown": fallback_summary or "原页面已因纠偏或撤回失效，等待重新编译。",
+                    "markdown": fallback_md,
                 }
             else:
                 md = (
