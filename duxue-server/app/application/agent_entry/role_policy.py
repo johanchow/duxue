@@ -30,6 +30,8 @@ TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "courseware.create_or_revise": ALL_ROLES,
     "artifact.get_view": ALL_ROLES,
     "ward_context.read_summary": ADULT_ROLES,
+    "memory.open_pages": ALL_ROLES,
+    "memory.query_topic": ALL_ROLES,
     "study.get_focus_state": frozenset({"ward"}),
     "image.inspect_crop": ALL_ROLES,
     "image.crop_region": ALL_ROLES,
@@ -123,10 +125,17 @@ def evaluate_role_policy(
         tid for tid, roles in TOOL_ROLE_CEILINGS.items() if normalized in roles
     )
     base_tools = set(SAFE_BASE_TOOLS & all_permitted_tools)
-    if is_adult and context_ward_bound:
-        base_tools.add("ward_context.read_summary")
-    else:
+    if normalized == "ward":
+        base_tools.update({"memory.open_pages", "memory.query_topic"})
         all_permitted_tools = all_permitted_tools - {"ward_context.read_summary"}
+    elif is_adult and context_ward_bound:
+        base_tools.update({"ward_context.read_summary", "memory.open_pages", "memory.query_topic"})
+    else:
+        all_permitted_tools = all_permitted_tools - {
+            "ward_context.read_summary",
+            "memory.open_pages",
+            "memory.query_topic",
+        }
     mandatory_gates: set[str] = set()
     if normalized == "ward":
         mandatory_gates.add("tutoring.answer_protection")

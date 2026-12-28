@@ -397,8 +397,10 @@ def import_china_skill_taxonomy(
             nodes_concept += 1
 
             # Expand each observable evidence statement into an atomic Learning Objective
+            # Use content-based stable hash (not array index) so upstream re-ordering never shifts LO semantics.
             for idx, ev_text in enumerate(evidences, start=1):
-                lo_key = f"{concept_key}.lo_{idx}"
+                stable_suffix = hashlib.sha1(ev_text.encode("utf-8")).hexdigest()[:8]
+                lo_key = f"{concept_key}.lo_{stable_suffix}"
                 db.add(
                     CurriculumNode(
                         release_version=version,
@@ -416,6 +418,7 @@ def import_china_skill_taxonomy(
                             "domain": t.get("domain"),
                             "stage": t.get("stage"),
                             "standards": std_codes,
+                            "source_evidence_index": idx,
                         },
                         assessment_rubric={
                             "observable_criterion": ev_text,

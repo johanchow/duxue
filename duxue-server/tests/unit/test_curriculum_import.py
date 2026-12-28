@@ -194,3 +194,30 @@ def test_import_rejects_cycle_and_checksum_conflict(tmp_path: Path):
         topics_path.write_text(topics_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
         with pytest.raises(CurriculumVersionConflict):
             import_china_skill_taxonomy(db, clean_dir, release_version="cst-v1")
+
+
+def test_lo_keys_remain_stable_when_upstream_evidence_array_reorders(tmp_path: Path):
+    dir1 = _write_mini_dataset(tmp_path / "v1")
+    dir2 = _write_mini_dataset(tmp_path / "v2")
+    # Prepend a new evidence item in v2 so old items shift index 1->2, 2->3
+    t_path = dir2 / "topics.json"
+    data = json.loads(t_path.read_text(encoding="utf-8"))
+    for t in data["topics"]:
+        if t["id"] == "mt_quad":
+            t["evidence"].insert(0, "理解二次函数定义")
+    t_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    with _sqlite_session() as db:
+        import_china_skill_taxonomy(db, dir1, release_version="v1")
+        import_china_skill_taxonomy(db, dir2, release_version="v2")
+        db.commit()
+        v1_map = {
+            n.title: n.node_key
+            for n in db.query(CurriculumNode).filter_by(release_version="v1", level="objective").all()
+        }
+        v2_map = {
+            n.title: n.node_key
+            for n in db.query(CurriculumNode).filter_by(release_version="v2", level="objective").all()
+        }
+        for title, key in v1_map.items():
+            assert v2_map[title] == key

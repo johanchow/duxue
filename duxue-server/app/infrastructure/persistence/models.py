@@ -1198,3 +1198,147 @@ class CurriculumMapping(Base):
     unit_title: Mapped[str | None] = mapped_column(String(256), nullable=True)
     node_key: Mapped[str] = mapped_column(String(160))
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EvidenceObservation(Base):
+    __tablename__ = "evidence_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "learning_event_id",
+            "objective_id",
+            "step_ref",
+            "dimension",
+            "independence",
+            name="uq_evidence_observation_step_dim",
+        ),
+        Index("ix_evidence_obs_owner_obj_time", "owner_id", "objective_id", "occurred_at"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    learning_event_id: Mapped[str] = mapped_column(ForeignKey("learning_events.id"), index=True)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
+    objective_id: Mapped[str] = mapped_column(String(160), index=True)
+    curriculum_version: Mapped[str] = mapped_column(String(64), default="")
+    step_ref: Mapped[str] = mapped_column(String(80), default="main")
+    dimension: Mapped[str] = mapped_column(String(32), default="independence")
+    independence: Mapped[str] = mapped_column(String(24), default="independent")
+    outcome: Mapped[str] = mapped_column(String(24), default="correct")
+    misconception_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class WardObjectiveState(Base):
+    __tablename__ = "ward_objective_states"
+    __table_args__ = (
+        UniqueConstraint("ward_id", "objective_id", name="uq_ward_objective_state"),
+        Index("ix_ward_obj_state_ward_subj", "ward_id", "subject"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    ward_id: Mapped[str] = mapped_column(ForeignKey("user_wards.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(40), default="math")
+    objective_id: Mapped[str] = mapped_column(String(160), index=True)
+    curriculum_version: Mapped[str] = mapped_column(String(64), default="")
+    state_version: Mapped[int] = mapped_column(Integer, default=1)
+    observed_performance: Mapped[dict] = mapped_column(JSON, default=dict)
+    estimated_mastery: Mapped[dict] = mapped_column(JSON, default=dict)
+    coverage: Mapped[dict] = mapped_column(JSON, default=dict)
+    presentation_summary: Mapped[str] = mapped_column(Text, default="")
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class WardObjectiveStateHistory(Base):
+    __tablename__ = "ward_objective_state_history"
+    __table_args__ = (
+        Index("ix_ward_obj_hist_ward_obj_eff", "ward_id", "objective_id", "effective_at"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    state_id: Mapped[str] = mapped_column(ForeignKey("ward_objective_states.id"), index=True)
+    ward_id: Mapped[str] = mapped_column(ForeignKey("user_wards.id"), index=True)
+    objective_id: Mapped[str] = mapped_column(String(160), index=True)
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    change_type: Mapped[str] = mapped_column(String(32), default="new_observation")
+    assessment_version: Mapped[str] = mapped_column(String(40), default="v0-observed-only")
+    curriculum_version: Mapped[str] = mapped_column(String(64), default="")
+    performance_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    estimated_mastery_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    trigger_evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class WardClaim(Base):
+    __tablename__ = "ward_claims"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id",
+            "domain",
+            "claim_type",
+            "claim_key",
+            name="uq_ward_claim_identity",
+        ),
+        Index("ix_ward_claims_owner_domain_status", "owner_id", "domain", "status"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
+    owner_type: Mapped[str] = mapped_column(String(24), default="ward")
+    domain: Mapped[str] = mapped_column(String(24), index=True)
+    claim_type: Mapped[str] = mapped_column(String(40), index=True)
+    claim_key: Mapped[str] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(24), default="candidate", index=True)
+    statement: Mapped[str] = mapped_column(Text)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    confidence: Mapped[float] = mapped_column(Float, default=0.5)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class WardClaimEvidence(Base):
+    __tablename__ = "ward_claim_evidences"
+    __table_args__ = (
+        UniqueConstraint(
+            "claim_id",
+            "learning_event_id",
+            "role",
+            name="uq_ward_claim_evidence_role",
+        ),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("ward_claims.id"), index=True)
+    learning_event_id: Mapped[str] = mapped_column(ForeignKey("learning_events.id"), index=True)
+    role: Mapped[str] = mapped_column(String(24), default="support")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class MemoryWikiPage(Base):
+    __tablename__ = "memory_wiki_pages"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "path", name="uq_memory_wiki_owner_path"),
+        Index("ix_memory_wiki_owner_dirty", "owner_id", "dirty"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
+    path: Mapped[str] = mapped_column(String(240))
+    domain: Mapped[str] = mapped_column(String(24), index=True)
+    level: Mapped[str] = mapped_column(String(24))
+    objective_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    frontmatter: Mapped[dict] = mapped_column(JSON, default=dict)
+    markdown: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    source_state_version: Mapped[int] = mapped_column(Integer, default=0)
+    dirty: Mapped[bool] = mapped_column(Boolean, default=True)
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    compiled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MemoryWikiRevision(Base):
+    __tablename__ = "memory_wiki_revisions"
+    __table_args__ = (
+        UniqueConstraint("page_id", "version", name="uq_memory_wiki_revision_ver"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    page_id: Mapped[str] = mapped_column(ForeignKey("memory_wiki_pages.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    unified_diff: Mapped[str] = mapped_column(Text, default="")
+    trigger_reason: Mapped[str] = mapped_column(String(120), default="compile")
+    trigger_evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

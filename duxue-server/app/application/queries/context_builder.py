@@ -44,6 +44,23 @@ class ContextBuilder:
             session.update(
                 feedback_timing=timing, current_instruction_takes_precedence=True
             )
+
+        # Programmatically inject lightweight Knowledge Wiki INDEX.md before entering Agent Loop
+        profile = dict(bundle.profile_projection) if bundle.profile_projection else None
+        try:
+            from app.application.queries.memory_v3 import MemoryV3QueryService
+
+            wiki_index = MemoryV3QueryService(self.memory.db).read_wiki_index(
+                actor_id=actor_id,
+                actor_role=actor_role,  # type: ignore[arg-type]
+                ward_id=ward_id,
+            )
+            if wiki_index and wiki_index.get("markdown"):
+                profile = {**(profile or {}), "wiki_index": wiki_index}
+        except Exception:
+            # Never block conversation startup if Wiki index table is unavailable
+            pass
+
         actor: dict = {"ward_id": ward_id, "role": actor_role}
         if grade_stage:
             actor["grade_stage"] = grade_stage
@@ -59,7 +76,7 @@ class ContextBuilder:
             evidence_refs=bundle.evidence_refs,
             signals=bundle.active_signals,
             memory=bundle.episodic_memories,
-            profile=bundle.profile_projection,
+            profile=profile,
             policy={
                 "version": spec.policy_version,
                 "max_model_calls": spec.max_model_calls,

@@ -90,6 +90,7 @@ duxue/                          # 项目根目录
 | ArtifactWorkspace Domain 设计 | [`docs/technical/domain-artifact-workspace.md`](docs/technical/domain-artifact-workspace.md) | `EduArtifact` 多形态可修订产物（泛化既有 `MentorCourseware` 基线）、不可变版本链、核验诚实红线、保存与 `MathStage` 隔离渲染 |
 | MathStage 全学科交互引擎专题 | [`docs/technical/topic-mathstage-interactive.md`](docs/technical/topic-mathstage-interactive.md) | ①层单一标准 Web 主路径（原生 SVG/Canvas 2D + HTML 控件 + Pointer Events + 按需离线扩展库）、11 类标准交互枚举与 Playwright 原生交互烟测 |
 | 答疑离线评测设计 | [`docs/technical/eval-offline.md`](docs/technical/eval-offline.md) | 冒烟式离线评测、与生产同源的重放判分、数据集构造与复核、三级指标与不确定性、variant 与发布阈值 |
+| Memory 质量保证与评测设计 | [`docs/technical/eval-memory.md`](docs/technical/eval-memory.md) | 五层自动化 QA（L1 不变量/属性/并发、L2 上游提取、L3 渐进式翻页、L4 四组对照盲评、L5 时间切分回测）、Virtual Ward 与发布门禁 |
 | 评估与复盘 Domain 设计 | [`docs/technical/domain-evaluation.md`](docs/technical/domain-evaluation.md) | 即时自评、证据版本化复盘、报告与行动采纳 |
 | 公共课标与知识图谱 Domain 设计 | [`docs/technical/domain-curriculum.md`](docs/technical/domain-curriculum.md) | 公共 K–12 课标 `Subject → Concept → Learning Objective`、先修 DAG、教材映射与版本演进（独立 Supporting Domain） |
 | 孩子理解与记忆 Domain 设计 | [`docs/technical/domain-memory.md`](docs/technical/domain-memory.md) | L1 双通道事实账本、L2 目标状态与演化历史、L3 Knowledge Wiki 读模型、L4 导航查询与诊断假设、受权只读与被遗忘权 |
