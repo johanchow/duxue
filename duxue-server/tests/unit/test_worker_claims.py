@@ -98,17 +98,45 @@ def test_purge_only_deletes_live_keys_once(sessions, frame, monkeypatch):
     delete.assert_called_once_with("test-frame")
 
 
-def test_bad_fact_retry_is_recorded_once_and_dead_lettered(sessions):
+def test_invalid_memory_fact_is_dead_lettered_without_retry(sessions):
     with sessions.begin() as db:
         db.add(OutboxEvent(aggregate_type="test", aggregate_id=str(uuid4()),
                            event_type="LearningFactRecorded.v1", payload={}))
     assert tasks.consume_memory_facts() == 0
+    assert tasks.consume_memory_facts() == 0
+    with sessions() as db:
+        event = db.query(OutboxEvent).one()
+        assert (event.status, event.attempts) == ("dead", 1)
+        assert event.last_error
+
+
+def test_transient_memory_fact_failure_retries_then_dead_letters(sessions, monkeypatch):
+    from app.application.commands.memory import SqlAlchemyMemoryCommandService
+
+    def fail(*_):
+        raise RuntimeError("temporary database failure")
+
+    monkeypatch.setattr(SqlAlchemyMemoryCommandService, "ingest_learning_fact", fail)
+    aggregate_id, ward_id = str(uuid4()), str(uuid4())
+    with sessions.begin() as db:
+        db.add(OutboxEvent(
+            aggregate_type="test", aggregate_id=aggregate_id,
+            event_type="LearningFactRecorded.v1",
+            payload={
+                "schema_version": "LearningFactRecorded.v1", "ward_id": ward_id,
+                "event_type": "tutoring.session_closed", "source_type": "tutoring_session",
+                "source_id": aggregate_id, "source_version": 1, "occurred_at": now().isoformat(),
+                "source": "system",
+            },
+        ))
+    assert tasks.consume_memory_facts() == 0
     with sessions.begin() as db:
         event = db.query(OutboxEvent).one()
-        assert (event.status, event.attempts) == ("pending", 1)
+        assert (event.status, event.attempts) == ("retry", 1)
+        assert event.last_error == "temporary database failure"
         event.available_at = now() - timedelta(seconds=1)
         event.attempts = 7
     assert tasks.consume_memory_facts() == 0
     with sessions() as db:
         event = db.query(OutboxEvent).one()
-        assert (event.status, event.attempts) == ("failed", 8)
+        assert (event.status, event.attempts) == ("dead", 8)

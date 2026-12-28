@@ -8,6 +8,8 @@ from app.agent_specs.definitions import ModelUnit
 from app.agent_specs.education_workspace import UNITS as WORKSPACE_UNITS
 from app.agent_specs.mathstage import MODELS as MATHSTAGE_UNITS
 
+_MEMORY_EVAL_UNITS = {"evals.memory.actor", "evals.memory.judge", "evals.memory.observation"}
+
 
 def validate_input(unit: ModelUnit, user: str | list[dict]) -> None:
     Draft202012Validator(unit.input_schema).validate({"user": user})
@@ -120,8 +122,8 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
         WORKSPACE_UNITS[unit_id].model_validate(payload)
     elif unit_id in {"ward.story-pages", "ward.anti_ghostwriting"}:
         pass  # Validated against the registered provider schema above.
-    elif unit_id in {"evals.semantic-judge", "tutoring.stem-extract", "tutoring.stem-review"}:
-        pass  # The strict score/verdict/error schema above owns this contract.
+    elif unit_id in _MEMORY_EVAL_UNITS | {"evals.semantic-judge", "tutoring.stem-extract", "tutoring.stem-review"}:
+        pass  # The registered output schema above owns these contracts.
     elif unit_id in {"tutoring.blueprint-planner", "tutoring.blueprint-backup"}:
         if not isinstance(payload.get("approaches"), list):
             raise ValueError("invalid blueprint approaches")
@@ -176,7 +178,7 @@ def validate_output(unit: ModelUnit, payload: dict) -> None:
 
 
 def has_python_contract(unit_id: str) -> bool:
-    return unit_id in MATHSTAGE_UNITS or unit_id in WORKSPACE_UNITS or unit_id in {
+    return unit_id in MATHSTAGE_UNITS or unit_id in WORKSPACE_UNITS or unit_id in _MEMORY_EVAL_UNITS or unit_id in {
         "ward.story-pages", "ward.anti_ghostwriting",
         "behavior.visible-activity", "behavior.support-opportunity",
         "tutoring.stem-extract", "tutoring.stem-review",

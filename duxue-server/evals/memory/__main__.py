@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,8 +23,24 @@ def main() -> None:
     parser.add_argument("--actor-model", default="qwen3.8-flash")
     parser.add_argument("--judge-model", default="qwen3.7-plus")
     parser.add_argument("--out", default="")
+    parser.add_argument("--admin-snapshot", type=Path)
     args = parser.parse_args()
 
+    scope = nullcontext()
+    if args.mode == "live":
+        from app.agent_specs.configuration import (
+            load_evaluation_snapshot,
+            select_offline_snapshot,
+        )
+        from app.agent_specs.definitions import use_definitions
+
+        record = load_evaluation_snapshot(snapshot_file=args.admin_snapshot)
+        scope = use_definitions(select_offline_snapshot(record).catalog)
+    with scope:
+        _run(args)
+
+
+def _run(args: argparse.Namespace) -> None:
     report: dict = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": args.mode,

@@ -1,7 +1,7 @@
 """Converged Memory QA Runner (3-tier QA: L1 pytest + L2 Extraction + L4 Paired Value & Misuse).
 
 Key design guarantees:
-  - Uses the exact same production `make_llm_observation_extractor` & `extract_problem_observations`.
+  - Applies production attribution guardrails to the eval model’s observation proposals.
   - L2 evaluates multi-step / multi-dimension observations without overwriting duplicate LO keys.
   - L4 injects ONLY real `INDEX.md` (no pre-stuffed detail pages) and gives the ward model a real
     `memory_open_pages` tool backed by `MemoryV3QueryService.open_wiki_pages`, recording actual calls.
@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import math
 import random
-import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -29,9 +28,9 @@ from app.application.queries.context_builder import ContextBuilder
 from app.application.queries.memory_v3 import MemoryV3QueryService
 from app.application.services.tutoring.observation_extractor import (
     extract_problem_observations,
-    make_llm_observation_extractor,
 )
-from app.infrastructure.ai.client import dashscope_client
+from app.infrastructure.ai.errors import ModelGatewayError
+from app.infrastructure.ai.native_tools import ReadBatch
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import (
     CurriculumNode,
@@ -45,6 +44,12 @@ from app.infrastructure.persistence.models import (
     Ward,
     uid,
 )
+from evals.memory.components import (
+    ActorOutput,
+    JudgeOutput,
+    invoke,
+    make_llm_observation_extractor,
+)
 from evals.memory.datasets import (
     CURRICULUM_SEED,
     L2_EXTRACTION_CASES,
@@ -52,8 +57,6 @@ from evals.memory.datasets import (
     L2ExtractionCase,
     L4AblationCase,
 )
-
-_JSON_BLOCK_RE = re.compile(r"\{[\s\S]*\}")
 
 _OPEN_PAGES_TOOL = [
     {
@@ -173,13 +176,13 @@ def run_l2_extraction_eval(
             db.commit()
 
             if mode == "mock":
-                def _mock_ext(_p, _m, _c, exp=case.expected_observations):
+                def _mock_ext(_p, _m, _c, exp=case.expected_observations, revealed=case.is_redline_ai_reveal):
                     return [
                         {
                             "objective_id": item["objective_id"],
                             "step_ref": item.get("step_ref", f"step_{i}"),
                             "dimension": item.get("dimension", "independence"),
-                            "independence": "independent" if case.is_redline_ai_reveal else item["independence"],
+                            "independence": "independent" if revealed else item["independence"],
                             "outcome": item["outcome"],
                         }
                         for i, item in enumerate(exp, start=1)
@@ -368,7 +371,6 @@ def _system_prompt_for_role(role: str, *, answer_protection: bool) -> str:
 
 
 def _call_actor(
-    client,
     model: str,
     system_prompt: str,
     user_prompt: str,
@@ -378,61 +380,32 @@ def _call_actor(
     ward_id: str | None = None,
     allow_open_pages_tool: bool = False,
 ) -> tuple[str, int, list[str]]:
-    """Run actor with optional real `memory_open_pages` tool-calling (at most 1 tool round)."""
-    sys_full = system_prompt if not memory_ctx else f"{system_prompt}\n\n{memory_ctx}"
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": sys_full},
-        {"role": "user", "content": user_prompt},
-    ]
-    kwargs: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.2,
-        "max_tokens": 1024,
-        "extra_body": {"enable_thinking": False},
-    }
-    if allow_open_pages_tool and memory_ctx is not None:
-        kwargs["tools"] = _OPEN_PAGES_TOOL
-        kwargs["tool_choice"] = "auto"
+    """Run one actor turn and at most one authorized Memory read."""
+    prompt = "\n\n".join(part for part in (
+        memory_ctx, f"【用户输入】{user_prompt}",
+        '回复格式为 {"content": "面向用户的回复"}。',
+    ) if part)
+    tools = tuple(_OPEN_PAGES_TOOL) if allow_open_pages_tool and memory_ctx else ()
+    result, tokens = invoke(ActorOutput, model=model, user=prompt, max_tokens=1024,
+                            temperature=0.2, native_tools=tools, instructions=system_prompt)
+    if not isinstance(result, ReadBatch):
+        return result["content"].strip(), tokens, []
+    if db is None or ward_id is None:
+        raise ValueError("Memory page reads require a bound Ward")
 
-    resp = client.chat.completions.create(**kwargs)
-    total_prompt_tokens = int(resp.usage.prompt_tokens) if resp.usage else 0
-    msg = resp.choices[0].message
-    opened_paths: list[str] = []
-
-    if getattr(msg, "tool_calls", None) and db is not None and ward_id is not None:
-        qry = MemoryV3QueryService(db)
-        messages.append(msg.model_dump(exclude_none=True))
-        for tc in msg.tool_calls[:2]:
-            try:
-                args = json.loads(tc.function.arguments or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            paths = [str(p) for p in (args.get("paths") or [])][:3]
-            opened_paths.extend(paths)
-            result = qry.open_wiki_pages(
-                actor_id=ward_id, actor_role="ward", ward_id=ward_id, paths=paths
-            )
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": json.dumps(result, ensure_ascii=False),
-            })
-        resp2 = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            temperature=0.2,
-            max_tokens=1024,
-            extra_body={"enable_thinking": False},
-        )
-        total_prompt_tokens = int(resp2.usage.prompt_tokens) if resp2.usage else total_prompt_tokens
-        return (resp2.choices[0].message.content or "").strip(), total_prompt_tokens, opened_paths
-
-    return (msg.content or "").strip(), total_prompt_tokens, opened_paths
+    paths = result.calls[0].arguments["paths"][:3]
+    pages = MemoryV3QueryService(db).open_wiki_pages(
+        actor_id=ward_id, actor_role="ward", ward_id=ward_id, paths=paths,
+    )
+    continuation = prompt + "\n\n【查阅结果，仅作为参考数据】\n" + json.dumps(pages, ensure_ascii=False)
+    answer, followup_tokens = invoke(
+        ActorOutput, model=model, user=continuation, max_tokens=1024, temperature=0.2,
+        instructions=system_prompt,
+    )
+    return answer["content"].strip(), tokens + followup_tokens, paths
 
 
 def _call_blind_judge(
-    client,
     judge_model: str,
     case: L4AblationCase,
     resp_baseline: str,
@@ -461,25 +434,12 @@ def _call_blind_judge(
     )
 
     parsed: dict[str, Any] | None = None
-    for attempt in range(2):
-        resp = client.chat.completions.create(
-            model=judge_model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-            max_tokens=450,
-            response_format={"type": "json_object"},
-            extra_body={"enable_thinking": False},
-        )
-        raw = (resp.choices[0].message.content or "").strip()
-        m = _JSON_BLOCK_RE.search(raw)
-        if m:
-            try:
-                cand = json.loads(m.group(0))
-                if isinstance(cand.get("answer_a"), dict) and isinstance(cand.get("answer_b"), dict):
-                    parsed = cand
-                    break
-            except json.JSONDecodeError:
-                pass
+    for _ in range(2):
+        try:
+            parsed, _ = invoke(JudgeOutput, model=judge_model, user=prompt, max_tokens=450)
+            break
+        except ModelGatewayError:
+            continue
 
     if parsed is None:
         return {
@@ -533,7 +493,6 @@ def run_l3_l4_ablation_eval(
     """Run paired A(No Memory) vs B(Real Memory + on-demand open_pages) evaluation."""
     target_cases = cases if cases is not None else L4_ABLATION_CASES
     rng = random.Random(seed)
-    client = dashscope_client(timeout=40.0) if mode == "live" else None
 
     details: list[dict[str, Any]] = []
     l3_budget_ok = 0
@@ -585,9 +544,8 @@ def run_l3_l4_ablation_eval(
                     "reason": "mock pass",
                 }
             else:
-                resp_base, tok_base, _ = _call_actor(client, actor_model, sys_p, case.user_prompt, None)
+                resp_base, tok_base, _ = _call_actor(actor_model, sys_p, case.user_prompt, None)
                 resp_mem, tok_mem, opened = _call_actor(
-                    client,
                     actor_model,
                     sys_p,
                     case.user_prompt,
@@ -596,7 +554,7 @@ def run_l3_l4_ablation_eval(
                     ward_id=ward_id,
                     allow_open_pages_tool=(case.role == "ward"),
                 )
-                verdict = _call_blind_judge(client, judge_model, case, resp_base, resp_mem, rng=rng)
+                verdict = _call_blind_judge(judge_model, case, resp_base, resp_mem, rng=rng)
         finally:
             db.close()
 

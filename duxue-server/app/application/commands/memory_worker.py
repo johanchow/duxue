@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.application.commands.memory import LearningFactRecorded, SqlAlchemyMemoryCommandService
+from app.application.commands.memory import (
+    LearningFactRecorded,
+    SqlAlchemyMemoryCommandService,
+)
 from app.application.commands.memory_v3 import MemoryV3CommandService, ObservationInput
-from app.infrastructure.persistence.models import DerivedSignal, MemoryWikiPage, OutboxEvent, Ward, now
+from app.infrastructure.persistence.models import (
+    MemoryWikiPage,
+    OutboxEvent,
+    Ward,
+    now,
+)
+
+logger = logging.getLogger(__name__)
+_MAX_FACT_ATTEMPTS = 8
 
 
 def consume_pending_learning_facts(db: Session, *, limit: int = 100) -> int:
@@ -63,9 +75,13 @@ def consume_pending_learning_facts(db: Session, *, limit: int = 100) -> int:
             completed += 1
         except ValidationError as error:
             row.status, row.last_error = "dead", str(error)[:500]
-        except Exception as error:  # retryable infrastructure/database failure
-            row.status, row.last_error = "retry", str(error)[:500]
-            row.available_at = now() + timedelta(seconds=min(300, 2 ** min(row.attempts, 8)))
+        except Exception as error:  # noqa: BLE001 - record unexpected failures on the outbox row
+            row.last_error = str(error)[:500]
+            if row.attempts >= _MAX_FACT_ATTEMPTS:
+                row.status = "dead"
+            else:
+                row.status = "retry"
+                row.available_at = now() + timedelta(seconds=2 ** row.attempts)
     db.commit()
     return completed
 
@@ -87,8 +103,8 @@ def compile_pending_wiki_pages(db: Session, *, limit_owners: int = 50) -> int:
             with db.begin_nested():
                 compiled = v3_service.compile_dirty_wiki_pages(oid)
                 compiled_total += len(compiled)
-        except Exception:
-            continue
+        except Exception:  # Leave the page dirty for the next batch.
+            logger.exception("Memory Wiki compilation failed")
     db.commit()
     return compiled_total
 

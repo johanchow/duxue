@@ -30,7 +30,7 @@
 
 ### 第二类：上游记忆提取正确性（改提取逻辑/Prompt/模型后跑）
 
-- **生产与评测同源**：直接调用生产模块 [observation_extractor.py](../../duxue-server/app/application/services/tutoring/observation_extractor.py) 的 `make_llm_observation_extractor` + `extract_problem_observations`，严禁维护评测专用第二套提取逻辑。
+- **模型候选评测**：离线模型生成候选观察后，交给生产 [observation_extractor.py](../../duxue-server/app/application/services/tutoring/observation_extractor.py) 的 `extract_problem_observations` 校验归因红线。线上结算默认使用已核验的作答进度，其行为由第一类集成用例覆盖。候选模型分数只描述离线模型表现。
 - **20 条典型金标集**（[datasets.py](../../duxue-server/evals/memory/datasets.py)）：覆盖独立对/错、提示后完成、**AI 给出答案后学生复述（红线）**、零尝试纯提问、双 LO 综合题与自由科普隔离。
 - **多步骤/多维度匹配评分**：按 `(objective_id, dimension)` 多重集匹配，避免同 LO 多条观察被覆盖。
 
@@ -67,6 +67,6 @@
 # 1. 日常开发 / CI（零 LLM，约 10 秒）
 cd duxue-server && .venv/bin/pytest tests/unit/memory tests/application/memory
 
-# 2. 修改提取/注入策略或发版前（真实模型，输出统一 Memory QA Report）
+# 2. 修改提取/注入策略或发版前（真实模型，默认固定本次评测读取的 Admin 快照）
 cd duxue-server && ENV_FILE=.env .venv/bin/python -m evals.memory --mode live --out var/evals/memory_qa_live.json
 ```

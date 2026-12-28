@@ -417,7 +417,7 @@ class SubjectDiagnosisView(BaseModel):
 | `MemoryWikiStore`（Query / Read-Model Port） | SQLAlchemy / PostgreSQL（含全文/可选 `pgvector`） | PostgreSQL 16 | 读失败返回安全空视图 + `freshness="empty"`；写失败保留旧版 Wiki，不回写 L1/L2 |
 | `CurriculumQueryPort` | 同进程只读适配器 | `Curriculum` 域只读库/版本缓存 | 归一化未命中允许暂落 `unmapped`，不阻断事实入账 |
 | `WikiCompilerGateway` | 服务端模型网关（受限编译组件） | 经 Admin 配置槽位调用 | 仅后台异步调用；超时/失败保持 `dirty=true` 下次重试，不影响前台对话 |
-| `IntegrationEventConsumer` | Transactional Outbox + Celery Worker | PostgreSQL + Redis/Celery | `FOR UPDATE SKIP LOCKED` 并发消费；可重试错误指数退避，非法负载进 `dead` 告警 |
+| `IntegrationEventConsumer` | Transactional Outbox + Celery Worker | PostgreSQL + Redis/Celery | `FOR UPDATE SKIP LOCKED` 并发消费；可重试错误指数退避，累计 8 次失败后进入 `dead`，非法负载直接进 `dead` 告警 |
 
 ### 6.2 Entity-Relationship Diagram（目标持久化结构）
 
