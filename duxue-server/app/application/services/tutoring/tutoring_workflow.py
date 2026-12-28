@@ -556,6 +556,13 @@ class _TutoringTurn:
         if self.tutor.status != "closed":
             self.tutor.status = "closed"
             self.tutor.closed_at = now()
+        from app.application.services.tutoring.observation_extractor import (
+            publish_problem_settlement_observations,
+        )
+
+        publish_problem_settlement_observations(
+            self.owner.db, ward_id=self.session.ward_id, tutor=self.tutor
+        )
         publish_learning_fact(
             self.owner.db, ward_id=self.session.ward_id, event_type="tutoring.session_closed",
             source_type="tutoring_session", source_id=self.tutor.id,

@@ -142,7 +142,7 @@ def _resolve_correction_model(explicit_model: str | None = None) -> str:
             return str(spec.model)
     except (ImportError, KeyError, RuntimeError, ValueError) as error:
         _logger.debug("asr.correction_model.fallback: %s", error)
-    return "qwen-flash"
+    return "qwen3.8-flash"
 
 
 def correct_k12_transcript(
