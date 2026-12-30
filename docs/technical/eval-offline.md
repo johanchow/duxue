@@ -335,6 +335,18 @@ Guardian 互动课件评测与生产门禁分离，按 **5 层由硬到软** 评
 .venv/bin/python -m evals snapshot --out var/evals/dataset-export
 ```
 
+### 成人任务规划回归
+
+在服务端目录使用已启用任务单元的测试 Admin 草稿，按同一批次运行两个托管集。
+
+```bash
+.venv/bin/python -m evals.platform run --dataset orchestration-tools --dataset judge-calibration --batch task-planning --config-channel working-draft
+```
+
+[任务回放入口](../../duxue-server/evals/platform/task_planning.py) 使用 `execution_target=task_planning`。每条只检查一个决策点，禁止确认提案、调度或发送消息。路由用例只观察主模型选择，学生端转入受保护的作业辅导不等于同意代做。提案用例固定带时区的当前时间，调用真实规划和覆盖审核，去掉签名与命令号后提交证据。校准用例分别提供固定计划或实际交付，独立检查 `task.review`。
+
+云端 `eval.deterministic_pass` 检查 `observed.reason` 中的路由动作、可确认状态或审核结论。时间、范围和限制等逐例要求由 `eval.case_requirements` 结合结构化响应评判。日期计算、授权、事务、并发、取消和跨期状态由服务端测试另行验证。未经人工复核的预期保留 `proposed` 标记。
+
 ### 统一 Agent 与产物的本地评审
 
 `evals.platform run-edu-local` 只读加载 Langfuse 的 `edu-agent-evolution` 数据集，按当前 ACTIVE 且目标为 `edu_agent` 的条目回放。通过本地业务 API 运行多轮对话、材料引用与产物修订，每例使用独立家庭，按用例执行确定性检查与本地独立裁判，生成 HTML 评审页。空批次、重复用例标识、指定用例缺失或配置漂移均不能通过。保留每次运行的原始判分，人工复核单列，不能用回放分数推断真实学习效果。

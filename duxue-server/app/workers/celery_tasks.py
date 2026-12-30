@@ -456,3 +456,25 @@ def grade_pending_page():
 celery_app.conf.beat_schedule["dispatch-pending-grading"] = {
     "task": "duxue.grade_pending_page", "schedule": 5.0, "options": {"expires": 10},
 }
+
+
+@celery_app.task(name="duxue.dispatch_adult_tasks", soft_time_limit=300, time_limit=320, expires=60)
+def dispatch_adult_tasks():
+    from app.application.commands.agent_tasks import recover_expired, refresh_deliveries, schedule_due
+    from app.application.services.task_execution import execute_next
+    from app.infrastructure.persistence.models import now
+
+    with SessionLocal.begin() as db:
+        schedule_due(db, now())
+    with SessionLocal.begin() as db:
+        recover_expired(db, now())
+    with SessionLocal.begin() as db:
+        refresh_deliveries(db, now())
+    return execute_next(SessionLocal)
+
+
+celery_app.conf.beat_schedule["dispatch-adult-tasks"] = {
+    "task": "duxue.dispatch_adult_tasks",
+    "schedule": 15.0,
+    "options": {"queue": "celery", "expires": 15},
+}

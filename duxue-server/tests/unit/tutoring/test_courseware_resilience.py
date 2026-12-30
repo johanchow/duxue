@@ -240,7 +240,7 @@ def test_local_delivery_scheduler_only_polls_agent_outboxes():
     schedule = celery_tasks.celery_app.conf.beat_schedule
     selected = delivery_schedule(schedule)
     assert {entry["task"] for entry in selected.values()} == {
-        "duxue.produce_pending_courseware", "duxue.solve_problem_dossier", "duxue.grade_pending_page",
+        "duxue.produce_pending_courseware", "duxue.solve_problem_dossier", "duxue.grade_pending_page", "duxue.dispatch_adult_tasks",
     }
     assert selected["dispatch-pending-solves"]["options"]["queue"] == "solving"
-    assert set(delivery_schedule(schedule, skip_solving=True)) == {"dispatch-pending-courseware", "dispatch-pending-grading"}
+    assert set(delivery_schedule(schedule, skip_solving=True)) == {"dispatch-pending-courseware", "dispatch-pending-grading", "dispatch-adult-tasks"}

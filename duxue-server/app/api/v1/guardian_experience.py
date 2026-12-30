@@ -304,7 +304,14 @@ def execute_turn(
             )
 
             if plan and thread_id and (requested_skills or not state.get("handoff")):
+                def propose_task():
+                    from app.application.services.task_planning import plan_request
+                    if input_keys or body.material_refs or body.active_artifact:
+                        return {"content": "任务暂时仅支持文字委托，请在任务入口提交。"}
+                    return plan_request(principal.user_id, body.content, None, thread.context_ward_id, thread.id)
+
                 composite = run_adult_composite_turn(
+                    propose_task=propose_task,
                     role=role,
                     owner=principal.user_id,
                     thread_id=thread_id,
@@ -507,6 +514,10 @@ def execute_turn(
                             continuation={**continuation, "_request_digest": request_digest},
                         )
                     )
+                    if composite and principal.role == "guardian":
+                        from app.application.commands.agent_tasks import track_delivery
+
+                        track_delivery(writer, row, message_id, body.content, answer)
                     if composite and composite.grading_request:
                         from app.application.commands.grading_jobs import enqueue
 

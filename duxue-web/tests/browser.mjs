@@ -17,6 +17,7 @@ try {
   const { block_samples: refs } = JSON.parse(readFileSync(new URL('../../contracts/render/contract.json', import.meta.url)));
   const errors = [];
   let extraMaterialRequests = 0;
+  let taskConfirmed = false;
   let pagingMaterials = false;
   page.on('pageerror', (error) => errors.push(error.message));
   const sampleRawHtml = `<!DOCTYPE html>
@@ -120,6 +121,18 @@ try {
     if (path === 'session')
       return reply({ authenticated }, authenticated ? 200 : 401);
     if (!authenticated) return reply({}, 401);
+    if (path === 'v1/tasks/preview') {
+      return reply({original:'整理时评并发群', command_id:id, proposal:'approval',
+        content:'请确认任务安排', accepted:['整理时评'], excluded:[{goal:'发群',reason:'没有发送能力'}]});
+    }
+    if (path === 'v1/tasks') {
+      if (route.request().method() === 'POST') {
+        assert.deepEqual(route.request().postDataJSON(), {command_id:id, proposal:'approval'});
+        taskConfirmed = true;
+        return reply({id});
+      }
+      return reply({tasks:[],runs:taskConfirmed?[{id,status:'queued',plan:{instruction:'整理时评'},created_at:'2026-12-30T01:00:00Z',result:{}}]:[]});
+    }
     if (path === 'v1/agent/turns' && route.request().postDataJSON()?.skill_hint === 'edu.live_talk') {
       const body = route.request().postDataJSON();
       assert.equal(body.content, '我们模拟辩论');
@@ -461,6 +474,15 @@ try {
   await page.getByLabel('显示名称').fill('测试老师');
   await page.getByRole('button', { name: '注册并进入工作台' }).click();
   await page.getByText('今天准备教什么？').waitFor();
+  await page.getByRole('button', {name:'任务', exact:true}).click();
+  const tasks = page.getByRole('dialog', {name:'任务', exact:true});
+  await tasks.getByLabel('任务要求').fill('整理时评并发群');
+  await tasks.getByRole('button', {name:'预览任务'}).click();
+  await tasks.getByText(/没有发送能力/).waitFor();
+  assert.equal(taskConfirmed, false);
+  await tasks.getByRole('button', {name:'确认执行以上可用事项'}).click();
+  await tasks.getByText(/排队中/).waitFor();
+  await tasks.getByRole('button', {name:'关闭'}).click();
   assert.equal(await page.locator('.starter-icon').count(), 4);
   assert.equal(await page.locator('.starter-icon').first().evaluate(el => getComputedStyle(el).stroke), brandColor);
   await page.locator('.brand[title="知芽 · 教师与家长工作台"] img').evaluate(image => image.decode());

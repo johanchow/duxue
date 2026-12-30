@@ -508,6 +508,9 @@ def execute_edu_agent_item(
 
 def execute_item(client, item, scorer, backends):
     target = item.input.get("execution_target")
+    if target == "task_planning":
+        from evals.platform.task_planning import execute
+        return execute(item, scorer)
     if target == "courseware":
         return execute_courseware_item(client, item, scorer)
     if target == "edu_agent":

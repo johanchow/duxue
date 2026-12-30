@@ -1,3 +1,4 @@
+import { Tasks, TaskProposal } from './features/tasks/Tasks';
 import dynamic from 'next/dynamic';
 import { DeliveryView } from './features/artifact/DeliveryView';
 import { useDeliveryQueue } from './features/artifact/useDeliveryQueue';
@@ -997,6 +998,7 @@ export default function Workspace({
                   </button>
                 );
               })}
+              <Tasks thread={tid || ''} openThread={open} />
               {section === 'workbench' && (
                 <button
                   type="button"
@@ -1418,6 +1420,7 @@ export default function Workspace({
                           </div>
                         )}
                         <Rich text={m.content} />
+                        {m.task_proposal && <TaskProposal preview={m.task_proposal} />}
                         {chatVisualCaption(m.visual) && <p>{chatVisualCaption(m.visual)}</p>}
                         {m.media && <ChatMediaGallery media={m.media} />}
                         {failureMessages[m.failure_reason] &&

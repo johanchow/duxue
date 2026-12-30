@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.agent_specs.configuration import code_contract
 from app.agent_specs.learning_assessment import ASSESSOR, Assessment
 from app.application.tools.atomic.search import LearningPurpose, SearchMode, SearchQuery
+from app.contexts.agent_tasks.domain.plan import Proposal as TaskProposal, Review as TaskReview
 
 LEGACY_ADULT_PLANNER_SKILLS: tuple[str, ...] = (
     "edu.homework_tutoring",
@@ -208,7 +209,7 @@ class GeneralTurnReply(Proposal):
 class MainAgentStep(Proposal):
     """Unified entry Agent output replacing edu.skill-planner + edu.general-agent."""
 
-    action: Literal["run_skill", "call_read_tool", "respond"] = "respond"
+    action: Literal["run_skill", "call_read_tool", "respond", "propose_task"] = "respond"
     skill: (
         Literal[
             "edu.homework_tutoring",
@@ -336,7 +337,9 @@ class TalkReview(BaseModel):
 
 
 LIVE_TALK_UNITS = {"edu.talk-plan": TalkPlan, "edu.talk-review": TalkReview}
+TASK_UNITS = {"task.plan_proposal": TaskProposal, "task.review": TaskReview}
 OPTIONAL_UNITS = {
+    **TASK_UNITS,
     **LIVE_TALK_UNITS,
     ASSESSOR: Assessment,
     **CREATIVE_UNITS,
@@ -626,7 +629,7 @@ def contracts(files=None, *, include_audio=True):
     result = {}
     for name, model in UNITS.items():
         path = f"agents/{name}.json"
-        if files is None and name in {*LIVE_TALK_UNITS, "edu.skill-planner", "edu.general-agent", ASSESSOR}:
+        if files is None and name in {*TASK_UNITS, *LIVE_TALK_UNITS, "edu.skill-planner", "edu.general-agent", ASSESSOR}:
             continue
         if files and name in OPTIONAL_UNITS and path not in files:
             continue
@@ -698,6 +701,8 @@ def contracts(files=None, *, include_audio=True):
             definitions = doc["output_schema"]["$defs"]
             definitions["CreativeBlock"]["properties"]["kind"]["enum"].remove("audio_asset")
             definitions["CreativeToolCall"]["properties"]["tool_id"]["enum"].remove("media.generate_audio")
+        if name == "edu.main-agent" and (not files or "agents/task.plan_proposal.json" not in files):
+            doc["output_schema"]["properties"]["action"]["enum"].remove("propose_task")
         if name == "edu.main-agent" and files:
             # Reconstruct the schema of immutable releases before optional fields were added.
             existing_props = files[path]["output_schema"]["properties"]
