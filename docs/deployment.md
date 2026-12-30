@@ -394,7 +394,7 @@ done
 | **本地调试** | `duxue-test` | 本机独立测试 Redis `/1`（`127.0.0.1:16380`，账号 `duxue_test`） | `duxue:test:`（`result_expires=3600`） |
 
 - 共享云 Redis 实例按项目登记逻辑库编号：读学生产占用 `/0`，云端 `/1` 保留不用；后续同信任域生产项目可分配 `/2`，测试环境不得接入生产云实例。Redis Pub/Sub 不按逻辑库隔离，频道必须带 `settings.redis_key_prefix`。
-- **本地启动测试 Redis**：本机安装 `redis-server` 后，在 `duxue-server` 目录执行 `.venv/bin/python scripts/start_local_redis.py`（重启电脑后重跑一次）。脚本仅监听回环 `16380`，数据存 `~/.local/share/duxue/redis-test`，认证通过后自动更新 `.env`；不要对共享 `duxue-test` 库同时运行多个 Beat。
+- **本地启动测试 Redis**：本机安装 `redis-server` 后，`bash scripts/dev_local.sh` 会自动调用 `.venv/bin/python scripts/start_local_redis.py` 确保本地测试 Redis 就绪（也可手动执行，支持 `--restart`）。脚本仅监听回环 `16380`，数据存 `~/.local/share/duxue/redis-test`，对 `duxue_test` 约束键前缀 `~duxue:test:*` 并放开频道 `&*`（满足 Celery/Kombu `PSUBSCRIBE` 精确匹配要求），同时按配置指纹检测旧实例并在 ACL 变更时自动优雅重启；不要对共享 `duxue-test` 库同时运行多个 Beat。
 - `settings.py` 启动时校验环境、数据库、Redis 专用账号、密码与逻辑库的配对，防止本地 `.env` 误连生产库。
 
 ---

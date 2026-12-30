@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-29 本地测试 Redis ACL 修复与 `dev_local.sh` 完善：Redis ACL 要求 `PSUBSCRIBE` 模式与 `&pattern` 字面精确匹配，`start_local_redis.py` 旧规则 `&duxue:test:* &duxue:test:/1.celery.pidbox` 会拒绝 Celery Worker Gossip 订阅 `duxue:test:/1.celeryev/worker.*` 导致 Worker `ready` 后立即 `auth:NoPermissionError` 退出。`start_local_redis.py` 改为 `~duxue:test:* &*` 并写入 `redis.config.sha256` 指纹，发现旧进程配置过期时自动优雅重启（支持 `--restart`）；`dev_local.sh` 集成自动确保本地 Redis、`alembic current --check-heads` 预检、启动后 `/readyz` + Worker 子进程存活校验及子进程异常退出联动清理（`test_shared_debug_redis.py` 等 53 passed，本机实测 `dev_local.sh` 启动与停机通过）。
+
 - 2026-12-26 [深圳维护窗口自动激活配置与 ACR 重试](../../docs/deployment.md#2-正式维护窗口发布停服约-12-分钟)：`production-cn.yml` / `scripts/deploy-cn.sh` / `scripts/deploy-cn-node.sh` 新增可选 `promote_digest` 输入，在 `beat migrate` 后、`preflight` 前自动于 `admin` 容器内执行 `activate-promotion --region cn --min-instances 0 --wait-seconds 0` 并校验三机 `preflight` 摘要一致，解决破坏性配置契约升级时的停服鸡生蛋问题；`scripts/sync-cn-acr.sh` 单镜像增加最多 3 次自动重试以抵御跨区 HTTP/2 `PROTOCOL_ERROR`。
 
 - 2026-12-26 作业核对工具收敛（`check_written_page`）：合并原 `check_written_arithmetic` 与 `check_written_page` 为单一 `check_written_page` 工具（`MixedPage` 支持仅填 `written`、仅填 `responses` 或混填，至少填一项）；学生端激活原生核对工具时从 `skills` 过滤 `edu.worksheet_review` 消除双轨入口冲突；`proposal()` 区分 `NativeToolValidationError`（用 `tool_choice="required"` 纠偏重试函数参数，不再把 `MainAgentStep` JSON 字段塞进 `validation_error`），`correction` 补救步同步传 `tool_choice="required"`。

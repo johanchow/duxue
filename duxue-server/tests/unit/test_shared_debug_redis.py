@@ -87,6 +87,7 @@ def test_local_redis_stages_config_until_authenticated(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     from dotenv import dotenv_values
+
     from scripts import start_local_redis as local
 
     env = tmp_path / ".env"
@@ -109,4 +110,72 @@ def test_local_redis_stages_config_until_authenticated(tmp_path, monkeypatch):
     assert config["REDIS_PASSWORD"] != "old"
     assert config["REDIS_PASSWORD"] not in str(run.call_args)
     assert env.stat().st_mode & 0o777 == 0o600
-    assert "&duxue:test:/1.celery.pidbox " in run.call_args.kwargs["input"]
+    assert "~duxue:test:* &* " in run.call_args.kwargs["input"]
+    fingerprint = (tmp_path / ".local" / "share" / "duxue" / "redis-test" / "redis.config.sha256").read_text().strip()
+    assert fingerprint == local._config_fingerprint()
+
+
+def test_local_redis_restarts_when_config_fingerprint_is_stale(tmp_path, monkeypatch):
+    import signal
+    from unittest.mock import Mock
+
+    from scripts import start_local_redis as local
+
+    env = tmp_path / ".env"
+    env.write_text(
+        f"APP_ENV=test\nDATABASE_URL={PG}\nREDIS_HOST=127.0.0.1\nREDIS_PORT=16380\nREDIS_PASSWORD=secret\nREDIS_URL=\n"
+    )
+    data = tmp_path / ".local" / "share" / "duxue" / "redis-test"
+    data.mkdir(parents=True)
+    (data / "redis.pid").write_text("42424\n")
+    (data / "redis.config.sha256").write_text("outdated-digest\n")
+
+    monkeypatch.setattr(local.Path, "home", lambda: tmp_path)
+    port_state = {"open": True}
+    monkeypatch.setattr(local, "_port_open", lambda host, port: port_state["open"])
+
+    killed = []
+
+    def fake_kill(pid, sig):
+        killed.append((pid, sig))
+        port_state["open"] = False
+
+    monkeypatch.setattr(local.os, "kill", fake_kill)
+    run = Mock()
+    monkeypatch.setattr(local.subprocess, "run", run)
+    client = Mock()
+    client.ping.return_value = True
+    monkeypatch.setattr(local, "Redis", Mock(return_value=client))
+
+    local.start(tmp_path)
+
+    assert killed == [(42424, signal.SIGTERM)]
+    assert run.call_count == 1
+    assert "~duxue:test:* &* " in run.call_args.kwargs["input"]
+    assert (data / "redis.config.sha256").read_text().strip() == local._config_fingerprint()
+
+
+def test_local_redis_skips_restart_when_fingerprint_matches(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from scripts import start_local_redis as local
+
+    env = tmp_path / ".env"
+    env.write_text(
+        f"APP_ENV=test\nDATABASE_URL={PG}\nREDIS_HOST=127.0.0.1\nREDIS_PORT=16380\nREDIS_PASSWORD=secret\nREDIS_URL=\n"
+    )
+    data = tmp_path / ".local" / "share" / "duxue" / "redis-test"
+    data.mkdir(parents=True)
+    (data / "redis.config.sha256").write_text(f"{local._config_fingerprint()}\n")
+
+    monkeypatch.setattr(local.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(local, "_port_open", lambda host, port: True)
+    run = Mock()
+    monkeypatch.setattr(local.subprocess, "run", run)
+    client = Mock()
+    client.ping.return_value = True
+    monkeypatch.setattr(local, "Redis", Mock(return_value=client))
+
+    local.start(tmp_path)
+
+    assert run.call_count == 0
