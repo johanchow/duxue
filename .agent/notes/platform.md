@@ -1,5 +1,9 @@
 # 平台
 
+- 2026-12-31 Alembic 新建表迁移必须幂等检查存在性：`tests/integration/test_gateway_postgres.py` 的共享 fixture `migrated_engine` 会先执行 `Base.metadata.create_all()` 再 `stamp 20261121_39` 并 `upgrade head`。因此所有晚于 `20261121_39` 的迁移在 `upgrade()` 建表/建索引前须通过 `sa.inspect(op.get_bind())` 检查是否已存在（`downgrade()` 亦做存在性保护），否则会在 PostgreSQL 集成测试里触发 `DuplicateTable`（如 `20261230_62_adult_tasks.py`）。
+
+- 2026-12-29 本地测试 Redis ACL 修复与 `dev_local.sh` 完善：Redis ACL 要求 `PSUBSCRIBE` 模式与 `&pattern` 字面精确匹配，`start_local_redis.py` 旧规则 `&duxue:test:* &duxue:test:/1.celery.pidbox` 会拒绝 Celery Worker Gossip 订阅 `duxue:test:/1.celeryev/worker.*` 导致 Worker `ready` 后立即 `auth:NoPermissionError` 退出。`start_local_redis.py` 改为 `~duxue:test:* &*` 并写入 `redis.config.sha256` 指纹，发现旧进程配置过期时自动优雅重启（支持 `--restart`）；`dev_local.sh` 集成自动确保本地 Redis、`alembic current --check-heads` 预检、启动后 `/readyz` + Worker 子进程存活校验及子进程异常退出联动清理（`test_shared_debug_redis.py` 等 53 passed，本机实测 `dev_local.sh` 启动与停机通过）。
+
 - 2026-12-26 [深圳维护窗口自动激活配置与 ACR 重试](../../docs/deployment.md#2-正式维护窗口发布停服约-12-分钟)：`production-cn.yml` / `scripts/deploy-cn.sh` / `scripts/deploy-cn-node.sh` 新增可选 `promote_digest` 输入，在 `beat migrate` 后、`preflight` 前自动于 `admin` 容器内执行 `activate-promotion --region cn --min-instances 0 --wait-seconds 0` 并校验三机 `preflight` 摘要一致，解决破坏性配置契约升级时的停服鸡生蛋问题；`scripts/sync-cn-acr.sh` 单镜像增加最多 3 次自动重试以抵御跨区 HTTP/2 `PROTOCOL_ERROR`。
 
 - 2026-12-26 作业核对工具收敛（`check_written_page`）：合并原 `check_written_arithmetic` 与 `check_written_page` 为单一 `check_written_page` 工具（`MixedPage` 支持仅填 `written`、仅填 `responses` 或混填，至少填一项）；学生端激活原生核对工具时从 `skills` 过滤 `edu.worksheet_review` 消除双轨入口冲突；`proposal()` 区分 `NativeToolValidationError`（用 `tool_choice="required"` 纠偏重试函数参数，不再把 `MainAgentStep` JSON 字段塞进 `validation_error`），`correction` 补救步同步传 `tool_choice="required"`。
@@ -539,3 +543,8 @@
 - 2026-12-28　CN 的三个构建流程测试后直推深圳 ACR，Deploy CN 读取提交标签并输出同一 ACR 实例的 VPC 摘要，任何镜像缺失都在维护前停止。US 服务端继续使用 GHCR。切换及回滚依据见[部署手册](../../docs/deployment.md#深圳维护窗口操作)。
 
 - 2026-12-29　深圳 ACR 个人版试验仓已构建并入库 HTML Sandbox（199 秒）和 Server（日志 341 秒，镜像层上传 58.6 秒），Guardian Web 首次克隆超时，重试后成功入库 103.828 MB 镜像。固定 Branch 规则也已验证可由 GitHub Actions 默认令牌推送触发。正式切换、候选摘要晋升和回滚按[部署手册](../../docs/deployment.md#深圳-acr-托管构建)操作。
+
+- 2026-12-30　[成人任务](../../docs/technical/topic-task.md) 复用专业任务的原投递，运行记录只跟踪结果。测试业务库已备份并核验迁移 20261230_62，临时 PostgreSQL 双连接验证并发扫描和领取。测试 Admin 草稿实例回执 `draft:rev2:c04a44e8`，主备规划模型均返回 429 insufficient_quota。恢复额度后仍需验证真实对话和交付。
+  PostgreSQL 返回的带时区时间需用 astimezone 转换。直接替换 tzinfo 会错移学情游标及租约。修复后任务套件在 SQLite 和 PostgreSQL 各通过 15 项。
+
+- 2026-12-30　任务模型额度已恢复。规划和审核显式传入输出契约，区分执行前覆盖审核与执行后交付审核。到期运行在 previous 中标明已确认和允许的能力，避免再次提案。测试 Admin 默认 3021 超时，独立 3048 实例通过预检并回读 `draft:rev4:6edf0324`。真实检索可返回聚合页或错误年级，部分交付在结果对话中也要展示缺项。

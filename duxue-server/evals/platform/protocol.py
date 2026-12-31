@@ -72,7 +72,7 @@ def hydrate(item):
     if payload.get("schema_version") != VERSION:
         raise ValueError("unsupported remote dataset schema")
     target = payload.get("execution_target", "tutoring")
-    if target not in {"solve", "tutoring", "courseware", "edu_agent"}:
+    if target not in {"solve", "tutoring", "courseware", "edu_agent", "task_planning"}:
         raise ValueError("unsupported execution target")
     if target == "solve" and payload["record"]["type"] != "single_turn":
         raise ValueError("internal solve requires a single turn")
@@ -132,6 +132,10 @@ def hydrate(item):
             "native_evaluators": list(spec["evaluators"]),
             "reference_response": spec.get("reference_response"),
         }
+    if target == "task_planning":
+        from evals.platform.task_planning import validate
+        validate(record)
+        return record
     if target == "courseware":
         if record.get("courseware_kind") not in {"problem_solution", "concept_exploration"}:
             raise ValueError("courseware record requires valid courseware_kind")

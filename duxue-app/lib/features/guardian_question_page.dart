@@ -1,3 +1,4 @@
+import 'adult_tasks.dart';
 import '../core/live_talk.dart';
 import 'live_talk_page.dart';
 import 'material_picker.dart';
@@ -182,6 +183,13 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
     } catch (_) {
       if (mounted && epoch == _navigation) setState(() { _loading = false; _threadError = '对话加载失败，点击重试'; });
     }
+  }
+
+  Future<void> _tasks([Map<String, dynamic>? preview]) async {
+    final id = await Navigator.push<String>(context, MaterialPageRoute(
+      builder: (_) => AdultTasks(api: ref.read(apiProvider), threadId: _threadId, preview: preview),
+    ));
+    if (mounted && id != null) await _openThread(id);
   }
 
   Future<void> _pickThread() async {
@@ -731,6 +739,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
               ]),
             ),
             Row(mainAxisSize: MainAxisSize.min, children: [
+            if (isMentor)
+              IconButton(tooltip: '任务', icon: const Icon(Icons.schedule), onPressed: () => _tasks()),
             if (isMentor && _threadId != null)
               IconButton(tooltip: '关联学生', icon: const Icon(Icons.person_search_outlined),
                 onPressed: session.busy ? null : () async {
@@ -1056,6 +1066,8 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                           (index) => ref.read(apiProvider).conversationImage(_threadId!, message['message_id'], index))
                       : Text(snapshot.hasError ? '题图加载失败' : '正在加载题图'),
                   ),
+              if (message['task_proposal'] case final Map<String, dynamic> preview)
+                TextButton(onPressed: () => _tasks(preview), child: const Text('查看任务提案')),
               if (text.isNotEmpty)
                 if (message['role'] == 'assistant')
                   Semantics(

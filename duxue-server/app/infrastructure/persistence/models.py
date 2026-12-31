@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -1342,3 +1343,50 @@ class MemoryWikiRevision(Base):
     trigger_reason: Mapped[str] = mapped_column(String(120), default="compile")
     trigger_evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AgentTask(Base):
+    __tablename__ = "agent_tasks"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "command_id"),
+        UniqueConstraint("id", "owner_id"),
+        CheckConstraint("status in ('active','paused','auto_paused','completed','archived')"),
+        Index("ix_agent_tasks_due", "status", "next_run_at"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_guardians.id"))
+    command_id: Mapped[str] = mapped_column(String(100))
+    plan: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    state_revision: Mapped[int] = mapped_column(default=1)
+    state_checkpoint_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    failures: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AgentTaskRun(Base):
+    __tablename__ = "agent_task_runs"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "command_id"),
+        ForeignKeyConstraint(["task_id", "owner_id"], ["agent_tasks.id", "agent_tasks.owner_id"]),
+        Index("ix_task_run_owner", "owner_id", "created_at"),
+        Index("ix_task_run_lease", "status", "lease_until"),
+        Index("uq_task_active_run", "task_id", unique=True,
+              postgresql_where=text("status IN ('queued','running')"),
+              sqlite_where=text("status IN ('queued','running')")),
+        CheckConstraint("status in ('queued','running','succeeded','partial','failed','cancelled','skipped')"),
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("user_guardians.id"))
+    task_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    command_id: Mapped[str] = mapped_column(String(160))
+    trigger: Mapped[str] = mapped_column(String(20))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    lease_token: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

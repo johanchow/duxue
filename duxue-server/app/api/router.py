@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     agent,
+    tasks,
     agent_admin,
     artifacts,
     observation,
@@ -33,6 +34,7 @@ router = APIRouter()
 for context_router in (
     system.router,
     agent.router,
+    tasks.router,
     artifacts.router,
     observation.router,
     agent_admin.router,

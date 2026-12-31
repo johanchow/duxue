@@ -3,7 +3,7 @@ import argparse
 
 
 def delivery_schedule(schedule, *, skip_solving=False):
-    names = ["dispatch-pending-courseware", "dispatch-pending-grading"]
+    names = ["dispatch-adult-tasks", "dispatch-pending-courseware", "dispatch-pending-grading"]
     if not skip_solving:
         names.append("dispatch-pending-solves")
     return {name: schedule[name] for name in names}

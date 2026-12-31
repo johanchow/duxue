@@ -91,6 +91,7 @@ def run_adult_composite_turn(
     command_scope: str | None = None,
     allow_batch_grading: bool = False,
     runner_factory=TurnRunner,
+    propose_task=None,
 ) -> CompositeTurnOutcome:
     """Two-tier bounded composite loop: LLM chooses next skill or finish; code enforces ceilings."""
     from app.application.agent_entry.handoff_context import (
@@ -298,6 +299,13 @@ def run_adult_composite_turn(
                 if isinstance(main_step, ReadBatch):
                     search_count += 1
                     return OrchestratorStep(action="call_tool", calls=main_step.calls)
+                if main_step.action == "propose_task":
+                    if not propose_task or products.completed_steps:
+                        return _finish_answer(state, "请在成人任务入口单独提交委托。")
+                    preview = propose_task()
+                    products.domain_reply = {"content": preview["content"], "task_proposal": preview}
+                    products.summary_content = preview["content"]
+                    return _respond()
                 if main_step.action == "call_read_tool" and search_count < 2:
                     read = _read_step(main_step)
                     if read:

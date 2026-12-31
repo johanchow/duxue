@@ -298,7 +298,7 @@ def run(args, client, resources):
             from evals.live import preflight as model_preflight
 
             needs_dialogue = any(
-                i.input.get("execution_target", "tutoring") != "courseware"
+                i.input.get("execution_target", "tutoring") not in {"courseware", "task_planning"}
                 for rows in selected.values()
                 for i in rows
             )

@@ -12,9 +12,9 @@
 # 首次安装或依赖更新后
 .venv/bin/python -m pip install -r requirements.txt
 
-# 推荐一键本地调试启动（同时拉起 FastAPI、双队列 Worker 与 Agent 派发调度，Ctrl+C 统一退出）
+# 推荐一键本地调试启动（自动确保本地测试 Redis 就绪、检查 Alembic 迁移并拉起 FastAPI、双队列 Worker 与 Agent 派发调度，Ctrl+C 统一退出）
 bash scripts/dev_local.sh
-# 可选参数：--port 8021 / --workers-only / --skip-solving / --no-reload
+# 可选参数：--port 8021 / --workers-only / --skip-solving / --no-reload / --skip-redis / --skip-migrate-check
 
 # 仅启动 API 服务
 .venv/bin/python main.py

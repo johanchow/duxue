@@ -226,3 +226,5 @@
 - 2026-12-24　工具调用按 agent.tool 的 metadata.kind_id 关联。直接复用专业流程内部函数不会经过 ToolExecutor。旧记录缺失状态时展示未记录，样本范围见[工具目录](../../docs/technical/design-admin.md#运行时工具目录)。
 
 - 2026-12-25　[慢请求诊断](../../docs/technical/design-agent.md#独立调试与慢请求定位)直接看 Langfuse。agent.policy 只说明路由和命令约束。学生直答实测遇到供应商超时，HTTP 200 仍可能是兜底文案。限时 Judge 必须把异常传到出口记录实际原因，验收需核对有效正文。Admin 工具详情只保留项目链接。
+
+- 2026-12-30　[成人任务规划回归](../../docs/technical/eval-offline.md#成人任务规划回归) 已接入托管运行器。批次 `task-planning` 在 [orchestration-tools](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/datasets/cmwbz8js40092ad0ebdpmjufi/items) 新增 15 例，在 [judge-calibration](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/datasets/cmwbz8jy50075ad0jxdtal3lj/items) 新增 4 例，ACTIVE / proposed，回读与协议校验通过。前两轮均 16/19。澄清学生路由评分时区分受保护的辅导与任务提案，更新测试 Admin 草稿至 rev4 后[路由与规划](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/experiments/results?baseline=a85ff82ff557935c) 15/15、[审核](https://us.cloud.langfuse.com/project/cmvfvorj601l6ad0jhvajth4c/experiments/results?baseline=451bddfc0acf8b99) 4/4。裁判尚未人工校准，分数不代表真实检索来源质量。
