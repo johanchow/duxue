@@ -15,7 +15,7 @@ import '../../shared/app_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers.dart';
-import '../../shared/chat_markdown.dart';
+import '../../shared/renderers/chat_markdown.dart';
 import 'courseware_revision_diff.dart';
 import 'math_stage_view.dart';
 

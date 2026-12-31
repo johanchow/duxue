@@ -109,7 +109,11 @@ def test_subprocess_adapter_and_production_socket_enforcement(monkeypatch):
     assert res.status == "ok" and res.verdict == "equal"
 
     monkeypatch.setenv("APP_ENV", "production")
-    with pytest.raises(ValueError, match="production requires MATH_ENGINE_MODE=socket"):
+    with pytest.raises(ValueError, match="requires MATH_ENGINE_MODE=socket"):
+        math_engine()
+
+    monkeypatch.setenv("APP_ENV", "staging")
+    with pytest.raises(ValueError, match="requires MATH_ENGINE_MODE=socket"):
         math_engine()
 
     monkeypatch.setenv("MATH_ENGINE_MODE", "socket")

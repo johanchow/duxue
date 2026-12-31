@@ -11,10 +11,10 @@ from app.api.deps import (
     current_guardian,
     current_guardian_or_ward,
     current_ward,
+    owned_ward,
 )
 from app.application.commands.behavior_observation import lock
 from app.application.commands.help_offers import HelpOfferCommands
-from app.application.commands.legacy_services import owned_ward
 from app.infrastructure.persistence.database import get_db
 from app.infrastructure.persistence.models import (
     Device,

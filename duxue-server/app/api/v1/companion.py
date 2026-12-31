@@ -145,7 +145,8 @@ def companion_message_image(
     if not storage.exists(key):
         raise HTTPException(404, "companion image not found")
     try:
-        content = storage.read_bytes(key)
+        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES
+        content = storage.read_limited(key, MAX_UPLOAD_IMAGE_BYTES)
     except (FileNotFoundError, OSError):
         raise HTTPException(404, "companion image not found") from None
     return Response(content=content, media_type=media_types[suffix], headers={"Cache-Control": "private, max-age=300"})
@@ -154,13 +155,28 @@ def companion_message_image(
 @router.get("/companion/messages/{message_id}/speech")
 async def companion_message_speech(message_id: UUID, stream: bool = False, principal: Principal = Depends(current_ward),
                                    db: Session = Depends(get_db)):
-    row = chat_messages(db).filter(CompanionMessage.id == str(message_id), CompanionMessage.ward_id == principal.user_id).one_or_none()
-    if row is None or not history_is_visible(db, principal.user_id, row.thread_id) or row.thread_version <= db.get(ConversationThread, row.thread_id).clear_version:
-        raise HTTPException(404, "reply unavailable")
-    if not readable_reply(row):
-        raise HTTPException(404, "reply unavailable")
-    text = row.content
-    db.rollback()  # Release the read transaction before waiting on synthesis.
+    from starlette.concurrency import run_in_threadpool
+
+    def _load_speech_text() -> str:
+        try:
+            row = chat_messages(db).filter(
+                CompanionMessage.id == str(message_id),
+                CompanionMessage.ward_id == principal.user_id,
+            ).one_or_none()
+            if (
+                row is None
+                or not history_is_visible(db, principal.user_id, row.thread_id)
+                or row.thread_version <= db.get(ConversationThread, row.thread_id).clear_version
+            ):
+                raise HTTPException(404, "reply unavailable")
+            if not readable_reply(row):
+                raise HTTPException(404, "reply unavailable")
+            return row.content
+        finally:
+            # Release the read transaction and return the pooled connection before awaiting TTS synthesis.
+            db.rollback()
+
+    text = await run_in_threadpool(_load_speech_text)
     try:
         if stream:
             frames = tutor_audio_frames(text)

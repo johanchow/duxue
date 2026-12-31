@@ -8,7 +8,7 @@ from opentelemetry import trace
 from sqlalchemy.orm import Session
 
 from app.infrastructure.persistence.database import get_db
-from app.infrastructure.persistence.models import Device, Guardian, Ward, WardCredential
+from app.infrastructure.persistence.models import Device, Guardian, GuardianWard, Ward, WardCredential
 from app.infrastructure.security.tokens import decode_access_token, token_hash
 
 
@@ -37,6 +37,28 @@ def guardian_principal_for_token(token: str, db: Session) -> Principal:
 
 def current_guardian(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> Principal:
     return guardian_principal_for_token(_bearer(authorization), db)
+
+
+def owned_ward(db: Session, guardian_id: str, ward_id: str) -> Ward:
+    """Single source of truth for guardian -> ward ownership checks."""
+    ward = (
+        db.query(Ward)
+        .join(GuardianWard, GuardianWard.ward_id == Ward.id)
+        .filter(Ward.id == ward_id, GuardianWard.guardian_id == guardian_id)
+        .one_or_none()
+    )
+    if ward is None:
+        raise HTTPException(404, "ward not found")
+    return ward
+
+
+def require_owned_ward(
+    ward_id: str,
+    principal: Principal = Depends(current_guardian),
+    db: Session = Depends(get_db),
+) -> Ward:
+    """FastAPI dependency enforcing guardian ownership of path `ward_id`."""
+    return owned_ward(db, principal.user_id, ward_id)
 
 def current_ward(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> Principal:
     try:

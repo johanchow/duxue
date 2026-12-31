@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/models/courseware_problem.dart';
 import '../../providers.dart';
-import '../../shared/chat_markdown.dart';
+import '../../shared/renderers/chat_markdown.dart';
 
 class CoursewareProblemCard extends StatelessWidget {
   const CoursewareProblemCard(this.problem,

@@ -19,7 +19,7 @@ def engine_options(url: str, pool_size: int, max_overflow: int) -> dict:
         "pool_size": pool_size,
         "max_overflow": max_overflow,
         "pool_recycle": 1800,
-        "pool_timeout": 3,
+        "pool_timeout": 10,
         "connect_args": {"connect_timeout": 3},
     }
 

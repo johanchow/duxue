@@ -1250,9 +1250,9 @@ def prerun_html_sandbox(
             teaching_mode=teaching_mode,
         )
 
-    if os.getenv("APP_ENV", "").strip().lower() in {"production", "prod"}:
+    if os.getenv("APP_ENV", "").strip().lower() not in {"local", "test"}:
         return SandboxPrerunResult(
-            passed=False, errors=("生产环境缺少 HTML 沙箱连接",), stage="sandbox_transport"
+            passed=False, errors=("非本地环境缺少 HTML 沙箱连接",), stage="sandbox_transport"
         )
 
     # Local development uses the same process watchdog as the dedicated UDS container.

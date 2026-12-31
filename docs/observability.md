@@ -63,7 +63,7 @@ duxue-gateway 从标准摄像头采图并上传（Go网关，本地诊断已实�
 
 **采用方案 A（纯 OpenTelemetry + Grafana LGTM 栈）**，理由：
 
-1. **三端有标准 SDK**：服务端Python与Flutter沿用现有SDK；Go网关先提供结构化日志和状态查询，OTEL导出后续接入
+1. **多端有标准 SDK**：服务端 Python、Web 与 Flutter 均使用标准 OpenTelemetry / W3C `traceparent` 串联链路（原摄像头采集网关 `duxue-gateway` 已退役下线）
 2. **链路天然跨端**：W3C `traceparent` Header 让 App → Server → Worker 的 span 串在同一 trace_id 下，无需额外 hack
 3. **Grafana 三信号联动**：同一界面可以从 Metrics 曲线异常点跳到 Trace，再从 Trace 的 span 跳到对应日志行
 4. **可自托管**：数据不出服务器，满足系统的隐私定位
@@ -76,12 +76,12 @@ duxue-gateway 从标准摄像头采图并上传（Go网关，本地诊断已实�
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                        三端 SDK                              │
+│                        多端 SDK                              │
 │                                                             │
-│  duxue-app (Flutter)    duxue-gateway (Python，待实现)                 │
-│  opentelemetry-dart     Python OTEL（待接入）               │
+│  duxue-app (Flutter)    duxue-web (Next.js)                 │
+│  opentelemetry-dart     W3C traceparent 透传                 │
 │  ── Traces ──────────── Traces ────────────                 │
-│  ── Logs (手动 trace_id) Logs (手动 trace_id)                │
+│  ── Logs (手动 trace_id)                                     │
 │                    │                   │                    │
 │  duxue-server (Python)                 │                    │
 │  opentelemetry-sdk                     │                    │

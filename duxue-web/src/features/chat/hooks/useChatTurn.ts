@@ -1,5 +1,5 @@
 import type { Selection } from '../MaterialPicker';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { api, turn } from '../../../api';
 import type { Data } from '../../../api/resources';
 
@@ -8,6 +8,21 @@ export function useChatTurn() {
     new Map<string, { signature: string; command: string; keys: string[] }>(),
   );
   const drafts = useRef(new Map<string, { text: string; files: File[]; selections: Selection[] }>());
+  const controllers = useRef(new Map<string, AbortController>());
+  useEffect(() => {
+    const active = controllers.current;
+    return () => {
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+    };
+  }, []);
+  function abort(id: string) {
+    const existing = controllers.current.get(id);
+    if (existing) {
+      existing.abort();
+      controllers.current.delete(id);
+    }
+  }
   async function submit({
     id,
     signature,
@@ -68,25 +83,38 @@ export function useChatTurn() {
               },
           { 'X-Duxue-Thread-Id': id },
         )
-      : await turn(
-          {
-            thread_id: id,
-            command_id: pending.command,
-            mode: 'guardian_explain',
-            content,
-            attachment_keys: keys,
-            ...(materialRefs?.length ? { material_refs: materialRefs } : {}),
-            ...(stageObservation ? { stage_observation: stageObservation } : {}),
-            ...(activeArtifact ? { active_artifact: activeArtifact } : {}),
-            ...(kind ? { requested_artifacts: [kind] } : {}),
-          },
-          status,
-        );
+      : await (async () => {
+          abort(id);
+          const controller = new AbortController();
+          controllers.current.set(id, controller);
+          try {
+            return await turn(
+              {
+                thread_id: id,
+                command_id: pending.command,
+                mode: 'guardian_explain',
+                content,
+                attachment_keys: keys,
+                ...(materialRefs?.length ? { material_refs: materialRefs } : {}),
+                ...(stageObservation ? { stage_observation: stageObservation } : {}),
+                ...(activeArtifact ? { active_artifact: activeArtifact } : {}),
+                ...(kind ? { requested_artifacts: [kind] } : {}),
+              },
+              status,
+              controller.signal,
+            );
+          } finally {
+            if (controllers.current.get(id) === controller) {
+              controllers.current.delete(id);
+            }
+          }
+        })();
     return { keys, answer };
   }
   function complete(id: string, clearDraft: boolean) {
+    abort(id);
     attempts.current.delete(id);
     if (clearDraft) drafts.current.delete(id);
   }
-  return { drafts, submit, complete };
+  return { drafts, submit, complete, abort };
 }

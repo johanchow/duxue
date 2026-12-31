@@ -2,9 +2,9 @@ name: Admin CI
 on:
   workflow_call:
   push:
-    paths: ["duxue-admin/**", ".github/workflows/admin-ci.yml"]
+    paths: ["duxue-admin/**", "duxue-server/app/**", ".github/workflows/admin-ci.yml"]
   pull_request:
-    paths: ["duxue-admin/**", ".github/workflows/admin-ci.yml"]
+    paths: ["duxue-admin/**", "duxue-server/app/**", ".github/workflows/admin-ci.yml"]
 jobs:
   validate:
     runs-on: ubuntu-latest

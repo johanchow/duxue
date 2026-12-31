@@ -107,3 +107,17 @@ export function readStageParameters(frame: Window, timeoutMs = 250): Promise<Sta
     }
   });
 }
+
+export const MATHSTAGE_CSP_META =
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\'; style-src \'unsafe-inline\'; img-src data: blob:; font-src data:; frame-src \'self\' about:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">';
+
+export function injectMathStageCsp(html: string): string {
+  const source = html || '';
+  if (/<head(?:\s[^>]*)?>/i.test(source)) {
+    return source.replace(/<head(?:\s[^>]*)?>/i, match => `${match}\n${MATHSTAGE_CSP_META}`);
+  }
+  if (/<html(?:\s[^>]*)?>/i.test(source)) {
+    return source.replace(/<html(?:\s[^>]*)?>/i, match => `${match}\n<head>${MATHSTAGE_CSP_META}</head>`);
+  }
+  return `${MATHSTAGE_CSP_META}\n${source}`;
+}

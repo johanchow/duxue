@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers.dart';
 import '../shared/voice_composer.dart';
-import 'visual_block.dart';
+import '../shared/renderers/visual_block.dart';
 import 'artifact_destination.dart';
 import '../core/api/models/artifact_ref.dart';
 

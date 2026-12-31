@@ -208,3 +208,4 @@ Guardian 用邮箱验证码注册和登录，不保存读学密码。Ward 使用
 - 2026-12-22　小米 13 复现历史 HTML 课件有核验记录、缺交付等级且静态步骤为空。旧版资格判断见 `artifact_delivery.py::_verified_stage`，不把制作要求当静态步骤。手机上点选标题须验证实际摘录和选区可见性，不能只看桥接事件；问答页要带历史消息测量视角文字的实际渲染高度，避免 `FittedBox` 无限制缩小。
 - 2026-12-23　移除官网顶栏「玻璃」开关、切换状态及非玻璃分支 UI 代码，顶栏与首屏控件默认直接启用玻璃效果；`prefers-reduced-motion` 仅控制 `Sunrise` 动画。
 - 2026-12-23　Web 对话栏将原「引用材料」模态弹窗升级为 `@` 悬浮选择浮层（支持输入 `@` 自动唤起与实时筛选、工具栏 `@ 引用` 按钮双入口、单击条目一步引用全文或点击 `选片段 ▸` 切换版本/选片段，且选中后自动清理输入框里的 `@query`）；同步将「＋ 上传材料」明确为「＋ 上传图片」，实时对谈 placeholder 调整为 K–12 学生含必填信息示例。
+- 2027-01-01　端侧稳定性与安全加固：App 冷启动 `restoreSession()` 与 401 刷新仅在刷新接口返回 `401/403` 或本地缺失 refresh token 时清会话，断网/超时保留本地登录态，并修复 `_refreshing` 无等待者时的未捕获异常；Web（`src/api/sse.ts` + `useChatTurn.ts` `AbortController`）与 App（`lib/core/sse_parser.dart`）统一改用规范增量 SSE 解析器（支持 CRLF/分片/多行 data/注释行与 JSON 容错）；Web `MathStageHost` 注入与 App 一致的严格 `connect-src 'none'` CSP；清理 App 3 个单行转发文件（`features/svg_markers.dart`、`features/visual_block.dart`、`shared/chat_markdown.dart`）。

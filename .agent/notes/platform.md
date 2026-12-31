@@ -1,5 +1,11 @@
 # 平台
 
+- 2027-01-01 技术盘点加固（依据 `tech-review-2026-12.md` 落地）：
+  - **Celery 单实例与摄像头调度下线**：删除重复的 `app/workers/celery_app.py` 与 `memory_tasks.py`，将 `duxue.maintain_memory_lifecycle` 并入 `celery_tasks.py` 并纳入 `beat_schedule`；移除 `beat_schedule` 中全部退役摄像头/观察任务，去掉 `purge_expired_frames` 的 `training_candidate` 豁免；删除 `duxue-gateway/`、`.github/workflows/gateway-ci.yml`、`scripts/create_gateway_credentials.py` 及 `tests/integration/test_gateway_binary.py`，同步清理 `server-ci.yml` 与 `AGENTS.md`（存量数据库表与 OSS bucket 待业务确认后再执行不可逆清理）。
+  - **连接池、沙箱与存储限额**：`DB_POOL_SIZE` / `DB_MAX_OVERFLOW` 默认提至 `20/20`、`pool_timeout=10`；`companion_message_speech` 同步 DB 查询移入 `run_in_threadpool` 并在等待 TTS 前 `rollback()` 归还连接；`html_sandbox.py` 与 `math_engine.py` 进程内回退改为白名单 `APP_ENV in {"local", "test"}`；`OssStorage`/`S3Storage.read_limited` 增加读前 `head_object` 大小拦截，全量 `storage.read_bytes` 业务读图切换为 `read_limited(..., MAX_UPLOAD_IMAGE_BYTES)`。
+  - **授权依赖收敛与全路由越权门禁**：`owned_ward` 迁入 `app/api/deps.py` 作为唯一事实源并新增 `require_owned_ward` FastAPI Dependency；新增 `tests/contract/api/test_authorization_matrix.py` 覆盖 75 条跨用户/跨家庭资源探针与 OpenAPI 参数化路由登记门禁。
+  - **CI、依赖锁与告警**：`admin-ci.yml` 增加 `duxue-server/app/**` 触发；清理 `requirements.txt` 5 个死依赖并由 `uv pip compile` 生成 `requirements.lock`，移除 `duxue-web` 死依赖 `three`；`ops/observability/grafana/alerts/duxue-server.yaml` 替换退役 `mark_offline_devices` / `duxue-batch-fallback` 为 `expire_study_sprints` 与 `duxue-agent-turn-p95-latency`，同步更新 `docs/observability.md`。
+
 - 2027-01-01 K-12 教育深度检索 P1 落地与黄金用例实测迭代（设计见 [topic-edu-deep-search.md](../../docs/technical/topic-edu-deep-search.md)）：
   - 新增 `app/infrastructure/net/retrieval_context.py`（4 档位解耦的线程安全 `RetrievalBudget` + 当轮共享 `RetrievalContext` + 服务端 `source_ref` 引用绑定与下游 `lesson_pack` 原文装配）与 `app/infrastructure/net/web_fetcher.py`（DNS 级逐跳 SSRF、`lxml` 轻量 MathJax/KaTeX 公式与表格保活、SPA 空壳识别 `dynamic_render_required`、`pymupdf` PDF 文本/扫描页区分与 `source_ref` 无损分段续读）。
   - 升级 `learning_search.py` 与 `atomic/search.py` 吃满阿里 IQS `/search/unified`（`CNAuto`、`contents.markdownText/mainText`、`timeRange`、`includeSites/excludeSites`、`query_groups` 并发扇出与去重），同时解耦 `agent_specs/web_search.py` 保持 `tutoring.web_search` 4 字段契约零破坏；新增原子只读工具 `web.fetch` 并接入 `read_batch.py` 并发池、`loop.py`（网络并发超时放宽至 25s）、`native_tools.py`、`role_policy.py`、`adult_turn.py` 与 `education_workspace.py`（检索指引统一在通用入口单一事实源维护，不写入 `lesson-pack/SKILL.md`）。
