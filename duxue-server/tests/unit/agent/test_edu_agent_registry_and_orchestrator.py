@@ -343,7 +343,11 @@ def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
 
     catalog = deepcopy(bootstrap_tools())
     assert "tools/media.generate_audio.json" in catalog
-    assert catalog["tools/web.search.json"]["input_schema"] == SEARCH_CONTRACT["input_schema"]
+    assert "tools/web.fetch.json" in catalog
+    # Tutoring web_search keeps its decoupled 4-field subset of web.search
+    assert set(SEARCH_CONTRACT["input_schema"]["properties"]).issubset(
+        set(catalog["tools/web.search.json"]["input_schema"]["properties"])
+    )
 
     # Narrowing timeout and updating description is allowed
     catalog["tools/web.search.json"]["description"] = "受控联网检索"
@@ -353,7 +357,7 @@ def test_declarative_tool_catalog_matches_schemas_and_enforces_code_ceilings():
 
     # Raising timeout beyond code ceiling is rejected
     over_timeout = deepcopy(catalog)
-    over_timeout["tools/web.search.json"]["timeout_ms"] = 9000
+    over_timeout["tools/web.search.json"]["timeout_ms"] = 20000
     with pytest.raises(ValueError, match="timeout_ms cannot exceed code ceiling"):
         configured_tools(over_timeout)
 

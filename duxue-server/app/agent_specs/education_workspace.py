@@ -246,6 +246,11 @@ class MainAgentStep(Proposal):
     )
     answer: str | None = Field(default=None, max_length=4000)
 
+    @field_validator("off_sprint_topic", mode="before")
+    @classmethod
+    def _coerce_null_off_sprint(cls, value):
+        return False if value is None else value
+
     @field_validator("sub_goal", "answer", mode="before")
     @classmethod
     def _normalize_empty_text(cls, value):

@@ -1,5 +1,10 @@
 # 平台
 
+- 2027-01-01 K-12 教育深度检索 P1 落地与黄金用例实测迭代（设计见 [topic-edu-deep-search.md](../../docs/technical/topic-edu-deep-search.md)）：
+  - 新增 `app/infrastructure/net/retrieval_context.py`（4 档位解耦的线程安全 `RetrievalBudget` + 当轮共享 `RetrievalContext` + 服务端 `source_ref` 引用绑定与下游 `lesson_pack` 原文装配）与 `app/infrastructure/net/web_fetcher.py`（DNS 级逐跳 SSRF、`lxml` 轻量 MathJax/KaTeX 公式与表格保活、SPA 空壳识别 `dynamic_render_required`、`pymupdf` PDF 文本/扫描页区分与 `source_ref` 无损分段续读）。
+  - 升级 `learning_search.py` 与 `atomic/search.py` 吃满阿里 IQS `/search/unified`（`CNAuto`、`contents.markdownText/mainText`、`timeRange`、`includeSites/excludeSites`、`query_groups` 并发扇出与去重），同时解耦 `agent_specs/web_search.py` 保持 `tutoring.web_search` 4 字段契约零破坏；新增原子只读工具 `web.fetch` 并接入 `read_batch.py` 并发池、`loop.py`（网络并发超时放宽至 25s）、`native_tools.py`、`role_policy.py`、`adult_turn.py` 与 `education_workspace.py`（检索指引统一在通用入口单一事实源维护，不写入 `lesson-pack/SKILL.md`）。
+  - 黄金用例（`最近有哪些关于高考备考（模拟考、联考）的信息和试卷`）多轮实测迭代：修复了 `HtmlComment` 解析异常、`MainAgentStep.off_sprint_topic=None` 校验、以及成人 `web_search` 必填 `teaching_policy` 导致的重试；最终单轮 20.6s 内完成 5 组并行 IQS 扇出 + 4 路并行 `web_fetch` 正文抓取，产出 8 场联考真实链接汇总表 + 天一大联考 12/29-30 精确分科时间表/范围/难度表。相关单测 77 passed + `ruff` 通过。
+
 - 2026-12-31 Alembic 新建表迁移必须幂等检查存在性：`tests/integration/test_gateway_postgres.py` 的共享 fixture `migrated_engine` 会先执行 `Base.metadata.create_all()` 再 `stamp 20261121_39` 并 `upgrade head`。因此所有晚于 `20261121_39` 的迁移在 `upgrade()` 建表/建索引前须通过 `sa.inspect(op.get_bind())` 检查是否已存在（`downgrade()` 亦做存在性保护），否则会在 PostgreSQL 集成测试里触发 `DuplicateTable`（如 `20261230_62_adult_tasks.py`）。
 
 - 2026-12-29 本地测试 Redis ACL 修复与 `dev_local.sh` 完善：Redis ACL 要求 `PSUBSCRIBE` 模式与 `&pattern` 字面精确匹配，`start_local_redis.py` 旧规则 `&duxue:test:* &duxue:test:/1.celery.pidbox` 会拒绝 Celery Worker Gossip 订阅 `duxue:test:/1.celeryev/worker.*` 导致 Worker `ready` 后立即 `auth:NoPermissionError` 退出。`start_local_redis.py` 改为 `~duxue:test:* &*` 并写入 `redis.config.sha256` 指纹，发现旧进程配置过期时自动优雅重启（支持 `--restart`）；`dev_local.sh` 集成自动确保本地 Redis、`alembic current --check-heads` 预检、启动后 `/readyz` + Worker 子进程存活校验及子进程异常退出联动清理（`test_shared_debug_redis.py` 等 53 passed，本机实测 `dev_local.sh` 启动与停机通过）。

@@ -48,6 +48,7 @@ class TurnRunner:
             locked_skill=locked_skill,
             completed_steps=completed_steps,
             remaining_skill_budget=remaining_skill_budget,
+            retrieval_context=self.ctx.extras.get("retrieval_context"),
         )
 
     def executable_ids(self):

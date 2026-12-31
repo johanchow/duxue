@@ -26,20 +26,51 @@ def declarations(tool_ids, *, worksheet=False, submission_only=False):
             }
         )
     if "web.search" in tool_ids:
-        from app.agent_specs.education_workspace import SearchStep
+        if "web.fetch" in tool_ids:
+            from app.application.tools.atomic.search import handle_web_search
 
-        schema = SearchStep.model_json_schema()
-        schema["properties"]["teaching_policy"] = {
-            "enum": ["standard", "homework", "pronunciation"]
-        }
-        schema["required"].append("teaching_policy")
+            schema = dict(handle_web_search.tool_spec["input_schema"])
+            props = dict(schema.get("properties") or {})
+            props["teaching_policy"] = {"enum": ["standard", "homework", "pronunciation"]}
+            schema["properties"] = props
+            schema["required"] = list(schema.get("required") or ())
+            desc = (
+                "检索公开网页或图片。对盘点/调研类请求，强烈建议填 query_groups（3-5组多角度关键词并发扇出）+"
+                "time_range（day/week/month/year）+ count=10；可用 allowed_domains 定向权威站。"
+                "每条网页结果返回 source_ref，可交由 web_fetch 读取完整正文。"
+            )
+        else:
+            from app.agent_specs.education_workspace import SearchStep
+
+            schema = SearchStep.model_json_schema()
+            schema["properties"]["teaching_policy"] = {
+                "enum": ["standard", "homework", "pronunciation"]
+            }
+            schema["required"].append("teaching_policy")
+            desc = "独立调用，检索公开网页或图片。按本轮真实教学场景填写 teaching_policy，成人填 standard。"
         result.append(
             {
                 "type": "function",
                 "function": {
                     "name": "web_search",
                     "parameters": schema,
-                    "description": "独立调用，检索公开网页或图片。按本轮真实教学场景填写 teaching_policy，成人填 standard。",
+                    "description": desc,
+                },
+            }
+        )
+    if "web.fetch" in tool_ids:
+        from app.application.tools.atomic.web_fetch import handle_web_fetch
+
+        result.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": "web_fetch",
+                    "parameters": handle_web_fetch.tool_spec["input_schema"],
+                    "description": (
+                        "抓取并读取公开网页 HTML 或公开文字 PDF 的完整正文（支持并发一次调用多个 url，最多4个）。"
+                        "传 url 首次抓取；若返回 has_more=true，可传 source_ref 与 offset 分段无损续读（不重复扣抓取预算）。"
+                    ),
                 },
             }
         )
@@ -177,7 +208,11 @@ def decode_calls(raw, tools):
                     name, "该工具必须单独调用，一次只能提交 1 个调用"
                 )
             return (ReadCall(request.id, name, args),)
-        if name == "math_compute_batch":
+        if name == "web_fetch":
+            if not args.get("url") and not args.get("source_ref"):
+                raise NativeToolValidationError(name, "url 和 source_ref 至少填写一项")
+            calls.append(ReadCall(request.id, "web.fetch", args))
+        elif name == "math_compute_batch":
             for i, expr in enumerate(args["expressions"]):
                 calls.append(
                     ReadCall(
@@ -198,6 +233,7 @@ def decode_calls(raw, tools):
         if (
             len(calls) > MAX_CALLS
             or sum(c.tool_id == "image.inspect_crop" for c in calls) > 4
+            or sum(c.tool_id == "web.fetch" for c in calls) > 4
             or sum(c.tool_id == "math.compute" for c in calls) > 20
         ):
             raise ValueError("native batch too large")

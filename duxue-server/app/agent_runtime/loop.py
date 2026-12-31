@@ -422,7 +422,11 @@ class EduAgentOrchestrator:
                             if remaining <= 0:
                                 break
                         if step.calls:
-                            seconds = min(10.0, remaining) if budget else 10.0
+                            has_net_read = any(
+                                c.tool_id in {"web.search", "web.fetch"} for c in step.calls
+                            )
+                            cap = 25.0 if has_net_read else 10.0
+                            seconds = min(cap, remaining) if budget else cap
                             limits.enter_context(model_time_budget(seconds))
                             results = self.executor.execute_many(
                                 step.calls, ctx=ctx, policy=policy,

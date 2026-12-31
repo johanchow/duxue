@@ -30,12 +30,14 @@ def execute_reads(calls, *, executor, ctx, policy, active_tools, timeout):
         if (
             not spec
             or spec.access != "read"
-            or call.tool_id not in {"image.inspect_crop", "math.compute"}
+            or call.tool_id not in {"image.inspect_crop", "math.compute", "web.search", "web.fetch"}
         ):
             return ToolResult(call.tool_id, "denied", error_code="tool_not_permitted")
-        child = replace(
-            ctx, extras={"source_images": ctx.extras.get("source_images", ())}
-        )
+        child_extras = {"source_images": ctx.extras.get("source_images", ())}
+        for shared_key in ("retrieval_context", "web_search", "web_fetcher"):
+            if shared_key in ctx.extras:
+                child_extras[shared_key] = ctx.extras[shared_key]
+        child = replace(ctx, extras=child_extras)
         return executor.execute(
             tool_id=call.tool_id,
             args=call.arguments,

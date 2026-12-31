@@ -152,6 +152,11 @@ class TurnArtifacts:
                     **merged_prev,
                     "tool_results": list(args["tool_results"]),
                 }
+            retrieval_ctx = _context.extras.get("retrieval_context") if _context else None
+            if retrieval_ctx is not None:
+                downstream_sources = retrieval_ctx.assemble_downstream_sources()
+                if downstream_sources:
+                    merged_prev["retrieved_sources"] = downstream_sources
             if self.fragments and target_skill == "edu.creative_studio":
                 merged_prev["available_fragments"] = [
                     item.describe(ref) for ref, item in self.fragments.items()

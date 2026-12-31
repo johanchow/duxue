@@ -128,6 +128,9 @@ def run_adult_composite_turn(
     in_general_mode = False
     search_count = 0
     resolved_handoffs: dict[str, tuple[str, list[str]]] = {}
+    from app.infrastructure.net.retrieval_context import RetrievalContext
+
+    retrieval_ctx = RetrievalContext(tier="adult_deep")
 
     def _resolve_locked_handoff(target_skill: str) -> tuple[str, list[str]]:
         if target_skill in resolved_handoffs:
@@ -208,6 +211,23 @@ def run_adult_composite_turn(
             text = answer or "已为你找到以下相关媒体资料，供参考："
             if media:
                 text = _strip_internal_photo_refs(text) or "已为你找到以下相关图片，供参考："
+            if retrieval_ctx.budget.search_used > 0 and "http://" not in text and "https://" not in text:
+                top_sources = [
+                    rec
+                    for rec in sorted(
+                        retrieval_ctx.all_sources(),
+                        key=lambda r: (r.fetched, r.extractability == "full_text", r.total_chars),
+                        reverse=True,
+                    )
+                    if rec.url and rec.title
+                ][:8]
+                if top_sources:
+                    refs_md = "\n".join(
+                        f"- [{rec.title}]({rec.url})"
+                        + (f"（{rec.published_time[:10]}）" if rec.published_time else "")
+                        for rec in top_sources
+                    )
+                    text = f"{text.rstrip()}\n\n### 参考来源\n{refs_md}"
             products.domain_reply = {"content": text, "act": "answer"}
             if media:
                 products.domain_reply["media"] = media
@@ -306,7 +326,7 @@ def run_adult_composite_turn(
                     products.domain_reply = {"content": preview["content"], "task_proposal": preview}
                     products.summary_content = preview["content"]
                     return _respond()
-                if main_step.action == "call_read_tool" and search_count < 2:
+                if main_step.action == "call_read_tool" and retrieval_ctx.budget.has_read_budget():
                     read = _read_step(main_step)
                     if read:
                         search_count += 1
@@ -566,6 +586,7 @@ def run_adult_composite_turn(
         "artifact.create_or_revise": products.execute,
         "courseware.create_or_revise": products.execute,
         "attachment_keys": list(attachments),
+        "retrieval_context": retrieval_ctx,
     }
     runner = runner_factory(
         ToolContext(actor_role=role, actor_id=owner, thread_id=thread_id, extras=composite_extras)
@@ -575,7 +596,7 @@ def run_adult_composite_turn(
         planner=bounded_plan,
         message=message,
         attachments=attachments,
-        max_steps=12,
+        max_steps=retrieval_ctx.budget.max_steps,
         gates={
             "artifact.verification_honesty": _honesty_gate,
             "media.script_sandbox_prerun": _courseware_gate,
