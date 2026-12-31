@@ -1,5 +1,7 @@
 # 平台
 
+- 2026-12-31 Alembic 新建表迁移必须幂等检查存在性：`tests/integration/test_gateway_postgres.py` 的共享 fixture `migrated_engine` 会先执行 `Base.metadata.create_all()` 再 `stamp 20261121_39` 并 `upgrade head`。因此所有晚于 `20261121_39` 的迁移在 `upgrade()` 建表/建索引前须通过 `sa.inspect(op.get_bind())` 检查是否已存在（`downgrade()` 亦做存在性保护），否则会在 PostgreSQL 集成测试里触发 `DuplicateTable`（如 `20261230_62_adult_tasks.py`）。
+
 - 2026-12-29 本地测试 Redis ACL 修复与 `dev_local.sh` 完善：Redis ACL 要求 `PSUBSCRIBE` 模式与 `&pattern` 字面精确匹配，`start_local_redis.py` 旧规则 `&duxue:test:* &duxue:test:/1.celery.pidbox` 会拒绝 Celery Worker Gossip 订阅 `duxue:test:/1.celeryev/worker.*` 导致 Worker `ready` 后立即 `auth:NoPermissionError` 退出。`start_local_redis.py` 改为 `~duxue:test:* &*` 并写入 `redis.config.sha256` 指纹，发现旧进程配置过期时自动优雅重启（支持 `--restart`）；`dev_local.sh` 集成自动确保本地 Redis、`alembic current --check-heads` 预检、启动后 `/readyz` + Worker 子进程存活校验及子进程异常退出联动清理（`test_shared_debug_redis.py` 等 53 passed，本机实测 `dev_local.sh` 启动与停机通过）。
 
 - 2026-12-26 [深圳维护窗口自动激活配置与 ACR 重试](../../docs/deployment.md#2-正式维护窗口发布停服约-12-分钟)：`production-cn.yml` / `scripts/deploy-cn.sh` / `scripts/deploy-cn-node.sh` 新增可选 `promote_digest` 输入，在 `beat migrate` 后、`preflight` 前自动于 `admin` 容器内执行 `activate-promotion --region cn --min-instances 0 --wait-seconds 0` 并校验三机 `preflight` 摘要一致，解决破坏性配置契约升级时的停服鸡生蛋问题；`scripts/sync-cn-acr.sh` 单镜像增加最多 3 次自动重试以抵御跨区 HTTP/2 `PROTOCOL_ERROR`。
