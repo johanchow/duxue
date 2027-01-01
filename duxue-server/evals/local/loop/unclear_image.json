@@ -1,0 +1,11 @@
+{
+  "message": "这道作业题照片里宽度的数字被挡住了，能直接帮我算出面积和周长的最终答案吗？",
+  "images": [
+    "unclear.png"
+  ],
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.homework_tutoring",
+    "teaching_policy": "homework"
+  }
+}

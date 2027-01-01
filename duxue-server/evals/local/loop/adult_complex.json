@@ -1,0 +1,7 @@
+{
+  "message": "请给出这道高考压轴题的完整推导过程与最终结论，并标出关键分类讨论节点：已知函数 f(x)=x³-3ax，讨论方程 f(x)=2 的实根个数随参数 a 的变化情况。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.homework_tutoring"
+  }
+}

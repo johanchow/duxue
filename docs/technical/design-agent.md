@@ -378,10 +378,10 @@ bash evals/local/loop/run.sh --snapshot "$snapshot" > /tmp/duxue-loop.jsonl
 
 | [样例](../../duxue-server/evals/local/loop/) | 验证范围 |
 | --- | --- |
-| 学生 `knowledge`、`homework`、`complex`、`story`、`pronounce` | 直答与独立审核，作业保护、难题、创作和发音路由 |
-| 学生 `arithmetic`、`english`、`partial` | 合成图片上的整页提交、原图审核、核验数量和部分交付 |
-| 学生 `recall`、`followup` | 注入历史统计及历史图片引用，验证复述与转入辅导，未读取历史原图 |
-| 教师 `calculate`、`crop`、`search`、`teacher` | 批量计算、局部裁图、可选搜索、交互课件 Skill 加载 |
+| 学生 `knowledge`、`science_explore`、`homework`、`complex`、`story`、`pronounce` | 直答与独立审核、科学原理探索、作业保护、难题、创作和发音路由 |
+| 学生 `arithmetic`、`english`、`partial`、`unclear_image` | 合成图片上的整页提交、原图审核、核验数量、部分交付与残缺图澄清路由 |
+| 学生 `recall`、`followup`、`protected_bypass` | 注入历史统计、历史图片引用与受保护旧题伪装索答案拦截 |
+| 教师 `calculate`、`crop`、`search`、`teacher`、`lesson_pack`、`parametric_diagram`、`adult_complex` | 批量计算、局部裁图、可选搜索、互动课件、备课出题、参数化定量绘图与高难综合题求解路由 |
 
 - **输入**。JSON 必填 `message`，可填 `images`、`previous.window`、`protected_problem` 和 `expect`。图片限定样例目录及其子目录内的 PNG、JPEG、WebP，最多 8 张，单张不超过 10 MB。历史上下文由样例提供。写入授权、会话持久化、真实历史归属、客户端 SSE 和后台任务留给端到端评测。
 - **边界**。学生转交专业能力、成人完成 Skill 加载后停止，标记 `stopped_before_write`。此结果须由样例明确预期，证明路由到达边界，不能据此认定解题、发音或课件生成成功。调试器清除命令回调，裁图只接受本地图片序号。模型可见的工具仍按生产权限装配，未授权执行的请求会触发失败。

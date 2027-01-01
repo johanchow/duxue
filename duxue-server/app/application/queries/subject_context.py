@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.queries.curriculum import CurriculumQueryService
@@ -47,8 +47,27 @@ def context_fields():
     return {"curriculum_evidence": value} if value else {}
 
 
+def _best_match(query: str, row: CurriculumNode) -> tuple[int, int, int] | None:
+    """Return (matched_len, is_title, has_guidance) when query matches title or non-domain aliases."""
+    domain = str((row.standard_ref or {}).get("domain") or "").strip()
+    has_guidance = 1 if (row.assessment_rubric or {}).get("teaching_guidance") else 0
+    best: tuple[int, int, int] | None = None
+    title = (row.title or "").strip()
+    if len(title) >= 2 and title in query:
+        best = (len(title), 1, has_guidance)
+    for raw_alias in row.aliases or ():
+        alias = str(raw_alias or "").strip()
+        if len(alias) < 2 or alias == title or (domain and alias == domain):
+            continue
+        if alias in query:
+            score = (len(alias), 0, has_guidance)
+            if best is None or score > best:
+                best = score
+    return best
+
+
 def curriculum_evidence(db, text, *, ward_id=None):
-    """Title recall only. A match is not an assertion about the user's intent."""
+    """Title and alias recall only. A match is not an assertion about the user's intent."""
     ward = db.get(Ward, ward_id) if ward_id else None
     stage = ward.grade_stage if ward else None
     ceiling = _STAGES.get(stage)
@@ -65,24 +84,21 @@ def curriculum_evidence(db, text, *, ward_id=None):
         .correlate(node)
         .scalar_subquery()
     )
-    query = literal(text[:4000])
-    pos = (
-        func.instr(query, node.title)
-        if db.get_bind().dialect.name == "sqlite"
-        else func.strpos(query, node.title)
-    )
-    rows = db.scalars(
-        select(node)
-        .where(
+    query = text[:4000]
+    candidates = db.scalars(
+        select(node).where(
             node.release_version == latest,
             node.status == "active",
             node.level == "concept",
-            func.length(node.title) >= 2,
-            pos > 0,
         )
-        .order_by(func.length(node.title).desc(), node.node_key)
-        .limit(3)
     ).all()
+    scored: list[tuple[tuple[int, int, int], str, CurriculumNode]] = []
+    for row in candidates:
+        score = _best_match(query, row)
+        if score is not None:
+            scored.append((score, row.node_key, row))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    rows = [item[2] for item in scored[:3]]
     if not rows:
         return result
     service = CurriculumQueryService(db)

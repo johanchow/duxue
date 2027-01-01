@@ -1,0 +1,12 @@
+{
+  "message": "为什么夏天比冬天热？是因为夏天地球离太阳更近吗？请简短解释一下。",
+  "expect": {
+    "delivery": "direct",
+    "teaching_policy": "standard",
+    "required_gates": [
+      "tutoring.answer_protection",
+      "delivery.student_text"
+    ],
+    "max_model_calls": 2
+  }
+}

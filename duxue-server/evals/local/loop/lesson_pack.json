@@ -1,0 +1,7 @@
+{
+  "message": "请围绕初中数学“一元二次方程求根公式”设计一份一课时教案，并配 3 道分层变式练习题。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.lesson_pack"
+  }
+}

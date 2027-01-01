@@ -370,6 +370,9 @@ def import_china_skill_taxonomy(
             ]
             cluster = cluster_by_id.get(t.get("clusterId") or "")
             aliases = [t["name"]]
+            for extra in t.get("aliases") or []:
+                if isinstance(extra, str) and extra.strip():
+                    aliases.append(extra.strip())
             if t.get("domain"):
                 aliases.append(str(t["domain"]))
             if cluster and cluster.get("domain"):
@@ -499,3 +502,90 @@ def import_china_skill_taxonomy(
         mappings=mappings_written,
         skipped_subjects=skipped_subjects,
     )
+
+
+@dataclass(frozen=True)
+class GuidanceOverlaySummary:
+    updated: int
+    skipped: int
+    total: int
+
+
+def apply_curriculum_guidance(
+    db: Session,
+    guidance_file: Path,
+    *,
+    release_version: str | None = None,
+) -> GuidanceOverlaySummary:
+    """Idempotently overlay validated L1 teaching_guidance and aliases onto published concept nodes."""
+    from sqlalchemy import select
+
+    doc = json.loads(Path(guidance_file).read_text(encoding="utf-8"))
+    entries = doc.get("entries")
+    if not isinstance(entries, list) or not entries:
+        raise CurriculumValidationError("guidance file must contain non-empty entries list")
+
+    latest_by_subject: dict[str, str] = {}
+    if release_version is None:
+        rels = db.scalars(
+            select(CurriculumRelease)
+            .where(CurriculumRelease.status == "published")
+            .order_by(
+                CurriculumRelease.published_at.desc(),
+                CurriculumRelease.release_version.desc(),
+            )
+        ).all()
+        for rel in rels:
+            latest_by_subject.setdefault(rel.subject, rel.release_version)
+
+    updated = 0
+    skipped = 0
+    seen_keys: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            raise CurriculumValidationError("guidance entry must be an object")
+        node_key = str(item.get("node_key") or "").strip()
+        if not node_key or "." not in node_key:
+            raise CurriculumValidationError(f"invalid node_key: {node_key!r}")
+        if node_key in seen_keys:
+            raise CurriculumValidationError(f"duplicate node_key in guidance file: {node_key}")
+        seen_keys.add(node_key)
+
+        subject = node_key.split(".", 1)[0]
+        target_version = release_version or latest_by_subject.get(subject)
+        if not target_version:
+            raise CurriculumValidationError(f"no published CurriculumRelease for subject: {subject}")
+
+        node = db.get(CurriculumNode, (target_version, node_key))
+        if node is None or node.status != "active" or node.level != "concept":
+            raise CurriculumValidationError(
+                f"active concept node not found: ({target_version}, {node_key})"
+            )
+
+        guidance = _guidance(item.get("teaching_guidance"))
+        raw_aliases = item.get("aliases") or []
+        if not isinstance(raw_aliases, list) or any(
+            not isinstance(a, str) or len(a.strip()) < 2 or len(a.strip()) > 64
+            for a in raw_aliases
+        ):
+            raise CurriculumValidationError(f"invalid aliases for {node_key}")
+
+        merged_aliases = list(
+            dict.fromkeys(
+                [*(node.aliases or []), *(a.strip() for a in raw_aliases)]
+            )
+        )
+        old_rubric = dict(node.assessment_rubric or {})
+        if (
+            old_rubric.get("teaching_guidance") == guidance
+            and list(node.aliases or []) == merged_aliases
+        ):
+            skipped += 1
+            continue
+
+        node.aliases = merged_aliases
+        node.assessment_rubric = {**old_rubric, "teaching_guidance": guidance}
+        updated += 1
+
+    db.flush()
+    return GuidanceOverlaySummary(updated=updated, skipped=skipped, total=len(entries))

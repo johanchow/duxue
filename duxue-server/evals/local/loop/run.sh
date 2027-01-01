@@ -17,7 +17,7 @@ for file in evals/local/loop/*.json; do
   role=ward
   case "$name" in
     search) (( search )) || { echo "SKIP search (requires --allow-search)" >&2; continue; }; role=teacher ;;
-    calculate|crop|teacher) role=teacher ;;
+    calculate|crop|teacher|lesson_pack|parametric_diagram|adult_complex) role=teacher ;;
   esac
   echo "RUN $role $name" >&2
   if ! .venv/bin/python -m app.agent_specs.debug_unit loop "$role" "$file" ${options[@]+"${options[@]}"}; then
