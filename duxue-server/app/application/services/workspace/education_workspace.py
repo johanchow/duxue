@@ -628,7 +628,11 @@ def run_main_step(
             "required_for_single_problem": ["problem_complexity"],
             "required_with_sprint_topic": ["off_sprint_topic"],
         }
+        from app.application.tools.atomic.search import WARD_VIDEO_NOTICE
+
         payload["ward_policy_instruction"] = (
+            f"学生需要搜索视频时请提示「{WARD_VIDEO_NOTICE}」不得通过普通网页或图片检索绕行，不提供视频外链。"
+            "学生请求互动演示或动画时仍优先使用课件，不要误判为视频搜索。"
             "当前用户为学生（ward）：若学生展示已写完作答的作业图片并要求核对对错、且当前提供了 check_written_page，"
             "直接调用 check_written_page 提交原图可见作答（不输出 JSON，也不路由到 edu.homework_tutoring）。"
             "不调用原生函数时，必须按以下规则填写 teaching_policy 并返回 JSON："

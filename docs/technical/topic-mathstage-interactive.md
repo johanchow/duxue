@@ -135,7 +135,13 @@ flowchart TD
 1. **契约漂移检测器**：`app/agent_specs/mathstage.py` 维护 `LATEST_CONTRACTS` 与 `detect_contract_drift()`；`ReleaseRuntime.accept()` 加载落后配置时输出 `WARNING [config-drift]`，`/internal/agent-admin/validate` 显式返回 `contract_drift`（验收须为 `[]`）。
 2. **Trace 运行路径显式打标**：`mathstage_workflow.py` 在根 Span 写入 `courseware.teaching_mode`、`grounding_mode`、`template_hit`、`template_id`、`used_shell_kit`、`runtime_libs`、`delivery_grade` 及 `plan/author/review_contract`，一眼区分真实命中路径。
 
-### 2.3 统一绘本与互动作品的生命周期
+### 2.3 视频参考与互动作品边界
+
+学生端禁用视频检索。需要视频时提示请家长或老师在家长端或教师端搜索，可继续图文讲解或互动演示。成人需要实拍、指法等素材时可通过 `web.search(mode="video")` 获取候选详情页。服务端按角色限定站点和 URL 格式，检索参数只能缩小范围，未命中不扩大到全网。支持范围见[检索实现](../../duxue-server/app/infrastructure/ai/learning_search.py)。详情页匹配不保证可播放、内容适龄或已审阅画面。导读限于标题和摘要，不能推断时间点或宣称已观看。
+
+成人图文创作仅提交本轮返回的 `video_ref` 和导读。服务端从本轮检索记录恢复标题、来源与链接，宿主展示引用。外链不得注入 MathStage，不改变互动课件的交付和审核状态。
+
+### 2.4 统一绘本与互动作品的生命周期
 学生在对话里提出创作请求，主 Agent 按目标选择图文（`creative_work`）或互动（`interactive_courseware`）生成器。两类作品共用 [`EduArtifact` 与不可变版本](../../duxue-server/app/infrastructure/persistence/models.py)，App 经 `/v1/artifacts` 读取、保存、修订、撤销、重做和删除；互动生成失败绝不自动降级成绘本。清空对话后已保存作品仍可从资源库打开，临时作品及原对话画面追问失效。
 
 ---
@@ -152,7 +158,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | `shell` + `kit` | **默认必选底座** | 离线统一交互壳（`window.MathStageShell`）与科学绘图/几何/时间轴底座（`window.MathStageKit`） |
 | `katex` | **默认活跃** | 数学公式与化学方程式（内置 `mhchem` 扩展 `\ce{...}`，并挂接 `window.katex.renderMathInElement` 兼容别名） |
-| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型（注入层自动补齐 `preserveDrawingBuffer: true` 与 `touch-action: none` 安全默认） |
+| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型。按需使用 [MathStage3D](../../duxue-server/app/infrastructure/media/vendor/mathstage-three.js) 的 createRenderer 和 orbit，提供画布触控、轨道旋转、复位和事件清理。原生 Three.js 构造器保持不变。封装默认开启抗锯齿及绘图缓冲保留，支持沙箱在渲染帧之后读取画布，调用方可显式覆盖。 |
 | `arith` | **活跃** | 确定性算术竖式（`longDivision`/`verticalMul`/`verticalAddSub`）、分数条、数轴（唯一允许 `author-fast`） |
 | `physics` | **活跃** | 受力分析图、串并联电路、凸/凹透镜光路图 |
 | `chem` | **活跃** | 化学发生与集气装置、原子/离子结构、酸碱滴定 pH 曲线 |

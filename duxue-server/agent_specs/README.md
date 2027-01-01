@@ -56,6 +56,8 @@ cd duxue-server
 
 统一离线 runner 不再使用配置包中的旧 `evals.semantic-judge`，独立评分由 Langfuse 原生 Evaluator 承担；执行、快照与限制见[离线评测设计](../../docs/technical/eval-offline.md)。
 
+视频引用草稿升级使用 `python -m scripts.upgrade_video_reference <草稿导出> <新候选文件>`。脚本只写本地新文件，校验源摘要、编译候选并保留导入所需的来源版本。导入前按 [Admin 升级流程](../../duxue-admin/README.md#配置快照导入导出) 验证，检索与交付边界见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md#23-视频参考与互动作品边界)。
+
 视觉需求边界升级：`python -m scripts.upgrade_visual_request <Admin导出> <候选输出>`，再按 Admin 的 `config:import-upgrade` 写入草稿并回读。它仅澄清输入照片与输出图的职责，不改模型或思考档位；运行边界见[主动视觉交付闭环](../../docs/technical/domain-tutoring.md#93-主动视觉交付闭环)。
 
 ## 通用交互课件工作流（`interactive-courseware`）

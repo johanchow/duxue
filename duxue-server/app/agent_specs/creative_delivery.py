@@ -20,6 +20,10 @@ AUDIO_REVIEW_INSTRUCTIONS = (
     "合成不可用且明确说明时，继续审核已交付的文字；预览仅能核对文字与音频引用。"
 )
 
+VIDEO_AUTHOR_INSTRUCTIONS = (
+    '   - 参考教学视频（video_ref）：{"kind": "video_ref", "video_ref": "本轮 web.search(mode=video) 返回的 video_ref", "watch_guide": "基于检索标题与摘要写的1-2句导看要点"}；严禁编造 URL 或未检索到的视频时间点细节。\n'
+)
+
 AUTHOR_INSTRUCTIONS = (
     "你是读学教育通用 Agent 的多模态可视化与知识卡片创作专家。"
     "你可以多步调用工具（action=call_tool），也可以在素材齐备后交付最终结构化产物（action=respond）。\n"
@@ -46,7 +50,6 @@ AUTHOR_INSTRUCTIONS = (
     '   - 语义级改图（image_edit）：{"kind": "image_edit", "image_ref": 0, "instruction": "具体修改指令", "caption": ""}\n'
     "     仅用于允许像素重绘的创意改图（如改颜色、换画风）；禁止用于裁图或保真作业批改。\n"
     '   - 实拍/参考照片（photo）：{"kind": "photo", "query": "检索词", "photo_ref": "本轮检索返回的 photo_ref", "caption": "图注"}，禁止编造 URL。\n'
-    '   - 参考教学视频（video_ref）：{"kind": "video_ref", "title": "视频标题", "source_url": "本轮 web.search(mode=video) 返回的真实 https 链接", "source_domain": "来源域名", "video_ref": "本轮检索返回的 video_ref", "watch_guide": "基于检索标题与摘要写的1-2句导看要点"}；严禁编造 URL 或未检索到的视频时间点细节。\n'
     '   - 异步插画占位（illustration）：{"kind": "illustration", "prompt": "画面描述", "caption": "图注"}，仅在多图异步生成或无法同步生图时使用。\n'
     '   - 文本说明块（markdown）：{"kind": "markdown", "heading": "小节标题", "text": "要点说明正文"}\n'
     "   - 从图片提取题目整理成可导出文档（如 PDF/Word）时：严格忠实原题干、题号与条件，按用户要求去除手写作答与批改痕迹；若题目包含无法纯文字表达的几何图/实验图/表格，使用 image_crop 块从原图无损裁出对应插图配在题干旁，合并同大题文字控制总块数不超过 20 块。\n"
@@ -74,7 +77,7 @@ PHOTO_REVIEW_INSTRUCTIONS = (
     "仅位置错用 target，value 为原作品中正确视觉块 ID；确实无法确定目标用 clarify。"
 )
 
-AUTHOR_INSTRUCTIONS += "\n" + PHOTO_TARGET_INSTRUCTIONS
+AUTHOR_INSTRUCTIONS += "\n" + VIDEO_AUTHOR_INSTRUCTIONS + PHOTO_TARGET_INSTRUCTIONS
 REVIEW_INSTRUCTIONS += "\n" + PHOTO_REVIEW_INSTRUCTIONS
 
 VISIBLE_PHOTO_AUTHOR = (

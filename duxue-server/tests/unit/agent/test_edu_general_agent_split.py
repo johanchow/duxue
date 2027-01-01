@@ -381,6 +381,8 @@ def test_run_main_step_role_isolation_and_ward_homework_hard_lock(monkeypatch):
     assert w_hw.problem_complexity == "complex"
     assert captured[1][0]["actor_role"] == "ward"
     assert "ward_policy_instruction" in captured[1][0]
+    assert "家长端" in captured[1][0]["ward_policy_instruction"]
+    assert "教师端" in captured[1][0]["ward_policy_instruction"]
     assert captured[1][0]["ward_response_contract"]["required"] == ["teaching_policy", "action"]
     assert captured[1][1] == ["data:image/jpeg;base64,ward-img"]
 

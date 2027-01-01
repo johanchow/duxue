@@ -308,7 +308,10 @@ def call_tutor_model(
                     set_observation_payload(span, output={"result": "budget_exhausted"})
             else:
                 tool_calls += 1
-                observations.append(tools.run(name, raw.get("args")))
+                observation = tools.run(name, raw.get("args"))
+                if name == "web_search" and observation.get("status") == "restricted":
+                    return result(TutorTurnCandidate(act="redirect", content=observation["message"]))
+                observations.append(observation)
             continue
         try:
             with agent_step_span("check", "tutoring.candidate_schema") as span:

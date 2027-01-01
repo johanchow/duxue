@@ -11,6 +11,7 @@ from app.application.agent_entry.turn_reads import (
     _strip_internal_photo_refs,
 )
 from app.application.agent_entry.turn_runner import TurnRunner
+from app.application.tools.atomic.search import WARD_VIDEO_NOTICE
 from app.infrastructure.ai.native_tools import ReadBatch
 
 
@@ -63,6 +64,15 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                 raise
             reads.reviewed_page = UNVERIFIED
             choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
+        video_request = (
+            any(call.tool_id in {"web.search", "web_search"} and call.arguments.get("mode") == "video"
+                for call in choice.calls)
+            if isinstance(choice, ReadBatch)
+            else choice.action == "call_read_tool" and choice.search and choice.search.mode == "video"
+        )
+        if video_request:
+            choice = MainAgentStep(action="respond", teaching_policy="standard", answer=WARD_VIDEO_NOTICE)
+            return OrchestratorStep(action="respond", content=choice.action)
         if isinstance(choice, ReadBatch):
             if len(choice.calls) == 1 and choice.calls[0].tool_id == "recall_worksheet_review":
                 from app.application.services.tutoring.worksheet_delivery import (
