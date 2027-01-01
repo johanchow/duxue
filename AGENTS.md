@@ -6,25 +6,23 @@
 
 ## 一、项目目标与设计原则
 
-读学系统是一款面向 K–12 的 AI 伴学平台，结合启发式答疑与学习过程观察。答疑难度目标达到高考级综合题，覆盖范围与验收目标见[产品架构](docs/product/ARCHITECTURE.md#k12-答疑覆盖与难度目标)。产品和技术方案遵循以下三个原则。
+读学系统是一款面向 K–12 的通用教育 AI 伴学与教学工作台（批改、启发式答疑、自学讲解、找题、备课与互动课件）。答疑难度目标达到高考级综合题，覆盖范围与验收目标见[产品架构](docs/product/ARCHITECTURE.md#k12-答疑覆盖与难度目标)。（注：原摄像头观察与 `duxue-gateway/` 采集网关方向已退役下线。）产品和技术方案遵循以下三个原则。
 
 ### 用户简单
 
-- **guardian（监护人）** 无需任何技术背景，只需扫码绑定摄像设备，报告自动生成
-- **摄像设备** 采用标准网络摄像头与共享采集网关，家庭实验先用电脑运行网关
-- 所有分析配置有合理默认值，不配置也能正常工作
+- 家长、教师与学生无需任何技术背景，打开 App 或 Web 即可直接使用启发答疑、作业批改与互动课件
+- 所有分析与教学配置有合理默认值，不配置也能正常工作
 
 ### 方案简单
 
-- 每一层只做一件事：摄像端只抓拍上传、服务端只分析、App 只展示
+- 每一层只做一件事：服务端负责领域编排与 AI 推理、Web 负责教师工作台、App 负责学生与家长端体验
 - 不引入过度设计：无微服务拆分、无复杂消息总线、无第三方 Auth 服务
 - 技术选型优先选生态成熟、文档完整的主流方案，降低维护成本
 
 ### 智能自动化
 
-- guardian 设置好摄像设备后，帧采集 → AI 分析 → 报告生成 全程自动，无需人工干预
 - CI/CD 全自动构建、测试、发布，代码合并后自动推测试版
-- 可观测性完整覆盖三端，问题定位不依赖人工排查
+- 可观测性完整覆盖各端，问题定位不依赖人工排查
 
 ---
 
@@ -33,21 +31,19 @@
 ```
 duxue/                          # 项目根目录
 ├── docs/                       # 全系统级文档
-├── duxue-gateway/              # 标准摄像头采集网关（Go，待家庭现场验收）
-├── duxue-app/                  # 读学App：Guardian 端（Flutter）
+├── duxue-app/                  # 读学App：学生与家长端（Flutter）
 │   └── docs/
 ├── duxue-web/                  # Guardian 教师工作台（Next.js）
-├── duxue-admin/                # Admin Web：运营后台（待建设）
+├── duxue-admin/                # Admin Web：Agent 配置与发布管理台（Next.js）
 └── duxue-server/               # 服务端：FastAPI + Celery + OSS
     └── docs/
 ```
 
 | 端 | 目录 | 角色 | 技术栈 |
 |----|------|------|--------|
-| 读学Eye | 标准摄像头 + `duxue-gateway/` | 共享网关采图与上传 | ONVIF / RTSP · Go · FFmpeg · SQLite · OSS |
-| 读学App | `duxue-app/` | Guardian 端，查看报告 | Flutter · Riverpod · fl_chart |
+| 读学App | `duxue-app/` | 学生与家长端 | Flutter · Riverpod · fl_chart |
 | Guardian Web | `duxue-web/` | 教师备课、批改与授课 | Next.js · React · TypeScript |
-| Admin Web | `duxue-admin/` | 运营后台，机构管理 | 待定 |
+| Admin Web | `duxue-admin/` | Agent 配置、模型槽位与发布管理 | Next.js · TypeScript |
 | Server | `duxue-server/` | REST API · AI 推理编排 · 数据存储 | FastAPI · PostgreSQL · Celery · OSS |
 
 ---

@@ -4,6 +4,7 @@ import {
   STAGE_LABELS,
   translate,
 } from './i18n/messages.ts';
+import { createSseParser } from './api/sse.ts';
 
 export const stageLabels: Record<string, string> = STAGE_LABELS['zh-CN'];
 
@@ -62,9 +63,14 @@ export async function api(
   return r.status === 204 ? null : r.json();
 }
 
-export async function turn(body: object, progress: (stage: string) => void) {
+export async function turn(
+  body: object,
+  progress: (stage: string) => void,
+  signal?: AbortSignal,
+) {
   const response = await fetch('/api/v1/agent/turns', {
     method: 'POST',
+    signal,
     headers: {
       ...localeHeaders(),
       'Content-Type': 'application/json',
@@ -86,40 +92,61 @@ export async function turn(body: object, progress: (stage: string) => void) {
     );
   const traceparent = response.headers.get('x-duxue-traceparent') || '';
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
+  const state: { hasResult: boolean; result: unknown; error: Error | null } = {
+    hasResult: false,
+    result: undefined,
+    error: null,
+  };
+  const parser = createSseParser(frame => {
+    if (state.hasResult || state.error) return;
+    let event: { type?: string; value?: any };
+    try {
+      event = JSON.parse(frame.data);
+    } catch {
+      state.error = new Error(
+        locale === 'en-US'
+          ? 'Received malformed stream data. Please retry.'
+          : '响应数据格式异常，请稍后重试',
+      );
+      return;
+    }
+    if (event.type === 'result') {
+      state.hasResult = true;
+      state.result = traceparent
+        ? { ...event.value, _traceparent: traceparent }
+        : event.value;
+      return;
+    }
+    if (event.type === 'error') {
+      state.error = new Error(
+        typeof event.value?.detail === 'string'
+          ? event.value.detail
+          : locale === 'en-US'
+            ? 'Task did not complete. Please retry later.'
+            : '任务暂未完成，请稍后重试',
+      );
+      return;
+    }
+    if (event.type === 'stage') {
+      progress(stageLabels[event.value] || (locale === 'en-US' ? 'Generating' : '正在生成'));
+    }
+  });
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done)
+      if (done) {
+        parser.end();
+        if (state.error) throw state.error;
+        if (state.hasResult) return state.result;
         throw new Error(
           locale === 'en-US'
             ? 'Connection closed. Please retry to recover this turn.'
             : '连接已断开，请重试以恢复本轮结果',
         );
-      buffer += value;
-      let boundary;
-      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        if (!frame.startsWith('data: ')) continue;
-        const event = JSON.parse(frame.slice(6));
-        if (event.type === 'result')
-          return traceparent
-            ? { ...event.value, _traceparent: traceparent }
-            : event.value;
-        if (event.type === 'error')
-          throw new Error(
-            typeof event.value.detail === 'string'
-              ? event.value.detail
-              : '任务暂未完成，请稍后重试',
-          );
-        if (event.type === 'stage')
-          progress(
-            (
-              stageLabels
-            )[event.value] || '正在生成',
-          );
       }
+      parser.feed(value);
+      if (state.error) throw state.error;
+      if (state.hasResult) return state.result;
     }
   } finally {
     reader.releaseLock();

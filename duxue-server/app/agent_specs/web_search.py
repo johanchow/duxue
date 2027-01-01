@@ -1,17 +1,26 @@
-"""The tutoring search protocol shares its input with the education tool."""
+"""The tutoring search protocol keeps a minimal 4-field input schema."""
 
 from copy import deepcopy
 
-from app.application.tools.atomic.search import handle_web_search
-
 TOOL = "tutoring.web_search"
 FILE = f"tools/{TOOL}.json"
+_TUTORING_SEARCH_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["query", "mode", "learning_purpose"],
+    "properties": {
+        "query": {"type": "string", "minLength": 1, "maxLength": 200},
+        "mode": {"enum": ["web", "image"]},
+        "learning_purpose": {"type": "string", "minLength": 1, "maxLength": 180},
+        "count": {"type": "integer", "minimum": 1, "maximum": 10},
+    },
+}
 CONTRACT = {
     "id": TOOL,
     "kind": "tool",
     "access": "read",
     "handler_id": TOOL,
-    "input_schema": deepcopy(handle_web_search.tool_spec["input_schema"]),
+    "input_schema": deepcopy(_TUTORING_SEARCH_SCHEMA),
     "output_schema": {
         "type": "object",
         "required": ["status"],

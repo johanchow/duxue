@@ -24,13 +24,7 @@ def utc_bounds(day: date) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
-def owned_ward(db: Session, guardian_id: str, ward_id: str) -> Ward:
-    ward = db.query(Ward).join(GuardianWard, GuardianWard.ward_id == Ward.id).filter(
-        Ward.id == ward_id, GuardianWard.guardian_id == guardian_id,
-    ).one_or_none()
-    if ward is None:
-        raise HTTPException(404, "ward not found")
-    return ward
+from app.api.deps import owned_ward  # noqa: F401 - single source of truth lives in app.api.deps
 
 
 def make_invite_code(db: Session) -> str:

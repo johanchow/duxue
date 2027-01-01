@@ -1,4 +1,4 @@
-"""Public learning search and its shared input constraints."""
+"""Public learning search (Aliyun IQS provider) and its shared input constraints."""
 
 from typing import Annotated, Any, Literal
 
@@ -10,6 +10,8 @@ from app.agent_runtime.tool_definition import tool
 SearchQuery = Annotated[str, Field(min_length=1, max_length=200)]
 SearchMode = Literal["web", "image"]
 LearningPurpose = Annotated[str, Field(min_length=1, max_length=180)]
+TimeRange = Literal["any", "day", "week", "month", "year"]
+DomainItem = Annotated[str, Field(min_length=3, max_length=120)]
 
 
 class WebSearchArgs(TypedDict, total=False):
@@ -17,21 +19,31 @@ class WebSearchArgs(TypedDict, total=False):
     query: Required[SearchQuery]
     mode: Required[SearchMode]
     learning_purpose: Required[LearningPurpose]
+    query_groups: Annotated[list[SearchQuery], Field(max_length=5)]
+    allowed_domains: Annotated[list[DomainItem], Field(max_length=8)]
+    blocked_domains: Annotated[list[DomainItem], Field(max_length=8)]
+    time_range: TimeRange
     count: Annotated[int, Field(ge=1, le=10)]
 
 
 @tool(
     "web.search",
     domain="infrastructure",
-    description="只读联网检索网页资料（mode=web）或实拍图片（mode=image）；检索到的图片会直接内联展示在对话中，无需创建创作资源。",
-    timeout_ms=8000,
+    description=(
+        "只读联网检索公开网页资料（mode=web，支持多组关键词 query_groups、时效 time_range 与域名筛选）"
+        "或实拍图片（mode=image）；每条网页结果返回 source_ref，可交由 web.fetch 读取完整正文。"
+    ),
+    timeout_ms=15000,
     roles=("teacher", "coach", "guardian", "ward"),
 )
 def handle_web_search(args: WebSearchArgs, ctx) -> dict[str, Any]:
     searcher = ctx.extras.get("web_search")
+    retrieval_ctx = ctx.extras.get("retrieval_context")
     if searcher is None:
         from app.infrastructure.ai.learning_search import LearningSearch
 
-        searcher = LearningSearch()
+        searcher = LearningSearch(retrieval_context=retrieval_ctx)
         ctx.extras["web_search"] = searcher
+    elif retrieval_ctx is not None and getattr(searcher, "retrieval_context", None) is None:
+        searcher.retrieval_context = retrieval_ctx
     return searcher.search(args)

@@ -70,9 +70,17 @@ class AuthController extends AsyncNotifier<AppSession?> {
       return wardId == null
           ? const AppSession.guardian()
           : AppSession.ward(wardId);
-    } catch (_) {
-      await tokens.clear();
-      return null;
+    } catch (error) {
+      if (ApiClient.isCredentialInvalidError(error)) {
+        await tokens.clear();
+        return null;
+      }
+      // Keep the local session on transient network/timeout failures so
+      // offline or weak-network cold starts do not force re-login.
+      final wardId = await tokens.wardId;
+      return wardId == null
+          ? const AppSession.guardian()
+          : AppSession.ward(wardId);
     }
   }
 

@@ -68,8 +68,8 @@ def test_general_tool_specs_enforces_role_policy_base_tools_ceiling():
             "media.generate_image",
         ],
     )
-    assert ids_no_img == ["web.search"]
-    assert len(specs_no_img) == 1
+    assert ids_no_img == ["web.search", "web.fetch"]
+    assert len(specs_no_img) == 2
     assert specs_no_img[0]["id"] == "web.search"
     assert "image" in specs_no_img[0]["modes"]
 
@@ -78,7 +78,7 @@ def test_general_tool_specs_enforces_role_policy_base_tools_ceiling():
         keys=("k1",),
         configured_tools=["web.search", "image.inspect_crop", "math.compute"],
     )
-    assert ids_with_img == ["web.search", "image.inspect_crop", "math.compute"]
+    assert ids_with_img == ["web.search", "image.inspect_crop", "math.compute", "web.fetch"]
 
 
 def test_edu_general_agent_runs_read_tool_and_attaches_inline_media(monkeypatch):

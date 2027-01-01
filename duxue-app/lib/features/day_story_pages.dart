@@ -25,7 +25,7 @@ import '../providers.dart';
 import '../core/conversation_latency.dart';
 import '../shared/app_ui.dart';
 import '../shared/study_illustration.dart';
-import '../shared/chat_markdown.dart';
+import '../shared/renderers/chat_markdown.dart';
 import '../shared/reply_progress.dart';
 import '../shared/voice_composer.dart';
 import 'conversation_picker.dart';
@@ -35,7 +35,7 @@ import 'sprint_card.dart';
 import 'chat_image_viewer.dart';
 import 'pronunciation_player.dart';
 import 'start_cue_card.dart';
-import 'visual_block.dart';
+import '../shared/renderers/visual_block.dart';
 
 
 int chatImageCachePixels(double logicalPixels, double devicePixelRatio) {

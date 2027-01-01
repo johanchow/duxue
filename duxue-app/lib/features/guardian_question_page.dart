@@ -23,7 +23,7 @@ import '../core/user_error_message.dart';
 import '../providers.dart';
 import '../core/conversation_latency.dart';
 import '../shared/app_ui.dart';
-import '../shared/chat_markdown.dart';
+import '../shared/renderers/chat_markdown.dart';
 import '../shared/renderers/chat_media_gallery.dart';
 import '../shared/reply_progress.dart';
 import '../shared/voice_composer.dart';
@@ -31,7 +31,7 @@ import 'conversation_picker.dart';
 import 'guardian_courseware/guardian_courseware_page.dart';
 import 'guardian_courseware/library_page.dart';
 import 'pronunciation_player.dart';
-import 'visual_block.dart';
+import '../shared/renderers/visual_block.dart';
 
 typedef _PickedPicture = ({Uint8List bytes, String extension, String? key});
 

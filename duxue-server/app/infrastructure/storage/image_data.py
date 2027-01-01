@@ -4,7 +4,11 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 from unittest.mock import Base as _MockBase
-from app.infrastructure.storage.object_storage import storage
+from app.infrastructure.storage.object_storage import (
+    MAX_UPLOAD_IMAGE_BYTES,
+    read_limited_object,
+    storage,
+)
 
 
 _DATA_URL_CACHE_MAX = 64
@@ -18,15 +22,23 @@ def clear_data_url_cache() -> None:
 
 
 def data_url(key: str) -> str:
-    read_fn = storage.read_bytes
-    cacheable = not isinstance(read_fn, _MockBase) and not isinstance(storage, _MockBase)
+    read_bytes_fn = getattr(storage, "read_bytes", None)
+    read_limited_fn = getattr(storage, "read_limited", None)
+    patched = (
+        isinstance(read_bytes_fn, _MockBase)
+        or isinstance(read_limited_fn, _MockBase)
+        or isinstance(storage, _MockBase)
+        or "read_bytes" in getattr(storage, "__dict__", {})
+        or "read_limited" in getattr(storage, "__dict__", {})
+    )
+    cacheable = not patched
     if cacheable:
         with _DATA_URL_CACHE_LOCK:
             cached = _DATA_URL_CACHE.get(key)
             if cached is not None:
                 _DATA_URL_CACHE.move_to_end(key)
                 return cached
-    raw = read_fn(key)
+    raw = read_limited_object(storage, key, MAX_UPLOAD_IMAGE_BYTES)
     suffix = Path(key).suffix.lower()
     mime = {".png": "image/png", ".webp": "image/webp", ".heic": "image/heic"}.get(suffix, "image/jpeg")
     url = f"data:{mime};base64,{base64.b64encode(raw).decode()}"

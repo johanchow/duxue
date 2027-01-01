@@ -14,8 +14,7 @@ from .guardian_members import require_ward_creator
 router = APIRouter(tags=["identity"])
 
 @router.post("/wards/{ward_id}/login-invite", status_code=201)
-def ward_login_invite(ward_id: str, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id)
+def ward_login_invite(ward_id: str, _ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     code = None
     for _ in range(10):
         candidate = f"{secrets.randbelow(1_000_000):06d}"
@@ -279,8 +278,7 @@ def create_ward(body: WardCreate, principal: Principal = Depends(current_guardia
 
 
 @router.patch("/wards/{ward_id}", response_model=WardOut)
-def patch_ward(ward_id: str, body: WardPatch, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    ward = owned_ward(db, principal.user_id, ward_id)
+def patch_ward(ward_id: str, body: WardPatch, ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     changes = body.model_dump(exclude_unset=True)
     if "display_name" in changes:
         name = (changes["display_name"] or "").strip()

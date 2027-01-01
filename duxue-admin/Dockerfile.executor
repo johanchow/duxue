@@ -1,8 +1,8 @@
 ARG PYTHON_BASE=python:3.12-slim
 FROM ${PYTHON_BASE}
 WORKDIR /app
-COPY duxue-server/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY duxue-server/requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
 COPY duxue-server/app ./app
 COPY duxue-server/agent_specs ./agent_specs
 RUN useradd --uid 10001 --create-home executor

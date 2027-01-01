@@ -11,10 +11,11 @@ from app.api.deps import (
     current_guardian,
     current_guardian_or_ward,
     current_ward,
+    owned_ward,
+    require_owned_ward,
 )
 from app.application.commands.behavior_observation import lock
 from app.application.commands.help_offers import HelpOfferCommands
-from app.application.commands.legacy_services import owned_ward
 from app.infrastructure.persistence.database import get_db
 from app.infrastructure.persistence.models import (
     Device,
@@ -66,10 +67,9 @@ class SettingsInput(BaseModel):
 def configure(
     ward_id: str,
     body: SettingsInput,
-    principal: Principal = Depends(current_guardian),
+    _ward=Depends(require_owned_ward),
     db: Session = Depends(get_db),
 ):
-    owned_ward(db, principal.user_id, ward_id)
     lock(db, f"observation-ward:{ward_id}")
     camera = str(body.camera_id) if body.camera_id else None
     if (
@@ -253,10 +253,9 @@ def report(
 @router.get("/wards/{ward_id}/observation-settings")
 def get_settings(
     ward_id: str,
-    principal: Principal = Depends(current_guardian),
+    _ward=Depends(require_owned_ward),
     db: Session = Depends(get_db),
 ):
-    owned_ward(db, principal.user_id, ward_id)
     row = db.get(ObservationSettings, ward_id)
     return {
         "enabled": bool(row and row.enabled),

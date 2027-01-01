@@ -9,13 +9,11 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 jsonschema>=4.23.0
-pydantic-settings>=2.6.0
 python-multipart>=0.0.12
 python-dotenv>=1.0.0
 
 # ── 数据库
 sqlalchemy[asyncio]>=2.0.36
-asyncpg>=0.30.0
 psycopg[binary]>=3.2.0
 alembic>=1.14.0
 
@@ -29,9 +27,8 @@ boto3>=1.35.0
 
 # ── AI 推理（百炼 Batch API，兼容 OpenAI 接口）
 openai>=1.57.0
-# 受控领域工作流；短期图状态使用 PostgreSQL checkpointer 持久化。
+# 受控领域工作流
 langgraph>=1.0.0
-langgraph-checkpoint-postgres>=3.0.0
 
 # ── 数值计算、图像与办公文档解析/导出
 numpy>=1.24.0
@@ -39,10 +36,6 @@ pillow>=11.0.0
 python-pptx>=1.0.0
 python-docx>=1.1.0
 pymupdf>=1.24.0
-
-# ── 认证
-python-jose[cryptography]>=3.3.0
-passlib[bcrypt]>=1.7.4
 
 # ── 工具
 pyyaml>=6.0

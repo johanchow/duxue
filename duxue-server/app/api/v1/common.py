@@ -32,7 +32,8 @@ from app.api.schemas import (
     CompanionTurnRequest, AgentRunCancelRequest, SignalChallengeRequest, ClientTelemetryBatch,
 )
 from app.infrastructure.security.tokens import create_access_token, random_token, token_hash
-from app.application.commands.legacy_services import analyze_and_generate, corrected_time, make_invite_code, owned_ward, utc_bounds
+from app.api.deps import owned_ward, require_owned_ward
+from app.application.commands.legacy_services import analyze_and_generate, corrected_time, make_invite_code, utc_bounds
 from app.infrastructure.storage.object_storage import LocalStorage, camera_storage, storage
 from app.infrastructure.messaging.outbox import publish_learning_fact
 from app.application.agent_entry.companion_coordinator import CompanionCoordinator

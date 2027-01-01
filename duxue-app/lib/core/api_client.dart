@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'models.dart';
 import 'api/models/edu_artifact_view.dart';
 import 'token_storage.dart';
+import 'sse_parser.dart';
 import 'telemetry.dart';
 import 'conversation_latency.dart';
 
@@ -100,10 +101,12 @@ class ApiClient {
     late final String token;
     try {
       token = await _refreshOnce();
-    } catch (_) {
+    } catch (refreshError) {
       // Only an invalid/expired refresh credential ends the local session.
-      // A later retry can still be rejected for role or resource permission.
-      await _expireSession();
+      // Transient network/timeout errors keep the local credentials intact.
+      if (isCredentialInvalidError(refreshError)) {
+        await _expireSession();
+      }
       handler.next(error);
       return;
     }
@@ -117,6 +120,14 @@ class ApiClient {
       // particular resource remains forbidden to the current role.
       handler.next(retryError is DioException ? retryError : error);
     }
+  }
+
+  static bool isCredentialInvalidError(Object error) {
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      return status == 401 || status == 403;
+    }
+    return error is StateError;
   }
 
   static bool _isRefreshEndpoint(String path) =>
@@ -139,8 +150,10 @@ class ApiClient {
     if (!_expiresWithin(access, const Duration(minutes: 1))) return;
     try {
       await _refreshOnce();
-    } catch (_) {
-      await _expireSession();
+    } catch (error) {
+      if (isCredentialInvalidError(error)) {
+        await _expireSession();
+      }
       rethrow;
     }
   }
@@ -165,7 +178,10 @@ class ApiClient {
 
   Future<String> _refreshOnce() async {
     if (_refreshing != null) return _refreshing!.future;
-    _refreshing = Completer<String>();
+    final completer = Completer<String>();
+    // Prevent unhandled async error when no concurrent waiter subscribes.
+    unawaited(completer.future.then<void>((_) {}, onError: (_) {}));
+    _refreshing = completer;
     try {
       final refresh = await tokens.refresh;
       if (refresh == null) throw StateError('No refresh token');
@@ -184,12 +200,12 @@ class ApiClient {
       }
       telemetry.recordMetric('app.auth.refresh', 1,
           attributes: {'result': 'success'});
-      _refreshing!.complete(access);
+      completer.complete(access);
       return access;
     } catch (error, stack) {
       telemetry
           .recordMetric('app.auth.refresh', 1, attributes: {'result': 'error'});
-      _refreshing!.completeError(error, stack);
+      completer.completeError(error, stack);
       rethrow;
     } finally {
       _refreshing = null;
@@ -655,24 +671,55 @@ class ApiClient {
     if (!(response.headers.value('content-type') ?? '').contains('text/event-stream')) {
       return Map<String, dynamic>.from(jsonDecode(await text.join()) as Map);
     }
-    await for (final line in text.transform(const LineSplitter())) {
-      if (!line.startsWith('data: ')) continue;
-      final event = jsonDecode(line.substring(6)) as Map;
-      switch (event['type']) {
+    Map<String, dynamic>? result;
+    Object? streamError;
+    final parser = SseParser((frame) {
+      if (result != null || streamError != null) return;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(frame.data);
+      } catch (_) {
+        streamError = const FormatException('Malformed SSE event payload');
+        return;
+      }
+      if (decoded is! Map) {
+        streamError = const FormatException('Malformed SSE event envelope');
+        return;
+      }
+      switch (decoded['type']) {
         case 'stage':
-          onStage(event['value'] as String);
+          final stage = decoded['value'];
+          if (stage is String) onStage(stage);
           break;
         case 'result':
-          return Map<String, dynamic>.from(event['value'] as Map);
+          final value = decoded['value'];
+          if (value is Map) {
+            result = Map<String, dynamic>.from(value);
+          } else {
+            streamError = const FormatException('Malformed SSE result payload');
+          }
+          break;
         case 'error':
-          final error = event['value'] as Map;
-          throw DioException.badResponse(
-              statusCode: error['status'] as int,
+          final errorMap = decoded['value'] is Map ? decoded['value'] as Map : const {};
+          final status = errorMap['status'] is int ? errorMap['status'] as int : 500;
+          streamError = DioException.badResponse(
+              statusCode: status,
               requestOptions: response.requestOptions,
-              response: Response(requestOptions: response.requestOptions,
-                  statusCode: error['status'] as int, data: {'detail': error['detail']}));
+              response: Response(
+                  requestOptions: response.requestOptions,
+                  statusCode: status,
+                  data: {'detail': errorMap['detail']}));
+          break;
       }
+    });
+    await for (final chunk in text) {
+      parser.feed(chunk);
+      if (streamError != null) throw streamError!;
+      if (result != null) return result!;
     }
+    parser.close();
+    if (streamError != null) throw streamError!;
+    if (result != null) return result!;
     throw const FormatException('Incomplete reply event stream');
   }
 

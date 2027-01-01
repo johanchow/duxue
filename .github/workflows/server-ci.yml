@@ -6,7 +6,6 @@ on:
     paths:
       - "duxue-server/**"
       - "contracts/render/**"
-      - "duxue-gateway/**"
       - "docs/technical/design-agent.md"
       - ".github/workflows/server-ci.yml"
       - ".github/workflows/server-deploy*.yml"
@@ -42,6 +41,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      APP_ENV: test
       TEST_GATEWAY_DATABASE_URL: postgresql+psycopg://gateway_test:gateway_test@127.0.0.1:5432/duxue_gateway_test_ci
       DATABASE_URL: sqlite:////tmp/duxue-server-ci.db
       LOCAL_UPLOAD_DIR: /tmp/duxue-server-ci-uploads
@@ -51,7 +51,6 @@ jobs:
       STORAGE_BACKEND: local
       OTEL_SDK_DISABLED: "true"
       ENV_FILE: /dev/null
-      GATEWAY_BINARY_PATH: ${{ github.workspace }}/duxue-gateway/dist/duxue-gateway
     defaults:
       run:
         working-directory: duxue-server
@@ -61,18 +60,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: duxue-server/requirements*.txt
-      - run: pip install -r requirements.txt -r requirements-dev.txt
+          cache-dependency-path: duxue-server/requirements*
+      - run: pip install -r requirements.lock -r requirements-dev.txt
       - name: Install Chromium for existing sandbox integration tests
         run: python -m playwright install --with-deps chromium-headless-shell
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: duxue-gateway/go.mod
-          cache-dependency-path: duxue-gateway/go.sum
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-cjk
-      - name: Build gateway for cross-language contract tests
-        working-directory: duxue-gateway
-        run: CGO_ENABLED=0 go build -o dist/duxue-gateway ./cmd/duxue-gateway
       - run: python -m pytest tests -v
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6

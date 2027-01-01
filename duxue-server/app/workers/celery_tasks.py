@@ -42,14 +42,10 @@ celery_app.conf.beat_schedule = {
     "recover-creative-media": {"task": "duxue.recover_artifact_media", "schedule": 60.0},
     "expire-temporary-coursewares": {"task": "duxue.expire_temporary_coursewares", "schedule": 300.0},
     "expire-study-sprints": {"task":"duxue.expire_study_sprints", "schedule":15.0},
-    "cleanup-gateway-orphans": {"task": "duxue.cleanup_gateway_uploads", "schedule": crontab(minute=15)},
-    "submit-daily-batches": {"task": "duxue.submit_daily_batches", "schedule": crontab(hour=settings.batch_submit_hour, minute=0)},
-    "poll-batches": {"task": "duxue.poll_batches", "schedule": crontab(minute="*/10")},
-    "offline-devices": {"task": "duxue.mark_offline_devices", "schedule": crontab(minute="*")},
-    "purge-expired-frames": {"task": "duxue.purge_expired_frames", "schedule": crontab(hour=3, minute=20)},
     "consume-creation-footprints": {"task": "duxue.consume_creation_footprints", "schedule": 120.0},
     "consume-memory-facts": {"task": "duxue.consume_memory_facts", "schedule": crontab(minute="*/2")},
     "evolve-memory-signals": {"task": "duxue.evolve_memory_signals", "schedule": crontab(hour=4, minute=10)},
+    "maintain-memory-lifecycle": {"task": "duxue.maintain_memory_lifecycle", "schedule": crontab(hour=4, minute=30)},
 }
 
 
@@ -163,7 +159,7 @@ def purge_expired_frames() -> int:
     db = SessionLocal()
     try:
         frames = db.query(Frame).filter(
-            Frame.purge_after < now(), Frame.training_candidate.is_(False), Frame.oss_key.is_not(None),
+            Frame.purge_after < now(), Frame.oss_key.is_not(None),
         ).with_for_update(skip_locked=True).all()
         for frame in frames:
             (camera_storage if frame.gateway_id else storage).delete(frame.oss_key)
@@ -227,6 +223,16 @@ def evolve_memory_signals() -> int:
     finally: db.close()
 
 
+@celery_app.task(name="duxue.maintain_memory_lifecycle")
+@_observed_task
+def maintain_memory_lifecycle() -> dict[str, int]:
+    """Run periodic memory lifecycle maintenance (decay, pruning, wiki refresh)."""
+    from app.application.commands.memory_worker import run_memory_maintenance
+
+    with SessionLocal() as db:
+        return run_memory_maintenance(db)
+
+
 # `celery -A app.workers.celery_tasks worker` expects this name.
 app = celery_app
 
@@ -270,9 +276,6 @@ for _function in (scan_observation_evidence, run_observation_jobs,
                   deliver_observation_events, publish_evening_deadlines):
     celery_app.task(name='duxue.'+_function.__name__)(_observed_task(_function))
 celery_app.conf.beat_schedule.update({
-    'observation-scan': {'task': 'duxue.scan_observation_evidence', 'schedule': 15.0},
-    'observation-jobs': {'task': 'duxue.run_observation_jobs', 'schedule': 5.0},
-    'observation-events': {'task': 'duxue.deliver_observation_events', 'schedule': 5.0},
     'evening-deadlines': {'task': 'duxue.publish_evening_deadlines', 'schedule': 30.0},
 })
 

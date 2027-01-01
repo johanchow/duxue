@@ -37,6 +37,7 @@ TOOL_ROLE_CEILINGS: dict[str, frozenset[str]] = {
     "image.crop_region": ALL_ROLES,
     "image.annotate_overlay": ADULT_ROLES,
     "web.search": ALL_ROLES,
+    "web.fetch": ALL_ROLES,
     "media.generate_image": ALL_ROLES,
     "media.generate_audio": ADULT_ROLES,
     "media.edit_image": ALL_ROLES,
@@ -125,6 +126,8 @@ def evaluate_role_policy(
         tid for tid, roles in TOOL_ROLE_CEILINGS.items() if normalized in roles
     )
     base_tools = set(SAFE_BASE_TOOLS & all_permitted_tools)
+    if is_adult and "web.fetch" in all_permitted_tools:
+        base_tools.add("web.fetch")
     if normalized == "ward":
         base_tools.update({"memory.open_pages", "memory.query_topic"})
         all_permitted_tools = all_permitted_tools - {"ward_context.read_summary"}

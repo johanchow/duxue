@@ -10,8 +10,9 @@ from app.infrastructure.math_engine.adapter import (
 
 def math_engine():
     mode = os.environ.get("MATH_ENGINE_MODE", "socket").strip().lower()
-    if os.environ.get("APP_ENV") in {"production", "prod"} and mode != "socket":
-        raise ValueError("production requires MATH_ENGINE_MODE=socket")
+    app_env = os.environ.get("APP_ENV", "").strip().lower()
+    if app_env not in {"local", "test"} and mode != "socket":
+        raise ValueError(f"APP_ENV={app_env or 'unset'} requires MATH_ENGINE_MODE=socket")
     if mode == "subprocess":
         return SubprocessMathEngineAdapter()
     if mode != "socket":
@@ -24,4 +25,4 @@ def math_engine():
 def tutoring_workflow(db):
     from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 
-    return TutoringWorkflow(db, math_engine=math_engine())
+    return TutoringWorkflow(db, math_engine=math_engine(), release_db_before_model=True)

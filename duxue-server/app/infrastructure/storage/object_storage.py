@@ -11,6 +11,26 @@ from fastapi import HTTPException
 
 from app.bootstrap.settings import settings
 
+MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def read_limited_object(store, key: str, maximum: int = MAX_UPLOAD_IMAGE_BYTES) -> bytes:
+    """Read an object enforcing `maximum` bytes, respecting test monkeypatches on `read_bytes`."""
+    from unittest.mock import Base as _MockBase
+
+    read_bytes_fn = getattr(store, "read_bytes", None)
+    read_limited_fn = getattr(store, "read_limited", None)
+    read_bytes_patched = (
+        isinstance(read_bytes_fn, _MockBase)
+        or "read_bytes" in getattr(store, "__dict__", {})
+    )
+    if read_limited_fn is not None and not read_bytes_patched:
+        return read_limited_fn(key, maximum)
+    data = read_bytes_fn(key)
+    if len(data) > maximum:
+        raise HTTPException(413, "object exceeds size limit")
+    return data
+
 
 class LocalStorage:
     """Development adapter with the same two-step contract as OSS presigned PUT."""
@@ -172,6 +192,15 @@ class OssStorage:
 
     def read_limited(self, key: str, maximum: int) -> bytes:
         try:
+            meta = self.internal_bucket.head_object(key)
+        except Exception as error:
+            if getattr(error, "status", None) == 404:
+                raise FileNotFoundError(key) from None
+            meta = None
+        content_length = getattr(meta, "content_length", None)
+        if isinstance(content_length, int) and content_length > maximum:
+            raise HTTPException(413, "object exceeds size limit")
+        try:
             result = self.internal_bucket.get_object(key)
         except Exception as error:
             if getattr(error, "status", None) == 404:
@@ -182,7 +211,7 @@ class OssStorage:
         finally:
             result.close()
         if len(data) > maximum:
-            raise HTTPException(413, "image exceeds gateway limit")
+            raise HTTPException(413, "object exceeds size limit")
         return data
 
     def exists(self, key: str) -> bool:
@@ -283,6 +312,15 @@ class S3Storage:
 
     def read_limited(self, key: str, maximum: int) -> bytes:
         try:
+            meta = self.client.head_object(Bucket=self.bucket, Key=key)
+        except Exception as error:
+            if self._is_not_found(error):
+                raise FileNotFoundError(key) from None
+            meta = None
+        content_length = meta.get("ContentLength") if isinstance(meta, dict) else None
+        if isinstance(content_length, int) and content_length > maximum:
+            raise HTTPException(413, "object exceeds size limit")
+        try:
             result = self.client.get_object(Bucket=self.bucket, Key=key)
         except Exception as error:
             if self._is_not_found(error):
@@ -295,7 +333,7 @@ class S3Storage:
             if hasattr(body, "close"):
                 body.close()
         if len(data) > maximum:
-            raise HTTPException(413, "image exceeds gateway limit")
+            raise HTTPException(413, "object exceeds size limit")
         return data
 
     def exists(self, key: str) -> bool:

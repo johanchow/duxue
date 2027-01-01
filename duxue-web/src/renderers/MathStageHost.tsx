@@ -1,5 +1,5 @@
 import {
-  stageEvent, readStageParameters, type StageReaderRef,
+  stageEvent, readStageParameters, injectMathStageCsp, type StageReaderRef,
   type LocalizedDiffMeta,
   type StageSelection,
 } from '../api/mathstage';
@@ -178,7 +178,7 @@ export function MathStageHost({
       }
       title={title}
       sandbox="allow-scripts"
-      srcDoc={htmlStage}
+      srcDoc={injectMathStageCsp(htmlStage)}
     />
   );
 }

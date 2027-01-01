@@ -63,9 +63,9 @@ def proposal(unit, payload, images=None):
                 and payload.get("remaining_skill_budget") != 0 and not payload.get("completed_steps")
                 and spec.provider != "bedrock"):
             allowed = [t for t in payload.get("general_tools", [])
-                       if not payload.get("locked_skill") or t != "web.search"]
+                       if not payload.get("locked_skill") or t not in {"web.search", "web.fetch"}]
             if "math.compute" not in allowed:
-                allowed = [t for t in allowed if t == "web.search"]
+                allowed = [t for t in allowed if t in {"web.search", "web.fetch"}]
             if payload.get("worksheet_recall"):
                 allowed.append("recall_worksheet_review")
             if payload.get("worksheet_submission_required") and images:
@@ -507,6 +507,16 @@ def general_tool_specs_for(
             continue
         if tid not in general_tools:
             general_tools.append(tid)
+    # Adults with web.search automatically unlock web.fetch even on older Admin snapshots.
+    if (
+        "web.search" in general_tools
+        and "web.fetch" in policy.base_tools
+        and "web.fetch" not in general_tools
+        and (fetch_spec := tools.get_spec("web.fetch")) is not None
+        and policy.role in fetch_spec.allowed_roles
+        and tools.get_handler(fetch_spec.handler_id) is not None
+    ):
+        general_tools.append("web.fetch")
     general_tool_specs = [
         {
             "id": tid,
@@ -537,6 +547,7 @@ def run_main_step(
     remaining_skill_budget: int | None = None,
     locked_skill: str | None = None,
     preloaded_images: list[str] | None = None,
+    retrieval_context: Any = None,
 ) -> MainAgentStep | ReadBatch:
     from app.application.agent_entry.role_policy import (
         evaluate_role_policy,
@@ -550,15 +561,20 @@ def run_main_step(
     catalog = executable_catalog(evaluate_role_policy(role=normalized_role), planner_allowed_skills(units))
     if locked_skill and locked_skill not in {item["id"] for item in catalog}:
         raise PermissionError("skill unavailable")
+    allow_read_tools = (
+        retrieval_context.budget.has_read_budget()
+        if retrieval_context is not None
+        else len(tool_results or []) < 2
+    )
     general_tools, general_tool_specs = general_tool_specs_for(
         normalized_role,
         keys=keys,
         configured_tools=unit.tools,
-        allow_tools=len(tool_results or []) < 2,
+        allow_tools=allow_read_tools,
     )
     # Native arithmetic is only advertised in a tool-capable planner pass.
     if tool_results is None or locked_skill not in (None, "edu.worksheet_review"):
-        general_tools = [tool for tool in general_tools if tool in {"web.search", "image.inspect_crop"}]
+        general_tools = [tool for tool in general_tools if tool in {"web.search", "web.fetch", "image.inspect_crop"}]
     general_tool_specs = [item for item in general_tool_specs if item["id"] in general_tools]
     payload: dict[str, Any] = {
         "actor_role": normalized_role,
@@ -570,6 +586,30 @@ def run_main_step(
         "general_tools": general_tools,
         "general_tool_specs": general_tool_specs,
     }
+    if retrieval_context is not None:
+        payload["retrieval_budget"] = retrieval_context.budget.snapshot()
+        if (
+            normalized_role != "ward"
+            and "web.fetch" in general_tools
+            and retrieval_context.budget.search_used > 0
+            and retrieval_context.budget.fetch_used == 0
+            and retrieval_context.budget.fetch_remaining > 0
+        ):
+            payload["retrieval_next_step"] = (
+                "已获取搜索候选列表，但尚未读取任何网页正文。"
+                "若用户请求包含试卷、真题、考试安排或详细资料，请先调用原生函数 web_fetch（可一次并发 2-4 个公开 url，"
+                "优先挑含完整试题/答案或时间表的页面）读取原文后再汇总交付。"
+            )
+    if normalized_role != "ward" and "web.fetch" in general_tools and not locked_skill:
+        from datetime import datetime, timezone
+
+        payload["current_date"] = datetime.now(timezone.utc).date().isoformat()
+        payload["deep_search_guidance"] = (
+            "当成人用户要求检索/盘点近期考试、联考、真题试卷、课标或公开教研资料时，务必执行多步深度检索而非单次浅搜（每次检索或抓取请直接调用原生函数 web_search / web_fetch，不要在 JSON 的 search 字段里塞扩展参数）：\n"
+            "1) 广度扇出：首次调用原生函数 web_search 时填 query_groups（3-5组多角度关键词，如全国大型联盟联考、多省一模/适应性考、含公开试题与答案的页面）+ time_range='month' + count=10；\n"
+            "2) 深度抓正文（关键）：拿到列表后，若尚未取得具体考试时间表或至少1份完整公开试题原文与答案，不要急着总结回复——先用原生函数 web_search（可用 allowed_domains 定向公开招考站如 gaokaozhitongche.com、zizzs.com、21cnjy.com）补充，再用原生函数 web_fetch 并发抓取 2-4 个最完整页面读取正文（若 has_more=true 可传 source_ref + offset 续读）；\n"
+            "3) 高质量交付：输出结构化清单表格（覆盖多省市/全国联盟、考试名称、时间、学科、真实URL）、关键考试时间表（若抓到）、至少1份可公开核实的完整试题样本（含题干要点、答案速查与知识点标签）；严禁编造链接或题目，对需登录/付费站点如实标注。"
+        )
     if normalized_role == "ward":
         # The shared output schema also serves adults. Make the student-only
         # requirements explicit on the model wire without changing adult calls.
@@ -653,7 +693,11 @@ def run_main_step(
         if len(step.calls) != 1 or step.calls[0].tool_id != "web_search":
             return step
         arguments = dict(step.calls[0].arguments)
-        policy = arguments.pop("teaching_policy")
+        policy = arguments.pop("teaching_policy", "standard")
+        if normalized_role != "ward":
+            from app.agent_runtime.read_batch import ReadCall
+
+            return ReadBatch((ReadCall(step.calls[0].id, "web.search", arguments),))
         step = MainAgentStep(action="call_read_tool", search=arguments, teaching_policy=policy)
     effective_policy = resolve_effective_teaching_policy(normalized_role, step.teaching_policy)
     if normalized_role == "ward" and effective_policy in {"homework", "pronunciation"}:

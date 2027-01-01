@@ -3,8 +3,7 @@ from .common import *
 router = APIRouter(tags=["device-ingestion"])
 
 @router.post("/wards/{ward_id}/devices/invite", status_code=201)
-def invite_device(ward_id: str, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id)
+def invite_device(ward_id: str, _ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     code = make_invite_code(db)
     device = Device(
         ward_id=ward_id, invite_code=code,
@@ -17,8 +16,7 @@ def invite_device(ward_id: str, principal: Principal = Depends(current_guardian)
 
 
 @router.get("/wards/{ward_id}/devices")
-def list_devices(ward_id: str, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id)
+def list_devices(ward_id: str, _ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     cutoff = now() - timedelta(seconds=settings.heartbeat_timeout_seconds)
     devices = db.query(Device).filter(Device.ward_id == ward_id, Device.gateway_erased.is_(False)).all()
     result = []

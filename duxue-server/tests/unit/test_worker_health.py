@@ -85,7 +85,9 @@ def test_production_rules_cover_both_queues_and_scheduled_work():
     queries = {rule["uid"]: rule["data"][0]["model"]["expr"] for rule in rules}
     assert "duxue_celery_queue_depth" in queries["duxue-celery-backlog"]
     assert "duxue_celery_queue_wait_milliseconds_sum" in queries["duxue-celery-wait"]
-    assert "mark_offline_devices" in queries["duxue-celery-schedule"]
+    assert "expire_study_sprints" in queries["duxue-celery-schedule"]
+    assert "duxue_agent_run_duration_milliseconds_bucket" in queries["duxue-agent-turn-p95-latency"]
+    assert "duxue-batch-fallback" not in queries
     assert 'celery_result="error"' in queries["duxue-celery-errors"]
     assert all('celery_environment="production"' in query
                for uid, query in queries.items() if uid.startswith("duxue-celery-"))

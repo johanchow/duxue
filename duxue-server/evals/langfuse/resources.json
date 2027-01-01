@@ -29,6 +29,10 @@
     {
       "id": "cmxpf273h08ggad0e213qf3tz",
       "name": "edu-agent-evolution"
+    },
+    {
+      "id": "cmyc5phsg05qzad0dnkq0t42y",
+      "name": "edu-deep-search"
     }
   ],
   "evaluators": [

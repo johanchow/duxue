@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:duxue_app/features/visual_block.dart';
+import 'package:duxue_app/shared/renderers/visual_block.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

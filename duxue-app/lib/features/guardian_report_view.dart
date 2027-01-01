@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/models.dart';
 import '../providers.dart';
-import '../shared/chat_markdown.dart';
+import '../shared/renderers/chat_markdown.dart';
 import 'evening_report_card.dart';
 
 DateTime guardianToday({DateTime? now}) {

@@ -15,6 +15,7 @@ from app.application.tools.atomic.operations import (
     handle_ward_context_read_summary,
 )
 from app.application.tools.atomic.search import handle_web_search
+from app.application.tools.atomic.web_fetch import handle_web_fetch
 from app.application.tools.catalog import bootstrap_tools
 from app.application.tools.workflows.courseware.handler import handle_courseware
 from app.application.tools.workflows.problem_solving.handler import (
@@ -76,6 +77,7 @@ def handlers():
         handle_problem_solving_solve_and_verify,
         handle_study_get_focus_state,
         handle_ward_context_read_summary,
+        handle_web_fetch,
         handle_web_search,
     )
 

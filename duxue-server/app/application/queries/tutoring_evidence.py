@@ -237,7 +237,8 @@ def evidence_image(db, ward_id, day, problem_id, message_id, index):
     if not source or key not in source.attachment_refs:
         raise missing
     try:
-        raw = storage.read_bytes(key)
+        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES, read_limited_object
+        raw = read_limited_object(storage, key, MAX_UPLOAD_IMAGE_BYTES)
     except Exception:  # noqa: BLE001 - provider errors may disclose the private object key.
         raise missing from None
     if "img_" + hashlib.sha256(raw).hexdigest()[:24] != item["ref"]:
