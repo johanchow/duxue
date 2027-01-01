@@ -570,8 +570,22 @@ def _with_repairs(solution, routes):
 
 
 def _finalize_backup(stem, primary, backup):
+    effective = backup
+    if (
+        backup.repair
+        and backup.repair["outcome"] in {"unavailable", "invalid_response"}
+        and backup.anchor_state == "contradicted"
+    ):
+        # Backup returned no usable candidate after primary was deterministically falsified;
+        # never emit the falsified primary's answers as surviving candidate answers.
+        effective = _ParsedRoute(
+            anchor_state=backup.anchor_state,
+            contradictions=backup.contradictions,
+            unknown_reasons=backup.unknown_reasons,
+            repair=backup.repair,
+        )
     result = _finalize_single_route(
-        stem=stem, parsed=backup,
+        stem=stem, parsed=effective,
         used_backup=not backup.repair or backup.repair["outcome"] not in {"budget", "disabled"},
         prior_contradictions=primary.contradictions if primary else (),
     )
