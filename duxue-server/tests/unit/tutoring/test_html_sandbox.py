@@ -327,3 +327,19 @@ def test_prerun_renders_repaired_js_latex_without_corrupted_commands():
     assert res.passed is True, f"unexpected errors: {res.errors}"
     for broken in ("ec{AC}", "imes", "heta", "dfrac", "cdot"):
         assert broken not in res.text_preview, f"found corrupted LaTeX token {broken!r} in {res.text_preview!r}"
+
+
+def test_offline_three_injects_safe_webgl_defaults_and_docs():
+    from app.infrastructure.media.html_sandbox import PRIMITIVE_DOCS
+
+    assert "preserveDrawingBuffer: true" in PRIMITIVE_DOCS["three"]
+    assert "touch-action: none" in PRIMITIVE_DOCS["three"]
+
+    assembled = assemble_sandbox_html(
+        "<!DOCTYPE html><html><head></head><body><div id='stage'></div></body></html>",
+        runtime_libs=("three",),
+    )
+    assert 'data-mathstage-lib="three"' in assembled
+    assert 'data-mathstage-lib="three-init"' in assembled
+    assert "preserveDrawingBuffer: true" in assembled
+    assert "touchAction = 'none'" in assembled

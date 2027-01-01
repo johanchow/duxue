@@ -8,7 +8,7 @@ from typing_extensions import Required, TypedDict
 from app.agent_runtime.tool_definition import tool
 
 SearchQuery = Annotated[str, Field(min_length=1, max_length=200)]
-SearchMode = Literal["web", "image"]
+SearchMode = Literal["web", "image", "video"]
 LearningPurpose = Annotated[str, Field(min_length=1, max_length=180)]
 TimeRange = Literal["any", "day", "week", "month", "year"]
 DomainItem = Annotated[str, Field(min_length=3, max_length=120)]
@@ -30,8 +30,9 @@ class WebSearchArgs(TypedDict, total=False):
     "web.search",
     domain="infrastructure",
     description=(
-        "只读联网检索公开网页资料（mode=web，支持多组关键词 query_groups、时效 time_range 与域名筛选）"
-        "或实拍图片（mode=image）；每条网页结果返回 source_ref，可交由 web.fetch 读取完整正文。"
+        "只读联网检索公开网页资料（mode=web，支持多组关键词 query_groups、时效 time_range 与域名筛选）、"
+        "实拍图片（mode=image）或教学/实操参考视频（mode=video，返回 video_ref、标题、来源域名与摘要）；"
+        "每条网页/视频结果返回 source_ref，网页可交由 web.fetch 读取完整正文。"
     ),
     timeout_ms=15000,
     roles=("teacher", "coach", "guardian", "ward"),

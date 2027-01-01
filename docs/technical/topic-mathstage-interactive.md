@@ -152,7 +152,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | `shell` + `kit` | **默认必选底座** | 离线统一交互壳（`window.MathStageShell`）与科学绘图/几何/时间轴底座（`window.MathStageKit`） |
 | `katex` | **默认活跃** | 数学公式与化学方程式（内置 `mhchem` 扩展 `\ce{...}`，并挂接 `window.katex.renderMathInElement` 兼容别名） |
-| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型 |
+| `three` | **活跃** | 立体几何、3D 截面、空间向量或 3D 分子/天体交互模型（注入层自动补齐 `preserveDrawingBuffer: true` 与 `touch-action: none` 安全默认） |
 | `arith` | **活跃** | 确定性算术竖式（`longDivision`/`verticalMul`/`verticalAddSub`）、分数条、数轴（唯一允许 `author-fast`） |
 | `physics` | **活跃** | 受力分析图、串并联电路、凸/凹透镜光路图 |
 | `chem` | **活跃** | 化学发生与集气装置、原子/离子结构、酸碱滴定 pH 曲线 |

@@ -278,6 +278,27 @@ def _validate_blocks(
                     "caption": str(block.get("caption") or "")[:200],
                 }
             )
+        elif kind == "video_ref":
+            from urllib.parse import urlparse
+
+            raw_url = str(block.get("source_url") or block.get("url") or "").strip()
+            parsed = urlparse(raw_url)
+            if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+                errors.append(f"第 {idx} 个参考视频块需要合法的 https 链接")
+                continue
+            title = str(block.get("title") or block.get("source_title") or "参考视频").strip()[:120]
+            domain = str(block.get("source_domain") or parsed.hostname or "").strip()[:120]
+            item: dict[str, Any] = {
+                "kind": "video_ref",
+                "title": title,
+                "source_url": raw_url[:2048],
+                "source_domain": domain,
+                "watch_guide": str(block.get("watch_guide") or "")[:400],
+                "caption": str(block.get("caption") or "")[:200],
+            }
+            if isinstance(block.get("video_ref"), str) and block["video_ref"].strip():
+                item["video_ref"] = block["video_ref"].strip()[:64]
+            valid.append(item)
         else:
             text = str(block.get("text") or block.get("content") or "").strip()
             if text:

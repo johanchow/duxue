@@ -22,6 +22,7 @@ def revision_anchors(blocks):
             "variant_question",
             "illustration",
             "photo",
+            "video_ref",
         }
         else None
         for key, block in zip(anchors, blocks, strict=True)

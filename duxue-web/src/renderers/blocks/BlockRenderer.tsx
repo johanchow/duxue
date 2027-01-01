@@ -137,6 +137,28 @@ export function BlockRenderer(props: Props) {
             )}
           </figure>
         );
+      case 'video_ref': {
+        const source = attribution(b.source_url);
+        return (
+          <div className="video-ref-block">
+            <p className="video-ref-title">
+              <strong>{b.title || pick('参考教学视频', 'Reference Video')}</strong>
+            </p>
+            {(b.watch_guide || b.caption) && (
+              <p className="video-ref-guide">{b.watch_guide || b.caption}</p>
+            )}
+            <p className="video-ref-source">
+              {source ? (
+                <a href={source.href} target="_blank" rel="noreferrer">
+                  {pick('前往观看', 'Watch video')} · {b.source_domain?.trim() || source.hostname} ↗
+                </a>
+              ) : (
+                <span>{pick('参考视频链接暂不可用', 'Video link unavailable')}</span>
+              )}
+            </p>
+          </div>
+        );
+      }
       case 'photo':
       case 'illustration':
       case 'image_asset': {

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/api/models/artifact_block.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xml/xml.dart';
@@ -84,6 +85,41 @@ class BlockRenderer extends StatelessWidget {
           load: loadPicture,
           open: openPicture,
           message: mediaMessage),
+      VideoRefBlock b =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.play_circle_outline, size: 20),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                b.title.isEmpty ? '参考教学视频' : b.title,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          ]),
+          if (b.watchGuide.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(b.watchGuide),
+            ),
+          if (b.hasValidUrl)
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: b.sourceUrl));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已复制参考视频链接')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.link),
+              label: Text(
+                '复制视频链接 · ${b.sourceDomain.isNotEmpty ? b.sourceDomain : Uri.parse(b.sourceUrl).host}',
+              ),
+            )
+          else
+            const Text('参考视频链接暂不可用'),
+        ]),
       AudioBlock b =>
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(b.title.isEmpty ? '朗读音频' : b.title),

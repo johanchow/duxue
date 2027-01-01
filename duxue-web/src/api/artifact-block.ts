@@ -8,6 +8,7 @@ export const blockKinds = [
   'variant_question',
   'diagram',
   'photo',
+  'video_ref',
   'illustration',
   'image_asset',
   'audio_asset',
@@ -45,6 +46,14 @@ export type ArtifactBlock = Common &
         source_title?: string;
         caption?: string;
         note?: string;
+      }
+    | {
+        kind: 'video_ref';
+        title?: string;
+        source_url?: string;
+        source_domain?: string;
+        watch_guide?: string;
+        caption?: string;
       }
     | {
         kind: 'audio_asset';
@@ -135,6 +144,16 @@ export function parseBlock(value: unknown): ArtifactBlock {
         title: text('title'),
         caption: text('caption'),
         mime_type: row.mime_type === 'audio/mpeg' ? 'audio/mpeg' : undefined,
+      };
+    case 'video_ref':
+      return {
+        ...common,
+        kind,
+        title: text('title'),
+        source_url: text('source_url'),
+        source_domain: text('source_domain'),
+        watch_guide: text('watch_guide'),
+        caption: text('caption'),
       };
     case 'photo':
     case 'illustration':

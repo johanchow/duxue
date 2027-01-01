@@ -254,3 +254,108 @@ def test_iqs_image_downloads_only_selected_photo_and_preserves_attribution(monke
 def test_image_download_rejects_local_destination():
     with pytest.raises(ValueError, match="non-public"):
         asyncio.run(learning_search._download_image("https://127.0.0.1/photo"))
+
+
+def test_video_search_prefers_default_video_domains_and_registers_video_ref(monkeypatch):
+    seen_payloads = []
+    httpx = learning_search.httpx
+
+    def dispatch(request):
+        assert request.url.path == "/search/unified"
+        payload = json.loads(request.content)
+        seen_payloads.append(payload)
+        return httpx.Response(
+            200,
+            json={
+                "pageItems": [
+                    {
+                        "title": "三阶魔方新手层先法完整演示",
+                        "link": "https://www.bilibili.com/video/BV1xx411c7mD",
+                        "snippet": "从底层十字到顶层归位，一步步演示手部手法。",
+                        "rerankScore": 0.92,
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        learning_search.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(dispatch), **kw),
+    )
+    monkeypatch.setattr(
+        learning_search,
+        "settings",
+        SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
+    )
+    tool = learning_search.LearningSearch()
+    res = tool.search(
+        {
+            "query": "三阶魔方 新手教程 视频",
+            "mode": "video",
+            "learning_purpose": "展示魔方还原手法",
+            "count": 3,
+        }
+    )
+    assert res["status"] == "found"
+    assert len(seen_payloads) == 1
+    assert "bilibili.com" in seen_payloads[0]["advancedParams"]["includeSites"]
+    item = res["results"][0]
+    assert item["media_type"] == "video"
+    assert item["source_domain"] == "www.bilibili.com"
+    assert item["source"] == "https://www.bilibili.com/video/BV1xx411c7mD"
+    source, title, domain = tool.video(item["video_ref"])
+    assert (source, title, domain) == (
+        "https://www.bilibili.com/video/BV1xx411c7mD",
+        "三阶魔方新手层先法完整演示",
+        "www.bilibili.com",
+    )
+
+
+def test_video_search_falls_back_to_open_web_when_default_domains_empty(monkeypatch):
+    seen_payloads = []
+    httpx = learning_search.httpx
+
+    def dispatch(request):
+        payload = json.loads(request.content)
+        seen_payloads.append(payload)
+        if payload["advancedParams"].get("includeSites"):
+            return httpx.Response(200, json={"pageItems": []})
+        return httpx.Response(
+            200,
+            json={
+                "pageItems": [
+                    {
+                        "title": "火箭多级分离实拍科普视频",
+                        "link": "https://video.example.edu/rocket-staging",
+                        "snippet": "展示三级火箭助推器分离过程。",
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        learning_search.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(dispatch), **kw),
+    )
+    monkeypatch.setattr(
+        learning_search,
+        "settings",
+        SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
+    )
+    tool = learning_search.LearningSearch()
+    res = tool.search(
+        {
+            "query": "火箭多级分离实拍",
+            "mode": "video",
+            "learning_purpose": "直观观看火箭分级过程",
+        }
+    )
+    assert res["status"] == "found"
+    assert len(seen_payloads) == 2
+    assert "includeSites" in seen_payloads[0]["advancedParams"]
+    assert "includeSites" not in seen_payloads[1]["advancedParams"]
+    assert res["results"][0]["source_domain"] == "video.example.edu"

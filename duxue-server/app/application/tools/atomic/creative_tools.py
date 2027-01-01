@@ -232,6 +232,20 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             title = html.escape(str(block.get("title") or "朗读音频"))
             caption = html.escape(str(block.get("caption") or ""))
             parts.append(f"<section><strong>{title}</strong><p>{caption}</p></section>")
+        elif kind == "video_ref":
+            title = html.escape(str(block.get("title") or "参考视频"))
+            src_url = html.escape(str(block.get("source_url") or ""), quote=True)
+            domain = html.escape(str(block.get("source_domain") or ""))
+            guide = html.escape(str(block.get("watch_guide") or block.get("caption") or ""))
+            link_html = (
+                f"<p><a href='{src_url}'>{domain or src_url}</a></p>"
+                if src_url.startswith("https://")
+                else ""
+            )
+            guide_html = f"<p>{guide}</p>" if guide else ""
+            parts.append(
+                f"<section class='card'><strong>参考视频：{title}</strong>{guide_html}{link_html}</section>"
+            )
         elif kind in {"illustration", "photo", "image_asset"}:
             data_url = str(block.get("data_url") or "")
             caption = str(block.get("caption") or "")

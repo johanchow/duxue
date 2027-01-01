@@ -126,7 +126,8 @@ PRIMITIVE_DOCS: dict[str, str] = {
     ),
     "three": (
         "3D 引擎 `three`（在 runtime_libs 声明 `\"three\"` 后自动挂载为全局 `window.THREE`）：\n"
-        "用于立体几何、截面与空间旋转交互演示，须在 canvas 内支持拖拽旋转与视角重置。"
+        "用于立体几何、截面与空间旋转交互演示，须在 canvas 内设置 `touch-action: none` 并支持 Pointer Events 拖拽旋转与视角重置；"
+        "初始化渲染器时必须开启 `new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })` 以便沙箱与连环图稳定采样。"
     ),
 }
 
@@ -604,9 +605,34 @@ def _offline_katex_head_block() -> str:
     return "\n".join(parts)
 
 
+_THREE_SAFE_DEFAULTS_INIT = """
+(function(){
+  if (!window.THREE || typeof window.THREE.WebGLRenderer !== 'function' || window.THREE.__dxPatched) return;
+  var Orig = window.THREE.WebGLRenderer;
+  function PatchedWebGLRenderer(params) {
+    var opts = params && typeof params === 'object' ? Object.assign({ preserveDrawingBuffer: true }, params) : { preserveDrawingBuffer: true };
+    var instance = new Orig(opts);
+    if (instance && instance.domElement && instance.domElement.style && !instance.domElement.style.touchAction) {
+      instance.domElement.style.touchAction = 'none';
+    }
+    return instance;
+  }
+  PatchedWebGLRenderer.prototype = Orig.prototype;
+  Object.setPrototypeOf(PatchedWebGLRenderer, Orig);
+  window.THREE.WebGLRenderer = PatchedWebGLRenderer;
+  window.THREE.__dxPatched = true;
+})();
+""".strip()
+
+
 def _offline_three_head_block() -> str:
     js = _load_vendor_text("three.min.js")
-    return f'<script data-mathstage-lib="three">{js}</script>'
+    return "\n".join(
+        [
+            f'<script data-mathstage-lib="three">{js}</script>',
+            f'<script data-mathstage-lib="three-init">{_THREE_SAFE_DEFAULTS_INIT}</script>',
+        ]
+    )
 
 
 def _offline_jsxgraph_head_block() -> str:

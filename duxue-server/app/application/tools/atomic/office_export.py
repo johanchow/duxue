@@ -487,6 +487,22 @@ def compile_artifact_pptx(
                 fp.font.size = Pt(12)
                 fp.font.color.rgb = muted
 
+        elif kind == "video_ref":
+            slide = prs.slides.add_slide(blank_layout)
+            v_title = str(block.get("title") or f"参考视频 {index}")
+            _add_header(slide, f"参考视频：{v_title}")
+            guide = str(block.get("watch_guide") or block.get("caption") or "").strip()
+            src_url = str(block.get("source_url") or "").strip()
+            domain = str(block.get("source_domain") or "").strip()
+            body_lines = []
+            if guide:
+                body_lines.append(f"导看要点：{guide}")
+            if domain:
+                body_lines.append(f"来源：{domain}")
+            if src_url:
+                body_lines.append(f"视频链接：{src_url}")
+            _add_body_lines(slide, "\n".join(body_lines) or v_title, top_in=1.6, font_pt=17)
+
         elif kind == "diagram":
             slide = prs.slides.add_slide(blank_layout)
             caption = str(block.get("caption") or block.get("title") or f"结构图 {index}")
@@ -613,6 +629,21 @@ def compile_artifact_docx(
                     f"来源：{src_title}" + (f"（{src_url}）" if src_url else "")
                 )
                 p_src.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        elif kind == "video_ref":
+            v_title = str(block.get("title") or f"参考视频 {index}")
+            p_vt = doc.add_paragraph()
+            r_vt = p_vt.add_run(f"参考视频：{v_title}")
+            r_vt.bold = True
+            guide = str(block.get("watch_guide") or block.get("caption") or "").strip()
+            if guide:
+                doc.add_paragraph(f"导看要点：{guide}")
+            src_url = str(block.get("source_url") or "").strip()
+            domain = str(block.get("source_domain") or "").strip()
+            if src_url or domain:
+                doc.add_paragraph(
+                    f"来源：{domain}" + (f"（{src_url}）" if src_url else "")
+                )
 
         elif kind == "diagram":
             caption = str(block.get("caption") or block.get("title") or f"结构图 {index}")

@@ -56,6 +56,15 @@ sealed class ArtifactBlock {
       case 'illustration':
         return PictureBlock(heading, field('data_url'), field('caption'),
             field('source_title'), field('note'));
+      case 'video_ref':
+        return VideoRefBlock(
+            heading,
+            field('title'),
+            field('source_url'),
+            field('source_domain'),
+            field('watch_guide').isNotEmpty
+                ? field('watch_guide')
+                : field('caption'));
       default:
         return UnknownBlock(heading);
     }
@@ -99,6 +108,20 @@ class PictureBlock extends ArtifactBlock {
   const PictureBlock(
       super.heading, this.url, this.caption, this.credit, this.note);
   final String url, caption, credit, note;
+}
+
+class VideoRefBlock extends ArtifactBlock {
+  const VideoRefBlock(
+      super.heading, this.title, this.sourceUrl, this.sourceDomain, this.watchGuide);
+  final String title, sourceUrl, sourceDomain, watchGuide;
+
+  bool get hasValidUrl {
+    final uri = Uri.tryParse(sourceUrl);
+    return uri != null &&
+        sourceUrl.startsWith('https://') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+  }
 }
 
 class AudioBlock extends ArtifactBlock {

@@ -28,6 +28,14 @@ _TIME_RANGE_MAP = {
     "year": "OneYear",
 }
 
+_DEFAULT_VIDEO_DOMAINS: tuple[str, ...] = (
+    "bilibili.com",
+    "basic.smartedu.cn",
+    "kepuchina.cn",
+    "khanacademy.org",
+    "cctv.com",
+)
+
 _SEARCH_INPUT_SCHEMA = handle_web_search.tool_spec["input_schema"]
 
 
@@ -122,10 +130,10 @@ def _build_iqs_params(
         "advancedParams": adv,
         "engineType": "MultimodalSpeed" if mode == "image" else engine_type,
     }
-    if mode == "web":
+    if mode in {"web", "video"}:
         if time_range and time_range in _TIME_RANGE_MAP:
             params["timeRange"] = _TIME_RANGE_MAP[time_range]
-        if rich_contents:
+        if rich_contents and mode == "web":
             params["contents"] = {
                 "mainText": True,
                 "markdownText": True,
@@ -153,6 +161,7 @@ class LearningSearch:
         self.exclude_review_time = False
         self.photos: dict[str, tuple[str, str, str]] = {}
         self.photo_groups: dict[str, list[str]] = {}
+        self.videos: dict[str, tuple[str, str, str]] = {}
         self.cached: dict[str, tuple[str, str, bytes]] = {}
         self.failed_photos: set[str] = set()
 
@@ -189,8 +198,12 @@ class LearningSearch:
         if not settings.iqs_api_key:
             return {"status": "unavailable"}
 
+        effective_allowed_domains = allowed_domains
+        if mode == "video" and not allowed_domains and not blocked_domains:
+            effective_allowed_domains = list(_DEFAULT_VIDEO_DOMAINS)
+
         raw_groups = [q.strip() for q in (args.get("query_groups") or ()) if isinstance(q, str) and q.strip()]
-        queries = raw_groups if (raw_groups and mode == "web") else [args["query"].strip()]
+        queries = raw_groups if (raw_groups and mode in {"web", "video"}) else [args["query"].strip()]
         # Deduplicate queries preserving order
         dedup_queries: list[str] = []
         for q in queries:
@@ -222,7 +235,7 @@ class LearningSearch:
         rich_contents = self.retrieval_context is not None and mode == "web"
         time_range = args.get("time_range")
 
-        async def _run_batch() -> tuple[list[list[dict[str, Any]]], bool]:
+        async def _run_batch(domains: list[str] | None) -> tuple[list[list[dict[str, Any]]], bool]:
             tasks = [
                 _fetch(
                     mode,
@@ -232,7 +245,7 @@ class LearningSearch:
                         count=per_query_count,
                         engine_type=engine_type,
                         time_range=time_range,
-                        allowed_domains=allowed_domains,
+                        allowed_domains=domains,
                         blocked_domains=blocked_domains,
                         rich_contents=rich_contents,
                     ),
@@ -253,7 +266,20 @@ class LearningSearch:
             return rows_list, had_error
 
         try:
-            row_batches, had_partial_error = asyncio.run(asyncio.wait_for(_run_batch(), remaining))
+            row_batches, had_partial_error = asyncio.run(
+                asyncio.wait_for(_run_batch(effective_allowed_domains), remaining)
+            )
+            if (
+                mode == "video"
+                and not allowed_domains
+                and effective_allowed_domains
+                and not any(batch for batch in row_batches)
+            ):
+                fallback_remaining = max(0.5, remaining - (time.monotonic() - now))
+                if fallback_remaining >= 0.8:
+                    row_batches, had_partial_error = asyncio.run(
+                        asyncio.wait_for(_run_batch(None), fallback_remaining)
+                    )
         except (TimeoutError, httpx.TimeoutException):
             return {"status": "timeout"}
         except (httpx.HTTPError, ValueError):
@@ -295,13 +321,21 @@ class LearningSearch:
                     ref = hashlib.sha256((source + url).encode()).hexdigest()[:24]
                     self.photos[ref] = (url, source, title)
                     item["photo_ref"] = ref
-                elif self.retrieval_context is not None:
-                    rec = self.retrieval_context.register_search_hit(
-                        url=source, title=title, published_time=pub, excerpt=rich_text[:8000]
-                    )
-                    item["source_ref"] = rec.source_ref
-                    if len(rich_text) >= 1200:
-                        item["has_rich_text"] = True
+                else:
+                    if mode == "video":
+                        domain = page.host
+                        vref = hashlib.sha256(source.encode()).hexdigest()[:24]
+                        self.videos[vref] = (source, title, domain)
+                        item["video_ref"] = vref
+                        item["source_domain"] = domain
+                        item["media_type"] = "video"
+                    if self.retrieval_context is not None:
+                        rec = self.retrieval_context.register_search_hit(
+                            url=source, title=title, published_time=pub, excerpt=rich_text[:8000]
+                        )
+                        item["source_ref"] = rec.source_ref
+                        if mode == "web" and len(rich_text) >= 1200:
+                            item["has_rich_text"] = True
 
                 hit_counts[norm] = hit_counts.get(norm, 0) + 1
                 prev = merged.get(norm)
@@ -349,3 +383,8 @@ class LearningSearch:
                 raise ValueError("thumbnail unavailable") from error
             self.cached[ref] = (source, title, data)
         return self.cached[ref]
+
+    def video(self, ref: str) -> tuple[str, str, str]:
+        if not isinstance(ref, str) or ref not in self.videos:
+            raise ValueError("unknown video_ref")
+        return self.videos[ref]

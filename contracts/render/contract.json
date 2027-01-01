@@ -3,7 +3,7 @@
   "artifact_types": ["interactive_courseware", "grading_report", "lesson_pack", "creative_work"],
   "container_kinds": ["block_doc", "interactive_stage"],
   "doc_layout_modes": ["scroll", "paged", "print"],
-  "artifact_blocks": ["teaching_notes", "variant_question", "grading_item", "diagram", "markdown", "photo", "illustration", "image_asset", "audio_asset"],
+  "artifact_blocks": ["teaching_notes", "variant_question", "grading_item", "diagram", "markdown", "photo", "video_ref", "illustration", "image_asset", "audio_asset"],
   "reference_blocks": ["stage_ref"],
   "block_samples": {
     "audio": {
@@ -23,7 +23,14 @@
       "kind": "stage_ref",
       "artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff",
       "version": 1,
-      "stage_summary": {"artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff", "version": 1, "available": false}
+      "stage_summary": {"artifact_id": "674a08be-4a0e-49cc-93f2-3c11569571ff", "version": 1, "title": "椭圆动态演示", "available": false}
+    },
+    "video": {
+      "kind": "video_ref",
+      "title": "三阶魔方新手层先法教学",
+      "source_url": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "source_domain": "www.bilibili.com",
+      "watch_guide": "重点观察底层十字与右手上勾下回手法的方向。"
     }
   },
   "grading_statuses": ["correct", "partial", "incorrect", "needs_manual_review", "verified", "not_applicable"],
