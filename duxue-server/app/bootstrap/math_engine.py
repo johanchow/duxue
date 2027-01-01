@@ -25,4 +25,4 @@ def math_engine():
 def tutoring_workflow(db):
     from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 
-    return TutoringWorkflow(db, math_engine=math_engine())
+    return TutoringWorkflow(db, math_engine=math_engine(), release_db_before_model=True)

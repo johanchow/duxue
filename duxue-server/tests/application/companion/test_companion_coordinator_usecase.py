@@ -495,6 +495,11 @@ def test_companion_message_image_requires_owned_visible_attachment(db, monkeypat
             assert object_key == key
             return b"image-bytes"
 
+        def read_limited(self, object_key, maximum):
+            data = self.read_bytes(object_key)
+            assert len(data) <= maximum
+            return data
+
     monkeypatch.setattr("app.api.v1.companion.storage", FakeStorage())
     response = companion_message_image(message.id, 0, Principal(role="ward", user_id=ward.id), db)
     assert response.body == b"image-bytes"

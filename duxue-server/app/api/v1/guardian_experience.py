@@ -534,7 +534,6 @@ def execute_turn(
             raise HTTPException(429, {"code": "mentor_rate_limited"}) from error
 
     if "text/event-stream" in request.headers.get("accept", ""):
-        db.rollback()
         mentor = body.mode == "guardian_explain"
         return stream_reply(
             invoke,
@@ -542,7 +541,6 @@ def execute_turn(
             stages=_MENTOR_STAGES if mentor else GUIDE_STAGES,
             error_code="mentor_error" if mentor else "experience_error",
         )
-    db.rollback()
     return invoke()
 
 

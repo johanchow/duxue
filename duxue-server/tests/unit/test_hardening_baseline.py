@@ -101,3 +101,59 @@ def test_db_pool_defaults_and_timeout():
     assert opts["max_overflow"] == cfg.db_max_overflow
     assert opts["pool_timeout"] >= 10
 
+
+def test_tutoring_workflow_releases_db_transaction_before_model_call(db, monkeypatch):
+    from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
+    from app.infrastructure.persistence.models import Ward
+
+    # Start an active read-only transaction on `db`.
+    db.query(Ward).count()
+    assert db.in_transaction() is True
+
+    observed_in_tx: list[bool] = []
+
+    def fake_run_tutor_turn(*_args, **_kwargs):
+        observed_in_tx.append(db.in_transaction())
+        return None
+
+    monkeypatch.setattr(
+        "app.application.services.tutoring.tutoring_workflow.run_tutor_turn",
+        fake_run_tutor_turn,
+    )
+    wf = TutoringWorkflow(
+        db, turn_model=object(), leak_judge=object(), release_db_before_model=True
+    )
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [False]
+
+    # When dirty objects exist, _run_model must NOT prematurely commit them.
+    ward = Ward(display_name="uncommitted")
+    db.add(ward)
+    observed_in_tx.clear()
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [True]
+    assert ward in db.new
+    db.rollback()
+
+
+def test_image_data_url_enforces_size_limit(tmp_path, monkeypatch):
+    from app.bootstrap import settings as settings_module
+    from app.infrastructure.storage import image_data, object_storage
+
+    monkeypatch.setattr(settings_module, "settings", settings_module.Settings(
+        database_url="sqlite:///:memory:",
+        secret_key="test-secret",
+        redis_url="redis://127.0.0.1:6379/0",
+        app_env="test",
+        upload_dir=tmp_path,
+    ))
+    store = LocalStorage()
+    store.write_uploaded("ward/1/too-big.jpg", b"x" * 64)
+    monkeypatch.setattr(image_data, "storage", store)
+    monkeypatch.setattr(image_data, "MAX_UPLOAD_IMAGE_BYTES", 32)
+    image_data.clear_data_url_cache()
+    with pytest.raises(HTTPException) as exc:
+        image_data.data_url("ward/1/too-big.jpg")
+    assert exc.value.status_code == 413
+
+

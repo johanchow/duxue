@@ -95,12 +95,14 @@ class TutoringWorkflow:
         blueprint_planner=None,
         dossier_enqueue_fn: Callable[..., None] | None = None,
         first_turn_solve_budget_seconds: float | None = None,
+        release_db_before_model: bool = False,
     ):
         import os
 
         self.math_engine = math_engine
         self.blueprint_planner = blueprint_planner
         self.dossier_enqueue_fn = dossier_enqueue_fn
+        self.release_db_before_model = release_db_before_model
         self.first_turn_solve_budget_seconds = (
             first_turn_solve_budget_seconds
             if first_turn_solve_budget_seconds is not None
@@ -283,7 +285,11 @@ class TutoringWorkflow:
             if session.ward_id != ward_id:
                 raise HTTPException(403, "study session does not belong to Ward")
             return session
-        StudyDay(self.db).release_unfinished_tasks(ward_id, local_day())
+        released = StudyDay(self.db).release_unfinished_tasks(ward_id, local_day())
+        if released and self.release_db_before_model:
+            # Cross-day stale-session cleanup is independent of this turn; commit it
+            # separately so the subsequent read transaction stays clean and releasable.
+            self.db.commit()
         return (
             self.db.query(StudySession)
             .filter(StudySession.ward_id == ward_id, StudySession.status.in_(("active", "paused")))
@@ -350,6 +356,14 @@ class TutoringWorkflow:
     @traced_agent_node("tutoring.model_loop")
     def _run_model(self, envelope, instruction, window, images, tools: TutorToolbox, **checks) -> TurnResult | None:
         """有界循环、出口检查与泄露后的一次重试由 tutor_loop 提供（评测共用）。"""
+        # Release clean read-only transactions before multi-second LLM calls so
+        # pooled connections are returned without ever prematurely committing writes.
+        if (
+            self.release_db_before_model
+            and self.db.in_transaction()
+            and not (self.db.new or self.db.dirty or self.db.deleted)
+        ):
+            self.db.rollback()
         try:
             model = self._model()
         except Exception as error:  # noqa: BLE001 - model setup failures use the safe fallback
@@ -530,6 +544,17 @@ class _TutoringTurn:
         self.hint_index = None
         self.attempted = False
         self.evidence_problem_id = None
+        self._stale_problem_ids: list[str] = []
+
+    def _abandon_stale_problems(self) -> None:
+        if not self._stale_problem_ids:
+            return
+        (
+            self.owner.db.query(TutoringProblem)
+            .filter(TutoringProblem.id.in_(self._stale_problem_ids))
+            .update({TutoringProblem.status: "abandoned"}, synchronize_session="fetch")
+        )
+        self._stale_problem_ids = []
 
     def load(self):
         self.turn = self.invocation.turn
@@ -581,22 +606,29 @@ class _TutoringTurn:
 
         self.content = self.turn.get("content", "")
         self.student_content = self.turn.get("student_content", self.content)
+        self._stale_problem_ids = []
         if (
             self.tutor is not None
             and not self.invocation.resume_from_checkpoint
             and not self.invocation.context_refs
             and not self.turn.get("study_session_id")
         ):
-            for stale_problem in (
-                self.owner.db.query(TutoringProblem)
-                .filter(
-                    TutoringProblem.tutoring_session_id == self.tutor.id,
-                    TutoringProblem.status.in_(sorted(PROTECTED_STATUSES)),
+            self._stale_problem_ids = [
+                row.id
+                for row in (
+                    self.owner.db.query(TutoringProblem.id)
+                    .filter(
+                        TutoringProblem.tutoring_session_id == self.tutor.id,
+                        TutoringProblem.status.in_(sorted(PROTECTED_STATUSES)),
+                    )
+                    .all()
                 )
-                .all()
-            ):
-                stale_problem.status = "abandoned"
-        self.problem_row = self.owner._open_problem(self.tutor) if self.tutor is not None else None
+            ]
+        self.problem_row = (
+            None
+            if self._stale_problem_ids
+            else (self.owner._open_problem(self.tutor) if self.tutor is not None else None)
+        )
         self.problem_status = self.problem_row.status if self.problem_row else None
         self.permit = TutorPermitPolicy.permit(_state(self.problem_row))
         if self.turn.get("teaching_policy") == "homework":
@@ -608,6 +640,7 @@ class _TutoringTurn:
         return "confirmed" if self.directive == "understood" else "question"
 
     def blocked_input(self):
+        self._abandon_stale_problems()
         self.session, self.tutor = self.owner._ensure_tutor(self.invocation.ward_id, self.session, self.tutor, self.content)
         self.refs = [f"tutoring_session:{self.tutor.id}"]
         self.owner._ward_message(self.tutor, self.content)
@@ -617,6 +650,7 @@ class _TutoringTurn:
         )
 
     def understood(self):
+        self._abandon_stale_problems()
         self.session, self.tutor = self.owner._ensure_tutor(self.invocation.ward_id, self.session, self.tutor, self.content)
         self.ward_msg = self.owner._ward_message(self.tutor, self.content)
         publish_learning_fact(
@@ -870,6 +904,7 @@ class _TutoringTurn:
         )
 
     def open_messages(self):
+        self._abandon_stale_problems()
         self.session, self.tutor = self.owner._ensure_tutor(self.invocation.ward_id, self.session, self.tutor, self.student_content)
         self.refs = [f"tutoring_session:{self.tutor.id}"]
         self.ward_msg = self.owner._ward_message(self.tutor, self.student_content)

@@ -2,7 +2,7 @@ name: Build Admin (CN)
 on:
   push:
     branches: [main]
-    paths: ['duxue-admin/**', 'duxue-server/app/**', 'duxue-server/agent_specs/**', 'duxue-server/requirements.txt', '.github/workflows/admin-deploy.yml', '.github/workflows/admin-ci.yml', '.github/workflows/cn-managed-build.yml', 'scripts/cn-managed-build.sh']
+    paths: ['duxue-admin/**', 'duxue-server/app/**', 'duxue-server/agent_specs/**', 'duxue-server/requirements.txt', 'duxue-server/requirements.lock', '.github/workflows/admin-deploy.yml', '.github/workflows/admin-ci.yml', '.github/workflows/cn-managed-build.yml', 'scripts/cn-managed-build.sh']
   workflow_dispatch:
 
 permissions:

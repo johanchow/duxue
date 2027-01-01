@@ -10,8 +10,7 @@ from .common import _report
 router = APIRouter(tags=["evaluation"])
 
 @router.get("/reports/daily")
-def daily_report(ward_id: str, report_date: date = Query(alias="date"), principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id)
+def daily_report(ward_id: str, report_date: date = Query(alias="date"), _ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     row = db.query(Report).filter(Report.ward_id == ward_id, Report.report_date == report_date).one_or_none()
     if row is None:
         start, end = utc_bounds(report_date)
@@ -21,8 +20,7 @@ def daily_report(ward_id: str, report_date: date = Query(alias="date"), principa
 
 
 @router.get("/reports/weekly-trend")
-def weekly_trend(ward_id: str, end_date: date | None = None, principal: Principal = Depends(current_guardian), db: Session = Depends(get_db)):
-    owned_ward(db, principal.user_id, ward_id)
+def weekly_trend(ward_id: str, end_date: date | None = None, _ward: Ward = Depends(require_owned_ward), db: Session = Depends(get_db)):
     end_date = end_date or date.today()
     start_date = end_date - timedelta(days=6)
     rows = db.query(Report).filter(Report.ward_id == ward_id, Report.report_date >= start_date, Report.report_date <= end_date).all()
