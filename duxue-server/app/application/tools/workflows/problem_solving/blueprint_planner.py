@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 from typing import Protocol
 
+from pydantic import ValidationError
+
 from app.application.ports.math_engine import MathEnginePort, MathInput
 from app.contexts.tutoring.domain.blueprint import (
     Approach,
@@ -92,11 +94,22 @@ def verify_milestone_anchor_detail(engine: MathEnginePort | None, raw_ms: dict) 
         return {
             "status": "unknown",
             "strength": strength,
-            "reason": "engine_or_verify_request_missing",
+            "reason": "engine_missing" if engine is None else "verify_request_missing",
+            "invalid_fields": [] if engine is None else ["verify_request"],
             "engine_result": None,
         }
     try:
         req = MathInput.model_validate(verify_req)
+    except ValidationError as exc:
+        return {
+            "status": "unknown", "strength": strength, "reason": "invalid_verify_request",
+            "engine_result": None,
+            "invalid_fields": [
+                ".".join(map(str, error["loc"]))[:96]
+                for error in exc.errors(include_input=False, include_url=False)[:8]
+            ],
+        }
+    try:
         res = engine.execute(req)
     except Exception as exc:  # noqa: BLE001
         return {
@@ -110,6 +123,7 @@ def verify_milestone_anchor_detail(engine: MathEnginePort | None, raw_ms: dict) 
             "status": "unknown",
             "strength": strength,
             "reason": res.error_code or ("conditional_result" if res.conditions else res.status),
+            "invalid_fields": ["args"] if res.error_code == "invalid_input" and not res.conditions else [],
             "engine_result": res.result,
         }
     if res.checked_scope == "equivalence":
@@ -140,6 +154,7 @@ def verify_milestone_anchor_detail(engine: MathEnginePort | None, raw_ms: dict) 
             "status": "unknown",
             "strength": strength,
             "reason": "missing_result_or_canonical_target",
+            "invalid_fields": ["canonical_target"] if res.result is not None else [],
             "engine_result": res.result,
         }
     target_str = canonical.strip()

@@ -21,4 +21,4 @@ def current_solver_version():
     if not units:
         return "dossier.v1"
     data = json.dumps([units, policy.model_dump() if policy else None], sort_keys=True)
-    return "rigor.v1." + sha256(data.encode()).hexdigest()[:32]
+    return "rigor.v2." + sha256(data.encode()).hexdigest()[:32]

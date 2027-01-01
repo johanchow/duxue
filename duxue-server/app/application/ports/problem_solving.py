@@ -12,9 +12,9 @@ from unicodedata import normalize
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
-from app.application.queries.subject_context import context_fields
 from app.application.ports.image_inspection import CropBox
 from app.application.ports.math_engine import ScienceOp
+from app.application.queries.subject_context import context_fields
 from app.contexts.problem_solving.domain.distance_evidence import (
     DistanceKind,
     Symbol,
@@ -685,10 +685,16 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
             )
         if feedback:
             payload["contradiction_feedback"] = feedback
+            payload["route_instructions"] += (
+                "仅针对本路反馈从原题重新推导，返回完整解。contradictions 表示已证伪，"
+                "invalid_requests 只表示验算参数无效，不代表结论错误。保留所有可计算步骤的解法 ID、"
+                "步骤 ID 与 check_kind，补全 verify_request 和 canonical_target，不能删除或改成概念步骤。"
+            )
         return self._invoke(
             payload,
             images,
             use_backup_model=route_hint in {"T1_backup", "T2_alternative"},
+            retry_on_timeout=not feedback,
         )
 
 

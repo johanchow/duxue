@@ -421,3 +421,5 @@
 - 2027-01-01　[全学科核验 P0](../../docs/technical/topic-subject-rigor.md) 在测试草稿 rev4（6edf0324）跑通隔离 Redis、Celery solving 与真实模型。双路同答时仍要检查每路存疑标记、题号覆盖和未决锚点，成人批改不得自行提升档案置信度，见[裁决规则](../../docs/technical/domain-problem-solving.md#43-置信度判定)。实模曾给出算子不支持的 op 和字符串符号表，需对照 unknown_reasons 区分格式错误与无法证明。17 条泄题样本均为 proposed，不能代替教师金标或跨学科效果评估。
 
 - 2027-01-01　[全学科核验 P1–P2 操作与边界](../../docs/technical/topic-subject-rigor.md#63-代码入口与离线验收边界)。流式回复必须在实际执行回调内绑定教学上下文，提前在返回流对象时绑定会丢失。图题进入题库复用前必须独立复读，不能采信首次转写自带的 verified 标记。成人标错按当前会话代次过滤，严禁自动转为金标。后续仅离线回归，无新增实模结果。
+
+- 2027-01-01　[求解反馈与重验](../../docs/technical/domain-problem-solving.md#可执行核验与路内反馈) 的关键边界是按错误来源区分请求校验失败与执行器异常。T2 在原并发分支中完成修正，汇合时只读取按时返回的分支。测试覆盖删除核验步骤、错误参数、引擎不可用、预算耗尽和反馈隔离，见 [test_blueprint_steps.py](../../duxue-server/tests/unit/problem_solving/test_blueprint_steps.py)。仅运行离线测试。
