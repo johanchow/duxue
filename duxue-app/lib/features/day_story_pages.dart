@@ -1,6 +1,7 @@
 import '../core/live_talk.dart';
 import 'live_talk_page.dart';
 import 'artifact/ward_stage_page.dart';
+import 'artifact/interactive_stage.dart' show StageReply;
 import 'material_picker.dart';
 import 'learning_contribution.dart';
 import '../shared/chat_image_source.dart';
@@ -1491,10 +1492,23 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
-  Future<void> _askStage(String thread, String question, Map<String,dynamic>? observation) async {
-    if (!mounted || thread != companionThreadId || _chatBusy) return;
-    Navigator.of(context).pop();
-    await _submitPlanInput(question, attachmentKeys: const [], fromStage: true, stageObservation: observation);
+  Future<StageReply?> _askStage(String thread, String question, Map<String,dynamic>? observation) async {
+    if (!mounted || thread != companionThreadId || _chatBusy) return null;
+    final command = _newCommandId();
+    await _submitPlanInput(question, commandId: command, attachmentKeys: const [],
+        fromStage: true, stageObservation: observation);
+    if (!mounted || thread != companionThreadId) return null;
+    for (final line in planMessages.reversed) {
+      if (line.commandId != command || line.label == '我' || line.threadId != thread) continue;
+      return StageReply(line.content, autoRead: _autoRead,
+          read: line.readable ? () async {
+            if (mounted && thread == companionThreadId && planMessages.contains(line)) {
+              await _readReply(line);
+            }
+          } : null,
+          stop: _stopSpeech);
+    }
+    return const StageReply('暂时没有可显示的回答，请回原对话查看。');
   }
 
   Future<void> _submitPlanInput(String text,
@@ -1538,7 +1552,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       if (identical(selected, _selections)) _selections = const [];
       _photoCommandId = result['command_id'] as String?;
       _photoLatency = photoTimer;
-      await _applyPlanTurnResult(result, speechGeneration: speechGeneration, timing: timing);
+      await _applyPlanTurnResult(result, speechGeneration: speechGeneration, timing: timing, fromStage: fromStage);
     } catch (error) {
       timing.fail(error);
       if (!mounted || generation != _chatGeneration) return;
@@ -1617,7 +1631,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
-  Future<void> _applyPlanTurnResult(Map<String, dynamic> result, {required int speechGeneration, ConversationTurn? timing}) async {
+  Future<void> _applyPlanTurnResult(Map<String, dynamic> result, {required int speechGeneration, ConversationTurn? timing, bool fromStage = false}) async {
     final generation = _chatGeneration;
     final interaction =
         Map<String, dynamic>.from(result['interaction'] as Map? ?? const {});
@@ -1664,7 +1678,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       }
     });
     await _refreshTranscript(completesReply: true, timing: timing);
-    if (!mounted || !sprintForeground || !_autoRead || tab != 0 || !chatOpen ||
+    if (fromStage || !mounted || !sprintForeground || !_autoRead || tab != 0 || !chatOpen ||
         generation != _chatGeneration || speechGeneration != _speechGeneration) {
       return;
     }
@@ -1776,8 +1790,12 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
               if (message.interactionRef?['artifact_type'] == 'interactive_courseware' &&
                   message.interactionRef?['version'] is int)
                 OutlinedButton.icon(icon: const Icon(Icons.explore), label: const Text('打开互动探索'),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                    WardStagePage(id: id, threadId: companionThreadId, onAsk: _askStage))))
+                  onPressed: () async {
+                    await _stopSpeech();
+                    if (!mounted) return;
+                    Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                      WardStagePage(id: id, threadId: companionThreadId, onAsk: _askStage)));
+                  })
               else
               OutlinedButton.icon(icon: const Icon(Icons.menu_book), label: const Text('打开绘本'),
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WardStoryPage(id: id)))),

@@ -1,5 +1,7 @@
 # 读学系统 — MathStage 全学科互动创作与交互引擎专题设计
 
+> [实时讲解技术方案](topic-live-teaching.md)（目标）定义分段控制、音画同步、执行回执与恢复协议。
+
 > 状态：现行统一架构设计（v4.3 · 2026-12-21，整合 v4.2 重构定案、「一种互动课件、两种教学形态」、`StageShell`/`StageKit` 底座、科学核验红线与按错误类型分流修复）  
 > 归属域：`ArtifactWorkspace` 渲染、沙箱与互动创作基础设施子域（`Duxue MathStage Runtime`）  
 > 实现进度：已落地原生 Web 主路径、`StageShell` + `StageKit Core`（含高阶几何/物理原语与 `kit.timeline`）、双形态 `teaching_mode`（`problem_walkthrough` / `concept_exploration`）、曹冲称象黄金母版路由、宿主原题卡（含全屏浮层）、多态连环图 + 独立科学四态核验 + 假滑块拦截、按 `repair_scope` 分流修复、防配置静默漂移检测（`contract_drift` + Trace 打标）、学生自由探索与双端 `mathstage:read` 单次画面追问。通用 `ContentBaseline`、更多学科积木/黄金母版与 Phase 2A/2B 阅读态 Diff 持续演进。  

@@ -92,3 +92,64 @@ def stage_manifest(source: str) -> dict:
     if parser.outputs:
         manifest["outputs"] = dict(list(parser.outputs.items())[:16])
     return manifest
+
+
+def validated_teaching(raw: object) -> dict | None:
+    """Bound untrusted preflight output before exposing it to the independent reviewer."""
+    if not isinstance(raw, dict):
+        return None
+    questions = raw.get("questions")
+    intro = raw.get("intro", "")
+    tags = raw.get("registrations", "")
+    if (
+        not isinstance(questions, dict)
+        or len(questions) > 16
+        or not isinstance(intro, str)
+        or len(intro) > 600
+        or not isinstance(tags, str)
+        or len(tags) > 12000
+    ):
+        return None
+    guides = raw.get("guides", [])
+    if (
+        not isinstance(guides, list)
+        or len(guides) > 32
+        or any(not isinstance(item, str) or len(item) > 600 for item in guides)
+    ):
+        return None
+    total = len(intro) + sum(map(len, guides))
+    for key, steps in questions.items():
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"[\w.:-]{1,64}", key)
+            or not isinstance(steps, list)
+            or not 1 <= len(steps) <= 64
+        ):
+            return None
+        for step in steps:
+            if not isinstance(step, dict) or step.keys() - {"text", "wait", "progress"}:
+                return None
+            text = step.get("text")
+            if (
+                not isinstance(text, str)
+                or not text.strip()
+                or len(text) > 600
+                or type(step.get("wait")) is not bool
+            ):
+                return None
+            total += len(text)
+            if "progress" in step and (
+                type(step["progress"]) not in (float, int)
+                or not 0 <= step["progress"] <= 1
+            ):
+                return None
+    if total > 6000:
+        return None
+    manifest = stage_manifest(tags)
+    return {
+        "questions": questions,
+        "guides": guides if any(guides) else [],
+        "intro": intro,
+        "controls": manifest["controls"],
+        "outputs": manifest.get("outputs", {}),
+    }

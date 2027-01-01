@@ -1,8 +1,16 @@
 """Untrusted inputs and displayed results, scoped to one chat turn."""
 
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 
 class StageObservation(BaseModel):
@@ -16,6 +24,20 @@ class StageObservation(BaseModel):
     observations: dict[str, StrictInt | float | None] = Field(
         default_factory=dict, max_length=16
     )
+
+    view: Literal["walkthrough"] | None = None
+    subquestion_id: str | None = Field(None, pattern=r"^[\w.:-]{1,64}$")
+    current_step: StrictInt | None = Field(None, ge=0, le=63)
+    progress: float | None = Field(None, strict=True, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def position(self):
+        fields = (self.view, self.subquestion_id, self.current_step)
+        if any(v is None for v in fields) and any(
+            v is not None for v in (*fields, self.progress)
+        ):
+            raise ValueError("incomplete walkthrough position")
+        return self
 
     # Reject strings and bools before any numeric coercion.
 

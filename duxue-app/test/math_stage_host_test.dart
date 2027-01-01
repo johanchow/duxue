@@ -74,6 +74,18 @@ void main() {
       'parameters': {},
       'observations': {'slope': null, 'n': 362}
     });
+    final step = reader.read();
+    event(jsonEncode({
+      'type': 'snapshot', 'token': token, 'view': 'walkthrough',
+      'subquestionId': 'q1', 'currentStep': 0, 'progress': 0.25,
+      'parameters': {}, 'text': '未经授权',
+    }));
+    expect(await step, {'view':'walkthrough','subquestion_id':'q1',
+        'current_step':0,'progress':0.25,'parameters':{}});
+    final invalid = reader.read();
+    event(jsonEncode({'type':'snapshot','token':token,
+      'currentStep':1,'parameters':{'x':1}}));
+    expect(await invalid,isNull);
     final bad = reader.read();
     respond(token, '15');
     expect(await bad, isNull);
@@ -107,6 +119,7 @@ void main() {
       'mathstage:ready',
       'mathstage:size',
       'mathstage:heartbeat',
+      'mathstage:interaction',
       'mathstage:error',
     ];
     const webPickerEvent = 'mathstage:selected';

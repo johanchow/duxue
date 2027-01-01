@@ -277,6 +277,7 @@ class _DeliveryState extends ConsumerState<DeliveryPage>
                               if (doc.html case final String html)
                                 InteractiveStage(
                                     html: html,
+                                    teaching: doc.teaching,
                                     id: request.id,
                                     version: request.version,
                                     threadId: widget.threadId,

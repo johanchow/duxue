@@ -6,12 +6,12 @@ from uuid import uuid4
 from app.agent_specs.contexts import build_context
 from app.agent_specs.creative_work import GATE
 from app.agent_specs.verdicts import normalize_judge
+from app.application.ports.companion import WorkflowOutcome
+from app.application.queries.run_transcript import recent_thread_utterances
 from app.application.tools.workflows.courseware.mathstage_workflow import (
     Exploration,
     produce,
 )
-from app.application.ports.companion import WorkflowOutcome
-from app.application.queries.run_transcript import recent_thread_utterances
 from app.contexts.tutoring.domain.mentor_courseware import CoursewareVersion
 from app.contexts.tutoring.domain.tutor_permit import PROTECTED_STATUSES
 from app.infrastructure.ai import components
@@ -111,7 +111,13 @@ def generate(identifier, prompt, *, recent=(), images=(), source=None, instructi
     ):
         return None
     if not permitted(
-        {**request, "candidate_html": version.html_document, "title": title}, images
+        {
+            **request,
+            "candidate_html": version.html_document,
+            "candidate_teaching": version.teaching,
+            "title": title,
+        },
+        images,
     ):
         return None
     data = version.to_dict()

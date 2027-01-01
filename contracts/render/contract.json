@@ -38,5 +38,5 @@
   "legacy_courseware_failure_reasons": ["html_sandbox_failed", "pedagogical_review_failed", "mathstage_budget_exhausted"],
   "visual_kinds": ["steps", "compare", "segment", "number_line", "svg", "web_photo"],
   "mathstage_state": {"version": 2, "max_observations": 16, "request": "mathstage:read", "transport": "MessageChannel", "max_parameters": 16, "timeout_ms": 250},
-  "mathstage_bridge_events": ["mathstage:ready", "mathstage:size", "mathstage:heartbeat", "mathstage:error", "mathstage:selected"]
+  "mathstage_bridge_events": ["mathstage:ready", "mathstage:size", "mathstage:heartbeat", "mathstage:error", "mathstage:selected", "mathstage:interaction"]
 }

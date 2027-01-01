@@ -4,10 +4,12 @@ import {
   type StageSelection,
 } from '../api/mathstage';
 import { useEffect, useRef, useState } from 'react';
+import { StageNarration } from './StageNarration';
+import type { TeachingPlan } from '../api/mathstage';
 import { useI18n } from '../i18n';
 
 export function MathStageHost({
-  htmlStage,
+  htmlStage, teaching,
   title,
   screenshot,
   summary,
@@ -17,7 +19,7 @@ export function MathStageHost({
   holdCompareCss = false,
   onSelectBlock, snapshotRef, artifactId, version,
 }: {
-  htmlStage: string;
+  htmlStage: string; teaching?: TeachingPlan;
   title: string;
   screenshot?: string;
   summary?: string;
@@ -31,6 +33,7 @@ export function MathStageHost({
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [stageError, setStageError] = useState('');
   const { pick } = useI18n();
+  const stop = useRef<((asking?: boolean) => void) | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     const frame = frameRef.current;
@@ -40,6 +43,7 @@ export function MathStageHost({
       id: artifactId, version,
       async read() {
         if (!frame.contentWindow || !frame.isConnected) return;
+        stop.current?.(true);
         const values = await readStageParameters(frame.contentWindow);
         if (snapshotRef.current === reader && frame.isConnected) return values;
       },
@@ -80,6 +84,7 @@ export function MathStageHost({
       if (!frameRef.current || e.source !== frameRef.current.contentWindow)
         return;
       const msg = stageEvent(e.data);
+      if (msg?.type === 'mathstage:interaction') stop.current?.();
       if (!msg) return;
       if (
         msg.type === 'mathstage:ready' ||
@@ -168,6 +173,9 @@ export function MathStageHost({
       <button onClick={() => setStageError('')}>{pick('重新加载互动舞台', 'Reload Stage')}</button>
     </figure>
   ) : (
+    <>
+    {teaching && (teaching.intro || teaching.guides?.length || Object.keys(teaching.questions).length > 0) &&
+      <StageNarration plan={teaching} frame={frameRef} stop={stop} disabled={pickerActive} />}
     <iframe
       ref={frameRef}
       className="mathstage-frame"
@@ -180,5 +188,6 @@ export function MathStageHost({
       sandbox="allow-scripts"
       srcDoc={injectMathStageCsp(htmlStage)}
     />
+    </>
   );
 }

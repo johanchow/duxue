@@ -18,18 +18,21 @@ function setStagePicker(token) {
   pickerToken = token;
   document.querySelector('iframe').contentWindow.postMessage({type:'mathstage:picker',enabled:!!token},'*');
 }
-function readStage(token) {
+function readStage(token,control) {
   const channel = new MessageChannel();
   const port = channel.port1;
   const timer = setTimeout(() => port.close(), 250);
   port.onmessage = e => {
     clearTimeout(timer);
     port.close();
-    if (![1,2].includes(e.data?.version)) return;
-    const raw = JSON.stringify({type:"snapshot",token,parameters:e.data.parameters,observations:e.data.version===2?e.data.observations:undefined});
+    const d=e.data;
+    if (control ? d?.status!=='applied' : ![1,2].includes(d?.version)) return;
+    const raw = JSON.stringify({type:control?'control':'snapshot', token,
+      guideIndex:d.guideIndex,view:d.view,subquestionId:d.subquestionId,currentStep:d.currentStep,progress:d.progress,
+      parameters:control?{}:d.parameters,observations:!control&&d.version===2?d.observations:undefined});
     if (raw.length < 3072) StageEvents.postMessage(raw);
   };
-  document.querySelector('iframe').contentWindow.postMessage({type:'mathstage:read'},'*',[channel.port2]);
+  document.querySelector('iframe').contentWindow.postMessage(control?{...control,type:'mathstage:control'}:{type:'mathstage:read'},'*',[channel.port2]);
 }
 addEventListener('message',e=>{
  const frame=document.querySelector('iframe');
@@ -43,12 +46,12 @@ addEventListener('message',e=>{
    return;
  }
  if(m?.type==='mathstage:ready' && pickerToken)setStagePicker(pickerToken);
- if(!m||!['mathstage:ready','mathstage:size','mathstage:heartbeat','mathstage:error'].includes(m.type))return;
+ if(!m||!['mathstage:ready','mathstage:size','mathstage:heartbeat','mathstage:error','mathstage:interaction'].includes(m.type))return;
  StageEvents.postMessage(JSON.stringify({type:m.type,height:Number(m.height)||0}));
 });</script><iframe sandbox="allow-scripts" srcdoc="$source"></iframe>''';
 }
 
-typedef StageValues = Map<String, Map<String, num?>>;
+typedef StageValues = Map<String, dynamic>;
 
 class StageSelection {
   const StageSelection._(this.selector, this.text, this.anchor);
@@ -116,17 +119,32 @@ class StageReader {
   StageReader({Future<void> Function(String)? request}) : _request = request;
 
   Future<void> Function(String)? _request;
+  Future<void> Function(String, StageValues)? sendControl;
+  VoidCallback? onInteraction;
+  StageReader? _commands;
+
+  Future<StageValues?> control(StageValues action) {
+    final send = sendControl;
+    if (send == null) return Future.value();
+    final commands = _commands ??= StageReader();
+    commands._request = (key) => send(key, action);
+    return commands.read();
+  }
+
   Completer<StageValues?>? _pending;
   String? _token;
 
   void cancel() {
+    _commands?.cancel();
     _token = null;
     _pending?.complete(null);
     _pending = null;
   }
 
   Future<StageValues?> read() async {
-    cancel();
+    _pending?.complete(null);
+    _pending = null;
+    _token = null;
     final send = _request;
     if (send == null) return null;
     final pending = _pending = Completer<StageValues?>();
@@ -150,7 +168,7 @@ class StageReader {
 
   void _receive(Map data) {
     if (_token == null || data['token'] != _token || _pending == null) return;
-    final snapshot = <String, Map<String, num?>>{};
+    final snapshot = <String, dynamic>{};
     for (final field in [
       'parameters',
       if (data.containsKey('observations')) 'observations'
@@ -171,8 +189,38 @@ class StageReader {
       }
       snapshot[field] = Map<String, num?>.from(values);
     }
-    _pending!
-        .complete(snapshot.values.every((v) => v.isEmpty) ? null : snapshot);
+    final empty = snapshot.values.every((v) => (v as Map).isEmpty);
+    if (data['guideIndex'] case final int i when data['type'] == 'control') {
+      if (i >= 0 && i < 32) snapshot['guide_index'] = i;
+    }
+    final id = data['subquestionId'],
+        index = data['currentStep'],
+        progress = data['progress'];
+    if (['view', 'subquestionId', 'currentStep', 'progress']
+        .any(data.containsKey)) {
+      if (data['view'] != 'walkthrough' ||
+          id is! String ||
+          !RegExp(r'^[\p{L}\p{N}_.:-]{1,64}$', unicode: true).hasMatch(id) ||
+          index is! int ||
+          index < 0 ||
+          index >= 64 ||
+          (data.containsKey('progress') &&
+              (progress is! num ||
+                  !progress.isFinite ||
+                  progress < 0 ||
+                  progress > 1))) {
+        cancel();
+        return;
+      }
+      snapshot.addAll({
+        'view': 'walkthrough',
+        'subquestion_id': id,
+        'current_step': index,
+        if (progress != null) 'progress': progress
+      });
+    }
+    _pending!.complete(
+        empty && index == null && data['type'] != 'control' ? null : snapshot);
     _pending = null;
   }
 }
@@ -261,6 +309,10 @@ class _MathStageState extends State<MathStageHost> with WidgetsBindingObserver {
       return;
     }
     switch (data['type']) {
+      case 'mathstage:interaction':
+        widget.reader?.onInteraction?.call();
+      case 'control':
+        if (active) widget.reader?._commands?._receive(data);
       case 'snapshot':
         if (active) widget.reader?._receive(data);
       case 'mathstage:ready':
@@ -377,6 +429,11 @@ class _SurfaceState extends State<_WebStage> {
     });
   }
 
+  Future<void> control(String token, StageValues action) async {
+    await controller?.runJavaScript(
+        'readStage(${jsonEncode(token)},${jsonEncode(action)})');
+  }
+
   Future<void> request(String token) async {
     await controller?.runJavaScript('readStage(${jsonEncode(token)})');
   }
@@ -401,6 +458,7 @@ class _SurfaceState extends State<_WebStage> {
     if (widget.reader?._request == request) {
       widget.reader?.cancel();
       widget.reader?._request = null;
+      widget.reader?.sendControl = null;
     }
     super.dispose();
   }
@@ -424,6 +482,7 @@ class _SurfaceState extends State<_WebStage> {
       await view.loadHtmlString(stageDocument(widget.html));
       if (mounted) {
         widget.reader?._request = request;
+        widget.reader?.sendControl = control;
         setState(() => controller = view);
         if (widget.picker != null) unawaited(syncPicker());
       }

@@ -280,6 +280,7 @@ class CoursewareVersion:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     learning_actions: tuple[dict, ...] = ()
     localized_diff: dict[str, Any] | None = None
+    teaching: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = {
@@ -300,6 +301,8 @@ class CoursewareVersion:
             "review_notes": list(self.review_notes),
             "created_at": self.created_at,
         }
+        if self.teaching and self.delivery_grade == "verified":
+            payload["teaching"] = deepcopy(self.teaching)
         if self.localized_diff is not None:
             payload["localized_diff"] = deepcopy(self.localized_diff)
         return payload
@@ -329,6 +332,7 @@ class CoursewareVersion:
             review_warnings=warnings,  # type: ignore[arg-type]
             review_notes=notes,
             created_at=str(raw.get("created_at") or datetime.now(timezone.utc).isoformat()),
+            teaching=deepcopy(raw.get("teaching")) if grade == "verified" else None,
             localized_diff=deepcopy(raw["localized_diff"]) if isinstance(raw.get("localized_diff"), dict) else None,
         )
 
@@ -483,6 +487,7 @@ class CoursewareVersionPolicy:
             steps=new_version.steps,
             methodology_key=new_version.methodology_key,
             html_document=new_version.html_document,
+            teaching=deepcopy(new_version.teaching),
             runtime_libs=new_version.runtime_libs,
             learning_actions=new_version.learning_actions,
             fallback_screenshot=new_version.fallback_screenshot,
@@ -731,6 +736,7 @@ class MentorCourseware:
             steps=candidate.steps,
             methodology_key=candidate.methodology_key,
             html_document=candidate.html_document,
+            teaching=deepcopy(candidate.teaching),
             runtime_libs=candidate.runtime_libs,
             learning_actions=candidate.learning_actions,
             fallback_screenshot=candidate.fallback_screenshot,

@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData, PlatformException;
 import '../core/api/models/artifact_ref.dart';
 import 'artifact_destination.dart';
+import 'artifact/interactive_stage.dart' show StageReply;
 import 'chat_image_viewer.dart';
 import '../shared/chat_image_source.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -441,13 +442,14 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
   Future<void> _askPicked(String thread, String text, Map<String,dynamic> activeArtifact) =>
       _askStage(thread, text, null, activeArtifact: activeArtifact);
 
-  Future<void> _askStage(String thread, String text, Map<String,dynamic>? observation,
+  Future<StageReply?> _askStage(String thread, String text, Map<String,dynamic>? observation,
       {Map<String,dynamic>? activeArtifact}) async {
-    if (!mounted || _threadId != thread || mode != _mentorMode || _cur.busy) return;
+    if (!mounted || _threadId != thread || mode != _mentorMode || _cur.busy) return null;
     if (ModalRoute.of(context)?.isCurrent == false) Navigator.of(context).pop();
     await _dispatchTurn(targetMode: _mentorMode, content: text, useComposerDraft: false,
       activeArtifact: activeArtifact,
       preUploadedKeys: const [], preUploadedPictures: const [], fromStage: true, stageObservation: observation);
+    return null;
   }
 
   Future<void> _dispatchTurn({

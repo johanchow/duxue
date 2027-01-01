@@ -13,6 +13,8 @@ from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 
+from app.infrastructure.media.stage_state import validated_teaching
+
 SUPPORTED_RUNTIME_LIBS: frozenset[str] = frozenset(
     {"katex", "three", "reactive", "board-v1", "arith", "geom", "physics", "chem", "kit", "shell"}
 )
@@ -46,8 +48,10 @@ PRIMITIVE_DOCS: dict[str, str] = {
     "shell": (
         "统一离线交互壳 `shell`（声明 `runtime_libs: [\"kit\", \"shell\", ...]` 自动挂载 `window.MathStageShell`）：\n"
         "严禁手写整页 CSS 布局、顶栏 Tab、推导列表或重置按钮！直接调用 `window.MathStageShell.mount('#dx-app', config)`：\n"
-        "- 互动探索模式：`{ composition: 'single_stage'|'continuous_scene', controlsTitle, stages: [{id,label}], readouts: [{key,label,unit,outputKey,digits}], controls: [{id,kind:'slider'|'stepper'|'action'|'presets', ...}] }`；\n"
-        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula,caption?}]}], allowFullSolution, fullSolution?: [{title,body,formula?,answer?}], extension?: {enabled,label,title,readouts,controls}, onChange(snap), onExtensionAction(action) }`。\n"
+        "- 互动探索模式：`{ composition: 'single_stage'|'continuous_scene', controlsTitle, stages: [{id,label,narration}], readouts: [{key,label,unit,outputKey,digits}], controls: [{id,kind:'slider'|'stepper'|'action'|'presets', ...}] }`；\n"
+        "- 动态讲题模式：`{ teachingMode: 'problem_walkthrough', problem: {stem}, subquestions: [{id,label,prompt,steps:[{title,text,formula,caption?,waitForStudent?,progress?}]}], allowFullSolution, fullSolution?: [{title,body,formula?,answer?}], extension?: {enabled,label,title,readouts,controls}, onChange(snap), onExtensionAction(action) }`。\n"
+        "  - 探索模式各阶段用 narration 简短引导观察和操作，单阶段也提供；随参数改变的数值只放读数，禁止写死在讲稿里。\n"
+        "  - caption 为本步可直接朗读的简短讲稿，不提前透露后续推导；预测或需要学生操作时设 waitForStudent:true，时间轴定位 progress 取 0~1。\n"
         "  - `onChange(snap)` 回调字段严格为 `{ view, subquestionId, subquestionIndex, currentStep, revealedUntil, inExtension }`；必须在 `onChange` 中依据 `snap.subquestionId` 与 `snap.currentStep` 逐步增量绘制并高亮当前步的关键几何对象/辅助线/关注点（禁止所有步渲染同一张静止图）。\n"
         "  - `onExtensionAction(action)` 回调参数为 `{ type: 'set'|'reset_extension', key, value }`。\n"
         "自动接管响应式双视口布局、自上而下累积推导、切问进度保持、原题/拓展隔离与 `__DX_STAGE_STATE__`。"
@@ -552,6 +556,11 @@ _MATHSTAGE_BRIDGE_SCRIPT = """
       new MutationObserver(hideLegacyQuestionActions)
         .observe(document.body, { childList: true, characterData: true, subtree: true });
     }
+    function userInput(e) {
+      if (e.isTrusted) post({ type: 'mathstage:interaction' });
+    }
+    window.addEventListener('pointerdown', userInput, true);
+    window.addEventListener('keydown', userInput, true);
     post({ type: 'mathstage:ready' });
     emitSize();
     setInterval(function(){ post({ type: 'mathstage:heartbeat' }); }, 1000);
@@ -579,6 +588,7 @@ class SandboxPrerunResult:
     stage: str = "ok"
     interactions_tested: int = 0
     stage_checks: tuple[dict, ...] = ()
+    teaching: dict | None = None
 
 
 @lru_cache(maxsize=8)
@@ -910,7 +920,7 @@ def assemble_sandbox_html(
     from app.infrastructure.media.stage_state import stage_manifest
 
     manifest = stage_manifest(html_document)
-    if manifest.get("outputs") or manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
+    if "shell" in libs or manifest.get("outputs") or manifest["controls"] or manifest["orbit"] or "__MATHSTAGE_SCENE_STATE__" in html_document:
         state_js = _load_vendor_text("mathstage-state.js").replace(
             "__DX_MANIFEST__", json.dumps(manifest, ensure_ascii=True)
         )
@@ -1189,6 +1199,7 @@ def _prerun_via_socket(
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
             stage_checks=tuple(data.get("stage_checks") or ()),
+            teaching=validated_teaching(data.get("teaching")),
             interactions_tested=int(data.get("interactions_tested") or 0),
         )
     except Exception as exc:  # noqa: BLE001
@@ -1284,6 +1295,7 @@ def prerun_html_sandbox(
             text_preview=result.get("text_preview", ""),
             stage=result.get("stage", "browser_prerun"),
             stage_checks=tuple(result.get("stage_checks") or ()),
+            teaching=validated_teaching(result.get("teaching")),
             interactions_tested=int(result.get("interactions_tested") or 0),
         )
     finally:

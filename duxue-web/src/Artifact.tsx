@@ -511,7 +511,7 @@ export function Artifact({
                 })()}
                 {htmlStage ? (
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
-                    snapshotRef={snapshotRef} artifactId={resource.artifact_id} version={curVer?.version_no}
+                    teaching={curVer?.teaching} snapshotRef={snapshotRef} artifactId={resource.artifact_id} version={curVer?.version_no}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
                     presentation={false}

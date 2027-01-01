@@ -1197,6 +1197,18 @@ class WarmChromiumWorker:
                   return { ok, reason: ok ? '' : '页面疑似白屏或无可见内容', text: text.slice(0, 240) };
                 }"""
             )
+            teaching = None
+            if 'data-mathstage-lib="shell"' in assembled_html:
+                teaching = page.evaluate("""() => {
+                  try {
+                    const plan = window.MathStageShell?.teachingManifest?.();
+                    if (!plan) return null;
+                    const nodes = document.querySelectorAll('[data-dx-param],[data-dx-output]');
+                    plan.registrations = Array.from(nodes).slice(0, 32)
+                      .map(el => el.cloneNode(false).outerHTML).join('');
+                    return JSON.stringify(plan).length <= 24000 ? plan : null;
+                  } catch { return null; }
+                }""")
             text_preview = str(health.get("text") or "")
             if not health.get("ok"):
                 errors.append(str(health.get("reason") or "页面渲染为空"))
@@ -1289,6 +1301,7 @@ class WarmChromiumWorker:
             "text_preview": text_preview,
             "stage": "ok",
             "stage_checks": evidence,
+            "teaching": teaching,
             "click_path_supported": True,
             "verified_action_ids": [
                 a["control_id"] for a in req.get("learning_actions", [])

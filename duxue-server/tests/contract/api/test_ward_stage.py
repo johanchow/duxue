@@ -6,12 +6,12 @@ import pytest
 from app.agent_specs.education_workspace import MainAgentStep
 from app.application.agent_entry import companion_coordinator as entry
 from app.application.agent_entry import ward_routing
-from app.application.services.workspace import education_workspace as ws
 from app.application.commands import ward_stage as studio
 from app.application.ports.mentor_courseware import (
     DirectorDraftResult,
     PedagogicalJudgeResult,
 )
+from app.application.services.workspace import education_workspace as ws
 from app.infrastructure.persistence.models import InteractiveCourseware
 from tests.contract.api.test_artifact_delivery import login
 from tests.unit.test_stage_state import ORBIT
@@ -277,3 +277,58 @@ def test_final_authorship_rejection_discards_html(stage, db, monkeypatch):
     assert "artifact_id" not in create()
     assert checks == [False, True]
     assert not db.query(InteractiveCourseware).count()
+
+
+def test_reviewed_teaching_reaches_student_and_binds_turn(
+    stage, client, db, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from app.application.ports.stage_observation import StageObservation
+    from app.application.queries.stage_observation import resolve_observation
+    from tests.unit.test_live_teaching import EXPLORE
+
+    headers, create = stage
+    reviewed = []
+    monkeypatch.setattr(
+        studio.ModelDirectorAdapter,
+        "draft_initial",
+        lambda *a, **kw: DirectorDraftResult(
+            change_summary="讲解",
+            methodology_key="演示",
+            html_document=EXPLORE,
+            runtime_libs=("kit", "shell"),
+            short_title="观察起点",
+        ),
+    )
+
+    def judge(*args, **kwargs):
+        reviewed.append(kwargs["teaching"])
+        return PedagogicalJudgeResult(passed=True)
+
+    monkeypatch.setattr(studio.ModelPedagogicalJudgeAdapter, "review", judge)
+    msg = create()
+    assert msg.get("artifact_type") == "interactive_courseware", msg
+    identifier = msg["artifact_id"]
+    path = f"/v1/artifacts/{identifier}/versions/1/delivery?mode=study&audience=student&stage=study"
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["stage"]["teaching"] == reviewed[-1]
+    row = db.get(InteractiveCourseware, identifier)
+
+    def resolve(length):
+        obs = StageObservation(
+            thread_id=row.source_thread_id,
+            artifact_id=identifier,
+            version=1,
+            parameters={"length": length},
+            observations={"area": length**2},
+        )
+        return resolve_observation(db, row.owner_id, "ward", row.source_thread_id, obs)
+
+    assert reviewed[-1]["intro"] == "当前长度三厘米"
+    assert reviewed[-1]["guides"] == ["拖动边长看看面积。", "比较面积。"]
+    assert resolve(4)["parameters"]["length"] == {"value": 4, "unit": "cm"}
+    with pytest.raises(HTTPException) as error:
+        resolve(11)
+    assert error.value.status_code == 422

@@ -405,6 +405,8 @@ function Preview({
       {doc.stage ? (
         <>
           <MathStageHost
+            key={doc.stage.id}
+            teaching={doc.stage.teaching}
             htmlStage={doc.stage.html}
             title={doc.title}
             presentation={!review}

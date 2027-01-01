@@ -62,7 +62,16 @@
     const snapshot = manifest.outputs
       ? {version: 2, parameters: parameters(), observations: observations()}
       : {version: 1, parameters: parameters()};
-    if (scope === "parameters") return snapshot;
+    const shell = window.MathStageShell?.readValues?.();
+    if (shell) {
+      snapshot.version = 2;
+      snapshot.parameters = {...shell.parameters, ...snapshot.parameters};
+      snapshot.observations = {...shell.observations, ...snapshot.observations};
+    }
+    if (scope === "parameters") {
+      const position = window.MathStageShell?.teachingPosition?.() || {};
+      return {...snapshot, ...position};
+    }
     return { ...snapshot,
       orbit: manifest.orbit ? orbitGeometry() : null,
       scene: scope !== 'orbit' && typeof window.__MATHSTAGE_SCENE_STATE__ === 'function'
