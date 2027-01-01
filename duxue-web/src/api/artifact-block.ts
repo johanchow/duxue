@@ -25,6 +25,8 @@ export type ArtifactBlock = Common &
         stem?: string;
         label?: string;
         page?: number;
+        mark_anchor?: number[];
+        badge_no?: number;
         student_answer?: string;
         status?: string;
         explanation?: string;
@@ -112,6 +114,10 @@ export function parseBlock(value: unknown): ArtifactBlock {
         stem: text('stem'),
         label: text('label'),
         page: number('page'),
+        ...(Array.isArray(row.mark_anchor) && row.mark_anchor.length === 2 &&
+          row.mark_anchor.every(v => typeof v === 'number' && v >= 0 && v <= 1)
+          ? { mark_anchor: row.mark_anchor } : {}),
+        ...(Number.isSafeInteger(row.badge_no) && Number(row.badge_no) > 0 ? { badge_no: Number(row.badge_no) } : {}),
         status: text('status'),
         student_answer: text('student_answer'),
         explanation: text('explanation'),

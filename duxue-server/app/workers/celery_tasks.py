@@ -456,6 +456,19 @@ def grade_pending_page():
     return grade_next(SessionLocal)
 
 
+@celery_app.task(name="duxue.grade_ward_page", soft_time_limit=135, time_limit=150)
+@_observed_task
+def grade_ward_page():
+    from app.application.commands.ward_grading import grade_next
+
+    return grade_next(SessionLocal)
+
+
+celery_app.conf.beat_schedule["dispatch-ward-grading"] = {
+    "task": "duxue.grade_ward_page", "schedule": 5.0, "options": {"expires": 10},
+}
+
+
 celery_app.conf.beat_schedule["dispatch-pending-grading"] = {
     "task": "duxue.grade_pending_page", "schedule": 5.0, "options": {"expires": 10},
 }

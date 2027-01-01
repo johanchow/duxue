@@ -590,7 +590,7 @@ def test_disputed_numbers_are_withheld_without_losing_other_rows(monkeypatch):
         engine=SimpleNamespace(check_arithmetic=lambda pairs, seconds: ["equal"]),
         judge=None,
     )
-    assert result == "第 1 题正确。\n另有 1 题还没核验。"
+    assert result == "第 1 题正确。\n另有 1 题还没核验，如需继续检查请拉近重拍对应题目发给我。"
 
 
 def test_reading_order_cannot_invent_unseen_questions_or_claim_full_coverage(
@@ -672,7 +672,7 @@ def test_only_approved_remainder_of_disputed_page_is_delivered(monkeypatch):
     )
     assert len(calls) == 1
     assert [q["row"] for q in calls[0]["image_review"]["questions"]] == [1, 2]
-    assert result == "第 2 题正确。\n另有 1 题还没核验。"
+    assert result == "第 2 题正确。\n另有 1 题还没核验，如需继续检查请拉近重拍对应题目发给我。"
     assert receipt == [2, 1, 0]
 
 

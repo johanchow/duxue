@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../core/api/models/artifact_block.dart';
 import '../shared/renderers/block_registry.dart';
 import 'chat_image_viewer.dart';
+import '../shared/renderers/worksheet_marks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers.dart';
@@ -187,14 +188,24 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
     final busy = controller.busy;
     final error = controller.error;
     final wideReview = MediaQuery.sizeOf(context).width >= 860 &&
-        data?.grading == true &&
-        data!.pageCount > 0;
+        data?.grading == true && data!.pageCount > 0;
+    List<WorksheetMark> pageMarks(int page) => [
+      for (final q in data!.blocks.whereType<QuestionBlock>())
+        if (q.page == page + 1 && q.kind == 'grading_item')
+          WorksheetMark(q.status, q.label, [
+            gradingLabels[q.status] ?? '需复核', q.explanation,
+            if (q.status != 'needs_manual_review' && q.answers.isNotEmpty) '参考答案　${q.answers}',
+          ].where((s) => s.isNotEmpty).join('\n'), WorksheetMark.point(q.markAnchor), q.badgeNo),
+    ];
+    Widget markedPage() => WorksheetPage(
+      key: ValueKey((widget.id, data!.version, currentPage)),
+      load: () => ref.read(apiProvider).artifactImage(widget.id, currentPage),
+      marks: pageMarks(currentPage),
+    );
     void showPage(int page) {
       if (data == null || page < 0 || page >= data.pageCount) return;
-      if (wideReview) {
-        setState(() => currentPage = page);
-        return;
-      }
+      setState(() => currentPage = page);
+      if (wideReview) return;
       final api = ref.read(apiProvider);
       Navigator.push(
           context,
@@ -202,6 +213,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
               builder: (_) => ChatImageViewer(
                   imageCount: data.pageCount,
                   initialIndex: page,
+                  marks: pageMarks,
                   loadImage: (i) => api.artifactImage(widget.id, i))));
     }
 
@@ -226,6 +238,8 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
                   child: Text('原卷第 ${page + 1} 页'),
                   onPressed: () => showPage(page))
           ]),
+        if (!wideReview && data.grading && currentPage < data.pageCount)
+          markedPage(),
         if (data.grading)
           Wrap(children: [
             for (final status in [
@@ -449,14 +463,7 @@ class _DocumentState extends ConsumerState<EducationDocumentPage> {
         ]),
         body: wideReview
             ? Row(children: [
-                Expanded(
-                    child: ChatImageViewer(
-                        key: ValueKey(currentPage),
-                        embedded: true,
-                        imageCount: data.pageCount,
-                        initialIndex: currentPage,
-                        loadImage: (i) =>
-                            ref.read(apiProvider).artifactImage(widget.id, i))),
+                Expanded(child: ListView(padding: const EdgeInsets.all(16), children: [markedPage()])),
                 Expanded(child: details),
               ])
             : details);

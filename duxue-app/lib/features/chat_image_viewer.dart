@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../shared/renderers/worksheet_marks.dart';
 
 import 'package:flutter/material.dart';
 
@@ -9,8 +10,10 @@ class ChatImageViewer extends StatefulWidget {
     this.embedded = false,
     required this.initialIndex,
     required this.loadImage,
+    this.marks,
   });
 
+  final List<WorksheetMark> Function(int page)? marks;
   final int imageCount;
   final bool embedded;
   final int initialIndex;
@@ -58,12 +61,14 @@ class _ChatImageViewerState extends State<ChatImageViewer> {
                   if (!snapshot.hasData) {
                     return const Center(child: CircularProgressIndicator());
                   }
+                  final image = Image.memory(snapshot.data!, fit: BoxFit.contain, gaplessPlayback: true);
+                  final marks = widget.marks?.call(index) ?? const <WorksheetMark>[];
                   return InteractiveViewer(
                     minScale: 1,
                     maxScale: 4,
                     child: Center(
-                        child: Image.memory(snapshot.data!,
-                            fit: BoxFit.contain, gaplessPlayback: true)),
+                        child: marks.isEmpty ? image : WorksheetImage(
+                          image: image, marks: marks)),
                   );
                 },
               ),

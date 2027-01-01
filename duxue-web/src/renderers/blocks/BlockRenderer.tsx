@@ -205,6 +205,7 @@ export function BlockRenderer(props: Props) {
           <>
             {b.page && (
               <button onClick={() => setPage(b.page!)}>
+                {b.badge_no && <strong>#{b.badge_no} · </strong>}
                 {pick(`第 ${b.page} 页 · ${b.label}`, `Page ${b.page} · ${b.label}`)}
               </button>
             )}
@@ -220,7 +221,7 @@ export function BlockRenderer(props: Props) {
                 {pick('得分　', 'Score: ')}{b.score_earned ?? '—'} / {b.score_possible ?? '—'}
               </p>
             )}
-            <Rich text={b.explanation} />
+            {b.status !== 'correct' && <Rich text={b.explanation} />}
             {b.reference_answers &&
               Object.keys(b.reference_answers).length > 0 && (
                   <details className="answers">

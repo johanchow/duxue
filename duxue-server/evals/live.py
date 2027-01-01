@@ -48,6 +48,8 @@ def eval_settings() -> SimpleNamespace:
 def build_backends(spec: ComponentSpec, *, native_only=False) -> Backends:
     runtime = eval_settings()
     if spec.component_id == "tutoring.turn":
+        from app.application.agent_entry.ward_turn import plan_ward_turn
+
         return Backends(
             semantic_grader=None if native_only else SemanticGrader(settings_obj=runtime),
             tutor_model=QwenTutorTurnGateway(spec=spec, settings_obj=runtime),
@@ -57,6 +59,7 @@ def build_backends(spec: ComponentSpec, *, native_only=False) -> Backends:
             leak_judge=QwenLeakJudge(
                 settings_obj=runtime
             ),  # production judge, registered model
+            ward_planner=plan_ward_turn,
         )
     if spec.component_id == "companion.intent":
         return Backends(

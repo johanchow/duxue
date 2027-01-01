@@ -88,6 +88,7 @@ def deliver_ward_turn(
             continuing=continuing,
         )
         outcome.worksheet_counts = reads.worksheet_counts
+        outcome.worksheet = reads.worksheet
     elif (
         run.agent_type == "tutoring"
         and main_agent_step is not None

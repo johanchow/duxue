@@ -16,6 +16,7 @@ V = TypeVar("V", bound=GateVerdict)
 
 class WorksheetVerdict(GateVerdict):
     text: str | None = None
+    marks: tuple[dict, ...] = ()
     receipt: tuple[int | None, int, int] | None = None
 
     @property

@@ -158,7 +158,7 @@ def declarations(tool_ids, *, worksheet=False, submission_only=False):
                         "按原图真实可见内容提交：纯算式可填 written（仅数值、算符与等式步骤，由计算器复算），"
                         "其余已答题填 responses（含原题 task、可见作答 submitted、核对依据 basis 与初判 verdict），"
                         "written 与 responses 至少填一项。禁止代填或猜测，空白题只计入 total，"
-                        "读不清的题号列入 unreadable，复杂或存疑题标 uncertain。"
+                        "读不清的题号列入 unreadable，已能明确部分正确但缺必要步骤标 partial，复杂或存疑题标 uncertain。positions 逐题给出题号和整题 bbox，按原图左上至右下 [x1,y1,x2,y2] 归一化到 0..1，无法可靠定位则省略。仅在作答有明确证据时填 check 自检方向（单位、符号、进退位、运算顺序、步骤、材料依据、题目范围），不推测错因。"
                     ),
                     "parameters": MixedPage.model_json_schema(),
                 },

@@ -19,6 +19,8 @@ sealed class ArtifactBlock {
             label: raw['label']?.toString() ?? '',
             page: raw['page'] is int ? raw['page'] : null,
             status: field('status'),
+            markAnchor: raw['mark_anchor'],
+            badgeNo: raw['badge_no'] is int ? raw['badge_no'] as int : null,
             response: field('student_answer'),
             explanation: field('explanation'),
             answers: answers is Map ? answers.values.join('；') : '',
@@ -79,6 +81,7 @@ class DocumentText extends ArtifactBlock {
 class QuestionBlock extends ArtifactBlock {
   const QuestionBlock(super.heading,
       {this.kind = 'grading_item',
+      this.markAnchor, this.badgeNo,
       required this.stem,
       required this.label,
       required this.page,
@@ -89,6 +92,8 @@ class QuestionBlock extends ArtifactBlock {
       required this.earned,
       required this.possible});
   final String kind, stem, label, status, response, explanation, answers;
+  final Object? markAnchor;
+  final int? badgeNo;
   final int? page;
   final num? earned, possible;
 

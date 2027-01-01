@@ -34,6 +34,7 @@ import 'ward_creative_work.dart';
 import 'guardian_report_view.dart';
 import 'sprint_card.dart';
 import 'chat_image_viewer.dart';
+import '../shared/renderers/worksheet_marks.dart';
 import 'pronunciation_player.dart';
 import 'start_cue_card.dart';
 import '../shared/renderers/visual_block.dart';
@@ -305,6 +306,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     };
   }
 
+  Timer? _worksheetPoll;
   int _chatGeneration = 0;
   int _quietVersion = 0;
   ConversationTurn? _questionTiming;
@@ -374,6 +376,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
 
   @override
   void dispose() {
+    _worksheetPoll?.cancel();
     _questionTiming?.finish('cancelled');
     WidgetsBinding.instance.removeObserver(this);
     _chatScrollController.dispose();
@@ -1766,6 +1769,30 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         },
       );
 
+  Widget _worksheet(_ChatLine message, Map sheet) {
+    final pages = sheet['pages'] as List;
+    final sources = [...planMessages, ...historyMessages].where((m) =>
+      m.commandId == message.commandId && m.label == '我' && m.imageRefs.isNotEmpty);
+    final source = sources.firstOrNull;
+    List<WorksheetMark> marks(int i) => [
+      for (final row in pages[i]['marks'] as List) WorksheetMark.student(row as Map)
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (sheet['status'] == 'pending' || sheet['status'] == 'running')
+        LinearProgressIndicator(
+            value: pages.isEmpty ? null : pages.length / (sheet['total'] as int)),
+      for (var i = 0; i < pages.length; i++) ...[
+        if (sheet['total'] != 1) Text('第 ${i + 1} 页'),
+        if (source != null && i < source.imageRefs.length && marks(i).isNotEmpty) ...[
+          Text(pages[i]['summary'] as String? ?? ''),
+          WorksheetPage(key: ValueKey((source.id, i)),
+            load: () => _loadChatImage(source, i), marks: marks(i)),
+        ] else
+          Text(pages[i]['text'] as String),
+      ],
+    ]);
+  }
+
   Widget _chatMessage(_ChatLine message) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Column(
@@ -1776,7 +1803,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
             _ChatBubble(
                 key: message.id != null ? ValueKey('msg-${message.id}') : null,
                 label: message.label,
-                text: message.content,
+                text: message.interactionRef?['worksheet']?['total'] == 1
+                    ? '作业核对结果' : message.content,
                 images: message.images,
                 imageCount: message.imageRefs.length,
                 loadImage: message.imageRefs.isEmpty
@@ -1786,6 +1814,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                     ? () => _photoVisible(message.commandId)
                     : null,
                 visual: message.visual),
+            if (message.interactionRef?['worksheet'] case final Map sheet)
+              _worksheet(message, sheet),
             if (message.interactionRef?['artifact_id'] case final String id)
               if (message.interactionRef?['artifact_type'] == 'interactive_courseware' &&
                   message.interactionRef?['version'] is int)
@@ -1971,7 +2001,26 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
+  void _scheduleWorksheetPoll(int generation) {
+    _worksheetPoll?.cancel();
+    if (!planMessages.any((m) => const {'pending','running'}.contains(
+        m.interactionRef?['worksheet']?['status']))) { return; }
+    _worksheetPoll = Timer(const Duration(seconds: 4), () async {
+      if (!mounted || generation != _chatGeneration) return;
+      if (_chatBusy || !sprintForeground || !chatOpen) {
+        _scheduleWorksheetPoll(generation);
+        return;
+      }
+      try {
+        await _refreshTranscript(poll: true);
+      } catch (_) {
+        if (mounted && generation == _chatGeneration) _scheduleWorksheetPoll(generation);
+      }
+    });
+  }
+
   Future<void> _refreshTranscript({
+    bool poll = false,
     bool completesReply = false,
     ConversationTurn? timing,
   }) async {
@@ -1988,6 +2037,10 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     final version = transcript['thread_version'] as int?;
     final messages = transcript['messages'] as List? ?? const [];
     if (!mounted || generation != _chatGeneration) return;
+    if (poll && (_chatBusy || (version ?? 0) < (companionThreadVersion ?? 0))) {
+      _scheduleWorksheetPoll(generation);
+      return;
+    }
     final latestLines = messages.map(_parseChatLine).toList();
     final latestIds = <String>{
       for (final m in latestLines)
@@ -2015,6 +2068,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         pronunciationLessons = const [];
       }
     });
+    _scheduleWorksheetPoll(generation);
     timing?.finish('success');
     if (version != null && companionThreadId != null) {
       await ref

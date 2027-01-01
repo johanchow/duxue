@@ -2658,3 +2658,19 @@ dialog::backdrop {
     scroll-behavior: auto !important;
   }
 }
+
+.worksheet-image { position: relative; display: inline-block; max-width: 100%; vertical-align: top; }
+.image-preview.worksheet-image, .worksheet-image img { display: block; border: 0; max-width: 100%; width: auto; height: auto; }
+.worksheet-image .worksheet-pin {
+  position: absolute; pointer-events: none; transform: translate(-50%, -50%); padding: 1px 3px;
+  display: flex; align-items: center; justify-content: center; min-width: 18px;
+  min-height: 18px; border: 1px dashed currentColor; background: #fffffff2;
+  color: #475569; border-radius: 20px; font: bold 12px/1.1 system-ui;
+}
+.worksheet-pin[data-status=correct] { color: #087347; border: 0; background: #ffffffc9; }
+.worksheet-pin[data-status=partial] { color: #ac5000; border-style: solid; }
+.worksheet-pin[data-status=incorrect] { color: #bc2338; border-style: solid; }
+.review figure:has(.worksheet-reason) { position: static; }
+.worksheet-reason { padding: 10px 0; border-bottom: 1px solid #8793a333; overflow-wrap: anywhere; }
+.worksheet-reason p { margin: 4px 0; }
+.review figcaption { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }

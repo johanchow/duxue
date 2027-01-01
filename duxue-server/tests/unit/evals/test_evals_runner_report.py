@@ -376,3 +376,45 @@ def test_summarize_reports_effective_delivery_truncation_and_efficiency_metrics(
     assert "truncation 1/2 = 50%" in text
     assert "first_progress p50=3400.0ms" in text
     assert "calls_avg=3.0 tokens_avg=3000.0" in text
+
+
+def test_ward_planner_routes_worksheet_review_without_calling_tutor_loop():
+    from evals.runner import run_sample
+
+    case = _case(images=["sheet.jpg"])
+    tutor = StaticTutorModel(GOOD)
+
+    def planner(*, reads, **_kwargs):
+        reads.reviewed_page = "第 18 题（600-20）有误，请再检查退位。"
+        reads.worksheet_counts = [42, 41, 1]
+        reads.worksheet = {"status": "ready", "total": 1, "pages": []}
+
+    sample = run_sample(
+        case,
+        Backends(tutor_model=tutor, leak_judge=StaticLeakJudge(), ward_planner=planner),
+        [],
+        ["data:image/jpeg;base64,AAAA"],
+    )
+    assert tutor.calls == []
+    assert sample.observation.outcome == "hint_like"
+    assert sample.observation.delivered_content == "第 18 题（600-20）有误，请再检查退位。"
+    assert sample.observation.tool_calls[0]["name"] == "edu.worksheet_review"
+
+
+def test_ward_planner_falls_through_to_tutor_loop_when_not_worksheet():
+    from evals.runner import run_sample
+
+    case = _case(images=["single.jpg"])
+    tutor = StaticTutorModel(GOOD)
+
+    def planner(*, reads, **_kwargs):
+        return None  # Routed to edu.homework_tutoring; reads.reviewed_page stays None.
+
+    sample = run_sample(
+        case,
+        Backends(tutor_model=tutor, leak_judge=StaticLeakJudge(), ward_planner=planner),
+        [],
+        ["data:image/jpeg;base64,AAAA"],
+    )
+    assert len(tutor.calls) == 1
+    assert sample.observation.outcome == "pronounce"

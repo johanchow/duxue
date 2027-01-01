@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/api/models/artifact_block.dart';
@@ -56,7 +55,7 @@ class BlockRenderer extends StatelessWidget {
           if (onPage != null && b.page != null)
             TextButton(
                 onPressed: () => onPage!(b.page!),
-                child: Text('第 ${b.page} 页 · 第 ${b.label} 项'))
+                child: Text('${b.badgeNo == null ? "" : "#${b.badgeNo} · "}第 ${b.page} 页 · 第 ${b.label} 项'))
           else
             Text([if (b.page != null) '第 ${b.page} 页', '第 ${b.label} 项']
                 .join(' · ')),
@@ -66,7 +65,7 @@ class BlockRenderer extends StatelessWidget {
           Text(gradingLabels[b.status] ?? '判定状态未知'),
           if (b.earned != null || b.possible != null)
             Text('得分：${b.earned ?? "—"} / ${b.possible ?? "—"}'),
-          ChatMarkdownBody(text: b.explanation),
+          if (b.status != 'correct') ChatMarkdownBody(text: b.explanation),
           if (b.answers.isNotEmpty)
             ExpansionTile(
                 title: const Text('参考答案'),
