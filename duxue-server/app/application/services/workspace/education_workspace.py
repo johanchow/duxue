@@ -9,6 +9,8 @@ from hashlib import sha256
 from typing import Any
 from fastapi import HTTPException
 
+from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
+from app.application.queries.subject_context import context_fields
 from app.infrastructure.ai.native_tools import (
     NativeToolValidationError,
     ReadBatch,
@@ -577,6 +579,7 @@ def run_main_step(
         general_tools = [tool for tool in general_tools if tool in {"web.search", "web.fetch", "image.inspect_crop"}]
     general_tool_specs = [item for item in general_tool_specs if item["id"] in general_tools]
     payload: dict[str, Any] = {
+        **context_fields(),
         "actor_role": normalized_role,
         "message": content,
         "page_count": len(keys),
@@ -876,6 +879,11 @@ def _materialize_lesson_visuals(
         caption = str(getattr(item, "caption", "") or "").strip()
         if kind == "diagram":
             svg_src = str(getattr(item, "source", "") or "").strip()
+            if svg_src.startswith("{"):
+                try:
+                    svg_src = render_parametric(svg_src)
+                except ValueError:
+                    continue
             ok, _err = verify_svg_diagram(svg_src)
             if not ok:
                 continue
@@ -989,7 +997,8 @@ def _build_lesson_pack_document(*, request: dict, previous: dict, images: tuple)
     author_payload = {
         **request,
         "previous": previous,
-        "authoring_rules": _LESSON_AUTHORING_RULES,
+        **context_fields(),
+        "authoring_rules": _LESSON_AUTHORING_RULES + PARAMETRIC_GUIDE + "定量 diagram 的 source 直接填写参数 JSON 字符串。",
     }
     if prev_variants:
         author_payload["previous_variants"] = [

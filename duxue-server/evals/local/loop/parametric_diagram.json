@@ -1,0 +1,7 @@
+{
+  "message": "请按真实比例画一张边长分别为 3、4、5 的直角三角形示意图，标出顶点和边长，用于课堂讲解。",
+  "expect": {
+    "delivery": "stopped_before_write",
+    "skill": "edu.creative_studio"
+  }
+}

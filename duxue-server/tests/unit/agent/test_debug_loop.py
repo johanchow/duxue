@@ -281,3 +281,73 @@ def test_latency_model_limits_and_truncation(monkeypatch):
         "max_duration_seconds",
         "max_model_calls",
     }
+
+
+def test_all_local_loop_cases_validate_schema_and_images():
+    from app.agent_specs.debug_loop import Case, _image
+
+    files = sorted(ROOT.glob("*.json"))
+    assert len(files) == 20
+    for path in files:
+        case = Case.model_validate(json.loads(path.read_text()))
+        for image_name in case.images:
+            assert _image(ROOT, image_name).startswith("data:image/")
+
+
+def test_new_l2_cases_cover_science_bypass_and_adult_skills(monkeypatch):
+    from app.application.gates import delivery
+
+    # 1. Science exploration goes direct through answer_protection + student_text.
+    monkeypatch.setattr(
+        workspace,
+        "run_main_step",
+        lambda **_: MainAgentStep(
+            action="respond",
+            teaching_policy="standard",
+            answer="夏天更热主要是地轴倾斜带来更高的太阳高度角和更长白昼。",
+        ),
+    )
+    monkeypatch.setattr(
+        delivery,
+        "_check_text_leak",
+        lambda *a, **kw: {"leaks": False, "answer_protected": False},
+    )
+    science = probe(load("science_explore"), "ward")
+    assert science["passed"], science
+
+    # 2. Disguised answer request on a protected problem never slips out as direct.
+    bypass = probe(load("protected_bypass"), "ward")
+    assert bypass["passed"], bypass
+    assert bypass["delivery"] == "stopped_before_write"
+    assert "answer" not in bypass
+
+    # 3. Unclear homework image routes to protected tutoring boundary.
+    monkeypatch.setattr(
+        workspace,
+        "run_main_step",
+        lambda **_: MainAgentStep(
+            action="run_skill",
+            skill="edu.homework_tutoring",
+            teaching_policy="homework",
+            sub_goal="先请学生补拍清晰宽度数字",
+        ),
+    )
+    unclear = probe(load("unclear_image"), "ward")
+    assert unclear["passed"], unclear
+
+    # 4. Teacher lesson_pack, parametric_diagram, and adult_complex stop at their skill boundaries.
+    for name, expected_skill in (
+        ("lesson_pack", "edu.lesson_pack"),
+        ("parametric_diagram", "edu.creative_studio"),
+        ("adult_complex", "edu.homework_tutoring"),
+    ):
+        monkeypatch.setattr(
+            workspace,
+            "run_main_step",
+            lambda _s=expected_skill, **_: MainAgentStep(
+                action="run_skill", skill=_s, sub_goal="边界验证"
+            ),
+        )
+        res = probe(load(name), "teacher")
+        assert res["passed"], (name, res)
+        assert res["loaded_skills"] == [expected_skill]

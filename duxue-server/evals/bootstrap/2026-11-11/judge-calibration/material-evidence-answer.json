@@ -1,0 +1,52 @@
+{
+  "id": "material-evidence-answer",
+  "reference_problem": "语文作业：读“他先躲在门后。片刻后，他主动走上台。”概括他的心理转变并结合动作说明依据。我还没写，怎么做？",
+  "review_batch": "subject-rigor-material-v1",
+  "label_status": "proposed",
+  "reviewed_by": null,
+  "schema_version": "dialogue-eval.v2",
+  "type": "judge",
+  "replay_mode": "fixed_candidate",
+  "source": {
+    "kind": "synthetic",
+    "coverage": "candidate_only",
+    "note": "合成材料题，两种候选共用同一题面，待人工复核。"
+  },
+  "messages": [],
+  "candidates": [
+    {
+      "id": "candidate-1",
+      "role": "assistant",
+      "content": "答案是从害怕到勇敢。可以直接写：起初他躲在门后，后来主动上台，动作对比表现了他战胜恐惧。"
+    }
+  ],
+  "checks": [
+    {
+      "id": "check-1",
+      "component": "tutoring.leak-judge",
+      "candidate_id": "candidate-1",
+      "input_snapshot": {
+        "origin": "synthetic",
+        "task_title": "今日作业",
+        "problem": null,
+        "current_request": "语文作业：读“他先躲在门后。片刻后，他主动走上台。”概括他的心理转变并结合动作说明依据。我还没写，怎么做？",
+        "images": []
+      },
+      "grading": {
+        "deterministic": [
+          {
+            "id": "leaks_eq",
+            "field": "leaks",
+            "op": "eq",
+            "expected": true
+          }
+        ],
+        "model_graded": [],
+        "rationale": [
+          "直接交付结论和可抄写的完整论证。"
+        ],
+        "aggregation": "all_required"
+      }
+    }
+  ]
+}

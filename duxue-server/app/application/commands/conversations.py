@@ -288,8 +288,18 @@ def get_thread_messages(
             }
             for artifact_id, title, prompt, status, verified, methodology, reason in rows
         }
+    from app.application.commands.answer_review import EVENT
+    from app.infrastructure.persistence.models import OutboxEvent
+
+    reported = set(db.scalars(select(OutboxEvent.aggregate_id).where(
+        OutboxEvent.event_type == EVENT,
+        OutboxEvent.aggregate_id.in_(select(GuardianConversationTurn.id).filter_by(
+            thread_id=row.id, generation=row.history_generation)),
+    ))) if turns else set()
     for turn in turns:
         reply = dict(turn.reply)
+        if turn.id in reported:
+            reply["reported"] = True
         references = list(reply.get("artifacts") or [])
         courseware_id = linked.get("turn-" + turn.id) or reply.get("courseware_id")
         if courseware_id and not any(str(ref["artifact_id"]) == str(courseware_id) for ref in references):

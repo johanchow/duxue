@@ -16,21 +16,11 @@ logger = logging.getLogger(__name__)
 
 
 def _has_reliable_baseline(result) -> bool:
-    if not (result and result.final_answers):
-        return False
-    if result.status == "ready" and result.confidence == "high":
-        return True
-    if result.status not in {"ready", "low_confidence"}:
-        return False
-    evidence = result.evidence or {}
-    completeness = evidence.get("subproblem_completeness")
-    if isinstance(completeness, dict) and completeness.get("complete") is False:
-        return False
-    return (
-        int(evidence.get("route_count") or 0) >= 2
-        and evidence.get("comparison") == "consistent"
-        and not evidence.get("stem_disputed")
-        and evidence.get("anchor_verification") != "contradicted"
+    # Consensus is already weighed by the dossier policy. Never promote it here.
+    return bool(
+        result and result.final_answers
+        and result.status == "ready" and result.confidence == "high"
+        and not (result.evidence or {}).get("stem_disputed")
     )
 
 

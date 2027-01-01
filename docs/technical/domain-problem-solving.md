@@ -201,8 +201,8 @@ erDiagram
 分档与回退规则（现行代码位于 `app/application/tools/workflows/problem_solving/`，对外以 `@tool` 专业流程 `problem.solve_and_verify` 注册，完整流程图与 Admin T0/T1/T2 策略矩阵见 [design-agent.md §3.1](design-agent.md#31-解题与核验--problemsolve_and_verify)）：
 
 - 起步分档由轻量分类或调用方风险线索给出；**T1 与 T2 彻底分轨，取消 T1→T2 自动升级**。
-- T1 锚点被确定性引擎 `contradicted` 证伪时切异构备用路线并按需复读原图；仍未通过置 `low_confidence`（不因单次超时自动升 T2；确需更高档时重新授权预算与派发）。
-- T2 双路结论不一致或关键锚点仍无法核验，状态置为 `low_confidence`，Tutoring 按 T3 行为处理。
+- T1 确定性反证按需先复读原图。题面无争议时，反证或可修复的核验请求错误复用一次异构备用求解，受 `T1.allow_backup` 和剩余时间约束。主路无候选时仍可按原策略启用备用。
+- T2 对保留的每一路检查小问完整性、明确存疑标志与核验结果，先裁决再截取展示方法。双路结论不一致、存在未决条件、漏答或关键锚点仍无法核验，状态置为 `low_confidence`，Tutoring 按 T3 行为处理。
 - 分档、原因和耗时写入 `evidence`，供评测按档统计。
 
 #### 4.2.1 统一题目分类模型（`ProblemProfile`）与核验路由策略（`VerificationRoutingPolicy`）
@@ -243,10 +243,10 @@ erDiagram
 | 置信度 | 条件 |
 |---|---|
 | `high` | 题库命中带官方答案；或 ≥2 路独立求解结论一致，且最终结论代回检验通过或可计算锚点全部经引擎核验 |
-| `medium` | 多路一致但存在 `conceptual_rubric` 类里程碑无法确定性核验 |
-| `low` | 单路结果、多路不一致、或锚点核验失败 |
+| `medium` | 多路一致但有概念步骤不能确定性核验，或单路可计算锚点全部通过且有充分性证据 |
+| `low` | 存在未决条件、单路缺少充分性证据、多路不一致或关键锚点核验失败 |
 
-现有 `_verify_milestone_anchor` 在非等价性检查中"结果非空即 verified"，不满足本表；迁移时必须改为与 `canonical_target` 做等价性比对（§八）。
+求解上下文随请求提供算子协议和参数示例。核验器比对 `canonical_target` 或等价性裁决。无法核验时在 `unknown_reasons` 记录原因，T2 在 `route_checks` 分路保留核验状态。成人批改和出题自验只采信已就绪的高置信档案，不能凭双路一致自行提升置信度。
 
 成人批改与出题自验中，若完整题面本身就是受限语法支持的算式，可将唯一候选终值与完整算式交给 `check_arithmetic` 独立判等；即使备用路线超时、共识为 `incomparable`，只有算子明确返回 `equal` 时才可使用该算式基准。题面争议、多终值、非算式题面及算子 `unknown` / 不等均不适用，继续保留人工复核。此证明只覆盖该完整算式，不提升原档案置信度，也不改变 Ward 答案保护。
 
@@ -349,9 +349,16 @@ erDiagram
 - 真实模型离线评测对导师 Thinking 预算下调的对照验证（§七 假设 1~3）；
 - 授权纯净题库（`scope="bank"`）与机构空白原卷（`scope="institution"`）管理侧导入工具。
 
+### 可执行核验与路内反馈
+
+- `contradictions` 记录引擎明确推翻的步骤、理由和结果。`invalid_requests` 只记录缺失的请求、无效的协议字段、引擎报告的 `invalid_input` 或缺失核验目标。此类错误不能作为答案错误的证据。概念评价、算子不支持、条件未决、运行超时和引擎不可用均不单独触发修正。
+- T2 两路在各自原始分支预算内并发，先验算，再按需将本路问题与须保留的计算步骤标识交给原模型。每路最多一次完整修正，修正超时不追加重试。单纯答案分歧不触发互相看答案或追求共识的改写。两路结束后才做共识裁决。
+- 修正需重验整条路线，保留所有原有可计算步骤的解法 ID、步骤 ID 与核验类型，覆盖全部小问且无存疑。失败时保留初次证据，继续原有淘汰与降级。验算通过仍适用充分性、独立性与完整性规则，不能自动升档。按路写入 `evidence.route_repairs`，记录初始状态、原因和结果。预算不足或备用禁用时记录跳过原因。结果只反映声明的核验范围。
+- 求解版本前缀为 `rigor.v2`，自动档案和课件基线与旧策略隔离。无需新模型槽位或新工作流。
+
 ### Admin 内部解题工作流
 
-十二节点版本从测试或正式环境当前完整配置导出升级（旧发布包向后兼容，不改变既有兼容指纹）。配置文件中的节点 ID 对应执行回放，节点的 `ref` 对应可独立配置的 Agent 或 Gate。T1 与 T2 彻底分轨（取消 T1→T2 自动升级）：T1 锚点被确定性引擎 `contradicted` 证伪时切异构备用 Agent（`tutoring.blueprint-backup`），超时仅原地重试最多 1 次；T2 采用 `primary`（`tutoring.blueprint-planner`）与 `alternative`（`tutoring.blueprint-backup`）**并发异构**求解，并做确定性证伪淘汰与三态比对（`consistent` / `contradicted` / `incomparable`）。有图题改为**按需复读**（仅初读模糊/涂改或 T1 证伪怀疑读错数字时触发），核对完整题面转写和小问标签。复读无有效题面或转写不一致时，保留待确认状态并直接结束求解。求解 Agent 统一开放 `tutoring.science` 与 `tutoring.inspect_image` 工具权限。
+十二节点版本从测试或正式环境当前完整配置导出升级（旧发布包向后兼容，不改变既有兼容指纹）。配置文件中的节点 ID 对应执行回放，节点的 `ref` 对应可独立配置的 Agent 或 Gate。T1 与 T2 彻底分轨（取消 T1→T2 自动升级）：T1 按上述反馈规则切异构备用 Agent（`tutoring.blueprint-backup`）；T2 采用 `primary`（`tutoring.blueprint-planner`）与 `alternative`（`tutoring.blueprint-backup`）**并发异构**求解，并做确定性证伪淘汰与三态比对（`consistent` / `contradicted` / `incomparable`）。有图题改为**按需复读**（初读模糊、涂改、图题题库候选或 T1 证伪怀疑读错数字时触发），核对完整题面转写和小问标签。复读无有效题面或转写不一致时，保留待确认状态并直接结束求解。求解 Agent 统一开放 `tutoring.science` 与 `tutoring.inspect_image` 工具权限。
 
 | 节点后缀（前缀为 `tutoring-blueprint.`） | 类型 | 执行结果 |
 |---|---|---|
@@ -360,13 +367,13 @@ erDiagram
 | `reread` | 模型 Agent | 按需独立复读关键数值、符号与设问（异构视觉模型，关闭 thinking） |
 | `reread_check` | 代码 Gate | 关键条件一致性核对（忽略自由文本图描述）；分歧直接短路至 `finish`，一致则恢复路由或转备用 |
 | `ordinary` | 模型 Agent | T1 普通题主求解（超时原地重试最多 1 次，挂载 `science`/`inspect_image`） |
-| `verify` | 代码 Gate | T1 确定性引擎四态核验（`verified` / `contradicted` / `not_applicable` / `unknown`）；仅 `contradicted` 触发按需复读或切备用 |
-| `backup` | 模型 Agent | 异构备用求解（`tutoring.blueprint-backup`，携带引擎打回原因/反例约束重解，超时重试最多 1 次） |
+| `verify` | 代码 Gate | T1 确定性引擎四态核验（`verified` / `contradicted` / `not_applicable` / `unknown`）；按反证、无候选或可修复请求错误决定复读或备用 |
+| `backup` | 模型 Agent | 异构备用求解（`tutoring.blueprint-backup`，携带本路反馈时只修正一次） |
 | `verify_backup` | 代码 Gate | 异构备用解确定性引擎四态核验，随后进入 `finish` |
 | `primary`、`alternative` | 并发双模型 Agent | T2 并发执行主路线（`tutoring.blueprint-planner`）与异构替代路线（`tutoring.blueprint-backup`） |
-| `verify_t2` | 代码 Gate | T2 逐路确定性四态核验、证伪淘汰（单路被证伪即剔除）与三态双路比对（`consistent` / `contradicted` / `incomparable`） |
+| `verify_t2` | 代码 Gate | 汇合已完成的两路核验结果、淘汰仍被证伪的路线与三态双路比对（`consistent` / `contradicted` / `incomparable`） |
 | `finish` | 固定代码 Action | 按小问检查最终答案完整性、区分充分核验与必要条件（如量纲/守恒），定级置信度并返回 `VerifiedSolution` |
 
-并发求解在整轮剩余预算的三分之二内汇合，最长 60 秒；独立 worker 同样以 60 秒为上限。已完成的候选按实际路线数核验，超时路线记录在 `timed_out_routes`。已发出的请求可能在后台结束，迟到的候选不会进入当前结果。多小问按声明的完整标签或编号逐项匹配显式 `final_answers`；备注、重复编号和中间验算目标不能补齐缺答。
+并发求解在整轮剩余预算的三分之二内汇合，最长 150 秒，独立 worker 同样以 150 秒为上限，单路还受 Admin 分档时限约束。已完成的候选按实际路线数核验，超时路线记录在 `timed_out_routes`。已发出的请求可能在后台结束，迟到的候选不会进入当前结果。多小问按声明的完整标签或编号逐项匹配显式 `final_answers`；备注、重复编号和中间验算目标不能补齐缺答。
 
 从 Admin 的当前草稿（无草稿时取当前发布）导出快照后，使用 `scripts/upgrade_blueprint_steps.py` 生成升级文件（幂等支持从旧 1 节点、8 节点或现有草稿升级），再通过 Admin 的 `config:import-upgrade` 导入。生成文件时沿用主求解模型和异构备用/复读模型名称，首次转写和复读默认关闭 thinking。配置发布、实例加载及历史快照回滚沿用 [Admin 发布流程](design-admin.md)。整卷耗时及得分需单独复测。

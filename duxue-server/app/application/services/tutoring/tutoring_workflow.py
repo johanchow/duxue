@@ -152,6 +152,8 @@ class TutoringWorkflow:
             image_request_fingerprint,
         )
 
+        from app.agent_specs.solver_version import current_solver_version
+
         query = GetProblemDossierQuery(self.db)
         if problem_row is not None and problem_row.dossier_id:
             dossier, projection = query.tutoring_view(
@@ -160,6 +162,8 @@ class TutoringWorkflow:
                 student_progress=problem_row.milestone_progress or {},
             )
 
+            if dossier and dossier.scope == "ward" and dossier.solver_version != current_solver_version():
+                return None, None
             if images and dossier is not None:
                 if dossier.evidence.get("request_image_refs") != [image_ref(img) for img in images]:
                     # The model will decide whether this is new work or another photo of the same work.
@@ -181,6 +185,8 @@ class TutoringWorkflow:
             cached = repo.find_image_request(ward_id=ward_id, fingerprint=fp)
         else:
             cached = repo.find_reusable(stem=stem, ward_id=ward_id)
+        if cached and cached.scope == "ward" and cached.solver_version != current_solver_version():
+            return None, None
         if cached is not None and cached.status in {"ready", "low_confidence"}:
             return cached, cached.tutoring_projection(student_progress={})
         return None, None
@@ -753,7 +759,9 @@ class _TutoringTurn:
             latest_progress,
         )
 
-        model_envelope = self.envelope.model_dump()
+        from app.application.queries.subject_context import context_fields
+
+        model_envelope = {**self.envelope.model_dump(), **context_fields()}
         progress = latest_progress(self.owner.db, self.invocation, self.problem_row)
         if progress:
             model_envelope["prior_learning_progress"] = progress
@@ -943,6 +951,18 @@ class _TutoringTurn:
         planned_blueprint = None
         planned_group = None
         target_dossier_id = self.active_dossier.dossier_id if self.active_dossier is not None else None
+        if (target_dossier_id is None and self.problem_row is not None and self.problem_row.dossier_id
+                and self.candidate.relation in {"same", "subproblem"} and self.owner._dossier_mode_enabled()):
+            from app.application.commands.problem_solving import RequestSolveCommand
+
+            refreshed = RequestSolveCommand(
+                self.owner.db, enqueue_fn=self.owner.dossier_enqueue_fn,
+                attachment_keys=self.selected_attachment_keys,
+            ).refresh_bound(ward_id=self.invocation.ward_id, dossier_id=self.problem_row.dossier_id,
+                            images=self.all_authorized_images)
+            if refreshed:
+                target_dossier_id = self.problem_row.dossier_id = refreshed.dossier_id
+                self.problem_row.milestone_progress = None
         if self.candidate.relation == "new" and self.problem_row is not None:
             target_dossier_id = None
         if (

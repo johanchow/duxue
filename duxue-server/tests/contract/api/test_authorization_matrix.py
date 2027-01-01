@@ -146,6 +146,7 @@ GUARDIAN_PROBES: list[tuple[str, str, dict | None]] = [
     ("POST", "/v1/conversations/{thread_id}/clear", None),
     ("GET", "/v1/conversations/{thread_id}/messages", None),
     ("GET", "/v1/conversations/{thread_id}/messages/{message_id}/images/{index}", None),
+    ("POST", "/v1/conversations/{thread_id}/messages/{message_id}/report-error", {}),
     ("GET", "/v1/conversations/{thread_id}/ward-summary", None),
     ("POST", "/v1/conversations/{tid}/live-talk", {"objective": "test", "request_id": "r1"}),
     ("GET", "/v1/conversations/{tid}/live-talk/reports", None),

@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from typing_extensions import Required, TypedDict
 
+from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 from app.agent_runtime.registry import ToolContext
 from app.agent_runtime.tool_definition import tool
 from app.presentation.artifact import display_blocks
@@ -127,7 +128,7 @@ def verify_mermaid_diagram(source: str) -> tuple[bool, str | None]:
 
 
 class DiagramRenderAndVerifyArgs(TypedDict, total=False):
-    format: Required[Literal["svg", "mermaid"]]
+    format: Required[Literal["svg", "mermaid", "parametric"]]
     source: Required[str]
     title: str
 
@@ -135,7 +136,7 @@ class DiagramRenderAndVerifyArgs(TypedDict, total=False):
 @tool(
     "diagram.render_and_verify",
     domain="infrastructure",
-    description="校验并渲染声明式架构图、结构图或分层 SVG，语法或结构错误时返回明确诊断供自修。",
+    description="校验并渲染声明式架构图、结构图或分层 SVG，语法或结构错误时返回明确诊断供自修。" + PARAMETRIC_GUIDE,
     timeout_ms=15000,
     roles=("teacher", "coach", "guardian", "ward"),
 )
@@ -145,6 +146,12 @@ def handle_diagram_render_and_verify(
     fmt = str(args.get("format") or "svg").lower()
     source = str(args.get("source") or "").strip()
     title = str(args.get("title") or "").strip()
+    if fmt == "parametric":
+        try:
+            source = render_parametric(source)
+        except ValueError as exc:
+            return {"ok": False, "format": fmt, "error": str(exc)}
+        fmt = "svg"
     if fmt == "svg":
         ok, err = verify_svg_diagram(source)
     elif fmt == "mermaid":
@@ -204,6 +211,8 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             fmt = str(block.get("format") or "svg").lower()
             src = str(block.get("source") or block.get("svg") or "")
             caption = str(block.get("caption") or block.get("title") or "")
+            if fmt == "parametric":
+                src, fmt = render_parametric(src), "svg"
             if fmt == "svg":
                 ok, _ = verify_svg_diagram(src)
                 body = (

@@ -15,7 +15,8 @@ from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
 ])
 def test_open_dossier_only_guides_its_own_image(monkeypatch, selected_images, reuse):
     original = image_ref("data:image/png;base64,YQ==")
-    dossier = SimpleNamespace(evidence={"request_image_refs": [original]})
+    from app.agent_specs.solver_version import current_solver_version
+    dossier = SimpleNamespace(scope="ward", solver_version=current_solver_version(), evidence={"request_image_refs": [original]})
     stored_view = dossier, {"dossier_id": "old"}
     monkeypatch.setattr(GetProblemDossierQuery, "tutoring_view", Mock(return_value=stored_view))
     workflow = TutoringWorkflow(None, turn_model=Mock())

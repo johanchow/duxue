@@ -6,13 +6,15 @@ import logging
 from dataclasses import replace
 from datetime import timezone
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, get_args
 from unicodedata import normalize
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.application.ports.image_inspection import CropBox
+from app.application.ports.math_engine import ScienceOp
+from app.application.queries.subject_context import context_fields
 from app.contexts.problem_solving.domain.distance_evidence import (
     DistanceKind,
     Symbol,
@@ -645,18 +647,54 @@ class QwenProblemSolverGateway(ProblemSolverModelPort):
         feedback: dict | None = None,
     ) -> dict | None:
         payload: dict = {
+            **context_fields(),
             "mode": "independent_solve",
             "route_hint": route_hint,
             "route_instructions": "只输出当前路线，保留必要的核验锚点。不要重复转写题面或生成其他路线。final_answers 按题面小问的编号或原标签逐一作答，单问无标签时用 main。",
             "stem": stem.to_dict(),
             "problem_text": stem.raw_text,
         }
+        # The solver emits requests for a later verification pass, even when
+        # it does not invoke a science tool during generation.
+        payload["verification_protocol"] = {
+            "milestone_field": "verify_request",
+            "op": get_args(ScienceOp),
+            "symbols": [{"name": "x", "domain": "real"}],
+            "args_by_op": {
+                "solve": {"equations": ["x**2-1"], "variables": ["x"]},
+                "equivalent": {"left": "x+x", "right": "2*x"},
+                "evaluate": {"expression": "2**3"},
+                "differentiate": {"expression": "x**2", "variable": "x", "order": 1},
+            },
+            "format": (
+                "每个可计算步骤给出 {op,args,symbols,assumptions}。以上为格式示例，"
+                "按本题独立构造；无变量和无附加假设时对应数组为空。用 * 和 **。"
+                "canonical_target 只写算子输出值，不附解释。单变量 solve 使用集合格式如 {-1, 1}。"
+            ),
+        }
+        if route_hint in {"T2_algebraic", "T2_alternative"}:
+            payload["route_instructions"] += (
+                "从原始条件独立建模，优先用直接推导或代数法。"
+                if route_hint == "T2_algebraic" else
+                "从原题独立求解，优先用不同于直接代数推导的表示或原理；无合适异法时如实说明。"
+            )
+            payload["route_instructions"] += (
+                "在 implicit_constraints 逐项列出适用条件，用 description 说明依据。"
+                "在 milestones 核对定义域、端点、特殊情形与分类完备性，只检查适用项。"
+                "必要条件不能替代充分证明。关键条件或分支未能确认时返回 uncertain=true。"
+            )
         if feedback:
             payload["contradiction_feedback"] = feedback
+            payload["route_instructions"] += (
+                "仅针对本路反馈从原题重新推导，返回完整解。contradictions 表示已证伪，"
+                "invalid_requests 只表示验算参数无效，不代表结论错误。保留所有可计算步骤的解法 ID、"
+                "步骤 ID 与 check_kind，补全 verify_request 和 canonical_target，不能删除或改成概念步骤。"
+            )
         return self._invoke(
             payload,
             images,
             use_backup_model=route_hint in {"T1_backup", "T2_alternative"},
+            retry_on_timeout=not feedback,
         )
 
 
@@ -710,20 +748,40 @@ class SqlProblemDossierRepository:
         row = self.db.get(ProblemDossierRecord, dossier_id)
         return self.to_domain(row) if row is not None else None
 
-    def _matching(self, query, stem: StructuredStem) -> ProblemDossier | None:
-        fingerprint = compute_stem_fingerprint(stem)
-        keys = (fingerprint, compute_stem_fingerprint(stem, legacy=True))
+    def _matching(self, query, stem: StructuredStem, *, bank=False) -> ProblemDossier | None:
+        stems = [stem]
+        if bank and stem.subject == "general":
+            # A text-only Ward request has no subject yet. Reject ambiguous matches.
+            from app.application.commands.curriculum_import import SUBJECT_CODE_MAP
+            stems += [replace(stem, subject=subject) for subject in set(SUBJECT_CODE_MAP.values())]
+        keys = {compute_stem_fingerprint(option, legacy=legacy)
+                for option in stems for legacy in (False, True)}
         candidates = query.filter(ProblemDossierRecord.fingerprint.in_(keys)).order_by(
             ProblemDossierRecord.updated_at.desc()
         )
+        match = None
         for row in candidates:
-            if compute_stem_fingerprint(StructuredStem.from_dict(row.stem or {})) == fingerprint:
+            actual = StructuredStem.from_dict(row.stem or {})
+            if compute_stem_fingerprint(actual) not in keys:
+                continue
+            if not bank:
                 return self.to_domain(row)
-        return None
+            if (not row.final_answers or actual.needs_student_confirmation or actual.disputed_conditions
+                    or actual.raw_text.split() != stem.raw_text.split()
+                    or actual.subproblems != stem.subproblems or actual.diagram_summary != stem.diagram_summary):
+                continue
+            if match is not None:
+                return None
+            match = self.to_domain(row)
+        return match
 
     def find_bank_ready(self, *, stem: StructuredStem) -> ProblemDossier | None:
-        query = self.db.query(ProblemDossierRecord).filter_by(scope="bank", status="ready")
-        return self._matching(query, stem)
+        if stem.needs_student_confirmation or stem.disputed_conditions:
+            return None
+        query = self.db.query(ProblemDossierRecord).filter_by(
+            scope="bank", status="ready", confidence="high", owner_ward_id=None,
+        )
+        return self._matching(query, stem, bank=True)
 
     def find_image_request(self, *, ward_id: str, fingerprint: str) -> ProblemDossier | None:
         row = self.db.query(ProblemDossierRecord).filter_by(

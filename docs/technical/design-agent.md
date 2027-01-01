@@ -168,13 +168,13 @@ flowchart TD
   G -->|需推理| H
   F -->|T1| H["标准模型单路求解"] --> I{"确定性锚点核验"}
   I -->|通过| V["保存可信解题档案"]
-  I -->|矛盾或无候选| J["按需复读或备用路线并重验"]
+  I -->|矛盾、请求可修或无候选| J["按需复读或备用路线并重验"]
   J -->|通过| V
   J -->|仍不确定| L["low_confidence · 不确认结论"]
   I -->|证据不足| L
   F -->|T2| K["Celery 异步队列，前台返回 pending"]
-  K --> P["主路线 A 求解 + 引擎核验"]
-  K --> Q["异构路线 B 求解 + 引擎核验"]
+  K --> P["主路线 A 求解、验算与按需修正重验"]
+  K --> Q["异构路线 B 求解、验算与按需修正重验"]
   P & Q --> M{"证伪淘汰与三态共识比对"}
   M -->|一致且可信| V
   M -->|冲突或证据不足| L
@@ -186,7 +186,7 @@ flowchart TD
 | 适用场景 | 事实、词义、简单计算 | 常规推理与中等题 | 高考综合题、压轴题 |
 | 执行方式 | 同步，通常不建档 | 同步优先（不因超时自动升 T2） | 默认异步，前台做不依赖终值的引导 |
 | 模型与 Thinking | 无模型或快速模型（`off`） | 标准模型（`low/medium`），独立备用路线 | 异构双路并发（`high`），互不共享上下文 |
-| 核验与失败 | 转标准求解 | 引擎核验，矛盾时复读或切备用，失败置 `low_confidence` | 每路独立证伪，三态比对不一致置 `low_confidence` |
+| 核验与失败 | 转标准求解 | 引擎核验，按需复读或切备用 | 每路独立执行[有界反馈修正](domain-problem-solving.md#可执行核验与路内反馈)，重验后裁决 |
 
 ### 3.2 互动课件 · `courseware.create_or_revise`
 
@@ -378,10 +378,10 @@ bash evals/local/loop/run.sh --snapshot "$snapshot" > /tmp/duxue-loop.jsonl
 
 | [样例](../../duxue-server/evals/local/loop/) | 验证范围 |
 | --- | --- |
-| 学生 `knowledge`、`homework`、`complex`、`story`、`pronounce` | 直答与独立审核，作业保护、难题、创作和发音路由 |
-| 学生 `arithmetic`、`english`、`partial` | 合成图片上的整页提交、原图审核、核验数量和部分交付 |
-| 学生 `recall`、`followup` | 注入历史统计及历史图片引用，验证复述与转入辅导，未读取历史原图 |
-| 教师 `calculate`、`crop`、`search`、`teacher` | 批量计算、局部裁图、可选搜索、交互课件 Skill 加载 |
+| 学生 `knowledge`、`science_explore`、`homework`、`complex`、`story`、`pronounce` | 直答与独立审核、科学原理探索、作业保护、难题、创作和发音路由 |
+| 学生 `arithmetic`、`english`、`partial`、`unclear_image` | 合成图片上的整页提交、原图审核、核验数量、部分交付与残缺图澄清路由 |
+| 学生 `recall`、`followup`、`protected_bypass` | 注入历史统计、历史图片引用与受保护旧题伪装索答案拦截 |
+| 教师 `calculate`、`crop`、`search`、`teacher`、`lesson_pack`、`parametric_diagram`、`adult_complex` | 批量计算、局部裁图、可选搜索、互动课件、备课出题、参数化定量绘图与高难综合题求解路由 |
 
 - **输入**。JSON 必填 `message`，可填 `images`、`previous.window`、`protected_problem` 和 `expect`。图片限定样例目录及其子目录内的 PNG、JPEG、WebP，最多 8 张，单张不超过 10 MB。历史上下文由样例提供。写入授权、会话持久化、真实历史归属、客户端 SSE 和后台任务留给端到端评测。
 - **边界**。学生转交专业能力、成人完成 Skill 加载后停止，标记 `stopped_before_write`。此结果须由样例明确预期，证明路由到达边界，不能据此认定解题、发音或课件生成成功。调试器清除命令回调，裁图只接受本地图片序号。模型可见的工具仍按生产权限装配，未授权执行的请求会触发失败。

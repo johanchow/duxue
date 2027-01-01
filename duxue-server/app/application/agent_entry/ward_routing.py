@@ -129,6 +129,7 @@ def resolve_ward_route(
     skill_hint,
     structured_command,
     route_hint,
+    curriculum=None,
 ):
     from app.application.agent_entry.ward_turn import plan_ward_turn
     from app.infrastructure.ai.errors import ModelGatewayError
@@ -168,6 +169,7 @@ def resolve_ward_route(
                     reads=reads,
                     locked_skill=skill_hint,
                     previous={
+                        **({"curriculum_evidence": curriculum} if curriculum else {}),
                         "window": window,
                         **({"stage_observation": observation} if observation else {}),
                         **({"sprint_topic": sprint.topic} if sprint else {}),

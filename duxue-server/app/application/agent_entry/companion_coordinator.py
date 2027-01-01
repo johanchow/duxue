@@ -303,6 +303,9 @@ class CompanionCoordinator:
         focus_run = SimpleNamespace(id=current.id, agent_type=current.agent_type) if current else None
         rows, _ = recent_thread_utterances(self.db, ward_id=ward_id, thread_id=routing_id, exclude_turn_id=None)
         sprint = self.db.query(Sprint.id, Sprint.topic).filter_by(ward_id=ward_id, status="active").first()
+        from app.application.queries.subject_context import curriculum_evidence, teaching_context
+
+        curriculum = curriculum_evidence(self.db, content, ward_id=ward_id) if not structured_command else {}
         self.db.commit()  # release history lock before storage, model and tool I/O
 
 
@@ -313,7 +316,7 @@ class CompanionCoordinator:
             router=self.router, classifier=self.classifier, switch_verifier=self.switch_verifier,
             use_main_agent=type(self.classifier) is ModelIntentClassifier, rows=rows, focus_run=focus_run,
             ward_id=ward_id, content=content, attachment_keys=attachment_keys, observation=observation,
-            sprint=sprint, skill_hint=skill_hint, structured_command=structured_command, route_hint=route_hint,
+            curriculum=curriculum, sprint=sprint, skill_hint=skill_hint, structured_command=structured_command, route_hint=route_hint,
         )
         decision = route.decision
         # Re-read under lock. A clear, cancellation, competing command or edit wins.
@@ -421,7 +424,7 @@ class CompanionCoordinator:
             context_refs=decision.context_refs, resume_from_checkpoint=decision.mode == "continue",
         )
         try:
-            with agent_workflow_span(agent_type=run.agent_type, run_id=run.id, thread_id=thread.id) as workflow_span:
+            with teaching_context(curriculum), agent_workflow_span(agent_type=run.agent_type, run_id=run.id, thread_id=thread.id) as workflow_span:
                 set_observation_payload(workflow_span, input=invocation.model_dump(mode="json"))
                 notify_node_started(f"companion.{run.agent_type}")
                 outcome = deliver_ward_turn(

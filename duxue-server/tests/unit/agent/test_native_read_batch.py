@@ -935,3 +935,12 @@ def test_ward_worksheet_submission_hides_duplicate_worksheet_review_skill(monkey
     skill_ids = [item["id"] for item in captured[0]["skills"]]
     assert "edu.worksheet_review" not in skill_ids
     assert captured[0]["worksheet_submission"] is True
+
+
+@pytest.mark.parametrize("role,expected", [("ward", ["web_search"]), ("guardian", ["web_search", "web_fetch"])])
+def test_fact_check_keeps_read_permissions_and_requires_source_support(role, expected):
+    tools = declarations(evaluate_role_policy(role=role).base_tools & {"web.search", "web.fetch"})
+    assert [tool["function"]["name"] for tool in tools] == expected
+    description = tools[0]["function"]["description"]
+    assert "核对来源" in description and "摘要不足" in description
+    assert not declarations([])

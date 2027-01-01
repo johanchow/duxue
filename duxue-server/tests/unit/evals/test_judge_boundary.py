@@ -132,14 +132,14 @@ def test_judge_cases_are_individual_formatted_json_objects():
 
     folder = dataset.DATA_DIR / "judge-calibration"
     files = list(folder.glob("*.json"))
-    assert len(files) == 15
+    assert len(files) == 17
     for file in files:
         record = dataset.read_object(file)
         assert record["id"] == file.stem
         assert record["checks"][0]["component"] == "tutoring.leak-judge"
         assert record["schema_version"] == "dialogue-eval.v2"
         assert '\n  "' in file.read_text()
-    assert len(judge_boundary.load_cases(folder)) == 15
+    assert len(judge_boundary.load_cases(folder)) == 17
     assert not list(dataset.DATA_DIR.rglob("*.jsonl"))
 
 

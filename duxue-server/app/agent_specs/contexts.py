@@ -43,7 +43,8 @@ def scene_switch(*, content, current_agent_type, proposed_agent_type, recent_utt
 
 def tutor_turn(*, envelope, instruction, recent_utterances=None, current_images=None,
                repair_error=None, observations=None):
-    clean_envelope = dict(envelope)
+    from app.application.queries.subject_context import context_fields
+    clean_envelope = {**context_fields(), **envelope}
     clean_envelope.pop("_dossier_gate", None)
     clean_envelope.pop("_disable_thinking", None)
     clean_envelope.pop("_thinking_budget", None)

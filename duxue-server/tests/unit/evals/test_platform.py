@@ -7,7 +7,7 @@ from evals.platform.protocol import convert, hydrate, summarize_scores
 
 def test_all_records_roundtrip_without_gold_in_application_input():
     paths = list(DATA_DIR.glob("*/*.json"))
-    assert len(paths) == 41
+    assert len(paths) == 45
     for p in paths:
         original = json.loads(p.read_text())
         row = convert(original, p.parent.name)

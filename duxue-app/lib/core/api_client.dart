@@ -558,6 +558,11 @@ class ApiClient {
   Future<Map<String, dynamic>> conversationMessages(String id) async =>
       Map<String, dynamic>.from((await dio.get('/v1/conversations/$id/messages')).data);
 
+  Future<void> reportAnswer(String thread, String message) async {
+    final receipt = await dio.post('/v1/conversations/$thread/messages/$message/report-error', data: {});
+    if (receipt.data['reported'] != true) throw StateError('未收到标错回执');
+  }
+
   Future<Uint8List> conversationImage(String thread, String message, int index) async {
     final response = await dio.get<List<int>>('/v1/conversations/$thread/messages/$message/images/$index',
         options: Options(responseType: ResponseType.bytes));

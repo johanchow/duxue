@@ -193,7 +193,9 @@ def test_problem_solving_acl_reuses_cached_baseline_without_resolving():
             subject="数学",
             final_answers=["√2/3"],
         )
+        owner = uuid4()
         put_cached_baseline(
+            owner=str(owner),
             prompt_text="这个题目展出解答过程和计算结果。",
             images=["data:image/png;base64,AAA"],
             baseline=baseline,
@@ -206,7 +208,7 @@ def test_problem_solving_acl_reuses_cached_baseline_without_resolving():
             reused = adapter.solve_and_verify(
                 prompt_text="这个题目展出解答过程和计算结果。",
                 attachment_keys=("guardian/g1/experience/a.png",),
-                guardian_id=uuid4(),
+                guardian_id=owner,
             )
         mock_solve.assert_not_called()
         assert reused.baseline_hash == baseline.baseline_hash

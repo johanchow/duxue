@@ -1,3 +1,4 @@
+import { ReportAnswer } from './features/chat/ReportAnswer';
 import { Tasks, TaskProposal } from './features/tasks/Tasks';
 import dynamic from 'next/dynamic';
 import { DeliveryView } from './features/artifact/DeliveryView';
@@ -1397,12 +1398,15 @@ export default function Workspace({
                         '/images/'
                       : undefined;
                   return (
-                    <article className={m.role} key={msgKey}>
+                    <article className={m.role} key={tid + m.role + msgKey}>
                       <span className="message-avatar" aria-hidden="true">{m.role === 'user' ? pick('你', 'You') : <BrandLogo />}</span>
                       <div className="message-bubble">
                         {m.role === 'assistant' && (
                           <div className="message-meta-row">
                             <span className="message-sender">{pick('知芽助手', 'Zhiya Assistant')}</span>
+                            {tid && m.message_id && (
+                              <ReportAnswer thread={tid} message={m.message_id} reported={m.reported === true} />
+                            )}
                             {typeof m.content === 'string' && m.content.trim() && (
                               <button
                                 type="button"

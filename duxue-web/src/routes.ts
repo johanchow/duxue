@@ -25,6 +25,7 @@ const paths: Record<string, string[]> = {
     `guardian/courseware/${id}(/status|/photos)?`,
   ],
   POST: [
+    `v1/conversations/${id}/messages/${id}/report-error`,
     'v1/tasks', 'v1/tasks/preview',
     `v1/tasks/${id}/run-now`, `v1/task-runs/${id}/(read|cancel)`,
     `v1/conversations/${id}/live-talk`,

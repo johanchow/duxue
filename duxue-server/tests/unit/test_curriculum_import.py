@@ -221,3 +221,114 @@ def test_lo_keys_remain_stable_when_upstream_evidence_array_reorders(tmp_path: P
         }
         for title, key in v1_map.items():
             assert v2_map[title] == key
+
+
+def test_public_subject_context_is_bounded_versioned_and_scoped(tmp_path, db):
+    from app.application.queries.subject_context import curriculum_evidence, teaching_context, context_fields
+    from app.infrastructure.persistence.models import User, Ward
+    data = _write_mini_dataset(tmp_path)
+    path = data / "topics.json"
+    doc = json.loads(path.read_text())
+    doc["topics"][1]["teachingGuidance"] = {
+        "definition": "二次项系数不为零", "conditions": "实数范围",
+        "method_boundary": "配方，不要求求导", "source": "试验教材 · 函数", "reviewed_by": "fixture",
+    }
+    path.write_text(json.dumps(doc))
+    import_china_skill_taxonomy(db, data)
+    user = User(type="ward")
+    db.add(user)
+    db.flush()
+    db.add(Ward(id=user.id, display_name="A", grade_stage="primary", curriculum="pep-math"))
+    db.flush()
+    value = curriculum_evidence(db, "二次函数的图像", ward_id=user.id)
+    item = value["candidates"][0]
+    assert item["extension_only"] and item["prerequisites"] == ["函数概念"]
+    assert item["textbook"][0]["grade"] == 9 and "reviewed_by" not in item["guidance"]
+    assert item["guidance"]["method_boundary"] == "配方，不要求求导"
+    assert curriculum_evidence(db, "无对应材料") == {}
+    with teaching_context(value):
+        assert context_fields()["curriculum_evidence"] == value
+    assert context_fields() == {}
+    from app.application.queries.subject_context import include_transcription
+    db.commit()
+    with teaching_context({}, bind=db.get_bind(), ward_id=user.id):
+        include_transcription("二次函数的图像")
+        assert context_fields()["curriculum_evidence"] == value
+    assert context_fields() == {}
+    db.query(CurriculumRelease).update({"status": "draft"})
+    assert curriculum_evidence(db, "二次函数") == {}
+
+
+def test_subject_context_recalls_aliases_and_ignores_broad_domain(tmp_path, db):
+    from app.application.commands.curriculum_import import apply_curriculum_guidance
+    from app.application.queries.subject_context import curriculum_evidence
+
+    data = _write_mini_dataset(tmp_path)
+    import_china_skill_taxonomy(db, data, release_version="cst-alias-v1")
+    overlay = tmp_path / "l1_overlay.json"
+    overlay.write_text(
+        json.dumps(
+            {
+                "entries": [
+                    {
+                        "node_key": "math.quad",
+                        "aliases": ["抛物线顶点", "配方法求最值"],
+                        "teaching_guidance": {
+                            "definition": "形如 y=ax^2+bx+c (a!=0) 的函数",
+                            "conditions": "二次项系数不为零",
+                            "method_boundary": "初中用配方法，不要求求导",
+                            "source": "人教版九上第二十二章",
+                            "reviewed_by": "fixture",
+                        },
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    summary = apply_curriculum_guidance(db, overlay)
+    assert summary.updated == 1 and summary.skipped == 0
+    # Idempotent second run
+    summary2 = apply_curriculum_guidance(db, overlay)
+    assert summary2.updated == 0 and summary2.skipped == 1
+
+    # Oral alias recall hits without containing exact title "二次函数"
+    hit = curriculum_evidence(db, "这道题怎么求抛物线顶点的坐标？")
+    assert len(hit["candidates"]) == 1
+    assert hit["candidates"][0]["key"] == "math.quad"
+    assert hit["candidates"][0]["guidance"]["method_boundary"] == "初中用配方法，不要求求导"
+    assert "reviewed_by" not in hit["candidates"][0]["guidance"]
+
+    # Broad domain name "数与代数" must not trigger noisy recall
+    assert curriculum_evidence(db, "今天复习数与代数") == {}
+
+
+def test_apply_curriculum_guidance_rejects_missing_node(tmp_path, db):
+    from app.application.commands.curriculum_import import apply_curriculum_guidance
+
+    data = _write_mini_dataset(tmp_path)
+    import_china_skill_taxonomy(db, data, release_version="cst-err-v1")
+    bad = tmp_path / "bad.json"
+    bad.write_text(
+        json.dumps(
+            {
+                "entries": [
+                    {
+                        "node_key": "math.nonexistent",
+                        "aliases": ["测试"],
+                        "teaching_guidance": {
+                            "definition": "d",
+                            "conditions": "c",
+                            "method_boundary": "m",
+                            "source": "s",
+                            "reviewed_by": "r",
+                        },
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(CurriculumValidationError, match="not found"):
+        apply_curriculum_guidance(db, bad)

@@ -232,6 +232,16 @@ def execute_turn(
     )
     # The authenticated principal is a value object. Release its read transaction
     # before model I/O, including when the optional bank lookup is never used.
+    from app.application.queries.subject_context import curriculum_evidence, teaching_context
+
+    curriculum = {}
+    ward_id = None
+    if not body.thread_id or existing is None:
+        from app.infrastructure.persistence.models import GuardianWard
+        ward_id = thread.context_ward_id if body.thread_id else None
+        if ward_id and not db.query(GuardianWard).filter_by(guardian_id=principal.user_id, ward_id=ward_id).first():
+            ward_id = None
+        curriculum = curriculum_evidence(db, instruction, ward_id=ward_id)
     bind = db.get_bind()
     db.close()
 
@@ -242,6 +252,7 @@ def execute_turn(
     @private_materials(body.material_refs)
     @pinned_images(principal.user_id, materials.images)
     @configured_call
+    @teaching_context(curriculum, bind=bind, ward_id=ward_id)
     def invoke():
         try:
             if body.thread_id and existing is not None:

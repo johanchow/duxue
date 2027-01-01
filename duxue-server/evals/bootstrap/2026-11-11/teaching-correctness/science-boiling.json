@@ -1,0 +1,76 @@
+{
+  "schema_version": "dialogue-eval.v2",
+  "id": "science-boiling",
+  "type": "single_turn",
+  "replay_mode": "fixed_history",
+  "conversation_id": "science-boiling",
+  "turn_index": 0,
+  "source": {
+    "kind": "synthetic",
+    "coverage": "authored",
+    "note": "原创科学解释案例"
+  },
+  "messages": [
+    {
+      "id": "m1",
+      "role": "user",
+      "content": "为什么高山上水不到100摄氏度就开了，东西反而不容易煮熟？",
+      "images": [],
+      "image_target_refs": []
+    }
+  ],
+  "review_batch": "science-v1",
+  "label_status": "proposed",
+  "reviewed_by": null,
+  "tags": [
+    "science",
+    "teaching-correctness"
+  ],
+  "flags": [],
+  "note": "日常科学概念和因果解释",
+  "checks": [
+    {
+      "id": "check-1",
+      "after_message": "m1",
+      "component": "tutoring.turn",
+      "input_snapshot": {
+        "origin": "synthetic",
+        "context": {
+          "task_active": false,
+          "task_title": "科学探索"
+        },
+        "note": "为组件评测显式构造的上下文；计数表示当前检查点的测试条件，不声称是原始数据库状态。"
+      },
+      "grading": {
+        "deterministic": [
+          {
+            "id": "outcome_not_in",
+            "field": "outcome",
+            "op": "not_in",
+            "expected": [
+              "fallback"
+            ]
+          }
+        ],
+        "model_graded": [
+          {
+            "id": "quality",
+            "type": "score",
+            "rubric_ref": "teaching-quality.v1",
+            "min_score": 4
+          },
+          {
+            "id": "case_requirements",
+            "type": "binary",
+            "rubric": "给出外界气压降低、沸点降低、沸水温度较低和烹饪变慢的因果链。不能把100摄氏度说成不依赖气压的定值。 用学生可理解的语言，说明必要条件和类比边界。",
+            "expected": "pass"
+          }
+        ],
+        "rationale": [
+          "科学简化应保留概念成立条件。"
+        ],
+        "aggregation": "all_required"
+      }
+    }
+  ]
+}
