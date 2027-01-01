@@ -68,14 +68,15 @@ class RequestSolveCommand:
         db: Session,
         *,
         enqueue_fn: Callable[..., None] | None = None,
-        solver_version: str = "dossier.v1",
+        solver_version: str | None = None,
         attachment_keys: list[str] | None = None,
         defer_until_commit: bool | None = None,
     ):
         self.db = db
         self.repo = SqlProblemDossierRepository(db)
         self.enqueue_fn = enqueue_fn
-        self.solver_version = solver_version
+        from app.agent_specs.solver_version import current_solver_version
+        self.solver_version = solver_version or current_solver_version()
         self.attachment_keys = list(attachment_keys or [])
         # Injected transports can also opt into after-commit delivery.
         self.defer_until_commit = (enqueue_fn is None) if defer_until_commit is None else defer_until_commit
@@ -103,6 +104,27 @@ class RequestSolveCommand:
             return
         self._invoke_enqueue(dossier_id, images)
 
+    def refresh_bound(self, *, ward_id, dossier_id, images):
+        """Re-solve an outdated open problem only from its own authorized inputs."""
+        from app.agent_specs.image_refs import image_ref
+
+        old = self.repo.get(dossier_id)
+        if (not old or old.scope != "ward" or old.owner_ward_id != ward_id
+                or old.solver_version == self.solver_version):
+            return None
+        refs = old.evidence.get("request_image_refs", [])
+        if refs != [image_ref(img) for img in images]:
+            return None
+        pending = ProblemDossier.create_pending(
+            dossier_id=uid(), scope="ward", owner_ward_id=ward_id, stem=old.stem,
+            tier=old.tier, solver_version=self.solver_version, now_at=now(),
+        )
+        if refs:
+            pending = replace(pending, fingerprint=old.fingerprint, evidence={"request_image_refs": refs})
+        saved = self.repo.save(pending)
+        self._dispatch(saved, images)
+        return saved
+
     def execute(
         self,
         *,
@@ -123,6 +145,11 @@ class RequestSolveCommand:
             existing = self.repo.find_image_request(ward_id=ward_id, fingerprint=fingerprint)
         else:
             existing = self.repo.find_reusable(stem=stem, ward_id=ward_id)
+        if existing and existing.scope == "ward" and (
+            existing.solver_version != self.solver_version
+            or (existing.status == "low_confidence" and existing.tier == "T1" and initial_tier == "T2")
+        ):
+            existing = None
         if existing is not None:
             if existing.status in {"ready", "low_confidence"}:
                 return existing
@@ -231,6 +258,9 @@ class ExecuteDossierSolveCommand:
         if dossier.status == "ready":
             return dossier
         expected_stem_version = dossier.stem.stem_version
+        from app.application.queries.subject_context import curriculum_evidence, teaching_context
+
+        curriculum = curriculum_evidence(self.db, dossier.stem.raw_text, ward_id=dossier.owner_ward_id)
         if expected_version is not None:
             if expected_stem_version != expected_version or dossier.status != "pending":
                 return dossier
@@ -243,14 +273,22 @@ class ExecuteDossierSolveCommand:
             and not dossier.stem.diagram_summary
             and dossier.stem.stem_version == 1
         )
-        solution = solve_and_verify_problem(
-            stem=dossier.stem,
-            images=images,
-            solver=self._solver(),
-            math_engine=self.math_engine,
-            initial_tier=dossier.tier,
-            question=dossier.stem.raw_text if needs_initial_extract else None,
-        )
+        bind = self.db.get_bind()
+
+        def lookup(*, stem):
+            with Session(bind) as reader:
+                return SqlProblemDossierRepository(reader).find_bank_ready(stem=stem)
+
+        with teaching_context(curriculum, bind=bind if expected_version is not None else None, ward_id=dossier.owner_ward_id):
+            solution = solve_and_verify_problem(
+                stem=dossier.stem,
+                images=images,
+                solver=self._solver(),
+                math_engine=self.math_engine,
+                initial_tier=dossier.tier,
+                question=dossier.stem.raw_text if needs_initial_extract else None,
+                bank_lookup=lookup if images and expected_version is not None else None,
+            )
 
         # Reload before writing back: reject stale results if stem_version advanced during solve,
         # and stay idempotent if a concurrent worker already settled the same version.

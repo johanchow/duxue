@@ -54,7 +54,11 @@ def declarations(tool_ids, *, worksheet=False, submission_only=False):
                 "function": {
                     "name": "web_search",
                     "parameters": schema,
-                    "description": desc,
+                    "description": desc + (
+                        "稳定常识无需默认联网。需核对精确原文、时效性事实或关键依据冲突时，按需查证，"
+                        "优先原始发布机构、教材出版方或科研机构。只提交公开知识问题，不含个人信息或整道作业。"
+                        "核对来源、日期、适用条件与具体结论，摘要不足或证据冲突时说明存疑，不能声称已核实。"
+                    ),
                 },
             }
         )

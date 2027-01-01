@@ -22,6 +22,11 @@ class _Api extends ApiClient {
   bool fail = false;
   Completer<Map<String, dynamic>>? pending;
   void Function(String)? stageListener;
+  final reports = <String>[];
+  @override
+  Future<void> reportAnswer(String thread, String message) async {
+    reports.add('$thread/$message');
+  }
   int planReads = 0;
   int historyReads = 0;
   final history = <String, List<Map<String,dynamic>>>{};
@@ -427,6 +432,19 @@ void main() {
     expect(find.byType(GuardianReportView), findsOneWidget);
     expect(find.text('今日计划'), findsNothing);
     expect(api.planReads, 0);
+  });
+
+  testWidgets('成人标错绑定原对话与回复，回执后禁用', (tester) async {
+    final api = _Api();
+    api.history['test'] = [
+      {'role':'assistant', 'mode':'guardian_explain', 'content':'待核对回复', 'message_id':'report-1'},
+    ];
+    await _home(tester, api);
+    await _tab(tester, '问答');
+    await tester.tap(find.text('标错'));
+    await tester.pumpAndSettle();
+    expect(api.reports, ['test/report-1']);
+    expect(find.text('已标错'), findsOneWidget);
   });
 
   testWidgets('长按 AI 回复复制原始公式和换行，不复制用户问题', (tester) async {

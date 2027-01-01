@@ -115,6 +115,22 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
   late Map<String, _PerspectiveSession> _sessions = _emptySessions();
   final _cached = <String, Map<String, _PerspectiveSession>>{};
   String? _threadId, _threadError;
+  final _reporting = <String>{};
+  final _reported = <String>{};
+
+  Future<void> _reportAnswer(String thread, String message) async {
+    if (_reporting.contains(message) || _reported.contains(message)) return;
+    setState(() => _reporting.add(message));
+    try {
+      await ref.read(apiProvider).reportAnswer(thread, message);
+      if (mounted) setState(() => _reported.add(message));
+    } catch (_) {
+      if (mounted && thread == _threadId) showMessage(context, '标错未提交，请重试');
+    } finally {
+      if (mounted) setState(() => _reporting.remove(message));
+    }
+  }
+
   int _navigation = 0;
   bool _loading = true;
   final _delivery = DeliveryPoll();
@@ -1087,6 +1103,17 @@ class _GuardianQuestionPageState extends ConsumerState<GuardianQuestionPage> wit
                   )
                 else
                   ChatMarkdownBody(text: text),
+              if (message['role'] == 'assistant' && _threadId != null && message['message_id'] is String)
+                Builder(builder: (context) {
+                  final id = message['message_id'] as String;
+                  final done = _reported.contains(id) || message['reported'] == true;
+                  final busy = _reporting.contains(id);
+                  return TextButton.icon(
+                    onPressed: done || busy ? null : () => _reportAnswer(_threadId!, id),
+                    icon: Icon(done ? Icons.check : Icons.flag_outlined, size: 16),
+                    label: Text(done ? '已标错' : busy ? '提交中…' : '标错'),
+                  );
+                }),
               if (!mine &&
                   message['media'] is List &&
                   (message['media'] as List).isNotEmpty)

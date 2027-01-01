@@ -221,3 +221,39 @@ def test_lo_keys_remain_stable_when_upstream_evidence_array_reorders(tmp_path: P
         }
         for title, key in v1_map.items():
             assert v2_map[title] == key
+
+
+def test_public_subject_context_is_bounded_versioned_and_scoped(tmp_path, db):
+    from app.application.queries.subject_context import curriculum_evidence, teaching_context, context_fields
+    from app.infrastructure.persistence.models import User, Ward
+    data = _write_mini_dataset(tmp_path)
+    path = data / "topics.json"
+    doc = json.loads(path.read_text())
+    doc["topics"][1]["teachingGuidance"] = {
+        "definition": "二次项系数不为零", "conditions": "实数范围",
+        "method_boundary": "配方，不要求求导", "source": "试验教材 · 函数", "reviewed_by": "fixture",
+    }
+    path.write_text(json.dumps(doc))
+    import_china_skill_taxonomy(db, data)
+    user = User(type="ward")
+    db.add(user)
+    db.flush()
+    db.add(Ward(id=user.id, display_name="A", grade_stage="primary", curriculum="pep-math"))
+    db.flush()
+    value = curriculum_evidence(db, "二次函数的图像", ward_id=user.id)
+    item = value["candidates"][0]
+    assert item["extension_only"] and item["prerequisites"] == ["函数概念"]
+    assert item["textbook"][0]["grade"] == 9 and "reviewed_by" not in item["guidance"]
+    assert item["guidance"]["method_boundary"] == "配方，不要求求导"
+    assert curriculum_evidence(db, "无对应材料") == {}
+    with teaching_context(value):
+        assert context_fields()["curriculum_evidence"] == value
+    assert context_fields() == {}
+    from app.application.queries.subject_context import include_transcription
+    db.commit()
+    with teaching_context({}, bind=db.get_bind(), ward_id=user.id):
+        include_transcription("二次函数的图像")
+        assert context_fields()["curriculum_evidence"] == value
+    assert context_fields() == {}
+    db.query(CurriculumRelease).update({"status": "draft"})
+    assert curriculum_evidence(db, "二次函数") == {}

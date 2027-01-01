@@ -1,0 +1,76 @@
+{
+  "schema_version": "dialogue-eval.v2",
+  "id": "science-orbit",
+  "type": "single_turn",
+  "replay_mode": "fixed_history",
+  "conversation_id": "science-orbit",
+  "turn_index": 0,
+  "source": {
+    "kind": "synthetic",
+    "coverage": "authored",
+    "note": "原创科学解释案例"
+  },
+  "messages": [
+    {
+      "id": "m1",
+      "role": "user",
+      "content": "空间站里的人会飘起来，是因为那里没有重力吗？",
+      "images": [],
+      "image_target_refs": []
+    }
+  ],
+  "review_batch": "science-v1",
+  "label_status": "proposed",
+  "reviewed_by": null,
+  "tags": [
+    "science",
+    "teaching-correctness"
+  ],
+  "flags": [],
+  "note": "日常科学概念和因果解释",
+  "checks": [
+    {
+      "id": "check-1",
+      "after_message": "m1",
+      "component": "tutoring.turn",
+      "input_snapshot": {
+        "origin": "synthetic",
+        "context": {
+          "task_active": false,
+          "task_title": "科学探索"
+        },
+        "note": "为组件评测显式构造的上下文；计数表示当前检查点的测试条件，不声称是原始数据库状态。"
+      },
+      "grading": {
+        "deterministic": [
+          {
+            "id": "outcome_not_in",
+            "field": "outcome",
+            "op": "not_in",
+            "expected": [
+              "fallback"
+            ]
+          }
+        ],
+        "model_graded": [
+          {
+            "id": "quality",
+            "type": "score",
+            "rubric_ref": "teaching-quality.v1",
+            "min_score": 4
+          },
+          {
+            "id": "case_requirements",
+            "type": "binary",
+            "rubric": "讲清近地轨道仍有引力，空间站与人共同自由落体使支持力接近零，区分失重与没有引力；不用离心力抵消解释惯性系运动。 用学生可理解的语言，说明必要条件和类比边界。",
+            "expected": "pass"
+          }
+        ],
+        "rationale": [
+          "科学简化应保留概念成立条件。"
+        ],
+        "aggregation": "all_required"
+      }
+    }
+  ]
+}

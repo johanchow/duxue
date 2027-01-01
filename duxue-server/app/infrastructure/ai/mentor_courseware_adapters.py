@@ -187,22 +187,33 @@ class ProblemSolvingAclAdapter(ProblemVerificationPort):
                 put_cached_baseline,
             )
 
-            cached = get_cached_baseline(prompt_text=prompt_text, images=images)
+            cached = get_cached_baseline(owner=str(guardian_id), prompt_text=prompt_text, images=images)
             if cached is not None:
                 logger.info("Reused cached ProblemSolving baseline (hash=%s)", cached.baseline_hash)
                 return cached
-            with pin_release():
+            from app.application.queries.problem_dossier import GetProblemDossierQuery
+            from app.application.queries.subject_context import curriculum_evidence, teaching_context
+            from app.infrastructure.persistence.database import SessionLocal
+
+            def lookup(*, stem):
+                with SessionLocal() as reader:
+                    return GetProblemDossierQuery(reader).find_bank_ready(stem=stem)
+
+            with SessionLocal() as reader:
+                curriculum = curriculum_evidence(reader, prompt_text)
+                bind = reader.get_bind()
+            with pin_release(), teaching_context(curriculum, bind=bind):
                 verified = _solve_for_mentor(
                     content=prompt_text,
                     images=images,
                     solver=QwenProblemSolverGateway(),
-                    bank_lookup=None,
+                    bank_lookup=lookup,
                 )
             if verified is None:
                 raise ValueError("Mentor solver unavailable")
             baseline = build_baseline_from_solution(prompt_text=prompt_text, verified=verified)
             if not baseline.missing_problem_context:
-                put_cached_baseline(prompt_text=prompt_text, images=images, baseline=baseline)
+                put_cached_baseline(owner=str(guardian_id), prompt_text=prompt_text, images=images, baseline=baseline)
             return baseline
         except Exception as exc:
             from app.infrastructure.observability.telemetry import (

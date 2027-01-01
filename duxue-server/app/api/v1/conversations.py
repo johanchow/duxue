@@ -145,3 +145,14 @@ def ward_summary(
         return handle_ward_context_read_summary({}, ctx)
     except PermissionError as error:
         raise HTTPException(403, "authorized student context required") from error
+
+
+@router.post("/{thread_id}/messages/{message_id}/report-error")
+def report_error(
+    thread_id: UUID, message_id: UUID, actor: Principal = Depends(current_guardian_or_ward),
+    db: Session = Depends(get_db),
+):
+    from app.application.commands.answer_review import request_review
+
+    return request_review(db, actor_id=actor.user_id, actor_role=actor.role,
+                          thread_id=thread_id, message_id=message_id)

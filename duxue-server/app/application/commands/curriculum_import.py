@@ -214,6 +214,16 @@ def _file_sha256(paths: list[Path]) -> str:
     return h.hexdigest()
 
 
+def _guidance(raw: dict) -> dict:
+    """Only public, sourced and reviewed material enters the published slice."""
+    fields = {"definition", "conditions", "method_boundary", "source", "reviewed_by"}
+    if (not isinstance(raw, dict) or set(raw) != fields or any(
+        not isinstance(v, str) or not v.strip() or len(v) > 500 for v in raw.values()
+    )):
+        raise CurriculumValidationError("invalid teachingGuidance")
+    return {k: v.strip() for k, v in raw.items()}
+
+
 def import_china_skill_taxonomy(
     db: Session,
     data_dir: Path,
@@ -387,6 +397,8 @@ def import_china_skill_taxonomy(
                         "standards": std_details or std_codes,
                     },
                     assessment_rubric={
+                        **({"teaching_guidance": _guidance(t["teachingGuidance"])}
+                           if "teachingGuidance" in t else {}),
                         "topic_type": t.get("type"),
                         "evidence_items": evidences,
                         "assessment_prompt": t.get("assessmentPrompt"),

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 from app.agent_specs.creative_delivery import AUTHOR_INSTRUCTIONS, REVIEW_INSTRUCTIONS
 from app.agent_specs.education_workspace import CreativeDraft, DeliveryReview
 from app.application.services.creative.creative_photos import (
@@ -84,6 +85,7 @@ def generate_creative_payload(
         "edu.lesson-author",
         AUTHOR_INSTRUCTIONS,
         {
+            "diagram_rules": PARAMETRIC_GUIDE + "diagram 块使用 format=parametric。",
             "request": content,
             "previous": previous or {},
             "repair_feedback": repair_feedback,
@@ -162,9 +164,9 @@ def _validate_blocks(
         if kind == "diagram":
             fmt = str(block.get("format") or "svg").lower()
             src = str(block.get("source") or block.get("svg") or "").strip()
-            if fmt == "mermaid":
+            if fmt in {"mermaid", "parametric"}:
                 try:
-                    src = render_mermaid(src)
+                    src = render_mermaid(src) if fmt == "mermaid" else render_parametric(src)
                     fmt = "svg"
                 except ValueError as exc:
                     errors.append(str(exc))

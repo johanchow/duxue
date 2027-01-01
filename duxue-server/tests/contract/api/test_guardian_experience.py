@@ -897,3 +897,91 @@ def test_thread_photo_reopens_and_clear_revokes_source_read(client, adult, monke
     assert client.get(url, headers=headers).content == b"photo"
     assert client.post(f"/v1/conversations/{t}/clear", headers=headers).is_success
     assert client.get(url, headers=headers).status_code == 404
+
+
+def test_report_only_own_current_reply_once(client, db, adult, monkeypatch):
+    from app.application.commands.answer_review import review_candidates
+    from app.application.commands.conversations import create_thread
+    from app.infrastructure.persistence.models import ConversationThread, GuardianConversationTurn
+    from app.infrastructure.persistence import mentor_baseline_cache as cache
+    monkeypatch.setattr(cache, "_get_redis", lambda: None)
+    info = create_thread(db, actor_id=adult[0], actor_role="guardian")
+    tid, mid = info["thread_id"], uid()
+    db.add(GuardianConversationTurn(
+        id=mid, thread_id=tid, command_id="test", position=1, generation=info["history_generation"],
+        mode="guardian_explain", content="private", attachments=[], continuation={},
+        reply={"message_id":mid,"content":"answer"},
+    ))
+    db.commit()
+    url = f"/v1/conversations/{tid}/messages/{mid}/report-error"
+    other = uid()
+    db.add(User(id=other, type="guardian"))
+    db.flush()
+    db.add(Guardian(id=other, name="Other", email="other@example.com", role="guardian"))
+    db.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(user_id=other, role='guardian')}"}
+    assert client.post(url, headers=headers).status_code in (403,404)
+    for _ in range(2):
+        response = client.post(url, headers=adult[1])
+        assert response.json() == {"reported":True}, response.text
+    index = list(review_candidates(db))
+    assert len(index) == 1 and "private" not in str(index)
+    from app.application.commands.conversations import get_thread_messages
+    history = get_thread_messages(db, actor_id=adult[0], actor_role="guardian", thread_id=tid)
+    assert history["items"][-1]["reported"]
+    inspect = list(review_candidates(db, inspect_id=index[0]["review_id"]))
+    assert inspect[0]["question"] == "private" and inspect[0]["response"] == "answer"
+    db.get(ConversationThread, tid).history_generation += 1
+    db.commit()
+    assert client.post(url, headers=adult[1]).status_code == 404
+    assert not list(review_candidates(db))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_curriculum_scoped_to_actual_inference(client, adult, model, monkeypatch, stream):
+    from app.application.queries import subject_context
+    observed = []
+    evidence = {"grade_stage":"primary"}
+    monkeypatch.setattr(subject_context, "curriculum_evidence", lambda *a, **kw: evidence)
+    gateway = model[0]
+    def reply(*args, **kwargs):
+        observed.append(subject_context.context_fields())
+        return gateway.complete.return_value
+    gateway.complete.side_effect = reply
+    headers = dict(adult[1])
+    if stream:
+        headers["Accept"] = "text/event-stream"
+    result = client.post("/v1/agent/turns", headers=headers, json={"content":"分数如何比较大小？"})
+    assert result.status_code == 200 and observed == [{"curriculum_evidence":evidence}]
+    assert subject_context.context_fields() == {}
+
+
+def test_review_export_requires_redaction_and_current_report(db, adult, tmp_path, monkeypatch):
+    from app.application.commands.answer_review import review_candidates, request_review
+    from app.application.commands.conversations import create_thread
+    from app.infrastructure.persistence.models import GuardianConversationTurn
+    from app.infrastructure.persistence import mentor_baseline_cache as cache
+    from evals.answer_review import resolve_report
+    from evals.dataset import DATA_DIR
+
+    monkeypatch.setattr(cache, "_get_redis", lambda: None)
+    actor = dict(actor_id=adult[0], actor_role="guardian")
+    thread = create_thread(db, **actor)
+    turn = GuardianConversationTurn(thread_id=thread["thread_id"], generation=thread["history_generation"],
+                                    command_id="redaction", position=1, mode="guardian_explain",
+                                    content="private", reply={}, attachments=[], continuation={})
+    db.add(turn)
+    db.commit()
+    request_review(db, **actor, thread_id=turn.thread_id, message_id=turn.id)
+    key = next(review_candidates(db))["review_id"]
+    case = json.loads((DATA_DIR / "teaching-correctness/science-orbit.json").read_text())
+    review = {"review_id":key, "case":case}
+    with pytest.raises(ValueError):
+        resolve_report(db, key, reviewed=review, output=tmp_path)
+    case.update(label_status="confirmed", reviewed_by="teacher")
+    review["redacted"] = True
+    resolve_report(db, key, reviewed=review, output=tmp_path)
+    assert "private" not in (tmp_path / "science-orbit.json").read_text()
+    assert not list(review_candidates(db))
+    with pytest.raises(ValueError):
+        resolve_report(db, key, reviewed=review, output=tmp_path)

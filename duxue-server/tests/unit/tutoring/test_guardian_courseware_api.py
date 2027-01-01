@@ -179,7 +179,9 @@ def test_guardian_courseware_api_end_to_end_and_auth_isolation():
     assert stale.status_code == 409
 
 
-def test_courseware_baseline_uses_mentor_solver_and_resolved_images(monkeypatch):
+def test_courseware_baseline_uses_mentor_solver_and_resolved_images(monkeypatch, db):
+    from sqlalchemy.orm import sessionmaker
+    monkeypatch.setattr("app.infrastructure.persistence.database.SessionLocal", sessionmaker(bind=db.get_bind()))
     from contextlib import nullcontext
 
     from app.application.tools.workflows.problem_solving.pipeline import VerifiedSolution

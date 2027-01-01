@@ -54,8 +54,29 @@ def _get_redis():
         return _redis_client
 
 
-def baseline_cache_key(*, prompt_text: str, images: Sequence[str | bytes]) -> str:
-    h = hashlib.sha256()
+def _prompt_key(owner, prompt_text):
+    return _redis_key_prefix + _KEY_PREFIX + "invalid:" + hashlib.sha256(f"{owner}/{prompt_text.strip()}".encode()).hexdigest()
+
+
+def invalidate_prompt(owner, prompt_text):
+    # A short tombstone also covers image variants and worker-local memory.
+    client = _get_redis()
+    key = _prompt_key(owner, prompt_text)
+    with _lock:
+        if len(_memory_cache) >= _MAX_IN_MEMORY_ENTRIES:
+            _memory_cache.pop(min(_memory_cache, key=lambda k: _memory_cache[k][0]))
+        _memory_cache[key] = (time.monotonic() + BASELINE_CACHE_TTL_SECONDS, {})
+    if client is not None:
+        try:
+            client.set(key, "1", ex=BASELINE_CACHE_TTL_SECONDS)
+        except Exception:
+            logger.warning("mentor cache invalidation unavailable")
+
+
+def baseline_cache_key(*, owner: str, prompt_text: str, images: Sequence[str | bytes]) -> str:
+    from app.agent_specs.solver_version import current_solver_version
+    h = hashlib.sha256(current_solver_version().encode() + b"\0")
+    h.update(str(owner).encode() + b"\0")
     h.update((prompt_text or "").strip().encode("utf-8"))
     for img in images:
         h.update(b"\x00")
@@ -102,11 +123,13 @@ def build_baseline_from_solution(*, prompt_text: str, verified: Any) -> Verifica
     )
 
 
-def get_cached_baseline(*, prompt_text: str, images: Sequence[str | bytes]) -> VerificationBaseline | None:
-    digest = baseline_cache_key(prompt_text=prompt_text, images=images)
+def get_cached_baseline(*, owner: str, prompt_text: str, images: Sequence[str | bytes]) -> VerificationBaseline | None:
+    digest = baseline_cache_key(owner=owner, prompt_text=prompt_text, images=images)
     client = _get_redis()
     if client is not None:
         try:
+            if client.get(_prompt_key(owner, prompt_text)):
+                return None
             raw = client.get(_redis_key_prefix + _KEY_PREFIX + digest)
             if raw:
                 return VerificationBaseline.from_dict(json.loads(raw))
@@ -114,6 +137,8 @@ def get_cached_baseline(*, prompt_text: str, images: Sequence[str | bytes]) -> V
             logger.debug("Redis mentor baseline cache read failed", exc_info=True)
     now = time.monotonic()
     with _lock:
+        if _memory_cache.get(_prompt_key(owner, prompt_text), (0,))[0] > now:
+            return None
         entry = _memory_cache.get(digest)
         if entry is None or entry[0] <= now:
             _memory_cache.pop(digest, None)
@@ -123,12 +148,15 @@ def get_cached_baseline(*, prompt_text: str, images: Sequence[str | bytes]) -> V
 
 def put_cached_baseline(
     *,
+    owner: str,
     prompt_text: str,
     images: Sequence[str | bytes],
     baseline: VerificationBaseline,
     ttl_seconds: int = BASELINE_CACHE_TTL_SECONDS,
 ) -> None:
-    digest = baseline_cache_key(prompt_text=prompt_text, images=images)
+    if baseline.confidence != "high" or baseline.missing_problem_context:
+        return
+    digest = baseline_cache_key(owner=owner, prompt_text=prompt_text, images=images)
     payload = baseline.to_dict()
     client = _get_redis()
     if client is not None:

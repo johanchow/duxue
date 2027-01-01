@@ -105,6 +105,10 @@ try {
     const path = new URL(route.request().url()).pathname.slice(5);
     if (path.includes('/audio/') || path.includes('/images/')) mediaRequests++;
     const reply = (json, status = 200) => route.fulfill({ status, json });
+    if (path === 'v1/conversations/' + id + '/messages/' + id + '/report-error') {
+      assert.equal(route.request().method(), 'POST');
+      return reply({ reported: true });
+    }
     if (path === 'auth/email-code/send') {
       assert.deepEqual(route.request().postDataJSON(), {email: 'teacher@example.test', captcha_scene: 'web', captcha_token: 'test-captcha-proof'});
       return reply({}, 202);
@@ -743,6 +747,9 @@ try {
   assert.equal(await composer.inputValue(), '保留此草稿 ');
   await page.getByRole('button', { name: '发送消息', exact: true }).click();
   await page.getByText('普通对话已回复', { exact: true }).waitFor();
+  const flag = page.getByRole('button', {name: '标错', exact: true}).first();
+  await flag.click();
+  await page.getByRole('button', {name: '已标错', exact: true}).first().waitFor();
   await frame.locator('input[data-dx-param]').fill('0');
   await composer.fill('现在的速度呢');
   await page.getByRole('button', { name: '问问当前画面', exact: true }).click();

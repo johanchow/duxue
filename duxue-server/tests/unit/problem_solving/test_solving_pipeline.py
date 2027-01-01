@@ -298,6 +298,16 @@ def test_t1_timeout_retries_once_and_t2_eliminates_contradicted_route():
     assert sol_t2.status == "ready"
     assert sol_t2.confidence == "medium"
 
+    # A disproof of one route provides no additional evidence for the survivor.
+    for pair in ([bad_route, {**good_route, "uncertain": True}],
+                 [{**good_route, "uncertain": True}, bad_route]):
+        result = solve_and_verify_problem(
+            stem=stem, solver=FakeSolverPort(t1_payload=None, t2_routes=pair),
+            math_engine=engine, initial_tier="T2",
+        )
+        assert result.evidence["route_uncertain"]
+        assert result.status == "low_confidence"
+
 
 def test_stateless_solve_and_verify_problem_and_bank_only_query_never_leak_ward_dossiers(db):
     from app.application.ports.problem_solving import SqlProblemDossierRepository
@@ -406,6 +416,8 @@ def test_legacy_bank_collision_requires_matching_stored_stem(db):
         tier="T1", solver_version="v1", now_at=now(),
     )
     repo.save(replace(dossier, status="ready", fingerprint=old_fp))
+    assert repo.find_bank_ready(stem=decimal) is None
+    repo.save(replace(dossier, status="ready", confidence="high", final_answers={"main":"4.2"}, fingerprint=old_fp))
     assert repo.find_bank_ready(stem=integer) is None
     assert repo.find_bank_ready(stem=decimal).dossier_id == dossier.dossier_id
 
@@ -545,3 +557,18 @@ def test_outbox_worker_settles_once_and_releases_transaction_before_inference(db
     assert calls == ["T2"]
     assert db.get(ProblemDossierRecord, dossier.dossier_id).status == "low_confidence"
     assert db.query(OutboxEvent).filter_by(aggregate_id=dossier.dossier_id).one().status == "published"
+
+
+def test_solver_version_refresh_is_owner_bound_and_preserves_original_question(db):
+    ward, other = _seed_wards(db)
+    calls = []
+    first = RequestSolveCommand(db, solver_version="old", enqueue_fn=calls.append).execute(
+        ward_id=ward.id, text="原题", subject="math",
+    )
+    current = RequestSolveCommand(db, solver_version="new", enqueue_fn=calls.append)
+    assert current.refresh_bound(ward_id=other.id, dossier_id=first.dossier_id, images=[]) is None
+    assert current.refresh_bound(ward_id=ward.id, dossier_id=first.dossier_id, images=["other"]) is None
+    refreshed = current.refresh_bound(ward_id=ward.id, dossier_id=first.dossier_id, images=[])
+    assert refreshed.stem == first.stem and refreshed.solver_version == "new"
+    assert current.execute(ward_id=ward.id, text="原题", subject="math").dossier_id == refreshed.dossier_id
+    assert calls == [first.dossier_id, refreshed.dossier_id]

@@ -22,6 +22,7 @@ from uuid import uuid4
 from openai import APIError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from app.application.queries.subject_context import context_fields
 from app.agent_specs.guardian_contracts import (
     DEFAULT_MENTOR_PROMPT,
     MENTOR_BLUEPRINT,
@@ -194,6 +195,7 @@ class QwenMentorExplainGateway(MentorExplainModelPort):
         from app.infrastructure.ai import components
 
         payload: dict[str, Any] = {
+            **context_fields(),
             "contract": "guardian-mentor.v1",
             "guardian_question": content,
             "topic_relation_instruction": "有历史时请用 topic_relation 标明本轮延续当前题（same）或提出新题（new）。",
@@ -427,7 +429,7 @@ def _solve_for_mentor(
             fallback_stem = StructuredStem(subject="general", raw_text=(content.strip() + img_tag)[:4000])
             if bank_lookup is not None and not images:
                 bank_hit = bank_lookup(stem=fallback_stem)
-                if bank_hit is not None and bank_hit.scope == "bank" and bank_hit.status == "ready":
+                if bank_hit is not None and bank_hit.scope == "bank" and bank_hit.status == "ready" and bank_hit.confidence == "high":
                     return VerifiedSolution.from_dossier(bank_hit)
             return None
 
@@ -458,9 +460,9 @@ def _solve_for_mentor(
         img_tag = f" [images:{len(images)}]" if images and not content.strip() else ""
         stem = StructuredStem(subject="general", raw_text=(content.strip() + img_tag)[:4000])
 
-    if bank_lookup is not None and (not images or isinstance(extracted, dict)):
+    if bank_lookup is not None and not images:
         bank_hit = bank_lookup(stem=stem)
-        if bank_hit is not None and bank_hit.scope == "bank" and bank_hit.status == "ready":
+        if bank_hit is not None and bank_hit.scope == "bank" and bank_hit.status == "ready" and bank_hit.confidence == "high":
             return VerifiedSolution.from_dossier(bank_hit)
 
     tier = extracted.get("tier") if isinstance(extracted, dict) else None
@@ -651,6 +653,7 @@ def explain_for_guardian(
                 )
 
                 put_cached_baseline(
+                    owner=str(guardian_id),
                     prompt_text=content,
                     images=valid_images,
                     baseline=build_baseline_from_solution(

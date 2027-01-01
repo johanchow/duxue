@@ -34,7 +34,7 @@ AUTHOR_INSTRUCTIONS = (
     "   - 若 media.generate_image 返回 tool_timeout 或 tool_unavailable，且题材适合公开参考图（如传统画作、动植物、建筑或临摹样例），应主动改调 web.search（mode=image）检索参考图，交付时用 photo 块（带 photo_ref 与真实来源）并在文字说明中如实告知“AI 生图暂未完成，已提供联网参考图”，严禁用网图冒充 AI 原创。\n"
     "   - 需要核实事实或获取实拍照片时，先调用 web.search；严禁编造 URL 或 asset_key。\n"
     "4. 交付产物时 blocks 至少包含 1 个元素。按任务类型严格区分以下 kind：\n"
-    '   - 矢量结构图（diagram）：{"kind": "diagram", "format": "svg"|"mermaid", "title": "图标题", "caption": "图注", '
+    '   - 矢量结构图（diagram）：{"kind": "diagram", "format": "svg"|"mermaid"|"parametric", "title": "图标题", "caption": "图注", '
     "\"source\": \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 600'>...</svg>\"}\n"
     "     用于流程图、思维导图、几何/数轴/结构示意图；严禁使用 <script>、<foreignObject>、事件属性或外部 URL。\n"
     '   - 已生成图片资产（image_asset）：{"kind": "image_asset", "asset_key": "本轮工具返回的 asset_key", "caption": "图注"}，仅限引用本轮工具返回的真实 asset_key。\n'

@@ -47,6 +47,7 @@ class _ParsedRoute:
     uncertain: bool = True
     anchor_state: AnchorVerifyState = "unknown"
     contradictions: tuple[dict, ...] = ()
+    unknown_reasons: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.final_answers is None:
@@ -149,6 +150,7 @@ def _parse_and_verify_route(
         return _ParsedRoute()
     approaches: list[Approach] = []
     contradictions: list[dict] = []
+    unknown_reasons: list[str] = []
     for raw_app in (raw.get("approaches") or [])[:3]:
         if not isinstance(raw_app, dict) or not raw_app.get("id") or not raw_app.get("name"):
             continue
@@ -158,6 +160,8 @@ def _parse_and_verify_route(
                 continue
             detail = verify_milestone_anchor_detail(engine, raw_ms)
             v_status = detail["status"]
+            if v_status == "unknown":
+                unknown_reasons.append(detail["reason"] or "unknown")
             if v_status == "contradicted":
                 contradictions.append(
                     {
@@ -233,6 +237,7 @@ def _parse_and_verify_route(
         uncertain=uncertain,
         anchor_state=anchor_state,
         contradictions=tuple(contradictions),
+        unknown_reasons=tuple(dict.fromkeys(unknown_reasons)),
     )
 
 
@@ -391,7 +396,7 @@ class VerifiedSolution:
             invariants=dossier.invariants,
             scoring_points=dossier.scoring_points,
             final_answers=dict(dossier.final_answers),
-            evidence=dict(dossier.evidence),
+            evidence={k: v for k, v in dossier.evidence.items() if k != "reviewed_by"},
         )
 
     def mentor_projection(self) -> dict:
@@ -413,7 +418,7 @@ class VerifiedSolution:
         }
 
 
-def _reread_stem(solver, stem: StructuredStem, images) -> tuple[StructuredStem, bool]:
+def _reread_stem(solver, stem: StructuredStem, images, *, check_diagram=False) -> tuple[StructuredStem, bool]:
     """Attempt one independent read and stop if usable evidence is unavailable."""
     try:
         reread_raw = solver.extract_stem(text=stem.raw_text, images=images, independent_reread=True)
@@ -452,6 +457,9 @@ def _reread_stem(solver, stem: StructuredStem, images) -> tuple[StructuredStem, 
         if not fresh_distance or (fresh_distance["status"] != "read" and distance and distance["status"] == "read"):
             fresh_distance = distance
     agreed, disputed_reasons = compare_critical_conditions(stem, reread_stem)
+    if check_diagram and (stem.diagram_summary != reread_stem.diagram_summary
+                          or stem.subject != reread_stem.subject or reread_stem.disputed_conditions):
+        agreed, disputed_reasons = False, ("diagram_unconfirmed",)
     if agreed:
         return replace(stem, reread_verified=True, needs_student_confirmation=False,
                        distance_evidence=fresh_distance), False
@@ -482,6 +490,7 @@ def _finalize_single_route(
             evidence={
                 "route_count": 1,
                 "anchor_verification": parsed.anchor_state,
+                "unknown_reasons": list(parsed.unknown_reasons),
                 "used_backup": used_backup,
                 "prior_contradictions": list(prior_contradictions),
             },
@@ -515,6 +524,7 @@ def _finalize_single_route(
         evidence={
             "route_count": 1,
             "anchor_verification": parsed.anchor_state,
+            "unknown_reasons": list(parsed.unknown_reasons),
             "all_anchors_verified": parsed.anchor_state == "verified",
             "subproblem_completeness": completeness,
             "used_backup": used_backup,
@@ -538,9 +548,9 @@ def _finalize_t2_routes(
     # discard the falsified route and evaluate the surviving route independently.
     r1_bad = parsed_1.anchor_state == "contradicted"
     r2_bad = parsed_2.anchor_state == "contradicted"
-    if r1_bad and not r2_bad and parsed_2.approaches:
-        eliminated_route = "T2_algebraic"
-        surviving = parsed_2
+    if r1_bad != r2_bad and (parsed_2 if r1_bad else parsed_1).approaches:
+        eliminated_route = "T2_algebraic" if r1_bad else "T2_alternative"
+        surviving = parsed_2 if r1_bad else parsed_1
         completeness = DossierConfidencePolicy.evaluate_subproblem_completeness(
             stem, surviving.final_answers
         )
@@ -552,9 +562,9 @@ def _finalize_t2_routes(
             stem_disputed=stem_disputed,
             subproblems_complete=completeness["complete"],
         )
-        status: DossierStatus = (
-            "ready" if confidence in {"high", "medium"} else "low_confidence"
-        )
+        if surviving.uncertain:
+            confidence = "low"
+        status: DossierStatus = "ready" if confidence in {"high", "medium"} else "low_confidence"
         return VerifiedSolution(
             stem=stem,
             tier="T2",
@@ -569,41 +579,9 @@ def _finalize_t2_routes(
                 "comparison": "incomparable",
                 "routes_consistent": False,
                 "eliminated_route": eliminated_route,
+                "route_uncertain": surviving.uncertain,
                 "anchor_verification": surviving.anchor_state,
-                "subproblem_completeness": completeness,
-                "stem_disputed": stem_disputed,
-            },
-        )
-    if r2_bad and not r1_bad and parsed_1.approaches:
-        eliminated_route = "T2_alternative"
-        surviving = parsed_1
-        completeness = DossierConfidencePolicy.evaluate_subproblem_completeness(
-            stem, surviving.final_answers
-        )
-        confidence = DossierConfidencePolicy.evaluate_confidence(
-            bank_matched=False,
-            route_count=1,
-            comparison="incomparable",
-            approaches=surviving.approaches,
-            stem_disputed=stem_disputed,
-            subproblems_complete=completeness["complete"],
-        )
-        status = "ready" if confidence in {"high", "medium"} else "low_confidence"
-        return VerifiedSolution(
-            stem=stem,
-            tier="T2",
-            status=status,
-            confidence=confidence,
-            approaches=surviving.approaches,
-            invariants=surviving.invariants,
-            scoring_points=surviving.scoring_points,
-            final_answers=surviving.final_answers,
-            evidence={
-                "route_count": 1,
-                "comparison": "incomparable",
-                "routes_consistent": False,
-                "eliminated_route": eliminated_route,
-                "anchor_verification": surviving.anchor_state,
+                "unknown_reasons": list(surviving.unknown_reasons),
                 "subproblem_completeness": completeness,
                 "stem_disputed": stem_disputed,
             },
@@ -625,9 +603,10 @@ def _finalize_t2_routes(
             )
             merged_apps.append(replace(alt_app, id=alt_id))
     chosen_apps = tuple(merged_apps[:3]) or parsed_2.approaches
-    chosen_invs = parsed_1.invariants or parsed_2.invariants
+    # Never attach the other method’s assumptions to the selected solution.
+    chosen_invs = parsed_1.invariants if parsed_1.approaches else parsed_2.invariants
     chosen_sps = parsed_1.scoring_points or parsed_2.scoring_points
-    chosen_finals = parsed_1.final_answers or parsed_2.final_answers
+    chosen_finals = parsed_1.final_answers if parsed_1.approaches else parsed_2.final_answers
 
     if not chosen_apps:
         return VerifiedSolution(
@@ -651,10 +630,29 @@ def _finalize_t2_routes(
         bank_matched=False,
         route_count=active_routes,
         comparison=comparison,
-        approaches=chosen_apps,
+        approaches=tuple(merged_apps) or chosen_apps,
         stem_disputed=stem_disputed,
         subproblems_complete=completeness["complete"],
     )
+    # The presentation cap of three methods must not hide unresolved evidence.
+    route_checks = {
+        hint: {
+            "uncertain": route.uncertain,
+            "anchor": route.anchor_state,
+            "unknown_reasons": list(route.unknown_reasons),
+            "complete": DossierConfidencePolicy.evaluate_subproblem_completeness(
+                stem, route.final_answers
+            )["complete"],
+            "constraint_count": len(route.invariants),
+        }
+        for hint, route in (("T2_algebraic", parsed_1), ("T2_alternative", parsed_2))
+        if route.approaches
+    }
+    if any(
+        check["uncertain"] or not check["complete"] or check["anchor"] in {"unknown", "contradicted"}
+        for check in route_checks.values()
+    ):
+        confidence = "low"
     status = (
         "ready"
         if confidence in {"high", "medium"} and chosen_apps
@@ -671,10 +669,11 @@ def _finalize_t2_routes(
         final_answers=chosen_finals,
         evidence={
             "route_count": active_routes,
+            "route_checks": route_checks,
             "comparison": comparison,
             "routes_consistent": comparison == "consistent",
             "eliminated_route": eliminated_route,
-            "anchor_verification": DossierConfidencePolicy.classify_anchor_verification(chosen_apps),
+            "anchor_verification": DossierConfidencePolicy.classify_anchor_verification(tuple(merged_apps) or chosen_apps),
             "subproblem_completeness": completeness,
             "stem_disputed": stem_disputed,
         },
@@ -690,6 +689,7 @@ def solve_and_verify_problem(
     initial_tier: DifficultyTier = "T1",
     allow_t2_escalation: bool = True,
     question: str | None = None,
+    bank_lookup=None,
 ) -> VerifiedSolution:
     """Pure out-of-transaction solving & deterministic verification pipeline.
 
@@ -713,7 +713,7 @@ def solve_and_verify_problem(
             math_engine=math_engine,
             tier=tier,
             allow_upgrade=allow_t2_escalation,
-            question=question,
+            question=question, bank_lookup=bank_lookup,
         )
 
     # On-demand reread only when image stem was explicitly flagged unclear
@@ -810,6 +810,7 @@ def execute_blueprint(
     solution: VerifiedSolution | None = None
     disputed = False
     reread_origin: str | None = None
+    image_bank_candidate = None
     route_outputs: dict[str, dict | None] = {}
     parsed_t1: _ParsedRoute | None = None
     parsed_backup: _ParsedRoute | None = None
@@ -834,6 +835,9 @@ def execute_blueprint(
             if not images and question and question.strip():
                 raw = {**raw, "raw_text": question.strip()}
             stem = StructuredStem.from_dict(raw)
+            if images:
+                from app.application.queries.subject_context import include_transcription
+                include_transcription(stem.raw_text)
             tier = raw.get("tier") or "T1"
             if raw.get("is_worksheet_batch") or raw.get("worksheet_batch"):
                 state["worksheet_batch"] = True
@@ -858,7 +862,7 @@ def execute_blueprint(
         }
 
     def choose(state):
-        nonlocal reread_origin, solution
+        nonlocal reread_origin, solution, image_bank_candidate
         if state.get("mentor_language"):
             branch = "mentor_language"
         elif state.get("worksheet_batch"):
@@ -882,14 +886,22 @@ def execute_blueprint(
                 solution is None
                 and bank_lookup
                 and not stem.needs_student_confirmation
-                and (not images or state.get("extracted_ok", question is None))
+                and (not images or (stem.diagram_summary and reread_origin is None))
             ):
                 hit = bank_lookup(stem=stem)
-                if hit and hit.scope == "bank" and hit.status == "ready":
-                    solution = VerifiedSolution.from_dossier(hit)
+                if hit and hit.scope == "bank" and hit.status == "ready" and hit.confidence == "high":
+                    if images:
+                        image_bank_candidate = hit
+                    else:
+                        solution = VerifiedSolution.from_dossier(hit)
+            if image_bank_candidate and reread_origin == "bank" and not disputed:
+                solution = VerifiedSolution.from_dossier(image_bank_candidate)
 
             if solution is not None:
                 branch = "complete"
+            elif image_bank_candidate:
+                reread_origin = "bank"
+                branch = "reread"
             elif images and stem.needs_student_confirmation and not stem.reread_verified:
                 reread_origin = "select"
                 branch = "reread"
@@ -902,7 +914,7 @@ def execute_blueprint(
 
     def reread(state):
         nonlocal stem, disputed
-        stem, disputed = _reread_stem(solver, stem, images)
+        stem, disputed = _reread_stem(solver, stem, images, check_diagram=reread_origin == "bank")
         return {
             "verified": stem.reread_verified, "disputed": disputed,
             **({"distance_evidence": stem.distance_evidence} if stem.distance_evidence else {}),
@@ -1055,13 +1067,12 @@ def execute_blueprint(
         elif not target_subproblems:
             coverage = "complete" if solution.final_answers else "none"
         else:
-            answered = set(solution.final_answers.keys())
-            if all(sp in answered for sp in target_subproblems):
-                coverage = "complete"
-            elif answered:
-                coverage = "partial"
-            else:
-                coverage = "none"
+            completeness = DossierConfidencePolicy.evaluate_subproblem_completeness(
+                solution.stem, solution.final_answers
+            )
+            coverage = "complete" if completeness["complete"] else (
+                "partial" if completeness["answered_count"] else "none"
+            )
         solution = replace(
             solution,
             evidence={

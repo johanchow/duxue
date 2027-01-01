@@ -175,7 +175,8 @@ def test_t1_contradicted_switches_to_backup_and_reread_dispute_short_circuits(st
     assert res.status == "low_confidence" and res.evidence["short_circuited"] is True
 
 
-def test_prepared_worker_stem_resumes_at_selection(staged):
+@pytest.mark.parametrize("label", ["(1)", "（1）"])
+def test_prepared_worker_stem_resumes_at_selection(staged, label):
     from app.application.tools.workflows.problem_solving.pipeline import solve_and_verify_problem
     from app.contexts.problem_solving.domain.dossier import StructuredStem
 
@@ -187,7 +188,7 @@ def test_prepared_worker_stem_resumes_at_selection(staged):
     trace = Recorder()
     with use_definitions(staged), trace.capture():
         result = solve_and_verify_problem(
-            stem=StructuredStem(subject="math", raw_text="求 f(x)=x^2 导数", subproblems=("(1)",)),
+            stem=StructuredStem(subject="math", raw_text="求 f(x)=x^2 导数", subproblems=(label,)),
             solver=Solver(),
             math_engine=SubprocessMathEngineAdapter(),
         )
@@ -200,7 +201,7 @@ def test_prepared_worker_stem_resumes_at_selection(staged):
         for e in trace.events
     )
     assert result.evidence["stem_version"] == 1
-    assert result.evidence["target_subproblems"] == ["(1)"]
+    assert result.evidence["target_subproblems"] == [label]
     assert result.evidence["coverage"] == "complete"
     assert len(result.evidence["verified_assertions"]) == 1
 
@@ -726,6 +727,23 @@ def test_select_gate_handles_worksheet_batch_short_circuit_and_pre_extracted_ban
     ]
 
 
+    from dataclasses import replace
+    diagram = replace(cached.stem, diagram_summary="AB=3", reread_verified=True)
+    bank = replace(cached, stem=diagram)
+    for second, expected in [("AB=3", "high"), ("AB=4", "low")]:
+        class Recheck(NeverSolve):
+            def extract_stem(self, *, independent_reread, **kwargs):
+                assert independent_reread
+                return {**diagram.to_dict(), "diagram_summary": second}
+        with use_definitions(staged):
+            checked = execute_blueprint(stem=diagram, images=["img"], solver=Recheck(),
+                                        math_engine=SubprocessMathEngineAdapter(),
+                                        bank_lookup=lambda *, stem: bank)
+        assert checked.confidence == expected
+        if expected == "low":
+            assert not checked.final_answers
+
+
 def test_admin_cannot_replace_blueprint_with_legacy_12_node_topology():
     from app.agent_specs import blueprint_steps as steps
     from app.agent_specs.admin_bundle import contract_compatibility
@@ -832,3 +850,79 @@ def test_text_only_extract_preserves_original_options_while_image_uses_transcrip
     assert result.stem.raw_text == full_mcq
     assert seen_stems == [full_mcq]
     assert result.final_answers == {"main": "B"}
+
+
+@pytest.mark.parametrize("uncertain_index", [0, 1])
+def test_t2_matching_finals_cannot_clear_unresolved_conditions(uncertain_index):
+    from app.application.tools.workflows.problem_solving.pipeline import (
+        _finalize_t2_routes, _parse_and_verify_route,
+    )
+    from app.contexts.problem_solving.domain.dossier import StructuredStem
+
+    engine = SubprocessMathEngineAdapter()
+    routes = [_good_math_route(), _good_math_route()]
+    routes[uncertain_index]["uncertain"] = True
+    parsed = [_parse_and_verify_route(engine, route) for route in routes]
+    result = _finalize_t2_routes(
+        stem=StructuredStem(subject="math", raw_text="求导", subproblems=("(1)",)),
+        parsed_1=parsed[0], parsed_2=parsed[1], math_engine=engine,
+    )
+    assert result.evidence["comparison"] == "consistent"
+    assert (result.status, result.confidence) == ("low_confidence", "low")
+
+
+def test_independent_routes_request_boundaries_without_sharing_answers(monkeypatch):
+    from app.application.ports.problem_solving import QwenProblemSolverGateway
+    from app.contexts.problem_solving.domain.dossier import StructuredStem
+
+    solver = QwenProblemSolverGateway()
+    calls = []
+    monkeypatch.setattr(solver, "_invoke", lambda payload, images, **kwargs: calls.append((payload, kwargs)))
+    for hint in ("T1", "T2_algebraic", "T2_alternative"):
+        solver.solve_route(stem=StructuredStem(subject="math", raw_text="求极值"), images=[], route_hint=hint)
+    assert [kwargs["use_backup_model"] for _, kwargs in calls] == [False, False, True]
+    assert "implicit_constraints" not in calls[0][0]["route_instructions"]
+    from app.application.ports.math_engine import MathInput
+
+    protocol = calls[0][0]["verification_protocol"]
+    for op, args in protocol["args_by_op"].items():
+        request = MathInput(op=op, args=args, symbols=[] if op == "evaluate" else protocol["symbols"])
+        assert SubprocessMathEngineAdapter().execute(request).status == "ok"
+    for payload, _ in calls[1:]:
+        assert "implicit_constraints" in payload["route_instructions"]
+        assert "uncertain=true" in payload["route_instructions"]
+        assert "contradiction_feedback" not in payload
+    assert calls[1][0]["route_instructions"] != calls[2][0]["route_instructions"]
+
+
+def test_unverifiable_request_reports_protocol_failure_without_promoting_the_answer():
+    from app.application.tools.workflows.problem_solving.pipeline import (
+        _finalize_single_route, _parse_and_verify_route,
+    )
+    from app.contexts.problem_solving.domain.dossier import StructuredStem
+
+    raw = _good_math_route()
+    raw["approaches"][0]["milestones"][0]["verify_request"]["symbols"] = ["x"]
+    result = _finalize_single_route(
+        stem=StructuredStem(subject="math", raw_text="求导"),
+        parsed=_parse_and_verify_route(SubprocessMathEngineAdapter(), raw),
+        used_backup=False,
+    )
+    assert result.evidence["unknown_reasons"] == ["engine_error:ValidationError"]
+    assert result.status == "low_confidence"
+    assert not result.mentor_projection()["verified_final_answers"]
+
+
+def test_solver_version_is_stable_and_tracks_active_solver_config(staged):
+    from copy import copy
+    from app.agent_specs.solver_version import current_solver_version
+    other = copy(staged)
+    unit = staged.units[PLANNER_ID]
+    model = unit.models[0].model_copy(update={"name":"offline-only"})
+    other.units = {**staged.units, PLANNER_ID:unit.model_copy(update={"models":[model]})}
+    with use_definitions(staged):
+        original = current_solver_version()
+        assert original.startswith("rigor.") and len(original) <= 64
+        with use_definitions(other):
+            assert original != current_solver_version()
+        assert current_solver_version() == original

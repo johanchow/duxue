@@ -79,37 +79,22 @@ def test_high_confidence_ready_solution_is_verified_without_arithmetic_fallback(
 
 
 @pytest.mark.parametrize(
-    "status,confidence,anchor_state",
+    "status,confidence,evidence",
     [
-        ("ready", "medium", "not_applicable"),
-        ("low_confidence", "low", "unknown"),
-    ],
-)
-def test_dual_route_consistent_solution_without_contradiction_is_verified(
-    monkeypatch, status, confidence, anchor_state
-):
-    solution = SimpleNamespace(
-        status=status,
-        confidence=confidence,
-        final_answers={"main": "22米"},
-        evidence={
+        # Even consistent answers are candidates until the shared decision is high.
+        (status, confidence, {
             "route_count": 2,
             "comparison": "consistent",
             "stem_disputed": False,
             "anchor_verification": anchor_state,
             "subproblem_completeness": {"complete": True},
-        },
-    )
-    engine = Mock()
-    monkeypatch.setattr(verification, "solve_and_verify_problem", lambda **_: solution)
-    monkeypatch.setattr(verification, "_resolve_math_engine", lambda: engine)
-    assert verification.verify("长方形长8米，宽3米，周长是多少？") == {"main": "22米"}
-    engine.check_arithmetic.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "status,confidence,evidence",
-    [
+        })
+        for status, confidence, anchor_state in (
+            ("ready", "medium", "not_applicable"),
+            ("low_confidence", "low", "unknown"),
+            ("low_confidence", "low", "verified"),
+        )
+    ] + [
         (
             "ready",
             "medium",
