@@ -204,7 +204,7 @@ flowchart LR
 
 以下命令均在 `duxue-server/` 下运行。模型与档位沿用 [Admin 配置入口](../../duxue-server/agent_specs/README.md)，普通 `python -m app.agent_specs preflight` 只校验配置。本轮不使用真实模型探针，不发布配置。求解证据的裁决规则见 [ProblemSolving](domain-problem-solving.md#43-置信度判定)。
 
-**课标和教材**　沿用 [Curriculum 导入流程](domain-curriculum.md)。概念可附带 `teachingGuidance`，字段由[导入校验](../../duxue-server/app/application/commands/curriculum_import.py)定义。每条口径需附定义、成立条件、学段方法边界、出处与复核人。已发布版本不可原地替换。服务端按概念标题从各学科最新发布版召回至多三项，附教材单元、前置概念和学段边界。图片转写后可补查。标题只用于召回，由模型判断是否适用。未绑定学生时不推断其学段。科学讲解的原创离线样本位于 `teaching-correctness` 的 `science-v1` 批次，标签待人工确认。
+**课标和教材**　沿用 [Curriculum 导入流程](domain-curriculum.md)。概念可附带 `teachingGuidance`，字段由[导入校验](../../duxue-server/app/application/commands/curriculum_import.py)定义，支持通过 [apply_curriculum_guidance.py](../../duxue-server/scripts/apply_curriculum_guidance.py) 按官方审定数据幂等增量叠加。每条口径需附定义、成立条件、学段方法边界、出处与复核人。已发布版本不可原地替换。服务端按概念标题及专属别名（排除宽泛大类名）从各学科最新发布版召回至多三项，附教材单元、前置概念和学段边界。图片转写后可补查。标题与别名只用于召回，由模型判断是否适用。未绑定学生时不推断其学段。科学讲解的原创离线样本位于 `teaching-correctness` 的 `science-v1` 批次，标签待人工确认。
 
 **审定题库**　执行 `.venv/bin/python -m scripts.import_reviewed_bank file.json` 试导入，默认回滚。输入为 [ReviewedQuestion](../../duxue-server/app/application/commands/reviewed_bank.py) 数组，显式加 `--apply` 才提交。来源限自编题和取得许可的空白题。审核人负责核实授权、正确性与材料清洁度。单问题用 `main`，多问题需逐项匹配，改答案须提高修订号。通用文本只复用唯一精确命中，图题在专业流程中还须独立复读并确认学科、题干、小问和图示摘要。学生上传内容不晋升公共题。模型配置更新后，个人档案按需重算，缺少原图时停用旧结果。
 
@@ -215,3 +215,28 @@ flowchart LR
 - `.venv/bin/python -m evals.answer_review` 列出不含原文的待复核索引。授权人员可用 `--inspect UUID` 在本机查单条问答，避免把原文写进共享日志。
 - `--reviewed review.json --out DIR` 导出独立文本评测样本。文件包含 `review_id`、`redacted: true` 和人工确认的 [TurnRecord](../../duxue-server/evals/dialogue.py) 字段 `case`。须人工去除身份和私密信息。命令拒绝原图、追踪引用和覆盖已有文件。导出成功后关闭候选。无需纳入评测时用 `--dismiss UUID`。
 - 标错不自动成为正确答案。高退回率的自动处置阈值仍需真实分层基线，当前按单条标错处理。未导入获授权内容或跑真实评测前，不据此声称覆盖率或准确率提升。
+
+---
+
+## 七、后续 TODO（文科增强待办）
+
+以下两项能力的基础设施已部分或全部就位，但内容数据依赖官方权威源与教研核验，列为后续按需推进的明确 TODO：
+
+### TODO 1：文科 L1 学科知识点与官方教材口径数据（优先）
+
+- **现状**：服务端别名召回（[subject_context.py](../../duxue-server/app/application/queries/subject_context.py)）与幂等增量导入脚本（[apply_curriculum_guidance.py](../../duxue-server/scripts/apply_curriculum_guidance.py)）已就位，但数据库 `CurriculumNode` 中尚未导入经官方核验的 `teaching_guidance` 与口语别名。
+- **数据红线**：**严禁直接使用 AI 凭记忆编写的未核验内容入库**；所有条目必须对照官方原文出处并经人工核验签发。
+- **权威数据源与分科范围**：对照教育部官网（`moe.gov.cn`）国家课程标准 PDF 与国家中小学智慧教育平台（`basic.smartedu.cn`）统编电子教材原文，按高频单元逐步补齐：
+  - **政治 / 道法**：统编教材核心概念定义、模块边界与最新规范术语口径（按生效学年维护）；
+  - **历史**：核心大事年表与统编教材对重要历史事件的性质、因果与影响定性；
+  - **地理**：自然地理核心原理、成立条件与高频图表判读边界（配合多模态读图核验）。
+- **验证动作**：同步补齐 30–50 道语/政/史/地真实中高考题的 L3 实模评测集，对比导入前后的要点覆盖率与教材口径偏差。
+
+### TODO 2：文科 L2 学科方法论与采分/评分要素（按评测结果与教研资源按需启动）
+
+- **现状**：当前无专职教研团队，暂不建设独立的高维护成本 `methods/<学科>/<题型族>.md` 方法库；基础场景由 [homework-tutoring/SKILL.md](../../duxue-server/app/application/skills/homework-tutoring/SKILL.md) 中的通用纪律（定范围、落回原文依据、反空泛套话、写作分段）兜底。
+- **启动条件**：仅当 L3 真实文科题评测证明**特定高频场景（如中高考语文现代文阅读赏析/写作、历史观点论述题）靠强模型 + 通用原则仍频繁套路化或要点残缺**，且具备一线教研人员把关时，再针对该具体学科小规模建设。
+- **建设与分端使用口径**：
+  - **权威来源**：以教育部教育考试院年度高考试题评析、统编教材教师教学用书及教研审定的评分/采分维度为准，网络万能答题模板仅作反例隔离；
+  - **Ward 端（学生）**：只转化为“思考步骤 + 原文找依据位置 + 常见失误纠偏追问”，不打分、不输出套路句式；
+  - **Guardian / Teacher 端（成人）**：复用为“思考要素与采分维度完备性清单”，辅助教师批改诊断与参考答案核对。
