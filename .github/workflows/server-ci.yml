@@ -41,6 +41,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      APP_ENV: test
       TEST_GATEWAY_DATABASE_URL: postgresql+psycopg://gateway_test:gateway_test@127.0.0.1:5432/duxue_gateway_test_ci
       DATABASE_URL: sqlite:////tmp/duxue-server-ci.db
       LOCAL_UPLOAD_DIR: /tmp/duxue-server-ci-uploads

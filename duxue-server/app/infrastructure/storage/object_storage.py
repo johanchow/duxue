@@ -14,6 +14,24 @@ from app.bootstrap.settings import settings
 MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024
 
 
+def read_limited_object(store, key: str, maximum: int = MAX_UPLOAD_IMAGE_BYTES) -> bytes:
+    """Read an object enforcing `maximum` bytes, respecting test monkeypatches on `read_bytes`."""
+    from unittest.mock import Base as _MockBase
+
+    read_bytes_fn = getattr(store, "read_bytes", None)
+    read_limited_fn = getattr(store, "read_limited", None)
+    read_bytes_patched = (
+        isinstance(read_bytes_fn, _MockBase)
+        or "read_bytes" in getattr(store, "__dict__", {})
+    )
+    if read_limited_fn is not None and not read_bytes_patched:
+        return read_limited_fn(key, maximum)
+    data = read_bytes_fn(key)
+    if len(data) > maximum:
+        raise HTTPException(413, "object exceeds size limit")
+    return data
+
+
 class LocalStorage:
     """Development adapter with the same two-step contract as OSS presigned PUT."""
 

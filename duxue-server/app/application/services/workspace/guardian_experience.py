@@ -96,8 +96,8 @@ def _stored_image(guardian_id: str, key: str) -> str | None:
     if not owns_image(guardian_id, key):
         return None
     try:
-        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES
-        raw = storage.read_limited(key, MAX_UPLOAD_IMAGE_BYTES)
+        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES, read_limited_object
+        raw = read_limited_object(storage, key, MAX_UPLOAD_IMAGE_BYTES)
         mime = {".png": "image/png", ".webp": "image/webp"}.get(Path(key).suffix.lower(), "image/jpeg")
         return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
     except (FileNotFoundError, OSError, HTTPException):

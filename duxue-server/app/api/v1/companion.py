@@ -145,8 +145,8 @@ def companion_message_image(
     if not storage.exists(key):
         raise HTTPException(404, "companion image not found")
     try:
-        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES
-        content = storage.read_limited(key, MAX_UPLOAD_IMAGE_BYTES)
+        from app.infrastructure.storage.object_storage import MAX_UPLOAD_IMAGE_BYTES, read_limited_object
+        content = read_limited_object(storage, key, MAX_UPLOAD_IMAGE_BYTES)
     except (FileNotFoundError, OSError):
         raise HTTPException(404, "companion image not found") from None
     return Response(content=content, media_type=media_types[suffix], headers={"Cache-Control": "private, max-age=300"})
