@@ -386,16 +386,17 @@ pydantic==2.14.4
     #   openai
 pydantic-core==2.50.5
     # via pydantic
-pymupdf==2.3
+pymupdf==2.1
     # via
+    #   -c evals/exams/requirements.txt
     #   -r requirements.txt
     #   pymupdf-layout
     #   pymupdf4llm
-pymupdf-layout==2.3
+pymupdf-layout==2.1
     # via
     #   pymupdf
     #   pymupdf4llm
-pymupdf4llm==2.3
+pymupdf4llm==2.1
     # via
     #   pymupdf
     #   pymupdf-layout
