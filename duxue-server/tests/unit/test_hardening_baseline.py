@@ -104,7 +104,7 @@ def test_db_pool_defaults_and_timeout():
 
 def test_tutoring_workflow_releases_db_transaction_before_model_call(db, monkeypatch):
     from app.application.services.tutoring.tutoring_workflow import TutoringWorkflow
-    from app.infrastructure.persistence.models import Ward
+    from app.infrastructure.persistence.models import Ward, uid
 
     # Start an active read-only transaction on `db`.
     db.query(Ward).count()
@@ -126,14 +126,66 @@ def test_tutoring_workflow_releases_db_transaction_before_model_call(db, monkeyp
     wf._run_model({}, "inst", [], [], object())
     assert observed_in_tx == [False]
 
-    # When dirty objects exist, _run_model must NOT prematurely commit them.
-    ward = Ward(display_name="uncommitted")
+    # When dirty objects exist, _run_model must NOT prematurely commit or rollback them.
+    ward = Ward(id=uid(), display_name="uncommitted")
     db.add(ward)
     observed_in_tx.clear()
     wf._run_model({}, "inst", [], [], object())
     assert observed_in_tx == [True]
     assert ward in db.new
+
+    # Even after flush() clears db.new/dirty/deleted, _run_model must NOT rollback flushed writes.
+    db.flush()
+    assert not db.new and not db.dirty and not db.deleted
+    observed_in_tx.clear()
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [True]
+    assert db.get(Ward, ward.id) is not None
+
+    # A nested SAVEPOINT commit must NOT clear the outer transaction's write tracking.
+    with db.begin_nested():
+        db.query(Ward).count()
+    observed_in_tx.clear()
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [True]
+    assert db.get(Ward, ward.id) is not None
     db.rollback()
+
+    # Direct SQL / bulk ORM updates without ORM flush must also block rollback.
+    from sqlalchemy import text, update
+
+    seed = Ward(id=uid(), display_name="before")
+    db.add(seed)
+    db.commit()
+    db.execute(
+        update(Ward).where(Ward.id == seed.id).values(display_name="after-core-update")
+    )
+    observed_in_tx.clear()
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [True]
+    db.expire_all()
+    assert db.get(Ward, seed.id).display_name == "after-core-update"
+    db.rollback()
+
+    db.execute(text("UPDATE user_wards SET display_name = 'after-raw-sql'"))
+    observed_in_tx.clear()
+    wf._run_model({}, "inst", [], [], object())
+    assert observed_in_tx == [True]
+    db.expire_all()
+    assert db.get(Ward, seed.id).display_name == "after-raw-sql"
+    db.rollback()
+
+
+def test_root_dockerignore_allows_requirements_lock():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    lines = {
+        line.strip()
+        for line in (root / ".dockerignore").read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    assert "!duxue-server/requirements.lock" in lines
 
 
 def test_image_data_url_enforces_size_limit(tmp_path, monkeypatch):

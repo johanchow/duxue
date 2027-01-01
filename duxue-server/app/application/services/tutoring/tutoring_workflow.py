@@ -357,11 +357,14 @@ class TutoringWorkflow:
     def _run_model(self, envelope, instruction, window, images, tools: TutorToolbox, **checks) -> TurnResult | None:
         """有界循环、出口检查与泄露后的一次重试由 tutor_loop 提供（评测共用）。"""
         # Release clean read-only transactions before multi-second LLM calls so
-        # pooled connections are returned without ever prematurely committing writes.
+        # pooled connections are returned without ever rolling back flushed writes
+        # or prematurely committing pending business state.
+        from app.infrastructure.persistence.database import session_has_uncommitted_writes
+
         if (
             self.release_db_before_model
             and self.db.in_transaction()
-            and not (self.db.new or self.db.dirty or self.db.deleted)
+            and not session_has_uncommitted_writes(self.db)
         ):
             self.db.rollback()
         try:

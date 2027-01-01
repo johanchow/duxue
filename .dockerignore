@@ -2,6 +2,7 @@
 **
 !duxue-server/
 !duxue-server/requirements.txt
+!duxue-server/requirements.lock
 !duxue-server/app/
 !duxue-server/app/**
 !duxue-server/agent_specs/
