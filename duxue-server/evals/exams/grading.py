@@ -11,7 +11,7 @@ from app.bootstrap.settings import settings
 
 from .transport import PDF_LOCK
 
-JUDGE_MODEL = "qwen3.7-plus-2026-05-26"
+JUDGE_MODEL = "qwen3.7-plus"
 
 # Section totals come from the paper; external item-level sources are linked in eval-offline.md.
 WEIGHTS = {

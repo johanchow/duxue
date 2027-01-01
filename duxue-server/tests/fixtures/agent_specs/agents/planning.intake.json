@@ -125,7 +125,7 @@
   "models": [
     {
       "component_id": "planning.intake",
-      "name": "qwen3.7-plus-2026-05-26",
+      "name": "qwen3.7-plus",
       "temperature": 0,
       "max_output_tokens": 1600,
       "timeout_ms": 60000

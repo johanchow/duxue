@@ -139,7 +139,7 @@
   "models": [
     {
       "component_id": "tutoring.turn",
-      "name": "qwen3.7-plus-2026-05-26",
+      "name": "qwen3.7-plus",
       "temperature": 0.2,
       "max_output_tokens": 1100,
       "timeout_ms": 20000

@@ -683,3 +683,26 @@ def test_thinking_json_object_sent_only_for_capable_model_family():
     assert recorded[0]["extra_body"] == {"enable_thinking": True, "reasoning_effort": "low"}
     assert "response_format" not in recorded[1]
     assert recorded[1]["extra_body"] == {"enable_thinking": True, "thinking_budget": 1024}
+
+
+def test_validate_json_completion_accepts_benign_trailing_text(spans):
+    spec = COMPONENTS.get("companion.intent")
+    client = _Client('{"intent": "tutoring"}\n```')
+    payload = invoke_json_component(spec=spec, user="hi", client=client, settings_obj=_settings())
+    assert payload == {"intent": "tutoring"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"intent": "tutoring"}\n{"intent": "other"}',
+        '{"intent": "tutoring"}\n' + ("说明" * 70),
+    ],
+)
+def test_validate_json_completion_rejects_second_object_or_long_tail(spans, raw):
+    spec = COMPONENTS.get("companion.intent")
+    client = _Client(raw)
+    with components.capture_llm_calls() as calls:
+        with pytest.raises(ModelGatewayError, match="invalid_model_candidate"):
+            invoke_json_component(spec=spec, user="hi", client=client, settings_obj=_settings())
+    assert calls[0]["outcome"] == "json_parse_error"
