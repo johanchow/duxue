@@ -35,10 +35,17 @@ def test_accept_same_daily_permissions_and_remove(db, household):
         members.accept(invite_id, stranger, db)
     assert wrong_account.value.status_code == 404
 
+    from app.api.deps import require_owned_ward
+
     members.accept(invite_id, guest, db)
     members.accept(invite_id, guest, db)
     assert len(list_wards(guest, db)) == 1
-    patch_ward(ward_id, WardPatch(display_name="小海", grade_stage="middle"), guest, db)
+    patch_ward(
+        ward_id,
+        WardPatch(display_name="小海", grade_stage="middle"),
+        require_owned_ward(ward_id, guest, db),
+        db,
+    )
     assert list_wards(owner, db)[0].display_name == "小海"
     assert members.overview(guest, db)["wards"][0]["can_leave"]
     with pytest.raises(HTTPException) as management_denied:
@@ -52,7 +59,12 @@ def test_accept_same_daily_permissions_and_remove(db, household):
     members.accept(invite_id, guest, db)
     assert list_wards(guest, db) == []
     with pytest.raises(HTTPException) as access_denied:
-        patch_ward(ward_id, WardPatch(display_name="无权限"), guest, db)
+        patch_ward(
+            ward_id,
+            WardPatch(display_name="无权限"),
+            require_owned_ward(ward_id, guest, db),
+            db,
+        )
     assert access_denied.value.status_code == 404
 
 
