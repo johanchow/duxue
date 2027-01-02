@@ -467,7 +467,7 @@ class ModelDirectorAdapter(PedagogicalDirectorPort):
             "verification_baseline": baseline.to_dict(),
             "interaction_guidelines": (
                 mode_guidelines
-                + "\n【公共舞台规范】2D 优先原生 SVG/Canvas + 原生控件 + Pointer Events；数学公式统一用 KaTeX 渲染；外层已有标题栏，严禁内部重复大横幅 `<header>`/`<h1>`；`change_summary` 输出 12–20 字精炼标题。"
+                + "\n【公共舞台规范】2D 优先原生 SVG/Canvas + 原生控件 + Pointer Events；数学公式统一用 KaTeX 渲染；外层已有标题栏，严禁内部重复大横幅 `<header>`/`<h1>`；`change_summary` 输出 12–20 字精炼标题；遵循中国 K-12 教材规范（如人教版抛物线标准方程为 $y^2=2px$、焦点 $(\\frac{p}{2},0)$、准线 $x=-\\frac{p}{2}$，严禁套用美式 $y^2=4px$）；SVG 文字标注须留足边距不贴边裁切。"
             ),
         }
         if extension_intent:

@@ -11,8 +11,8 @@
     '.dx-shell-step{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;color:var(--dx-muted,#64748b);background:#f1f5f9;user-select:none;}',
     '.dx-shell-step.is-done{color:#15803d;background:#dcfce7;}',
     '.dx-shell-step.is-active{color:#fff;background:var(--dx-primary,#4f46e5);font-weight:700;}',
-    '.dx-shell-main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(260px,1fr);gap:12px;align-items:start;}',
-    '@media(max-width:820px){.dx-shell-main{grid-template-columns:1fr;}}',
+    '.dx-shell-main{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(240px,1fr);gap:12px;align-items:start;}',
+    '@media(max-width:640px){.dx-shell-main{grid-template-columns:1fr;}}',
     '.dx-shell-stage-card{background:var(--dx-surface,#fff);border:1px solid var(--dx-border,#e2e8f0);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;}',
     '.dx-shell-stage-root{position:relative;width:100%;min-height:260px;background:#fff;}',
     '.dx-shell-stage-root svg{display:block;width:100%;height:auto;touch-action:none;}',
@@ -383,6 +383,7 @@
 
     // Panel 4: Isolated Extension View (optional, off by default)
     var panelExt = null;
+    var extCard = null;
     var extStageRoot = null;
     var extReadoutEls = Object.create(null);
     var extControlRefs = Object.create(null);
@@ -395,7 +396,7 @@
       panelExt.appendChild(extHead);
 
       var extMain = el('div', { class: 'dx-shell-main' });
-      var extCard = el('div', { class: 'dx-shell-stage-card' });
+      extCard = el('div', { class: 'dx-shell-stage-card' });
       extStageRoot = el('div', { class: 'dx-shell-stage-root', id: 'dx-ext-stage-root' });
       var extCaption = el('div', { class: 'dx-shell-caption', id: 'dx-ext-caption' }, extCfg.caption || '调整参数并观察现象变化，返回原题不改变原题条件。');
       extCard.appendChild(extStageRoot);
@@ -434,6 +435,7 @@
           var inp = el('input', inpAttrs);
           inp.addEventListener('input', function () {
             onExtAction({ type: 'set', key: c.stateKey || c.id, value: Number(inp.value) });
+            syncExtensionStage();
           });
           wrap.appendChild(top);
           wrap.appendChild(inp);
@@ -442,7 +444,10 @@
         extCtrlCard.appendChild(wrap);
       });
       var btnExtReset = el('button', { type: 'button', class: 'dx-shell-btn', id: 'dx-ext-reset' }, '恢复拓展初值');
-      btnExtReset.addEventListener('click', function () { onExtAction({ type: 'reset_extension' }); });
+      btnExtReset.addEventListener('click', function () {
+        onExtAction({ type: 'reset_extension' });
+        syncExtensionStage();
+      });
       extCtrlCard.appendChild(btnExtReset);
       extSide.appendChild(extReadCard);
       extSide.appendChild(extCtrlCard);
@@ -512,6 +517,12 @@
       panelWalkthrough.classList.toggle('dx-wt-hidden', activeView !== 'walkthrough');
       if (panelSolution) panelSolution.classList.toggle('dx-wt-hidden', activeView !== 'solution');
       if (panelExt) panelExt.classList.toggle('dx-wt-hidden', activeView !== 'extension');
+      if (activeView !== 'extension' && extStageRoot && extCard) {
+        extStageRoot.classList.remove('dx-wt-hidden');
+        if (stageRoot.parentNode === extCard) {
+          stageCard.insertBefore(stageRoot, captionBar);
+        }
+      }
 
       qBtns.forEach(function (qb, idx) { qb.classList.toggle('is-active', idx === activeQ); });
       var stemText = sq.prompt || sq.label || '';
@@ -570,11 +581,35 @@
       }
     }
 
+    function syncExtensionStage() {
+      if (!extStageRoot || !extCard) return;
+      if (activeView === 'extension') {
+        var hasOwnExt = extStageRoot.childNodes.length > 0;
+        if (hasOwnExt) {
+          extStageRoot.classList.remove('dx-wt-hidden');
+          if (stageRoot.parentNode === extCard) {
+            stageCard.insertBefore(stageRoot, captionBar);
+          }
+        } else {
+          extStageRoot.classList.add('dx-wt-hidden');
+          if (stageRoot.parentNode !== extCard) {
+            extCard.insertBefore(stageRoot, extStageRoot);
+          }
+        }
+      } else {
+        extStageRoot.classList.remove('dx-wt-hidden');
+        if (stageRoot.parentNode === extCard) {
+          stageCard.insertBefore(stageRoot, captionBar);
+        }
+      }
+    }
+
     function setView(v) {
       pauseActiveTimeline();
       activeView = v;
       renderShellUI();
       onChange(snapshot());
+      syncExtensionStage();
     }
 
     function selectQuestion(idx) {
@@ -733,6 +768,18 @@
           var cap = document.getElementById('dx-ext-caption');
           if (cap) renderRichText(cap, extDerived.caption);
         }
+      },
+      setReadouts: function (map) {
+        if (!map || typeof map !== 'object') return;
+        var kit = global.MathStageKit;
+        Object.keys(extReadoutEls).forEach(function (k) {
+          if (!Object.prototype.hasOwnProperty.call(map, k)) return;
+          var item = extReadoutEls[k];
+          var raw = map[k];
+          item.val.textContent = kit && typeof kit.formatValue === 'function'
+            ? kit.formatValue(raw, { digits: item.spec.digits, key: k })
+            : (raw == null ? '—' : String(raw));
+        });
       },
     };
   }

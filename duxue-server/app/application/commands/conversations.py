@@ -238,6 +238,7 @@ def get_thread_messages(
                     coursewares.c.command_id.in_(keys),
                     or_(
                         coursewares.c.retention_status == "saved",
+                        coursewares.c.expires_at.is_(None),
                         coursewares.c.expires_at > now(),
                     ),
                 )
@@ -275,7 +276,11 @@ def get_thread_messages(
                 coursewares.c.artifact_id.in_(courseware_ids),
                 coursewares.c.owner_id == actor_id,
                 coursewares.c.artifact_type == "interactive_courseware",
-                or_(coursewares.c.retention_status == "saved", coursewares.c.expires_at > now()),
+                or_(
+                    coursewares.c.retention_status == "saved",
+                    coursewares.c.expires_at.is_(None),
+                    coursewares.c.expires_at > now(),
+                ),
             )
         )
         courseware_states = {

@@ -436,3 +436,84 @@ def test_mathstage3d_earth_sun_frame_invariants():
     assert data["summer"]["day40N"] > 14.5
     assert data["summer"]["day75N"] == 24.0
     assert data["winter"]["day75N"] == 0.0
+
+
+def test_mathstage_shell_extension_reparents_unified_stage_root():
+    html = assemble_sandbox_html(
+        """<!DOCTYPE html><html><body class="dx-stage"><div id="dx-app"></div><script>
+        var shell = window.MathStageShell.mount('#dx-app', {
+          teachingMode: 'problem_walkthrough',
+          problem: { stem: '测试题目' },
+          subquestions: [{ id: 'q1', label: '第(1)问', steps: [{ title: '步骤1', text: '内容' }] }],
+          extension: {
+            enabled: true,
+            label: '拓展探究',
+            controls: [{ id: 't', kind: 'slider', label: '参数 t', min: -2, max: 2, step: 0.5, value: 0 }],
+            readouts: [{ key: 'ab', label: '|AB|' }]
+          },
+          onStep: function() {},
+          onExtensionAction: function() {}
+        });
+        var world = window.MathStageKit.createWorld({ container: shell.stageRoot, xRange: [-2, 2], yRange: [-2, 2] });
+        world.axes({ step: 1 });
+        </script></body></html>""",
+        runtime_libs=["kit", "shell"],
+    )
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        page = b.new_page()
+        page.set_content(html)
+        assert page.locator("#dx-stage-root svg").is_visible()
+        page.locator("#dx-enter-extension").click()
+        assert page.locator("#dx-panel-extension #dx-stage-root svg").is_visible()
+        assert page.evaluate("() => window.__MATHSTAGE_SHELL_INTACT__().ok") is True
+        page.locator("#dx-exit-extension").click()
+        assert page.locator("#dx-panel-walkthrough #dx-stage-root svg").is_visible()
+        assert page.evaluate("() => window.__MATHSTAGE_SHELL_INTACT__().ok") is True
+        b.close()
+
+
+def test_mathstage_shell_lazy_independent_extension_preserves_main_stage():
+    html = assemble_sandbox_html(
+        """<!DOCTYPE html><html><body class="dx-stage"><div id="dx-app"></div><script>
+        var extWorld = null;
+        var shell = window.MathStageShell.mount('#dx-app', {
+          teachingMode: 'problem_walkthrough',
+          problem: { stem: '测试题目' },
+          subquestions: [{ id: 'q1', label: '第(1)问', steps: [{ title: '步骤1', text: '内容' }] }],
+          extension: {
+            enabled: true,
+            label: '拓展探究',
+            controls: [{ id: 't', kind: 'slider', label: '参数 t', min: -2, max: 2, step: 0.5, value: 0 }],
+            readouts: [{ key: 'ab', label: '|AB|' }]
+          },
+          onChange: function(snap) {
+            if (snap.view === 'extension' && !extWorld) {
+              extWorld = window.MathStageKit.createWorld({
+                container: shell.extensionStageRoot, xRange: [-3, 3], yRange: [-3, 3]
+              });
+              extWorld.axes({ step: 1 });
+            }
+          },
+          onExtensionAction: function() {}
+        });
+        var mainWorld = window.MathStageKit.createWorld({
+          container: shell.stageRoot, xRange: [-2, 2], yRange: [-2, 2]
+        });
+        mainWorld.axes({ step: 1 });
+        </script></body></html>""",
+        runtime_libs=["kit", "shell"],
+    )
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        page = b.new_page()
+        page.set_content(html)
+        assert page.locator("#dx-panel-walkthrough #dx-stage-root svg").is_visible()
+        page.locator("#dx-enter-extension").click()
+        assert page.locator("#dx-ext-stage-root svg").is_visible()
+        assert page.evaluate("() => window.__MATHSTAGE_SHELL_INTACT__().ok") is True
+        page.locator("#dx-exit-extension").click()
+        assert page.locator("#dx-panel-walkthrough #dx-stage-root svg").is_visible()
+        assert page.locator("#dx-panel-walkthrough #dx-stage-root svg").count() == 1
+        assert page.evaluate("() => window.__MATHSTAGE_SHELL_INTACT__().ok") is True
+        b.close()

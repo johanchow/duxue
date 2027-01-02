@@ -87,6 +87,9 @@
 
     var svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.style.display = 'block';
+    svg.style.width = '100%';
+    svg.style.height = 'auto';
     svg.setAttribute('role', 'img');
     if (opts.ariaLabel) svg.setAttribute('aria-label', opts.ariaLabel);
     container.innerHTML = '';
@@ -118,7 +121,10 @@
     function toPx(wx, wy) { return { x: toPxX(wx), y: toPxY(wy) }; }
     function toWorldX(px) { return xMin + ((px - margin.left) / plotW) * (xMax - xMin); }
     function toWorldY(py) { return yMax - ((py - margin.top) / plotH) * (yMax - yMin); }
-    function toWorld(px, py) { return { x: toWorldX(px), y: toWorldY(py) }; }
+    function toWorld(px, py) {
+      if (px && typeof px === 'object') return { x: toWorldX(px.x), y: toWorldY(px.y) };
+      return { x: toWorldX(px), y: toWorldY(py) };
+    }
     function scaleX(dw) { return (dw / (xMax - xMin)) * plotW; }
     function scaleY(dh) { return (dh / (yMax - yMin)) * plotH; }
 

@@ -15,7 +15,7 @@ export function CoursewareProblemCard({
   isDrafting: boolean;
 }) {
   const { pick } = useI18n();
-  const [expanded, setExpanded] = useState<boolean>(isDrafting || model.photoCount > 0);
+  const [expanded, setExpanded] = useState<boolean>(isDrafting);
   const [showSolution, setShowSolution] = useState<boolean>(isDrafting && model.hasVerifiedSolution);
   const [photos, setPhotos] = useState<string[]>([]);
   const [photoError, setPhotoError] = useState<string>('');
@@ -25,8 +25,8 @@ export function CoursewareProblemCard({
     setPhotos([]);
     setPhotoError('');
     setLoadedFor('');
-    setExpanded(isDrafting || model.photoCount > 0);
-  }, [coursewareId, model.photoCount]);
+    setExpanded(isDrafting);
+  }, [coursewareId, isDrafting]);
 
   useEffect(() => {
     if (isDrafting && model.hasVerifiedSolution) {
