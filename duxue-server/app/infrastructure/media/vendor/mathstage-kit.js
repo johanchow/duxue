@@ -87,6 +87,9 @@
 
     var svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.style.display = 'block';
+    svg.style.width = '100%';
+    svg.style.height = 'auto';
     svg.setAttribute('role', 'img');
     if (opts.ariaLabel) svg.setAttribute('aria-label', opts.ariaLabel);
     container.innerHTML = '';
@@ -118,7 +121,10 @@
     function toPx(wx, wy) { return { x: toPxX(wx), y: toPxY(wy) }; }
     function toWorldX(px) { return xMin + ((px - margin.left) / plotW) * (xMax - xMin); }
     function toWorldY(py) { return yMax - ((py - margin.top) / plotH) * (yMax - yMin); }
-    function toWorld(px, py) { return { x: toWorldX(px), y: toWorldY(py) }; }
+    function toWorld(px, py) {
+      if (px && typeof px === 'object') return { x: toWorldX(px.x), y: toWorldY(px.y) };
+      return { x: toWorldX(px), y: toWorldY(py) };
+    }
     function scaleX(dw) { return (dw / (xMax - xMin)) * plotW; }
     function scaleY(dh) { return (dh / (yMax - yMin)) * plotH; }
 
@@ -253,15 +259,12 @@
       }
     }
 
-    function curve(fn, optsCurve, parent) {
+    function curve(fnOrPts, optsCurve, parent) {
       var o = optsCurve || {};
-      var samples = o.samples || 160;
       var segs = [];
       var cur = [];
-      for (var i = 0; i <= samples; i++) {
-        var wx = xMin + (i / samples) * (xMax - xMin);
-        var wy = fn(wx);
-        if (typeof wy === 'number' && Number.isFinite(wy) && wy >= yMin - (yMax - yMin) && wy <= yMax + (yMax - yMin)) {
+      function pushWorldPt(wx, wy) {
+        if (typeof wx === 'number' && typeof wy === 'number' && Number.isFinite(wx) && Number.isFinite(wy) && wy >= yMin - (yMax - yMin) && wy <= yMax + (yMax - yMin)) {
           var p = toPx(wx, wy);
           cur.push((cur.length ? 'L' : 'M') + p.x.toFixed(1) + ',' + p.y.toFixed(1));
         } else if (cur.length) {
@@ -269,13 +272,34 @@
           cur = [];
         }
       }
+      if (Array.isArray(fnOrPts)) {
+        for (var j = 0; j < fnOrPts.length; j++) {
+          var pt = fnOrPts[j];
+          if (Array.isArray(pt) && pt.length >= 2) {
+            pushWorldPt(Number(pt[0]), Number(pt[1]));
+          } else if (pt && typeof pt === 'object') {
+            pushWorldPt(Number(pt.x), Number(pt.y));
+          } else if (cur.length) {
+            segs.push(cur.join(' '));
+            cur = [];
+          }
+        }
+      } else if (typeof fnOrPts === 'function') {
+        var samples = o.samples || 160;
+        for (var i = 0; i <= samples; i++) {
+          var wx = xMin + (i / samples) * (xMax - xMin);
+          pushWorldPt(wx, fnOrPts(wx));
+        }
+      }
       if (cur.length) segs.push(cur.join(' '));
       return add('path', {
         d: segs.join(' '),
         fill: 'none',
-        stroke: o.color || COLORS.primary,
+        stroke: o.color || o.stroke || COLORS.primary,
         'stroke-width': o.strokeWidth || o.width || 2.8,
         'stroke-dasharray': o.dash || (o.dashed ? '6 4' : undefined),
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
       }, parent);
     }
 
@@ -379,11 +403,27 @@
         if (action && action.type === 'reset_all') {
           state = JSON.parse(JSON.stringify(initial));
         } else if (typeof spec.update === 'function') {
+          var prevVal = action && action.type === 'set' && action.key ? state[action.key] : undefined;
           var next = spec.update(state, action, initial);
-          if (next && typeof next === 'object') state = next;
+          if (next && typeof next === 'object') {
+            state = next;
+          }
+          if (
+            action &&
+            action.type === 'set' &&
+            action.key &&
+            Object.prototype.hasOwnProperty.call(initial, action.key) &&
+            state[action.key] === prevVal &&
+            action.value !== prevVal
+          ) {
+            state = Object.assign({}, state);
+            state[action.key] = action.value;
+          }
         } else if (action && action.type === 'set' && action.key) {
           state = Object.assign({}, state);
           state[action.key] = action.value;
+        } else if (action && action.type === 'preset' && action.value && typeof action.value === 'object') {
+          state = Object.assign({}, state, action.value);
         }
         renderFrame();
       } catch (err) {

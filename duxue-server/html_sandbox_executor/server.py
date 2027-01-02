@@ -338,12 +338,109 @@ def _compose_storyboard(frames: list[tuple[str, bytes]]) -> str | None:
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
+class _FrameRecorder(list):
+    """Backward-compatible frame list that records 1:1 live readouts at each screenshot moment."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.observations: list[dict[str, Any]] = []
+
+
+def _snapshot_frame_observation(page: Any, label: str) -> dict[str, Any]:
+    """Capture live parameters, outputs, and visible shell readouts at the exact moment a frame is shot."""
+    try:
+        data = page.evaluate(
+            """() => {
+              const state = typeof window.__DX_STAGE_STATE__ === 'function'
+                ? window.__DX_STAGE_STATE__('parameters')
+                : null;
+              const readouts = {};
+              for (const box of document.querySelectorAll('.dx-shell-metric')) {
+                const lbl = (box.querySelector('.dx-shell-metric-lbl')?.textContent || '').trim();
+                const val = (box.querySelector('.dx-shell-metric-val')?.textContent || '').trim();
+                if (lbl && val) readouts[lbl] = val;
+              }
+              if (!Object.keys(readouts).length) {
+                for (const el of document.querySelectorAll('[data-dx-output]')) {
+                  const key = el.getAttribute('data-dx-output') || '';
+                  const val = (el.textContent || '').trim();
+                  if (key && val) readouts[key] = val;
+                }
+              }
+              const shellSnap = window.__DX_SHELL_SNAPSHOT__ && typeof window.__DX_SHELL_SNAPSHOT__ === 'function'
+                ? window.__DX_SHELL_SNAPSHOT__()
+                : null;
+              return {
+                parameters: (state && state.parameters) || {},
+                observations: (state && state.observations) || {},
+                visible_readouts: readouts,
+                walkthrough: shellSnap && shellSnap.view
+                  ? { view: shellSnap.view, subquestion_id: shellSnap.subquestionId, current_step: shellSnap.currentStep }
+                  : null,
+              };
+            }"""
+        )
+        return {"label": label, **(data if isinstance(data, dict) else {})}
+    except Exception:
+        return {"label": label, "parameters": {}, "observations": {}, "visible_readouts": {}}
+
+
+def _collect_runtime_inventory(page: Any) -> dict[str, Any]:
+    """Collect real runtime DOM controls, readouts, and actually-invoked 3D primitives (no HTML regex guessing)."""
+    try:
+        inv = page.evaluate(
+            """() => {
+              const controls = [];
+              for (const el of document.querySelectorAll('input[type="range"], input[type="number"], input[type="checkbox"]')) {
+                if (el.offsetParent === null) continue;
+                controls.push({
+                  id: el.id || el.dataset.dxParam || '',
+                  type: el.type,
+                  label: (el.getAttribute('aria-label') || el.id || '').slice(0, 60),
+                  param: el.dataset.dxParam || null,
+                  min: el.min || null,
+                  max: el.max || null,
+                });
+              }
+              const buttons = Array.from(document.querySelectorAll('button'))
+                .filter(b => b.offsetParent !== null && (b.textContent || '').trim())
+                .map(b => (b.textContent || '').trim().slice(0, 40))
+                .slice(0, 20);
+              const readoutLabels = Array.from(document.querySelectorAll('.dx-shell-metric-lbl'))
+                .map(el => (el.textContent || '').trim())
+                .filter(Boolean)
+                .slice(0, 20);
+              const outputKeys = Array.from(document.querySelectorAll('[data-dx-output]'))
+                .map(el => el.getAttribute('data-dx-output'))
+                .filter(Boolean)
+                .slice(0, 20);
+              return {
+                controls: controls.slice(0, 16),
+                buttons,
+                readout_labels: readoutLabels,
+                output_keys: outputKeys,
+                used_3d_primitives: Array.isArray(window.__MATHSTAGE_3D_USED__) ? window.__MATHSTAGE_3D_USED__ : [],
+                has_canvas: document.querySelectorAll('canvas').length > 0,
+                has_svg: document.querySelectorAll('svg').length > 0,
+                has_three: Boolean(window.THREE),
+                has_shell: Boolean(window.MathStageShell),
+                has_timeline: Boolean(window.__MATHSTAGE_TIMELINE__),
+              };
+            }"""
+        )
+        return inv if isinstance(inv, dict) else {}
+    except Exception:
+        return {}
+
+
 def _capture_frame(page: Any, frames: list[tuple[str, bytes]] | None, label: str) -> None:
     if frames is None or len(frames) >= 4:
         return
     try:
         raw = page.screenshot(type="jpeg", quality=70, animations="disabled", full_page=False, timeout=900)
         frames.append((label, raw))
+        if isinstance(frames, _FrameRecorder):
+            frames.observations.append(_snapshot_frame_observation(page, label))
     except Exception as exc:  # noqa: BLE001
         logger.debug("storyboard frame capture skipped for %s: %s", label, exc)
 
@@ -482,7 +579,12 @@ def _snapshot_outside_control(page: Any, ctrl: Any) -> tuple[str, str]:
                 .join('|');
               const canvasSnap = Array.from(document.querySelectorAll('canvas'))
                 .map(c => {
-                  try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                  try {
+                    const s = c.toDataURL();
+                    let h = 2166136261;
+                    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                    return s.length + ':' + (h >>> 0).toString(16);
+                  } catch (_) { return ''; }
                 })
                 .join('|');
               return [texts.join(' '), svgSnap + '||' + canvasSnap];
@@ -537,7 +639,12 @@ def _verify_walkthrough_stage_progression(
                       const root = document.getElementById('dx-stage-root');
                       if (!root) return '';
                       const canvases = Array.from(root.querySelectorAll('canvas')).map((c) => {
-                        try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                        try {
+                          const s = c.toDataURL();
+                          let h = 2166136261;
+                          for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                          return s.length + ':' + (h >>> 0).toString(16);
+                        } catch (_) { return ''; }
                       }).join('|');
                       return root.innerHTML + '||' + canvases;
                     }"""
@@ -608,7 +715,12 @@ def _verify_timeline(
         snap = page.evaluate(
             """() => Array.from(document.querySelectorAll('svg')).map(s => s.innerHTML).join('|')
                + '||' + Array.from(document.querySelectorAll('canvas')).map(c => {
-                 try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                 try {
+                   const s = c.toDataURL();
+                   let h = 2166136261;
+                   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                   return s.length + ':' + (h >>> 0).toString(16);
+                 } catch (_) { return ''; }
                }).join('|')"""
         )
         visual_snaps.append(str(snap or ""))
@@ -677,6 +789,30 @@ def _exercise_native_controls(
                 errors.append(f"交互控件未生效: {label} (native slider): 操作后未观察到变化")
                 return tested
             # Ghost slider detection: slider updated only its own numeric label while stage/readouts did not change.
+            # Retry at an asymmetric interior point (e.g. 37% of range) before failing, so periodic 0°→360°
+            # or symmetric -a→+a sliders don't false-positive when min and max map to the same physical state.
+            if (
+                after_outside_text == before_outside_text
+                and after_outside_visual == before_outside_visual
+            ):
+                mid_val = sl.evaluate(
+                    """el => {
+                      const lo = Number(el.min || 0), hi = Number(el.max || 100);
+                      const step = Number(el.step) > 0 ? Number(el.step) : 1;
+                      const raw = lo + (hi - lo) * 0.37;
+                      const snapped = lo + Math.round((raw - lo) / step) * step;
+                      const val = Math.min(hi, Math.max(lo, snapped));
+                      el.value = String(val);
+                      el.dispatchEvent(new Event('input', { bubbles: true }));
+                      el.dispatchEvent(new Event('change', { bubbles: true }));
+                      return String(el.value);
+                    }"""
+                )
+                page.evaluate(
+                    "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                after_val = mid_val
+                after_outside_text, after_outside_visual = _snapshot_outside_control(page, sl)
             if (
                 after_outside_text == before_outside_text
                 and after_outside_visual == before_outside_visual
@@ -1216,7 +1352,7 @@ class WarmChromiumWorker:
             if not errors and 'data-dx-orbit-check' in assembled_html:
                 errors.extend(_verify_orbit(page))
 
-            storyboard_frames: list[tuple[str, bytes]] | None = [] if capture_screenshot else None
+            storyboard_frames: _FrameRecorder | None = _FrameRecorder() if capture_screenshot else None
             if not errors and capture_screenshot:
                 raw_jpg = page.screenshot(type="jpeg", quality=76, full_page=False)
                 screenshot_url = "data:image/jpeg;base64," + base64.b64encode(
@@ -1224,6 +1360,7 @@ class WarmChromiumWorker:
                 ).decode("ascii")
                 if storyboard_frames is not None:
                     storyboard_frames.append(("initial", raw_jpg))
+                    storyboard_frames.observations.append(_snapshot_frame_observation(page, "initial"))
             resolved_teaching_mode = req.get("teaching_mode") or page.evaluate(
                 "() => document.querySelector('[data-dx-teaching-mode]')?.getAttribute('data-dx-teaching-mode') || null"
             )
@@ -1278,6 +1415,8 @@ class WarmChromiumWorker:
                     errors.extend(str(e) for e in v4_checks)
             storyboard_url = _compose_storyboard(storyboard_frames) if (not errors and storyboard_frames) else None
             frame_labels = [lbl for lbl, _ in (storyboard_frames or ())] if storyboard_url else []
+            frame_observations = list(storyboard_frames.observations) if (storyboard_url and storyboard_frames is not None) else []
+            runtime_inventory = _collect_runtime_inventory(page) if not errors else {}
         finally:
             context.close()
 
@@ -1288,6 +1427,8 @@ class WarmChromiumWorker:
                 "screenshot_data_url": None,
                 "storyboard_data_url": None,
                 "frame_labels": [],
+                "frame_observations": [],
+                "runtime_inventory": {},
                 "text_preview": text_preview,
                 "stage": "browser_prerun",
                 "interactions_tested": interactions_tested,
@@ -1298,6 +1439,8 @@ class WarmChromiumWorker:
             "screenshot_data_url": screenshot_url,
             "storyboard_data_url": storyboard_url,
             "frame_labels": frame_labels,
+            "frame_observations": frame_observations,
+            "runtime_inventory": runtime_inventory,
             "text_preview": text_preview,
             "stage": "ok",
             "stage_checks": evidence,

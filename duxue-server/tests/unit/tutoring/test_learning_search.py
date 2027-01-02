@@ -289,6 +289,17 @@ def test_video_search_prefers_default_video_domains_and_registers_video_ref(monk
         "settings",
         SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
     )
+    async def fake_probe_bili(urls):
+        return {
+            u: learning_search.VideoProbeResult(
+                reachable=True,
+                is_video=True,
+                embed_url="https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=1&high_quality=1&danmaku=0&autoplay=0",
+                playable_inline=True,
+            )
+            for u in urls
+        }
+    monkeypatch.setattr(learning_search, "probe_video_batch", fake_probe_bili)
     tool = learning_search.LearningSearch()
     res = tool.search(
         {
@@ -300,11 +311,13 @@ def test_video_search_prefers_default_video_domains_and_registers_video_ref(monk
     )
     assert res["status"] == "found"
     assert len(seen_payloads) == 1
-    assert "bilibili.com" in seen_payloads[0]["advancedParams"]["includeSites"]
+    assert "includeSites" not in seen_payloads[0]["advancedParams"]
     item = res["results"][0]
     assert item["media_type"] == "video"
     assert item["source_domain"] == "www.bilibili.com"
     assert item["source"] == "https://www.bilibili.com/video/BV1xx411c7mD"
+    assert item["playable_inline"] is True
+    assert "player.bilibili.com" in item["embed_url"]
     source, title, domain = tool.video(item["video_ref"])
     assert (source, title, domain) == (
         "https://www.bilibili.com/video/BV1xx411c7mD",
@@ -313,15 +326,13 @@ def test_video_search_prefers_default_video_domains_and_registers_video_ref(monk
     )
 
 
-def test_video_search_stays_restricted_when_default_domains_empty(monkeypatch):
+def test_video_search_allows_open_web_for_adult_and_blocks_ward(monkeypatch):
     seen_payloads = []
     httpx = learning_search.httpx
 
     def dispatch(request):
         payload = json.loads(request.content)
         seen_payloads.append(payload)
-        if payload["advancedParams"].get("includeSites"):
-            return httpx.Response(200, json={"pageItems": []})
         return httpx.Response(
             200,
             json={
@@ -346,7 +357,20 @@ def test_video_search_stays_restricted_when_default_domains_empty(monkeypatch):
         "settings",
         SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
     )
+    async def fake_probe_open(urls):
+        return {u: learning_search.VideoProbeResult(reachable=True, is_video=True, playable_inline=False) for u in urls}
+    monkeypatch.setattr(learning_search, "probe_video_batch", fake_probe_open)
     tool = learning_search.LearningSearch()
+    # Ward stays blocked
+    ward_res = tool.search(
+        {
+            "query": "火箭多级分离实拍",
+            "mode": "video",
+            "learning_purpose": "直观观看火箭分级过程",
+        }, adult_video=False
+    )
+    assert ward_res["status"] == "restricted"
+    # Guardian adult can search open web without Bilibili/CCTV restriction
     res = tool.search(
         {
             "query": "火箭多级分离实拍",
@@ -354,12 +378,13 @@ def test_video_search_stays_restricted_when_default_domains_empty(monkeypatch):
             "learning_purpose": "直观观看火箭分级过程",
         }, adult_video=True
     )
-    assert res["status"] == "no_match"
+    assert res["status"] == "found"
     assert len(seen_payloads) == 1
-    assert "includeSites" in seen_payloads[0]["advancedParams"]
+    assert "includeSites" not in seen_payloads[0]["advancedParams"]
+    assert res["results"][0]["source_domain"] == "video.example.edu"
 
 
-def test_video_search_filters_pages_and_binds_delivery_to_turn(monkeypatch):
+def test_video_search_respects_explicit_allowed_domains_and_binds_delivery_to_turn(monkeypatch):
     from app.application.services.creative.creative_studio import _validate_blocks
     from app.application.tools.atomic.creative_tools import render_artifact_html
 
@@ -367,15 +392,18 @@ def test_video_search_filters_pages_and_binds_delivery_to_turn(monkeypatch):
 
     async def fetch(mode, params, token):
         return [{"title": "发射实拍", "link": link} for link in (
-            "https://tv.cctv.com/news.html", "https://www.bilibili.com/video/BV1xx411c7mD",
+            "https://www.bilibili.com/video/BV1xx411c7mD",
             "https://tv.cctv.com.example.org/2026/05/01/VIDEabc123456789.shtml", url,
         )]
 
     monkeypatch.setattr(learning_search, "_fetch", fetch)
+    async def fake_probe(urls):
+        return {u: learning_search.VideoProbeResult(reachable=True, is_video=True) for u in urls}
+    monkeypatch.setattr(learning_search, "probe_video_batch", fake_probe)
     monkeypatch.setattr(learning_search, "settings", SimpleNamespace(iqs_api_key="test", search_budget_ms=4000))
     tool = learning_search.LearningSearch()
     args = dict(ARGS, mode="video", count=5, allowed_domains=["cctv.com"])
-    assert not tool.search(dict(args, allowed_domains=["example.org"]), adult_video=True).get("results")
+    assert not tool.search(dict(args, allowed_domains=["other.edu"]), adult_video=True).get("results")
     hit, = tool.search(args, adult_video=True)["results"]
     assert hit["source"] == url
     raw = {"kind": "video_ref", "source_url": "https://fake.example", "source_domain": "fake",
@@ -409,6 +437,9 @@ def test_video_document_uses_search_result_over_model_metadata(monkeypatch, reje
         return [{"title": "魔方指法", "link": url + "?tracking=1&p=2", "snippet": "演示转动"}]
 
     monkeypatch.setattr(learning_search, "_fetch", fetch)
+    async def fake_probe(urls):
+        return {u: learning_search.VideoProbeResult(reachable=True, is_video=True) for u in urls}
+    monkeypatch.setattr(learning_search, "probe_video_batch", fake_probe)
     monkeypatch.setattr(learning_search, "settings", SimpleNamespace(iqs_api_key="test", search_budget_ms=4000))
 
     def generate(*, previous, **kwargs):

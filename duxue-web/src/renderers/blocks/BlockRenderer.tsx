@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Rich } from '../Rich';
+import { VideoCard } from '../VideoCard';
 import type { ArtifactBlock } from '../../api/artifact-block';
 import { useI18n } from '../../i18n';
 import { getVerificationLabels } from '../../workbench';
@@ -138,25 +139,15 @@ export function BlockRenderer(props: Props) {
           </figure>
         );
       case 'video_ref': {
-        const source = attribution(b.source_url);
         return (
-          <div className="video-ref-block">
-            <p className="video-ref-title">
-              <strong>{b.title || pick('参考教学视频', 'Reference Video')}</strong>
-            </p>
-            {(b.watch_guide || b.caption) && (
-              <p className="video-ref-guide">{b.watch_guide || b.caption}</p>
-            )}
-            <p className="video-ref-source">
-              {source ? (
-                <a href={source.href} target="_blank" rel="noreferrer">
-                  {pick('前往观看', 'Watch video')} · {b.source_domain?.trim() || source.hostname} ↗
-                </a>
-              ) : (
-                <span>{pick('参考视频链接暂不可用', 'Video link unavailable')}</span>
-              )}
-            </p>
-          </div>
+          <VideoCard
+            title={b.title || pick('参考教学视频', 'Reference Video')}
+            sourceUrl={b.source_url}
+            sourceDomain={b.source_domain}
+            embedUrl={b.embed_url}
+            playableInline={b.playable_inline}
+            watchGuide={b.watch_guide || b.caption}
+          />
         );
       }
       case 'photo':
