@@ -930,6 +930,19 @@
     return {
       stageRoot: stageRoot,
       setActionHandler: function (fn) { onAction = fn; },
+      dispatch: function (action) { if (typeof onAction === 'function') onAction(action); },
+      setReadouts: function (map) {
+        if (!map || typeof map !== 'object') return;
+        var kit = global.MathStageKit;
+        Object.keys(readoutEls).forEach(function (k) {
+          if (!Object.prototype.hasOwnProperty.call(map, k)) return;
+          var item = readoutEls[k];
+          var raw = map[k];
+          item.val.textContent = kit && typeof kit.formatValue === 'function'
+            ? kit.formatValue(raw, { digits: item.spec.digits, key: k })
+            : (raw === undefined || raw === null ? '—' : String(raw));
+        });
+      },
       render: function (state, derived) {
         var stageIndex = typeof derived.stageIndex === 'number' ? derived.stageIndex : 0;
         guideIndex = stageIndex;

@@ -63,7 +63,7 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "- **解析几何确定性原语（严禁手算椭圆交点二次方程、中垂线方程与夹角反余弦）**：`kit.ellipsePoint(cx,cy,a,b,theta)`、`kit.perpendicularBisector(a,b)`（返回 `{mid,p1,p2,slope}`）、`kit.intersectLineEllipse(lineA,lineB,cx,cy,a,b)`（返回 0/1/2 个交点数组）、`kit.angleDeg(a,vertex,b)`（返回 0–180° 夹角，精确判锐/直/钝角）；\n"
         "- 极简数值与故障区分：正常值直接返回有限 `number`，数学无定义用 `kit.undef('原因')`，未测量用 `kit.pending('待测')`（原生 `NaN`/`Infinity` 自动判故障阻断）；\n"
         "- 过程动画轻量时间轴：`const tl = kit.timeline({ duration, events: [{at:0.5, label:'碰撞接触', pauseMs:350}], onFrame(progress, ev) { ... } })`（自动支持播放/暂停/重播/倍速与沙箱 `seek` 中间帧采样）；\n"
-        "- 单源驱动：`kit.run({ shell, initialState, update, compute, draw })`。"
+        "- 单源驱动：`kit.run({ shell, initialState, update?, compute(state), draw(state, derived, dispatch) })`（`shell` 滑块会发出 `{ type:'set', key: c.stateKey||c.id, value: Number }`，省略 `update` 时自动更新 `state[action.key]`；自定义 `update(state, action, initial)` 须识别 `action.type==='set'`）。"
     ),
     "reactive": (
         "反应式交互基座 `reactive`（全局 `window.MathStageReactive`，含标准 UI 样式并自动登记至 `window.__MATHSTAGE_CONTROLS__` 供沙箱真实交互验收；严禁手写假 `store` 绕过）：\n"
@@ -129,9 +129,12 @@ PRIMITIVE_DOCS: dict[str, str] = {
         "数学公式与化学方程式（如 `$\\ce{2H2O2 ->[MnO2] 2H2O + O2 ^}$`）一律用 LaTeX 书写，禁止手拼 HTML/SVG。"
     ),
     "three": (
-        "3D 引擎 `three`（在 runtime_libs 声明 `\"three\"` 后自动挂载为全局 `window.THREE`）：\n"
+        "3D 引擎 `three`（在 runtime_libs 声明 `\"three\"` 后自动挂载为全局 `window.THREE` 与 `window.MathStage3D`）：\n"
         "用于立体几何、截面与空间旋转交互演示，须在 canvas 内设置 `touch-action: none` 并支持 Pointer Events 拖拽旋转与视角重置；"
         "使用 `const r=MathStage3D.createRenderer(); const controls=MathStage3D.orbit(r,camera,()=>r.render(scene,camera))`，先将相机置于原点外，默认围绕原点。复位调用 controls.reset()，销毁调用 controls.dispose() 和 r.dispose()。默认开启 antialias 和 preserveDrawingBuffer 以支持沙箱异步采样，选项可显式覆盖。"
+        "做正方体/长方体展开图折叠时，**严禁手算嵌套铰链旋转正负号**，必须直接调用 `const tree=MathStage3D.createFoldTree(root, [{id,gx,gy,parent,mesh}, ...], size)` 并用 `tree.setFold(t)`（`t∈[0,1]`）驱动所有面沿公共棱向 +y 精确闭合。"
+        "做 3D 圆锥截面（圆/椭圆/抛物线/双曲线）时，**严禁手推交线符号与离心率**，必须调用 `MathStage3D.conicSection({ alphaRad, betaRad, h, halfHeight })` 获取精确贴合双叶圆锥与截平面（`plane.rotation.x = res.planeRotationX`）的 `branches` 点集、`type` 和 `eccentricity`（$e=\\sin\\beta/\\cos\\alpha$）。"
+        "做 3D 地球公转/四季/晨昏线时，**严禁手算叉乘顺序与赤纬**，必须调用 `const f=MathStage3D.earthSunFrame({ obliquityDeg:23.44, lambdaDeg, orbitRadius })`（右手系 +y 北黄极逆时针公转，0°春分/90°夏至/180°秋分/270°冬至），直接取 `f.north`、`f.earthPos`、`f.sunDir`、`f.dawn`（晨线夜→昼，sunDir×north）、`f.dusk`（昏线昼→夜，north×sunDir）、`f.declinationDeg` 与 `f.dayLengthHours(latDeg)`。"
     ),
 }
 

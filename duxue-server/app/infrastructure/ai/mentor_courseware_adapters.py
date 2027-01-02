@@ -1072,6 +1072,12 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                     f"共附带 {len(image_parts)} 张图：前 {len(source_image_urls)} 张为原题图片"
                     f"（几何拓扑、角度与波形唯一参考），后接{extra_desc}。"
                 )
+            payload["review_evidence_rule"] = (
+                "审核须严格依据代码显式声明的坐标系约定与沙箱多态截图证据判断，重点检查原语调用参数与实际画面是否一致。"
+                "平台确定性原语（MathStage3D.createFoldTree / conicSection / earthSunFrame、MathStageKit 几何原语）已通过数学不变量单测锁死"
+                "（例如右手系下 earthSunFrame 中 dusk=north×sunDir 为昏线、dawn=sunDir×north 为晨线），"
+                "若代码正确调用了这些原语且画面与读数一致，严禁脱离坐标约定凭空心算推翻其符号或叉乘顺序。"
+            )
             user_msg: str | list[dict[str, Any]] = json.dumps(payload, ensure_ascii=False)
             if image_parts:
                 user_msg = [{"type": "text", "text": user_msg}, *image_parts]

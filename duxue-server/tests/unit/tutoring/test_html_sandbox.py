@@ -378,3 +378,61 @@ def test_three_real_webgl_orbit_reset_and_frame_sampling():
         page.evaluate("renderer.dispose()")
         assert page.evaluate("!THREE.__dxPatched")
         browser.close()
+
+
+def test_mathstage3d_earth_sun_frame_invariants():
+    import json
+    from playwright.sync_api import sync_playwright
+    from app.infrastructure.media.html_sandbox import PRIMITIVE_DOCS
+
+    assert "MathStage3D.earthSunFrame" in PRIMITIVE_DOCS["three"]
+    html = assemble_sandbox_html(
+        """<!DOCTYPE html><html><body><pre id="out"></pre><script>
+        const out = {};
+        for (const [name, lam] of [['vernal',0],['summer',90],['autumn',180],['winter',270]]) {
+          const f = MathStage3D.earthSunFrame({ obliquityDeg: 23.44, lambdaDeg: lam, orbitRadius: 6 });
+          const n = new THREE.Vector3(...f.north);
+          const s = new THREE.Vector3(...f.sunDir);
+          const dawn = new THREE.Vector3(...f.dawn);
+          const dusk = new THREE.Vector3(...f.dusk);
+          const vDawnDotSun = new THREE.Vector3().crossVectors(n, dawn).dot(s);
+          const vDuskDotSun = new THREE.Vector3().crossVectors(n, dusk).dot(s);
+          out[name] = {
+            dec: Math.round(f.declinationDeg * 100) / 100,
+            north: f.north.map(v => Math.round(v * 1000) / 1000),
+            earthPos: f.earthPos.map(v => Math.round(v * 100) / 100),
+            dawnDotSun: Math.round(dawn.dot(s) * 1000) / 1000,
+            vDawnDotSun: Math.round(vDawnDotSun * 1000) / 1000,
+            vDuskDotSun: Math.round(vDuskDotSun * 1000) / 1000,
+            day40N: Math.round(f.dayLengthHours(40) * 100) / 100,
+            day75N: Math.round(f.dayLengthHours(75) * 100) / 100,
+          };
+        }
+        document.getElementById('out').textContent = JSON.stringify(out);
+        </script></body></html>""",
+        runtime_libs=["three"],
+    )
+    with sync_playwright() as p:
+        b = p.chromium.launch(headless=True)
+        page = b.new_page()
+        page.set_content(html)
+        data = json.loads(page.locator("#out").inner_text())
+        b.close()
+
+    assert data["vernal"]["north"] == data["summer"]["north"] == data["autumn"]["north"] == data["winter"]["north"]
+    assert abs(data["vernal"]["dec"]) < 0.01
+    assert abs(data["summer"]["dec"] - 23.44) < 0.01
+    assert abs(data["autumn"]["dec"]) < 0.01
+    assert abs(data["winter"]["dec"] + 23.44) < 0.01
+    assert data["vernal"]["earthPos"] == [0, 0, -6]
+    assert data["summer"]["earthPos"] == [-6, 0, 0]
+    assert data["autumn"]["earthPos"] == [0, 0, 6]
+    assert data["winter"]["earthPos"] == [6, 0, 0]
+    for key in ("vernal", "summer", "autumn", "winter"):
+        assert abs(data[key]["dawnDotSun"]) < 0.01
+        assert data[key]["vDawnDotSun"] > 0.5
+        assert data[key]["vDuskDotSun"] < -0.5
+    assert data["vernal"]["day40N"] == 12.0
+    assert data["summer"]["day40N"] > 14.5
+    assert data["summer"]["day75N"] == 24.0
+    assert data["winter"]["day75N"] == 0.0

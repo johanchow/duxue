@@ -482,7 +482,12 @@ def _snapshot_outside_control(page: Any, ctrl: Any) -> tuple[str, str]:
                 .join('|');
               const canvasSnap = Array.from(document.querySelectorAll('canvas'))
                 .map(c => {
-                  try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                  try {
+                    const s = c.toDataURL();
+                    let h = 2166136261;
+                    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                    return s.length + ':' + (h >>> 0).toString(16);
+                  } catch (_) { return ''; }
                 })
                 .join('|');
               return [texts.join(' '), svgSnap + '||' + canvasSnap];
@@ -537,7 +542,12 @@ def _verify_walkthrough_stage_progression(
                       const root = document.getElementById('dx-stage-root');
                       if (!root) return '';
                       const canvases = Array.from(root.querySelectorAll('canvas')).map((c) => {
-                        try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                        try {
+                          const s = c.toDataURL();
+                          let h = 2166136261;
+                          for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                          return s.length + ':' + (h >>> 0).toString(16);
+                        } catch (_) { return ''; }
                       }).join('|');
                       return root.innerHTML + '||' + canvases;
                     }"""
@@ -608,7 +618,12 @@ def _verify_timeline(
         snap = page.evaluate(
             """() => Array.from(document.querySelectorAll('svg')).map(s => s.innerHTML).join('|')
                + '||' + Array.from(document.querySelectorAll('canvas')).map(c => {
-                 try { return c.toDataURL().slice(0, 2000); } catch (_) { return ''; }
+                 try {
+                   const s = c.toDataURL();
+                   let h = 2166136261;
+                   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+                   return s.length + ':' + (h >>> 0).toString(16);
+                 } catch (_) { return ''; }
                }).join('|')"""
         )
         visual_snaps.append(str(snap or ""))
@@ -677,6 +692,30 @@ def _exercise_native_controls(
                 errors.append(f"交互控件未生效: {label} (native slider): 操作后未观察到变化")
                 return tested
             # Ghost slider detection: slider updated only its own numeric label while stage/readouts did not change.
+            # Retry at an asymmetric interior point (e.g. 37% of range) before failing, so periodic 0°→360°
+            # or symmetric -a→+a sliders don't false-positive when min and max map to the same physical state.
+            if (
+                after_outside_text == before_outside_text
+                and after_outside_visual == before_outside_visual
+            ):
+                mid_val = sl.evaluate(
+                    """el => {
+                      const lo = Number(el.min || 0), hi = Number(el.max || 100);
+                      const step = Number(el.step) > 0 ? Number(el.step) : 1;
+                      const raw = lo + (hi - lo) * 0.37;
+                      const snapped = lo + Math.round((raw - lo) / step) * step;
+                      const val = Math.min(hi, Math.max(lo, snapped));
+                      el.value = String(val);
+                      el.dispatchEvent(new Event('input', { bubbles: true }));
+                      el.dispatchEvent(new Event('change', { bubbles: true }));
+                      return String(el.value);
+                    }"""
+                )
+                page.evaluate(
+                    "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                after_val = mid_val
+                after_outside_text, after_outside_visual = _snapshot_outside_control(page, sl)
             if (
                 after_outside_text == before_outside_text
                 and after_outside_visual == before_outside_visual
