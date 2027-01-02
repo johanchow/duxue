@@ -103,7 +103,11 @@ def refine_questions(image, page, propose, request):
                 return original.model_copy(update={"stem": row.stem, "student_answer": row.student_answer,
                                                    "legible": True})
 
-    results = reread(image, ((i, q.bbox) for i, q in enumerate(page.questions) if not q.legible), read)
+    results = reread(
+        image,
+        ((i, getattr(q, "bbox", None)) for i, q in enumerate(page.questions) if not getattr(q, "legible", True)),
+        read,
+    )
     return [results.get(i, q) for i, q in enumerate(page.questions)]
 
 
