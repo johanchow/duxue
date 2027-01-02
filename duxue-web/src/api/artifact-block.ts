@@ -54,6 +54,9 @@ export type ArtifactBlock = Common &
         title?: string;
         source_url?: string;
         source_domain?: string;
+        thumbnail_url?: string;
+        embed_url?: string;
+        playable_inline?: boolean;
         watch_guide?: string;
         caption?: string;
       }
@@ -158,6 +161,9 @@ export function parseBlock(value: unknown): ArtifactBlock {
         title: text('title'),
         source_url: text('source_url'),
         source_domain: text('source_domain'),
+        thumbnail_url: text('thumbnail_url'),
+        embed_url: text('embed_url'),
+        playable_inline: row.playable_inline === true,
         watch_guide: text('watch_guide'),
         caption: text('caption'),
       };

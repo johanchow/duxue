@@ -286,17 +286,24 @@ def _validate_blocks(
                 continue
             try:
                 url, title, domain = searcher.video(ref)
+                meta = searcher.video_meta(ref) if hasattr(searcher, "video_meta") else {}
             except ValueError:
                 errors.append(f"第 {idx} 块视频引用无效，请重新检索")
                 continue
-            valid.append({
+            vblock: dict[str, Any] = {
                 "kind": "video_ref",
                 "video_ref": ref,
                 "title": title[:120],
                 "source_url": url,
                 "source_domain": domain,
                 "watch_guide": str(block.get("watch_guide") or "")[:400],
-            })
+                "playable_inline": bool(meta.get("playable_inline", False)),
+            }
+            if isinstance(meta.get("thumbnail_url"), str) and meta["thumbnail_url"].startswith("https://"):
+                vblock["thumbnail_url"] = meta["thumbnail_url"]
+            if isinstance(meta.get("embed_url"), str) and meta["embed_url"].startswith("https://"):
+                vblock["embed_url"] = meta["embed_url"]
+            valid.append(vblock)
         else:
             text = str(block.get("text") or block.get("content") or "").strip()
             if text:

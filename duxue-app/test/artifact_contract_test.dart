@@ -90,11 +90,12 @@ void main() {
     }
     final video = ArtifactBlock.parse(samples['video']) as VideoRefBlock;
     expect(video.hasValidUrl, isTrue);
+    expect(video.hasValidEmbedUrl, isTrue);
     expect(video.sourceDomain, 'www.bilibili.com');
     expect(
-      (ArtifactBlock.parse({'kind': 'video_ref', 'source_url': 'javascript:alert(1)'})
+      (ArtifactBlock.parse({'kind': 'video_ref', 'source_url': 'javascript:alert(1)', 'embed_url': 'https://evil.example/embed'})
               as VideoRefBlock)
-          .hasValidUrl,
+          .hasValidEmbedUrl,
       isFalse,
     );
   });

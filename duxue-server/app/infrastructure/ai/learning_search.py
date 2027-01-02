@@ -18,6 +18,10 @@ from app.application.tools.atomic.search import (
     handle_web_search,
     restricted_video_result,
 )
+from app.infrastructure.ai.video_metadata import (
+    VideoProbeResult,
+    probe_video_batch,
+)
 from app.bootstrap.settings import settings
 from app.infrastructure.net.retrieval_context import (
     RetrievalContext,
@@ -177,6 +181,7 @@ class LearningSearch:
         self.photos: dict[str, tuple[str, str, str]] = {}
         self.photo_groups: dict[str, list[str]] = {}
         self.videos: dict[str, tuple[str, str, str]] = {}
+        self.video_metas: dict[str, dict[str, Any]] = {}
         self.cached: dict[str, tuple[str, str, bytes]] = {}
         self.failed_photos: set[str] = set()
 
@@ -216,10 +221,6 @@ class LearningSearch:
             return {"status": "unavailable"}
 
         effective_allowed_domains = allowed_domains
-        if mode == "video":
-            effective_allowed_domains = _video_hosts(allowed_domains, blocked_domains)
-            if not effective_allowed_domains:
-                return {"status": "no_match", "results": []}
 
         raw_groups = [q.strip() for q in (args.get("query_groups") or ()) if isinstance(q, str) and q.strip()]
         queries = raw_groups if (raw_groups and mode in {"web", "video"}) else [args["query"].strip()]
@@ -312,17 +313,25 @@ class LearningSearch:
                 if not page or len(str(page)) > 2048 or not title:
                     continue
                 if mode == "video":
-                    if (
-                        not effective_allowed_domains
-                        or page.host not in effective_allowed_domains
-                        or not _VIDEO_PAGES[page.host].fullmatch(page.path)
+                    host_l = page.host.lower()
+                    if allowed_domains and not any(
+                        host_l == d.strip().lower() or host_l.endswith("." + d.strip().lower())
+                        for d in allowed_domains
+                        if d.strip()
                     ):
                         continue
-                    # Retain only the part number of a multi-part video.
-                    part = page.params.get("p", "")
-                    page = httpx.URL(scheme="https", host=page.host, path=page.path)
-                    if page.host == "www.bilibili.com" and re.fullmatch(r"[1-9][0-9]{0,4}", part):
-                        page = page.copy_set_param("p", part)
+                    if blocked_domains and any(
+                        host_l == d.strip().lower() or host_l.endswith("." + d.strip().lower())
+                        for d in blocked_domains
+                        if d.strip()
+                    ):
+                        continue
+                    # Strip tracking parameters on Bilibili while preserving multi-part ?p=.
+                    if host_l == "www.bilibili.com":
+                        part = page.params.get("p", "")
+                        page = httpx.URL(scheme="https", host=page.host, path=page.path)
+                        if re.fullmatch(r"[1-9][0-9]{0,4}", part):
+                            page = page.copy_set_param("p", part)
                 source = str(page)
                 norm = normalize_url(source)
                 rich_text = str(row.get("markdownText") or row.get("mainText") or row.get("snippet") or "")
@@ -372,9 +381,38 @@ class LearningSearch:
             reverse=True,
         )
         matches = [merged[k] for k in ranked_keys[:count]]
-        if mode == "video":
+        if mode == "video" and matches:
+            probes: dict[str, VideoProbeResult] = {}
+            try:
+                probes = asyncio.run(
+                    asyncio.wait_for(
+                        probe_video_batch([item["source"] for item in matches]),
+                        timeout=3.5,
+                    )
+                )
+            except Exception:
+                probes = {}
+            verified_matches: list[dict[str, Any]] = []
             for item in matches:
+                probe = probes.get(item["source"])
+                if probe is None or not probe.reachable or not probe.is_video:
+                    continue
+                if probe.embed_url:
+                    item["embed_url"] = probe.embed_url
+                item["playable_inline"] = bool(probe.playable_inline and probe.embed_url)
+                if probe.site_name:
+                    item["source_site"] = probe.site_name
                 self.videos[item["video_ref"]] = (item["source"], item["title"], item["source_domain"])
+                self.video_metas[item["video_ref"]] = {
+                    "url": item["source"],
+                    "title": item["title"],
+                    "domain": item["source_domain"],
+                    "embed_url": item.get("embed_url"),
+                    "playable_inline": bool(item["playable_inline"]),
+                    "source_site": item.get("source_site"),
+                }
+                verified_matches.append(item)
+            matches = verified_matches
         if mode == "image":
             refs = [item["photo_ref"] for item in matches]
             self.photo_groups.update((ref, refs) for ref in refs)
@@ -410,3 +448,11 @@ class LearningSearch:
         if not isinstance(ref, str) or ref not in self.videos:
             raise ValueError("unknown video_ref")
         return self.videos[ref]
+
+    def video_meta(self, ref: str) -> dict[str, Any]:
+        if not isinstance(ref, str) or ref not in self.videos:
+            raise ValueError("unknown video_ref")
+        if ref in self.video_metas:
+            return dict(self.video_metas[ref])
+        url, title, domain = self.videos[ref]
+        return {"url": url, "title": title, "domain": domain, "playable_inline": False}

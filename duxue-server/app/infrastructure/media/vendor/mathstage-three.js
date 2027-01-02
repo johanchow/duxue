@@ -1,6 +1,12 @@
 // Opt-in controls for offline Three.js scenes. Keep the vendor constructor intact.
 (function (T) {
+  const _used = [];
+  function _markUsed(name) {
+    if (!_used.includes(name)) _used.push(name);
+    window.__MATHSTAGE_3D_USED__ = _used.slice();
+  }
   function createRenderer(options = {}) {
+    _markUsed('MathStage3D.createRenderer');
     // The sandbox samples the canvas asynchronously after user interactions.
     const renderer = new T.WebGLRenderer({
       antialias: true, preserveDrawingBuffer: true, ...options
@@ -10,6 +16,7 @@
   }
 
   function orbit(renderer, camera, draw, target = new T.Vector3()) {
+    _markUsed('MathStage3D.orbit');
     const canvas = renderer.domElement;
     const initial = camera.position.clone();
     const angles = new T.Spherical();
@@ -61,6 +68,7 @@
   // Deterministic right-handed hinge folding tree for cube/box nets in y=0 plane.
   // Each node: { id, gx, gy, parent?: id, mesh: THREE.Object3D } with grid step `size` (default 1).
   function createFoldTree(root, nodes, size = 1) {
+    _markUsed('MathStage3D.createFoldTree');
     const byId = Object.create(null);
     const hinges = [];
     for (const n of nodes) {
@@ -109,6 +117,7 @@
   // rotated around +x by +beta (plane normal (0, cos(beta), sin(beta))).
   // Returns { type, eccentricity, planeRotationX, branches: Array<Array<[x,y,z]>> }.
   function conicSection(opts = {}) {
+    _markUsed('MathStage3D.conicSection');
     const alpha = Math.max(0.12, Math.min(1.35, Number(opts.alphaRad ?? Math.PI / 6)));
     const beta = Math.max(0, Math.min(Math.PI / 2, Number(opts.betaRad ?? 0)));
     const h = Number(opts.h ?? 1.2);
@@ -169,6 +178,7 @@
   // earthPos = [-R*sin(lam), 0, -R*cos(lam)], sunDir (Earth->Sun) = [sin(lam), 0, cos(lam)].
   // dusk = normalize(north x sunDir) (day->night), dawn = normalize(sunDir x north) (night->day).
   function earthSunFrame(opts = {}) {
+    _markUsed('MathStage3D.earthSunFrame');
     const epsDeg = Math.max(0, Math.min(89, Number(opts.obliquityDeg ?? 23.44)));
     const eps = (epsDeg * Math.PI) / 180;
     const lamDeg = ((Number(opts.lambdaDeg ?? 0) % 360) + 360) % 360;

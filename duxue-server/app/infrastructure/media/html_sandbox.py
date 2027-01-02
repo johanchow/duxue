@@ -587,6 +587,8 @@ class SandboxPrerunResult:
     screenshot_data_url: str | None = None
     storyboard_data_url: str | None = None
     frame_labels: tuple[str, ...] = ()
+    frame_observations: tuple[dict, ...] = ()
+    runtime_inventory: dict | None = None
     text_preview: str = ""
     stage: str = "ok"
     interactions_tested: int = 0
@@ -1199,6 +1201,8 @@ def _prerun_via_socket(
             screenshot_data_url=data.get("screenshot_data_url"),
             storyboard_data_url=data.get("storyboard_data_url"),
             frame_labels=tuple(str(x) for x in (data.get("frame_labels") or ())),
+            frame_observations=tuple(data.get("frame_observations") or ()),
+            runtime_inventory=data.get("runtime_inventory") if isinstance(data.get("runtime_inventory"), dict) else None,
             text_preview=str(data.get("text_preview") or ""),
             stage=str(data.get("stage") or ("ok" if data.get("passed") else "browser_prerun")),
             stage_checks=tuple(data.get("stage_checks") or ()),

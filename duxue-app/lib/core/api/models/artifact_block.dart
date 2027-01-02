@@ -66,7 +66,10 @@ sealed class ArtifactBlock {
             field('source_domain'),
             field('watch_guide').isNotEmpty
                 ? field('watch_guide')
-                : field('caption'));
+                : field('caption'),
+            thumbnailUrl: field('thumbnail_url'),
+            embedUrl: field('embed_url'),
+            playableInline: raw['playable_inline'] == true);
       default:
         return UnknownBlock(heading);
     }
@@ -117,8 +120,18 @@ class PictureBlock extends ArtifactBlock {
 
 class VideoRefBlock extends ArtifactBlock {
   const VideoRefBlock(
-      super.heading, this.title, this.sourceUrl, this.sourceDomain, this.watchGuide);
-  final String title, sourceUrl, sourceDomain, watchGuide;
+      super.heading, this.title, this.sourceUrl, this.sourceDomain, this.watchGuide,
+      {this.thumbnailUrl = '', this.embedUrl = '', this.playableInline = false});
+  final String title, sourceUrl, sourceDomain, watchGuide, thumbnailUrl, embedUrl;
+  final bool playableInline;
+
+  static const _biliAllowedParams = {
+    'bvid',
+    'page',
+    'high_quality',
+    'danmaku',
+    'autoplay',
+  };
 
   bool get hasValidUrl {
     final uri = Uri.tryParse(sourceUrl);
@@ -126,6 +139,26 @@ class VideoRefBlock extends ArtifactBlock {
         sourceUrl.startsWith('https://') &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty;
+  }
+
+  bool get hasValidEmbedUrl {
+    if (!playableInline) return false;
+    final uri = Uri.tryParse(embedUrl);
+    if (uri == null ||
+        !embedUrl.startsWith('https://') ||
+        uri.userInfo.isNotEmpty ||
+        uri.host.toLowerCase() != 'player.bilibili.com' ||
+        uri.path != '/player.html') {
+      return false;
+    }
+    if (!uri.queryParameters.keys.every(_biliAllowedParams.contains)) {
+      return false;
+    }
+    final bvid = uri.queryParameters['bvid'] ?? '';
+    if (!RegExp(r'^BV[A-Za-z0-9]{10}$').hasMatch(bvid)) return false;
+    final page = uri.queryParameters['page'] ?? '1';
+    if (!RegExp(r'^[1-9][0-9]{0,4}$').hasMatch(page)) return false;
+    return true;
   }
 }
 

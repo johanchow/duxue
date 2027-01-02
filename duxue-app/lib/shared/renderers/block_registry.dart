@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/api/models/artifact_block.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xml/xml.dart';
@@ -101,21 +102,30 @@ class BlockRenderer extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4),
               child: Text(b.watchGuide),
             ),
-          if (b.hasValidUrl)
-            TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: b.sourceUrl));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('已复制参考视频链接')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.link),
-              label: Text(
-                '复制视频链接 · ${b.sourceDomain.isNotEmpty ? b.sourceDomain : Uri.parse(b.sourceUrl).host}',
-              ),
-            )
+          if (b.hasValidUrl || b.hasValidEmbedUrl)
+            Wrap(spacing: 8, children: [
+              if (b.hasValidEmbedUrl)
+                FilledButton.icon(
+                  onPressed: () => _openInlineVideo(context, b),
+                  icon: const Icon(Icons.play_arrow, size: 18),
+                  label: const Text('站内播放'),
+                ),
+              if (b.hasValidUrl)
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: b.sourceUrl));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已复制参考视频链接')),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.link),
+                  label: Text(
+                    '复制视频链接 · ${b.sourceDomain.isNotEmpty ? b.sourceDomain : Uri.parse(b.sourceUrl).host}',
+                  ),
+                ),
+            ])
           else
             const Text('参考视频链接暂不可用'),
         ]),
@@ -270,4 +280,58 @@ class _PictureState extends State<_Picture> {
             if (widget.block.credit.isNotEmpty)
               Text('来源　${widget.block.credit}'),
           ]));
+}
+
+void _openInlineVideo(BuildContext context, VideoRefBlock block) {
+  if (!block.hasValidEmbedUrl) return;
+  final uri = Uri.parse(block.embedUrl);
+  final allowedHost = uri.host.toLowerCase();
+  final controller = WebViewController()
+    ..setJavaScriptMode(JavaScriptMode.unrestricted)
+    ..setNavigationDelegate(NavigationDelegate(
+      onNavigationRequest: (req) {
+        final target = Uri.tryParse(req.url);
+        if (target != null &&
+            target.scheme == 'https' &&
+            target.host.toLowerCase() == allowedHost) {
+          return NavigationDecision.navigate;
+        }
+        return NavigationDecision.prevent;
+      },
+    ))
+    ..loadRequest(uri);
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Dialog(
+      insetPadding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    block.title.isEmpty ? '参考教学视频' : block.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(dialogContext).textTheme.titleSmall,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                ),
+              ],
+            ),
+          ),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: WebViewWidget(controller: controller),
+          ),
+        ],
+      ),
+    ),
+  );
 }

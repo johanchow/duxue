@@ -624,6 +624,10 @@ def produce(
         if getattr(sb, "storyboard_data_url", None):
             optional_extra["storyboard_data_url"] = sb.storyboard_data_url
             optional_extra["frame_labels"] = getattr(sb, "frame_labels", ())
+        if getattr(sb, "frame_observations", ()):
+            optional_extra["frame_observations"] = sb.frame_observations
+        if getattr(sb, "runtime_inventory", None):
+            optional_extra["runtime_inventory"] = sb.runtime_inventory
         if state.get("teaching_mode"):
             optional_extra["teaching_mode"] = state["teaching_mode"]
         source_imgs = state.get("source_image_urls") or ()
