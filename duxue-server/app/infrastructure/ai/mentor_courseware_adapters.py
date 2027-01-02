@@ -1117,7 +1117,7 @@ class ModelPedagogicalJudgeAdapter(PedagogicalJudgePort):
                 payload["draft_steps"] = [s.to_dict() for s in draft.steps]
             if revision_instruction:
                 payload["revision_instruction"] = revision_instruction
-                if not blackbox_ok and previous_html:
+                if previous_html:
                     payload["previous_html"] = previous_html
             if storyboard_data_url and frame_labels:
                 payload["storyboard_frames"] = list(frame_labels)
