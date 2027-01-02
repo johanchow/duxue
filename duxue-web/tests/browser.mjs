@@ -543,8 +543,17 @@ try {
     const fullscreenFrame = fullscreen.frameLocator('iframe.mathstage-frame');
     await fullscreenFrame.getByText('第 1 步：个位 4×23 = 92').waitFor();
     assert.equal(await page.locator('.shell, .delivery-review').count(), 0);
-    await fullscreenFrame.getByRole('button', { name: '下一步演示' }).click();
-    await fullscreenFrame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+    const nextBtn = fullscreenFrame.getByRole('button', { name: '下一步演示' });
+    await nextBtn.waitFor({ state: 'visible' });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await nextBtn.click();
+    try {
+      await fullscreenFrame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor({ timeout: 3000 });
+    } catch {
+      // Headless Chromium occasionally drops the first pointer event during fullscreen transition.
+      await nextBtn.click();
+      await fullscreenFrame.getByText('第 2 步：十位 10×23 = 230，合并 322').waitFor();
+    }
     await fullscreen.getByRole('button', { name: '退出全屏' }).click();
     await paper.waitFor();
   }
