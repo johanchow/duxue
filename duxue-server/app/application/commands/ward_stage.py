@@ -110,14 +110,25 @@ def generate(identifier, prompt, *, recent=(), images=(), source=None, instructi
         and version.runtime_libs == previous.runtime_libs
     ):
         return None
+    review_images = (
+        (*images, version.fallback_screenshot)
+        if version.fallback_screenshot
+        else tuple(images)
+    )
     if not permitted(
         {
             **request,
-            "candidate_html": version.html_document,
+            "candidate_review": {
+                "title": title,
+                "summary": version.fallback_summary,
+                "change_summary": version.change_summary,
+                "has_rendered_preview": bool(version.fallback_screenshot),
+                "preview_note": "最后一张图是互动演示在沙箱中的实际渲染截图。",
+            },
             "candidate_teaching": version.teaching,
             "title": title,
         },
-        images,
+        review_images,
     ):
         return None
     data = version.to_dict()

@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from app.api.v1.artifacts import DocumentCommand
 from app.application.commands import workspace_documents
 from app.application.queries.artifact_library import saved_artifacts
-from app.application.services.creative.creative_studio import build_creative_document
+from app.application.services.creative.creative_studio import (
+    build_creative_document,
+    review_delivery as _REAL_REVIEW_DELIVERY,
+)
 from app.infrastructure.persistence.database import Base
 from app.infrastructure.persistence.models import ConversationThread, OutboxEvent
 
@@ -1029,3 +1032,59 @@ def test_reuse_skill_for_distinct_outputs_only(monkeypatch, main, goals, expecte
         message="制作角色卡", attachments=[], previous={}, invoke_domain=lambda: pytest.fail(),
     )
     assert [doc.title for doc in result.documents] == expected
+
+
+def test_review_delivery_omits_raw_diagram_source_and_sends_rendered_preview(monkeypatch):
+    from app.application.services.creative import creative_studio
+
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        creative_studio,
+        "compile_artifact_bytes",
+        lambda *, title, blocks, fmt: (b"fake-png-bytes", "image/png"),
+    )
+
+    def fake_model_json(unit, legacy_unit, instruction, payload, images):
+        captured["unit"] = unit
+        captured["payload"] = payload
+        captured["images"] = images
+        return {"passed": True, "reason": "", "calculations": []}
+
+    monkeypatch.setattr(creative_studio, "_model_json", fake_model_json)
+
+    blocks = [
+        {
+            "block_id": "d1",
+            "kind": "diagram",
+            "format": "svg",
+            "title": "杠杆受力示意图",
+            "caption": "标出支点与力臂",
+            "source": "<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0 L10 10'/></svg>",
+            "data_url": "data:image/svg+xml;base64,abc",
+        },
+        {
+            "block_id": "m1",
+            "kind": "markdown",
+            "heading": "结论",
+            "text": "动力×动力臂=阻力×阻力臂",
+        },
+    ]
+
+    err = _REAL_REVIEW_DELIVERY("画一张杠杆受力图", {}, "杠杆原理", blocks, ())
+    assert err is None
+    assert captured["unit"] == "edu.creative-review"
+    candidate = captured["payload"]["candidate"]
+    assert candidate[0] == {
+        "block_id": "d1",
+        "kind": "diagram",
+        "format": "svg",
+        "title": "杠杆受力示意图",
+        "caption": "标出支点与力臂",
+        "rendered_in_preview": True,
+    }
+    assert "source" not in candidate[0]
+    assert "data_url" not in candidate[0]
+    assert candidate[1] == blocks[1]
+    assert len(captured["images"]) == 1
+    assert captured["images"][0].startswith("data:image/png;base64,")

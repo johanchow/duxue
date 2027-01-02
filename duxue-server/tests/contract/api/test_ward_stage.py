@@ -270,8 +270,13 @@ def test_final_authorship_rejection_discards_html(stage, db, monkeypatch):
     checks = []
 
     def check(payload, images):
-        checks.append("candidate_html" in payload)
-        return not checks[-1]
+        is_post_render = "candidate_review" in payload
+        assert "candidate_html" not in payload
+        if is_post_render:
+            assert payload["candidate_review"]["has_rendered_preview"] is True
+            assert images and str(images[-1]).startswith("data:image/")
+        checks.append(is_post_render)
+        return not is_post_render
 
     monkeypatch.setattr(studio, "permitted", check)
     assert "artifact_id" not in create()

@@ -94,6 +94,18 @@ def generate_creative_payload(
     )
 
 
+def _sanitize_block_for_review(block: dict[str, Any]) -> dict[str, Any]:
+    """Strip raw rendering code/data URLs so review judges rendered visuals, not markup."""
+    stripped_keys = {"data_url"}
+    is_diagram = str(block.get("kind") or "") == "diagram"
+    if is_diagram:
+        stripped_keys.update({"source", "svg"})
+    sanitized = {k: v for k, v in block.items() if k not in stripped_keys}
+    if is_diagram:
+        sanitized["rendered_in_preview"] = True
+    return sanitized
+
+
 def review_delivery(content, previous, title, blocks, images):
     """Judge the rendered candidate against the original request and source, independently."""
     from playwright.sync_api import Error as RenderError
@@ -116,9 +128,7 @@ def review_delivery(content, previous, title, blocks, images):
         )
     try:
         preview, _ = compile_artifact_bytes(title=title, blocks=blocks, fmt="png")
-        judge_blocks = [
-            {k: v for k, v in block.items() if k != "data_url"} for block in blocks
-        ]
+        judge_blocks = [_sanitize_block_for_review(block) for block in blocks]
         result = _model_json(
             "edu.creative-review",
             "edu.worksheet-page",
