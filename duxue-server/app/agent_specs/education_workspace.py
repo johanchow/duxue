@@ -147,6 +147,7 @@ class CreativeBlock(BaseModel):
         "diagram",
         "markdown",
         "photo",
+        "video_ref",
         "illustration",
         "image_crop",
         "image_annotate",

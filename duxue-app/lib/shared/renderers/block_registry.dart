@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/api/models/artifact_block.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xml/xml.dart';
@@ -55,7 +55,7 @@ class BlockRenderer extends StatelessWidget {
           if (onPage != null && b.page != null)
             TextButton(
                 onPressed: () => onPage!(b.page!),
-                child: Text('第 ${b.page} 页 · 第 ${b.label} 项'))
+                child: Text('${b.badgeNo == null ? "" : "#${b.badgeNo} · "}第 ${b.page} 页 · 第 ${b.label} 项'))
           else
             Text([if (b.page != null) '第 ${b.page} 页', '第 ${b.label} 项']
                 .join(' · ')),
@@ -65,7 +65,7 @@ class BlockRenderer extends StatelessWidget {
           Text(gradingLabels[b.status] ?? '判定状态未知'),
           if (b.earned != null || b.possible != null)
             Text('得分：${b.earned ?? "—"} / ${b.possible ?? "—"}'),
-          ChatMarkdownBody(text: b.explanation),
+          if (b.status != 'correct') ChatMarkdownBody(text: b.explanation),
           if (b.answers.isNotEmpty)
             ExpansionTile(
                 title: const Text('参考答案'),
@@ -84,6 +84,41 @@ class BlockRenderer extends StatelessWidget {
           load: loadPicture,
           open: openPicture,
           message: mediaMessage),
+      VideoRefBlock b =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.play_circle_outline, size: 20),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                b.title.isEmpty ? '参考教学视频' : b.title,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          ]),
+          if (b.watchGuide.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(b.watchGuide),
+            ),
+          if (b.hasValidUrl)
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: b.sourceUrl));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已复制参考视频链接')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.link),
+              label: Text(
+                '复制视频链接 · ${b.sourceDomain.isNotEmpty ? b.sourceDomain : Uri.parse(b.sourceUrl).host}',
+              ),
+            )
+          else
+            const Text('参考视频链接暂不可用'),
+        ]),
       AudioBlock b =>
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(b.title.isEmpty ? '朗读音频' : b.title),

@@ -1,6 +1,6 @@
 {
   "id": "00000000-0000-4000-8000-000000000001",
-  "digest": "695a1afb685e1ebb2093af7acc364b5734ebf66f45a14eb11e6e891e8f79cb55",
+  "digest": "1db20af7359c89f48b54f938ca36c5dc24ec6f7ef3ec2b210ec3dcb0c6c64df1",
   "bundle": {
     "format_version": 3,
     "compatibility": "647c39c12ff43cc4aefc4dcade45bcf00e497066ce9b8811c990ab78838ed593",
@@ -287,7 +287,7 @@
         "models": [
           {
             "component_id": "planning.intake",
-            "name": "qwen3.7-plus-2026-05-26",
+            "name": "qwen3.7-plus",
             "temperature": 0,
             "max_output_tokens": 1600,
             "timeout_ms": 60000
@@ -1208,7 +1208,7 @@
         "models": [
           {
             "component_id": "task.intake",
-            "name": "qwen3.7-plus-2026-05-26",
+            "name": "qwen3.7-plus",
             "temperature": 0,
             "max_output_tokens": 1600,
             "timeout_ms": 60000
@@ -1757,7 +1757,7 @@
         "models": [
           {
             "component_id": "tutoring.turn",
-            "name": "qwen3.7-plus-2026-05-26",
+            "name": "qwen3.7-plus",
             "temperature": 0.2,
             "max_output_tokens": 1100,
             "timeout_ms": 20000

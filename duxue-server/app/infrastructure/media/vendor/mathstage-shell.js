@@ -131,6 +131,65 @@
     node.textContent = String(tex);
   }
 
+  // Only the isolated preflight reads the text. Hosts receive positions, never speech from postMessage.
+  var teaching = null;
+  var guides = [];
+  var guideIndex = 0;
+  var readValues = null;
+  function questionId(q, i) { return q.id || ('q' + (i + 1)); }
+  function teachingPosition() {
+    var state = teaching && teaching.snapshot();
+    if (!state || state.view !== 'walkthrough') return {};
+    var pos = {view: state.view, subquestionId: state.subquestionId, currentStep: state.currentStep};
+    var timeline = global.__MATHSTAGE_TIMELINE__;
+    if (timeline && timeline.getProgress) pos.progress = timeline.getProgress();
+    return pos;
+  }
+  function pauseTeaching() {
+    if (teaching) teaching.pause();
+    else if (global.__MATHSTAGE_TIMELINE__) global.__MATHSTAGE_TIMELINE__.pause();
+  }
+  function teachingManifest() {
+    var questions = Object.create(null);
+    if (teaching) {
+      for (const [i,q] of teaching.questions.entries()) {
+        const id = questionId(q,i);
+        if (Object.hasOwn(questions,id) || !Array.isArray(q.steps)) return null;
+        questions[id] = q.steps.map(s => ({
+          text: s.caption || s.text || s.title || '', wait: s.waitForStudent === true,
+          ...(typeof s.progress === 'number' ? {progress:s.progress} : {})
+        }));
+      }
+    }
+    var caption = document.querySelector('.dx-shell-caption span');
+    return {questions: questions, guides: teaching ? [] : guides, intro: !teaching && caption ? caption.innerText.trim() : ''};
+  }
+  global.addEventListener('message', function (event) {
+    if (event.source !== global.parent || event.data?.type !== 'mathstage:control' || event.ports.length !== 1) return;
+    const request = event.data;
+    let ok = false;
+    if (request.op === 'pause') { pauseTeaching(); ok = true; }
+    if (request.op === 'guide' && !teaching && Number.isInteger(guideIndex) && guides[guideIndex]) {
+      pauseTeaching();
+      ok = true;
+    }
+    if (request.op === 'intro' && !teaching && request.caption && teachingManifest()?.intro === request.caption) {
+      pauseTeaching();
+      ok = true;
+    }
+    if (request.op === 'gotoStep' && teaching) ok = teaching.go(request.subquestionId, request.currentStep);
+    if (request.op === 'seek' && Number.isFinite(request.progress) &&
+        request.progress >= 0 && request.progress <= 1 && global.__MATHSTAGE_TIMELINE__) {
+      pauseTeaching();
+      global.__MATHSTAGE_TIMELINE__.seek(request.progress);
+      ok = true;
+    }
+    const port = event.ports[0];
+    port.postMessage({status: ok ? 'applied' : 'rejected', ...teachingPosition(),
+      ...(ok && request.op === 'guide' ? {guideIndex} : {})});
+    port.close();
+  });
+
   function mountWalkthrough(host, config) {
     var root = el('div', {
       class: 'dx-shell',
@@ -600,7 +659,7 @@
       return { ok: true };
     };
 
-    if (typeof global.__DX_STAGE_STATE__ !== 'function') {
+    {
       var readWtState = function () {
         var params = Object.create(null);
         Object.keys(extControlRefs).forEach(function (id) {
@@ -623,13 +682,26 @@
         });
         return { version: 2, parameters: params, observations: obs };
       };
-      try { Object.defineProperty(global, '__DX_STAGE_STATE__', { value: readWtState }); } catch (_) {}
+      readValues = readWtState;
     }
 
+    function gotoStep(id, index) {
+      var qi = subquestions.findIndex((q,i) => questionId(q,i) === id);
+      if (qi < 0 || !Number.isInteger(index) || index < 0 || !subquestions[qi].steps?.[index]) return false;
+      pauseActiveTimeline();
+      activeView = 'walkthrough';
+      activeQ = qi;
+      progressByQ[qi].currentStep = index;
+      renderShellUI();
+      onChange(snapshot());
+      return true;
+    }
+    teaching = {snapshot, pause: pauseActiveTimeline, go: gotoStep, questions: subquestions};
     renderShellUI();
     onChange(snapshot());
 
     return {
+      gotoStep: gotoStep,
       stageRoot: stageRoot,
       extensionStageRoot: extStageRoot,
       getSnapshot: snapshot,
@@ -674,8 +746,11 @@
     if (config && config.teachingMode === 'problem_walkthrough') {
       return mountWalkthrough(host, config);
     }
+    teaching = null;
     var composition = config.composition || 'single_stage';
     var stages = Array.isArray(config.stages) ? config.stages : [{ id: 'main', label: '探究' }];
+    guides = stages.map(s => s.narration || '');
+    guideIndex = 0;
     var onAction = typeof config.onAction === 'function' ? config.onAction : function () {};
 
     var root = el('div', { class: 'dx-shell', 'data-dx-shell-root': '1', 'data-dx-composition': composition });
@@ -823,12 +898,12 @@
     };
 
     // Bridge StageShell-declared slider params & visible readouts into __DX_STAGE_STATE__ for data-dx-checks.
-    if (typeof global.__DX_STAGE_STATE__ !== 'function') {
+    {
       var readShellState = function () {
         var params = Object.create(null);
         Object.keys(controlRefs).forEach(function (id) {
           var ref = controlRefs[id];
-          if (ref.spec.kind !== 'slider' || !ref.spec.paramKey) return;
+          if (ref.spec.kind !== 'slider' || !ref.spec.paramKey || !ref.input.getClientRects().length) return;
           var n = ref.input.valueAsNumber;
           var lo = Number(ref.spec.min);
           var hi = Number(ref.spec.max);
@@ -849,9 +924,7 @@
         });
         return { version: 2, parameters: params, observations: obs };
       };
-      try {
-        Object.defineProperty(global, '__DX_STAGE_STATE__', { value: readShellState });
-      } catch (_) {}
+      readValues = readShellState;
     }
 
     return {
@@ -859,6 +932,7 @@
       setActionHandler: function (fn) { onAction = fn; },
       render: function (state, derived) {
         var stageIndex = typeof derived.stageIndex === 'number' ? derived.stageIndex : 0;
+        guideIndex = stageIndex;
         stageChips.forEach(function (chip, idx) {
           chip.classList.toggle('is-active', idx === stageIndex);
           chip.classList.toggle('is-done', idx < stageIndex);
@@ -921,5 +995,8 @@
   global.MathStageShell = {
     version: 'v4-proto-2',
     mount: mount,
+    teachingPosition: teachingPosition,
+    teachingManifest: teachingManifest,
+    readValues: function () { return readValues && readValues(); },
   };
 })(window);

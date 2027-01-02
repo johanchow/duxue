@@ -201,6 +201,8 @@ class CompanionCoordinator:
     @staticmethod
     def _visible_interaction_ref(outcome: WorkflowOutcome) -> dict | None:
         content = CompanionCoordinator._visible_content_ref(outcome)
+        if outcome.worksheet:
+            content = {**(content or {}), "worksheet": outcome.worksheet}
         if outcome.worksheet_counts:
             content = {**(content or {}), "worksheet_counts": outcome.worksheet_counts}
         refs = (outcome.next_interaction or {}).get("image_target_refs")
@@ -585,6 +587,9 @@ class CompanionCoordinator:
         version = self._advance_thread(thread)
         visible_content = self._visible_outcome_content(outcome)
         if visible_content is not None and command_id is not None:
+            if outcome.worksheet and outcome.worksheet["status"] == "pending":
+                from app.application.commands.ward_grading import enqueue
+                enqueue(self.db, thread, command_id, outcome.worksheet["total"])
             self._write_transcript(
                 thread=thread, command_id=command_id, author_type="companion",
                 content=visible_content, thread_version=version, run=run, turn_id=turn_id,

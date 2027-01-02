@@ -88,6 +88,15 @@ void main() {
     ]) {
       expect((ArtifactBlock.parse(raw) as StageReferenceBlock).target, isNull);
     }
+    final video = ArtifactBlock.parse(samples['video']) as VideoRefBlock;
+    expect(video.hasValidUrl, isTrue);
+    expect(video.sourceDomain, 'www.bilibili.com');
+    expect(
+      (ArtifactBlock.parse({'kind': 'video_ref', 'source_url': 'javascript:alert(1)'})
+              as VideoRefBlock)
+          .hasValidUrl,
+      isFalse,
+    );
   });
 
   test(

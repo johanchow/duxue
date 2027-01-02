@@ -1,7 +1,9 @@
 """Visible Ward history shared by conversation and companion interfaces."""
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.infrastructure.persistence.models import (
+    OutboxEvent,
     CompanionCommand,
     CompanionMessage,
     ConversationThread,
@@ -66,6 +68,7 @@ def thread_messages_payload(
     has_more = len(rows) > limit
     rows = rows[:limit]
     messages = [_serialize_message(row) for row in reversed(rows)]
+    _project_worksheets(db, messages, ward_id, thread.id)
     next_before = rows[-1].thread_version if has_more and rows else None
     return {
         "thread_id": thread.id,
@@ -74,3 +77,24 @@ def thread_messages_payload(
         "next_before_thread_version": next_before,
         "previous_thread_id": None,
     }
+
+
+def _project_worksheets(db, messages, ward_id, thread_id):
+    from app.application.commands.ward_grading import EVENT
+
+    pending = {m["command_id"]: m for m in messages
+               if (m["interaction_ref"] or {}).get("worksheet", {}).get("status") == "pending"}
+    if not pending:
+        return
+    for job in db.scalars(select(OutboxEvent).where(
+            OutboxEvent.event_type == EVENT, OutboxEvent.aggregate_id.in_(pending))):
+        p = job.payload
+        if p.get("owner") != ward_id or p.get("thread") != thread_id:
+            continue
+        msg = pending[job.aggregate_id]
+        status = {"published": "ready", "failed": "failed"}.get(job.status, "running")
+        msg["interaction_ref"] = {"worksheet": {"status": status, "pages": p["pages"], "total": p["total"]}}
+        msg["can_read_aloud"] = False
+        msg["content"] = f"已处理 {len(p['pages'])}/{p['total']} 页。" + {
+            "running": "正在核对下一页。", "failed": "批改中断，请重新提交剩余页。", "ready": "",
+        }[status]

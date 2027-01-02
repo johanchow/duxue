@@ -254,3 +254,242 @@ def test_iqs_image_downloads_only_selected_photo_and_preserves_attribution(monke
 def test_image_download_rejects_local_destination():
     with pytest.raises(ValueError, match="non-public"):
         asyncio.run(learning_search._download_image("https://127.0.0.1/photo"))
+
+
+def test_video_search_prefers_default_video_domains_and_registers_video_ref(monkeypatch):
+    seen_payloads = []
+    httpx = learning_search.httpx
+
+    def dispatch(request):
+        assert request.url.path == "/search/unified"
+        payload = json.loads(request.content)
+        seen_payloads.append(payload)
+        return httpx.Response(
+            200,
+            json={
+                "pageItems": [
+                    {
+                        "title": "三阶魔方新手层先法完整演示",
+                        "link": "https://www.bilibili.com/video/BV1xx411c7mD",
+                        "snippet": "从底层十字到顶层归位，一步步演示手部手法。",
+                        "rerankScore": 0.92,
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        learning_search.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(dispatch), **kw),
+    )
+    monkeypatch.setattr(
+        learning_search,
+        "settings",
+        SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
+    )
+    tool = learning_search.LearningSearch()
+    res = tool.search(
+        {
+            "query": "三阶魔方 新手教程 视频",
+            "mode": "video",
+            "learning_purpose": "展示魔方还原手法",
+            "count": 3,
+        }, adult_video=True
+    )
+    assert res["status"] == "found"
+    assert len(seen_payloads) == 1
+    assert "bilibili.com" in seen_payloads[0]["advancedParams"]["includeSites"]
+    item = res["results"][0]
+    assert item["media_type"] == "video"
+    assert item["source_domain"] == "www.bilibili.com"
+    assert item["source"] == "https://www.bilibili.com/video/BV1xx411c7mD"
+    source, title, domain = tool.video(item["video_ref"])
+    assert (source, title, domain) == (
+        "https://www.bilibili.com/video/BV1xx411c7mD",
+        "三阶魔方新手层先法完整演示",
+        "www.bilibili.com",
+    )
+
+
+def test_video_search_stays_restricted_when_default_domains_empty(monkeypatch):
+    seen_payloads = []
+    httpx = learning_search.httpx
+
+    def dispatch(request):
+        payload = json.loads(request.content)
+        seen_payloads.append(payload)
+        if payload["advancedParams"].get("includeSites"):
+            return httpx.Response(200, json={"pageItems": []})
+        return httpx.Response(
+            200,
+            json={
+                "pageItems": [
+                    {
+                        "title": "火箭多级分离实拍科普视频",
+                        "link": "https://video.example.edu/rocket-staging",
+                        "snippet": "展示三级火箭助推器分离过程。",
+                    }
+                ]
+            },
+        )
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        learning_search.httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(dispatch), **kw),
+    )
+    monkeypatch.setattr(
+        learning_search,
+        "settings",
+        SimpleNamespace(iqs_api_key="test", search_budget_ms=4000),
+    )
+    tool = learning_search.LearningSearch()
+    res = tool.search(
+        {
+            "query": "火箭多级分离实拍",
+            "mode": "video",
+            "learning_purpose": "直观观看火箭分级过程",
+        }, adult_video=True
+    )
+    assert res["status"] == "no_match"
+    assert len(seen_payloads) == 1
+    assert "includeSites" in seen_payloads[0]["advancedParams"]
+
+
+def test_video_search_filters_pages_and_binds_delivery_to_turn(monkeypatch):
+    from app.application.services.creative.creative_studio import _validate_blocks
+    from app.application.tools.atomic.creative_tools import render_artifact_html
+
+    url = "https://tv.cctv.com/2026/05/01/VIDEabc123456789.shtml"
+
+    async def fetch(mode, params, token):
+        return [{"title": "发射实拍", "link": link} for link in (
+            "https://tv.cctv.com/news.html", "https://www.bilibili.com/video/BV1xx411c7mD",
+            "https://tv.cctv.com.example.org/2026/05/01/VIDEabc123456789.shtml", url,
+        )]
+
+    monkeypatch.setattr(learning_search, "_fetch", fetch)
+    monkeypatch.setattr(learning_search, "settings", SimpleNamespace(iqs_api_key="test", search_budget_ms=4000))
+    tool = learning_search.LearningSearch()
+    args = dict(ARGS, mode="video", count=5, allowed_domains=["cctv.com"])
+    assert not tool.search(dict(args, allowed_domains=["example.org"]), adult_video=True).get("results")
+    hit, = tool.search(args, adult_video=True)["results"]
+    assert hit["source"] == url
+    raw = {"kind": "video_ref", "source_url": "https://fake.example", "source_domain": "fake",
+           "title": "伪造", "video_ref": hit["video_ref"], "watch_guide": "观察分离"}
+    assert _validate_blocks([raw])[1]
+    assert _validate_blocks([raw], searcher=learning_search.LearningSearch())[1]
+    blocks, errors = _validate_blocks([raw], searcher=tool)
+    assert not errors
+    assert blocks[0]["source_url"] == url and blocks[0]["source_domain"] == "tv.cctv.com"
+    assert blocks[0]["title"] == "发射实拍"
+    assert "<title>课堂</title>" in render_artifact_html("课堂", blocks)
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_video_document_uses_search_result_over_model_metadata(monkeypatch, reject):
+    from fastapi import HTTPException
+
+    from app.application.services.creative.creative_studio import (
+        build_creative_document,
+    )
+
+    def review(content, context, title, blocks, images):
+        assert context["video_candidates"][0]["excerpt"] == "演示转动"
+        return "与教学目标无关" if reject else None
+
+    monkeypatch.setattr("app.application.services.creative.creative_studio.review_delivery", review)
+
+    url = "https://www.bilibili.com/video/BV1xx411c7mD"
+
+    async def fetch(mode, params, token):
+        return [{"title": "魔方指法", "link": url + "?tracking=1&p=2", "snippet": "演示转动"}]
+
+    monkeypatch.setattr(learning_search, "_fetch", fetch)
+    monkeypatch.setattr(learning_search, "settings", SimpleNamespace(iqs_api_key="test", search_budget_ms=4000))
+
+    def generate(*, previous, **kwargs):
+        results = previous.get("loop_tool_results")
+        if not results:
+            return {"action": "call_tool", "tool_call": {"tool_id": "web.search", "args": {
+                "mode": "video", "query": "魔方", "learning_purpose": "观察指法",
+            }}}
+        hit, = results[0]["data"]["results"]
+        return {"title": "课外探索", "blocks": [{
+            "kind": "video_ref", "video_ref": hit["video_ref"],
+            "source_url": "https://fake.example", "watch_guide": "观察指法",
+        }]}
+
+    if reject:
+        with pytest.raises(HTTPException) as exc:
+            build_creative_document(content="魔方教学参考视频", generator=generate)
+        assert exc.value.status_code == 422
+        return
+    doc = build_creative_document(content="魔方教学参考视频", generator=generate)
+    block, = doc.blocks
+    assert (block["source_url"], block["title"], block["watch_guide"]) == (url + "?p=2", "魔方指法", "观察指法")
+
+
+def test_video_upgrade_is_local_idempotent_and_checks_source_digest():
+    from pathlib import Path
+
+    from app.agent_specs.admin_bundle import digest
+    from app.agent_specs.creative_delivery import VIDEO_AUTHOR_INSTRUCTIONS
+    from scripts.upgrade_video_reference import upgrade as upgrade_video
+
+    current = json.loads((Path(__file__).parents[2] / "fixtures/mathstage-admin.json").read_text())
+    assert upgrade_video(current) == current
+    files = current["bundle"]["files"]
+    prompt = files["agents/edu.creative-author.json"]["prompt"]
+    prompt["template"] = prompt["template"].removesuffix("\n" + VIDEO_AUTHOR_INSTRUCTIONS)
+    files["tools/tutoring.web_search.json"]["input_schema"]["properties"]["mode"]["enum"].remove("video")
+    with pytest.raises(ValueError, match="intact"):
+        upgrade_video(current)
+    current["digest"] = digest(current["bundle"])
+    upgraded = upgrade_video(current)
+    assert upgraded["migration_source"]["digest"] == current["digest"]
+    assert upgraded == upgrade_video(upgraded)
+    assert VIDEO_AUTHOR_INSTRUCTIONS not in prompt["template"]
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_ward_video_request_explains_restriction_without_search(provider, monkeypatch, native):
+    from app.agent_runtime.read_batch import ReadCall
+    from app.application.agent_entry.ward_turn import plan_ward_turn
+    from app.application.services.workspace import education_workspace as ws
+
+    args = dict(ARGS, mode="video")
+    choice = (ws.ReadBatch((ReadCall("v", "web.search", args),)) if native else
+              ws.MainAgentStep(action="call_read_tool", teaching_policy="standard", search=args))
+    monkeypatch.setattr(ws, "run_main_step", lambda **kw: choice)
+    step = plan_ward_turn(owner="w", content="帮我找火箭视频", keys=[], preloaded_images=[], previous={})
+    assert not provider
+    assert step.action == "respond"
+    assert all(word in step.answer for word in ("学生端", "家长端", "教师端"))
+
+
+def test_ward_video_tool_and_tutoring_never_contact_provider(provider, bundle):
+    from app.agent_runtime.registry import ToolContext
+    from app.application.services.tutoring.tutor_loop import call_tutor_model
+    from app.application.tools.atomic.search import handle_web_search
+
+    args = dict(ARGS, mode="video")
+    ctx = ToolContext(actor_id="w", actor_role="ward")
+    denied = handle_web_search(args, ctx)
+    assert denied["status"] == "restricted"
+    assert not provider
+    assert learning_search.LearningSearch().search(args) == denied
+
+    class Tutor:
+        def complete(self, **kwargs):
+            return {"tool": "web_search", "args": args}
+
+    tools = TutorToolbox(None, tutoring_session_id=None, problem=None, task_title=None, task_active=False, window=[])
+    result = call_tutor_model(Tutor(), {}, "找视频", [], [], tools)
+    assert result.candidate.content == denied["message"]
+    assert not provider
+    assert handle_web_search(ARGS, ctx)["status"] == "found"
+    assert len(provider) == 1

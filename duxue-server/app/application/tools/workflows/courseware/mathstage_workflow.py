@@ -614,6 +614,7 @@ def produce(
             "baseline": state["baseline"],
             "draft": state["draft"],
             "screenshot_data_url": sb.screenshot_data_url,
+            **({"teaching": sb.teaching} if sb.teaching else {}),
             **({"stage_checks": sb.stage_checks} if sb.stage_checks else {}),
             "revision_instruction": instruction if state["revision"] else None,
             "previous_html": base_version.html_document if base_version else None,
@@ -706,6 +707,7 @@ def produce(
             delivery_grade=delivery_grade,  # type: ignore[arg-type]
             review_warnings=review_warnings,  # type: ignore[arg-type]
             review_notes=review_notes,
+            teaching=check.teaching if delivery_grade == "verified" and effective_html else None,
             localized_diff=getattr(draft, "localized_diff", None),
         )
         if exploration:

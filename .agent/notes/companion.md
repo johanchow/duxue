@@ -178,3 +178,14 @@ Ward 可见对话是 Companion 的 append-only 账本，统一走 `/companion/tu
 - 2026-12-25　[Skill 与工具维护](../../docs/technical/design-agent.md#独立调试与慢请求定位)按运行代码定位。Git 的 SKILL.md 正文和简介优先，Admin 快照只收紧绑定。复现时需固定代码与草稿版本。批量读和单项调用共用 call_tool，写命令不能混入并行读取。
 
 - 2026-12-25　[教育工具](../../docs/technical/design-agent.md#44-tool-契约与统一注册演进升级)从处理函数的 args 类型生成输入 Schema。测试替换处理器时用 functools.wraps 保留工具声明。复用计算引擎时仍须每次构造 MathInput，不能在第二次调用时跳过校验。
+
+- 2027-01-01 动态讲解能力评估口径：区分运行库可绘制、已有学科组件、真实生成样例通过。Three.js 已接入不代表具体三维课题通过真机教学验收。见[运行库目录](../../duxue-server/app/infrastructure/media/html_sandbox.py)与[交互验收记录](../specs/mathstage-interaction-paradigms.md)。
+
+- 2027-01-01 渲染评审注意区分[原始 HTML 与注入后预算](../../duxue-server/app/infrastructure/media/html_sandbox.py)，[沙箱](../../duxue-server/html_sandbox_executor/server.py)同时使用画布摘要和截图。画面变化不证明三维状态转换正确。
+
+- 2027-01-01 视频引用评估：现有 [web.search](../../duxue-server/app/application/tools/atomic/search.py) 仅支持网页和图片，网页命中只作为视频候选，不能据此认定已核验画面、时间点或学生端适宜性。
+- 2027-01-01 已扩展 [web.search](../../duxue-server/app/application/tools/atomic/search.py) 与 [LearningSearch](../../duxue-server/app/infrastructure/ai/learning_search.py) 支持 `mode="video"`（优先教育/科普视频站点，无命中时自动放宽全网，登记 `video_ref`），并在 `block_doc` 全链路（服务端、Web、App、共享契约 `contracts/render/contract.json`）新增 `video_ref` 参考视频块（不做作业防泄答隔离，避免误伤；严禁编造 URL 或未检索到的视频时间点）。同时在 [html_sandbox.py](../../duxue-server/app/infrastructure/media/html_sandbox.py) 为离线 `three` 注入 `preserveDrawingBuffer: true` 与 `touch-action: none` 防御性默认。
+- 2027-01-01 后续修正取代上条的全网回退与 Three.js 默认值。见 [视频引用边界与 3D 控制](../../docs/technical/topic-mathstage-interactive.md#23-视频参考与互动作品边界)。IQS 实测央视详情页扩展名为 .shtml。视频审核拒绝不能再走未核验草稿回退。搜索枚举还影响 TalkPlan 和主 Agent 的 SearchStep，需一同[升级草稿](../../duxue-server/agent_specs/README.md)。定向视频与 WebGL 用例 7 项通过，未变更在线配置。
+- 2027-01-01 Ward 视频检索在主对话、工具执行及辅导路径均受限，改由家长端或教师端搜索。MathStage3D 默认保留绘图缓冲并开启抗锯齿，不改原生构造器。实测跨两帧读取画布摘要、拖拽和复位，定向 11 项通过。前 2000 字符的摘要仍可能漏掉局部变化。见 [MathStage 专题](../../docs/technical/topic-mathstage-interactive.md#23-视频参考与互动作品边界)。
+- 2027-01-01 [实时讲解技术方案](../../docs/technical/topic-live-teaching.md)待评审。首版播放进度和打断恢复只在本机，追问扩展单次快照。讲题按步配音，探索按能力启用。流式音频不能绕过可读消息授权。仅设计，未实现。见[实施清单](../specs/live-teaching.md)。
+- 2027-01-02 [实时讲解首期](../../docs/technical/topic-live-teaching.md#21-制作时生成播放时复用)已接入。Ward 制作固定走探索模式，纯分步样本不能替代真实滑块验收。StageShell 动态生成的控件须在沙箱运行后登记到受审版本，不能只解析原始 HTML。步骤定位与快照各用独立请求通道，避免暂停命令取消追问快照。定向结果和未验收项见[清单](../specs/live-teaching.md)。

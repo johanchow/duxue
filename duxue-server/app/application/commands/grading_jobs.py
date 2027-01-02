@@ -18,6 +18,19 @@ from app.infrastructure.persistence.models import (
 EVENT = "WorksheetGradingRequested.v1"
 
 
+def wake_after_commit(db, *, ward):
+    """Beat can reclaim work if the broker is unavailable after commit."""
+    from app.application.commands.problem_solving import schedule_after_commit
+
+    def dispatch():
+        from app.workers.celery_tasks import grade_pending_page, grade_ward_page
+
+        task = grade_ward_page if ward else grade_pending_page
+        task.apply_async(retry=False, expires=10)
+
+    schedule_after_commit(db, "worksheet:ward" if ward else "worksheet:adult", dispatch)
+
+
 def enqueue(db, thread, message_id, instruction, role):
     db.add(
         OutboxEvent(
@@ -36,6 +49,7 @@ def enqueue(db, thread, message_id, instruction, role):
             },
         )
     )
+    wake_after_commit(db, ward=False)
 
 
 def _current(db, job):
@@ -155,6 +169,7 @@ def grade_next(factory):
                     "grading_status": "running",
                     "content": f"已批改 {page}/{len(keys)} 页，正在继续核对。",
                 }
+                wake_after_commit(db, ward=False)
                 return "progress"
             result = workspace_documents.create(
                 db, doc, p["owner"], thread, list(keys), role=p["role"]

@@ -12,7 +12,7 @@ from app.application.gates.observation import gate
 from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
 
-UNVERIFIED = "这次没能完成核对，请稍后再试。"
+UNVERIFIED = "这次没能完成核对。如果整页题目较多或局部较模糊，请把作业分成上下两半拉近重拍，或直接告诉我你想先看哪一题（如“看第 3 题”）。"
 
 
 @gate(STUDENT_TEXT)

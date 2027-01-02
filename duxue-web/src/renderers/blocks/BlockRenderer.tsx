@@ -137,6 +137,28 @@ export function BlockRenderer(props: Props) {
             )}
           </figure>
         );
+      case 'video_ref': {
+        const source = attribution(b.source_url);
+        return (
+          <div className="video-ref-block">
+            <p className="video-ref-title">
+              <strong>{b.title || pick('参考教学视频', 'Reference Video')}</strong>
+            </p>
+            {(b.watch_guide || b.caption) && (
+              <p className="video-ref-guide">{b.watch_guide || b.caption}</p>
+            )}
+            <p className="video-ref-source">
+              {source ? (
+                <a href={source.href} target="_blank" rel="noreferrer">
+                  {pick('前往观看', 'Watch video')} · {b.source_domain?.trim() || source.hostname} ↗
+                </a>
+              ) : (
+                <span>{pick('参考视频链接暂不可用', 'Video link unavailable')}</span>
+              )}
+            </p>
+          </div>
+        );
+      }
       case 'photo':
       case 'illustration':
       case 'image_asset': {
@@ -183,6 +205,7 @@ export function BlockRenderer(props: Props) {
           <>
             {b.page && (
               <button onClick={() => setPage(b.page!)}>
+                {b.badge_no && <strong>#{b.badge_no} · </strong>}
                 {pick(`第 ${b.page} 页 · ${b.label}`, `Page ${b.page} · ${b.label}`)}
               </button>
             )}
@@ -198,7 +221,7 @@ export function BlockRenderer(props: Props) {
                 {pick('得分　', 'Score: ')}{b.score_earned ?? '—'} / {b.score_possible ?? '—'}
               </p>
             )}
-            <Rich text={b.explanation} />
+            {b.status !== 'correct' && <Rich text={b.explanation} />}
             {b.reference_answers &&
               Object.keys(b.reference_answers).length > 0 && (
                   <details className="answers">

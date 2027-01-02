@@ -11,6 +11,7 @@ from app.application.agent_entry.turn_reads import (
     _strip_internal_photo_refs,
 )
 from app.application.agent_entry.turn_runner import TurnRunner
+from app.application.tools.atomic.search import WARD_VIDEO_NOTICE
 from app.infrastructure.ai.native_tools import ReadBatch
 
 
@@ -20,6 +21,7 @@ class WardReadResults:
 
     reviewed_page: str | None = None
     worksheet_counts: list[int | None] | None = None
+    worksheet: dict | None = None
     cropped: bool = False
     searcher: Any = None
     photo_ref: str | None = None
@@ -63,6 +65,15 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                 raise
             reads.reviewed_page = UNVERIFIED
             choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
+        video_request = (
+            any(call.tool_id in {"web.search", "web_search"} and call.arguments.get("mode") == "video"
+                for call in choice.calls)
+            if isinstance(choice, ReadBatch)
+            else choice.action == "call_read_tool" and choice.search and choice.search.mode == "video"
+        )
+        if video_request:
+            choice = MainAgentStep(action="respond", teaching_policy="standard", answer=WARD_VIDEO_NOTICE)
+            return OrchestratorStep(action="respond", content=choice.action)
         if isinstance(choice, ReadBatch):
             if len(choice.calls) == 1 and choice.calls[0].tool_id == "recall_worksheet_review":
                 from app.application.services.tutoring.worksheet_delivery import (
@@ -93,6 +104,12 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                 choice = MainAgentStep(action="respond", teaching_policy="homework", answer=UNVERIFIED)
                 return OrchestratorStep(action="respond", content=choice.action)
             return OrchestratorStep(action="call_tool", calls=choice.calls)
+        if (reads is not None and choice.action == "run_skill" and choice.skill == "edu.worksheet_review"
+                and len(keys or []) > 1 and choice.finish_reason != "needs_clarification"):
+            reads.worksheet = {"status": "pending", "total": len(keys), "pages": []}
+            reads.reviewed_page = f"正在逐页核对 {len(keys)} 张作业，已核对的页面会先显示。"
+            choice = MainAgentStep(action="respond", teaching_policy="homework", answer=reads.reviewed_page)
+            return OrchestratorStep(action="respond", content=choice.action)
         if choice.action == "call_read_tool":
             step = _read_step(choice)
             spec = runner.tools.get_spec(step.tool_id) if step else None
@@ -135,14 +152,18 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
         return MainAgentStep(action="run_skill", skill="edu.homework_tutoring", teaching_policy="homework")
     if page is not None and reads is not None:
         from app.application.gates.delivery import UNVERIFIED
-        from app.application.services.tutoring.worksheet_delivery import review_page
+        from app.application.services.tutoring.worksheet_delivery import page_feedback, review_page
         from app.bootstrap.math_engine import math_engine
         from app.infrastructure.ai.client import model_time_budget
         from app.infrastructure.ai.errors import ModelGatewayError
         from app.infrastructure.ai.tutor_turn_model import QwenLeakJudge
 
-        receipt = []
+        from app.application.services.tutoring.worksheet_read import refine_page
+
+        receipt, marks = [], []
+        page = refine_page(preloaded_images[0], page, seconds=min(8, budget.remaining()))
         # Work stops before the reserve. Only the independent gate may spend it.
+        timed_out = False
         try:
             with model_time_budget(budget.remaining(delivery=True)):
                 approved = review_page(
@@ -152,10 +173,19 @@ def plan_ward_turn(*, owner, content, keys, previous, preloaded_images, locked_s
                     previous=previous or {},
                     engine=math_engine(),
                     judge=QwenLeakJudge(bounded_review=True),
-                    receipt=receipt,
+                    receipt=receipt, marks=marks,
                 )
-        except (ValueError, TimeoutError, OSError, ModelGatewayError):
+        except TimeoutError:
             approved = None
+            timed_out = True
+        except (ValueError, OSError, ModelGatewayError):
+            approved = None
+        if approved and marks:
+            reads.worksheet = {"status": "ready", "total": 1, "pages": [page_feedback(page, approved, marks, receipt)]}
+        elif timed_out and len(keys or []) == 1:
+            reads.worksheet = {"status": "pending", "total": 1, "pages": []}
+            reads.reviewed_page = "这页题目较多，正在后台为你分区核对，完成后会自动显示。"
+            return choice.model_copy(update={"answer": reads.reviewed_page})
         reads.worksheet_counts = receipt if approved else None
         reads.reviewed_page = approved or UNVERIFIED
         return choice.model_copy(update={"answer": reads.reviewed_page})

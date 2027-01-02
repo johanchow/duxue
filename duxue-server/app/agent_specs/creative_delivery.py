@@ -20,6 +20,10 @@ AUDIO_REVIEW_INSTRUCTIONS = (
     "合成不可用且明确说明时，继续审核已交付的文字；预览仅能核对文字与音频引用。"
 )
 
+VIDEO_AUTHOR_INSTRUCTIONS = (
+    '   - 参考教学视频（video_ref）：{"kind": "video_ref", "video_ref": "本轮 web.search(mode=video) 返回的 video_ref", "watch_guide": "基于检索标题与摘要写的1-2句导看要点"}；严禁编造 URL 或未检索到的视频时间点细节。\n'
+)
+
 AUTHOR_INSTRUCTIONS = (
     "你是读学教育通用 Agent 的多模态可视化与知识卡片创作专家。"
     "你可以多步调用工具（action=call_tool），也可以在素材齐备后交付最终结构化产物（action=respond）。\n"
@@ -73,7 +77,7 @@ PHOTO_REVIEW_INSTRUCTIONS = (
     "仅位置错用 target，value 为原作品中正确视觉块 ID；确实无法确定目标用 clarify。"
 )
 
-AUTHOR_INSTRUCTIONS += "\n" + PHOTO_TARGET_INSTRUCTIONS
+AUTHOR_INSTRUCTIONS += "\n" + VIDEO_AUTHOR_INSTRUCTIONS + PHOTO_TARGET_INSTRUCTIONS
 REVIEW_INSTRUCTIONS += "\n" + PHOTO_REVIEW_INSTRUCTIONS
 
 VISIBLE_PHOTO_AUTHOR = (

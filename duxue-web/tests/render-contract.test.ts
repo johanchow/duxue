@@ -174,3 +174,18 @@ test('one private stage read returns only registered numeric values and times ou
     assert.equal(stageParameters({version: 1, parameters}), undefined);
   }
 });
+
+test('walkthrough snapshots and commands bind the exact question and step', async () => {
+  const { stageParameters, controlStage } = await import('../src/api/mathstage.ts');
+  const pos = {view:'walkthrough', subquestionId:'q1', currentStep:0};
+  const snapshot = {...pos, version:1, parameters:{}, text:'untrusted'};
+  assert.deepEqual(stageParameters(snapshot), {view:'walkthrough', subquestion_id:'q1', current_step:0, parameters:{}});
+  for (const bad of [{currentStep:true}, {progress:1.1}, {subquestionId:''}, {view:'problem'}])
+    assert.equal(stageParameters({...snapshot, ...bad}), undefined);
+  const frame = {postMessage(_: unknown, __: string, [port]: MessagePort[]) {
+    port.postMessage({...pos, status:'applied', text:'untrusted'});
+    port.close();
+  }} as unknown as Window;
+  assert.equal(await controlStage(frame, {op:'gotoStep', subquestionId:'q2', currentStep:0}), undefined);
+  assert.deepEqual(await controlStage(frame, {op:'pause'}), {subquestionId:'q1', currentStep:0});
+});

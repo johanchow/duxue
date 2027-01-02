@@ -40,6 +40,9 @@ def test_main_loop_defers_standalone_multi_page_report(monkeypatch):
 
 @pytest.fixture
 def factory(monkeypatch, db_engine):
+    from app.workers.celery_tasks import grade_pending_page
+    wakes = []
+    monkeypatch.setattr(grade_pending_page, "apply_async", lambda **kw: wakes.append(kw))
     factory = sessionmaker(db_engine, join_transaction_mode="create_savepoint")
     with factory.begin() as db:
         row = ConversationThread(guardian_id=create_guardian(db).id)
@@ -61,6 +64,9 @@ def factory(monkeypatch, db_engine):
             )
         )
         jobs.enqueue(db, row, mid, "全部批改", "teacher")
+        assert not wakes
+    assert len(wakes) == 1
+    factory.wakes = wakes
     monkeypatch.setattr(jobs.ws, "_image", lambda owner, key: key)
     monkeypatch.setattr(jobs.ws, "proposal", lambda *args: None)
     return factory
@@ -89,6 +95,7 @@ def test_reclaim_one_page_publish_once(factory, monkeypatch):
         )
         assert db.get(OutboxEvent, key).payload == {}
     assert seen == [1, 2, 3]
+    assert len(factory.wakes) == 3
 
 
 def test_clear_during_page_prevents_delivery(factory, monkeypatch):

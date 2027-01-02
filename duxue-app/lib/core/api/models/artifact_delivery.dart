@@ -85,6 +85,7 @@ class DeliveryRequest {
       }
       return DeliveryView(data['title'] as String, const [], const [], const [],
           html: entry['html'] as String,
+          teaching: entry['teaching'] as Map<String,dynamic>?,
           stageId: stage ? null : entry['id'] as String);
     }
     final blocked = data['delivery_grade'] == 'blocked';
@@ -128,7 +129,8 @@ class DeliveryBlock {
 
 class DeliveryView {
   const DeliveryView(this.title, this.items, this.warnings, this.actions,
-      {this.html, this.stageId, this.stageAvailable = false});
+      {this.html, this.stageId, this.teaching, this.stageAvailable = false});
+  final Map<String,dynamic>? teaching;
   final String? html, stageId;
   final bool stageAvailable;
   final String title;

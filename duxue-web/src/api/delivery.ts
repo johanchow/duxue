@@ -13,7 +13,7 @@ export type Segment =
 export type Delivery = {
   title: string;
   stage_available?: boolean;
-  stage?: { id: string; html: string };
+  stage?: { id: string; html: string; teaching?: import('./mathstage').TeachingPlan };
   blocks: Segment[];
   candidates?: (Segment & { id: string })[];
   warnings: string[];

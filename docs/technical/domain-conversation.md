@@ -16,7 +16,8 @@
   2. 管理每次复合目标执行的运行态投影（`AgentRun`：规划步骤、工具进度、SSE 推送与取消）；
   3. 在 Application 层通过 **`EduAgentOrchestrator`（Process Manager）** + 代码级 **`RolePolicy`** 执行 Goal-Driven Agent Loop，按角色裁剪可用 Skills/Tools 与必经 Gates，协调 `Tutoring`、`ArtifactWorkspace`、`ProblemSolving`、`Study`、`Memory` 与 `Evaluation`；
   4. 维护[实时对谈](topic-live-talk.md)的准备、确认、接通、结束与复盘状态。场景策略由 Agent 决定，报告版本和保存由 ArtifactWorkspace 管理。
-  5. 守卫**关闭词汇表交互信封协议**，防止模型直接发明前端 UI 协议。
+  5. [互动课件实时讲解](topic-live-teaching.md)（目标）复用原对话追问及朗读授权。播放与返回点归页面宿主管理。
+  6. 守卫**关闭词汇表交互信封协议**，防止模型直接发明前端 UI 协议。
 - **非目标**：
   - **绝不成为拥有业务规则的“上帝 Domain”**：不拥有作业答案保护状态机（归 [Tutoring](domain-tutoring.md)）、不拥有产物版本链与核验规则（归 [ArtifactWorkspace](domain-artifact-workspace.md)）、不拥有客观求解器（归 [ProblemSolving](domain-problem-solving.md)）；
   - 原 `planning` / `reflection` 路由与 Handoff 状态机彻底移除。

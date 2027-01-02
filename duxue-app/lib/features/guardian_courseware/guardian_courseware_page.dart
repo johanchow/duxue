@@ -907,6 +907,7 @@ class _GuardianCoursewarePageState
               onPickedAsk: widget.onPickedAsk,
               onPickedRevision: _pickedRevision(_view!, cv['version_no'] as int),
               threadId: widget.threadId, onAsk: widget.onAsk, key: ValueKey([_coursewareId, cv['version_no'], _view?['state_revision']].join('/')),
+              teaching: cv['teaching'] as Map<String,dynamic>?,
               html: html, summary: cv['fallback_summary'] as String?,
               screenshot: cv['fallback_screenshot'] as String?)
           else if (_deckMode)

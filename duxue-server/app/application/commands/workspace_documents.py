@@ -412,6 +412,9 @@ def view(db, row, *, for_revision=False, version_no=None):
 
     elif media_status is None and any(b.get("asset_key") for b in blocks):
         media_status = "ready"
+    if row.artifact_type == "grading_report" and not for_revision:
+        from app.application.services.workspace.worksheet_regions import position_blocks
+        blocks = position_blocks(blocks)
     data["title"] = row.payload.get("library_title") or version["title"]
     return {
         **data,

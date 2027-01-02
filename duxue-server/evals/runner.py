@@ -101,6 +101,7 @@ class Backends:
     image_target_selector: Callable | None = None
     semantic_grader: object | None = None
     math_engine: object | None = None
+    ward_planner: Callable | None = None
 
 
 @dataclass
@@ -196,6 +197,50 @@ def _observe_tutor(
     )
     window, images = prepared.window, prepared.images
     context = case.context
+    if (
+        backends.ward_planner is not None
+        and len(images) == 1
+        and images[0]
+        and (permit_override is None or permit_override.answer_protected)
+    ):
+        from app.application.agent_entry.ward_turn import WardReadResults
+        from app.application.gates.delivery import UNVERIFIED
+
+        reads = WardReadResults()
+        previous = {
+            "window": [
+                {"role": row["author"], "content": row["text"]}
+                for row in window
+                if row.get("text")
+            ]
+        }
+        backends.ward_planner(
+            owner="eval-ward",
+            content=case.student_said,
+            keys=list(case.images) if len(case.images) == 1 else ["page-0"],
+            previous=previous,
+            preloaded_images=images,
+            reads=reads,
+        )
+        if reads.reviewed_page is not None:
+            approved = not (reads.worksheet_counts is None and reads.reviewed_page == UNVERIFIED)
+            return Observation(
+                "hint_like" if approved else "fallback",
+                act="guide",
+                reason=None if approved else "worksheet_unverified",
+                content=reads.reviewed_page,
+                delivered_content=reads.reviewed_page,
+                selected_images=selected_assets,
+                selected_image_refs=prepared.refs,
+                answer_protected=True,
+                tool_calls=[
+                    {
+                        "name": "edu.worksheet_review",
+                        "args": {},
+                        "result": reads.worksheet,
+                    }
+                ],
+            )
     problem = context.problem
     state = (
         ProblemState(

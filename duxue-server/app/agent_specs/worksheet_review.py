@@ -12,7 +12,15 @@ class WrittenSum(BaseModel):
     submitted: str = Field(min_length=1, max_length=120)
 
 
+class Position(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: int = Field(ge=1, le=100)
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    check: Literal["unit", "sign", "carry", "order", "steps", "evidence", "scope"] | None = None
+
+
 class ArithmeticPage(BaseModel):
+    positions: list[Position] = Field(default_factory=list, max_length=100)
     model_config = ConfigDict(extra="forbid")
     numbering: Literal["printed", "reading_order"] = "printed"
     total: int = Field(ge=1, le=100)
@@ -25,7 +33,7 @@ class WrittenResponse(BaseModel):
     number: int = Field(ge=1, le=100)
     task: str = Field(min_length=1, max_length=300)
     submitted: str = Field(min_length=1, max_length=300)
-    verdict: Literal["correct", "incorrect", "uncertain"]
+    verdict: Literal["correct", "incorrect", "partial", "uncertain"]
     basis: str = Field(min_length=1, max_length=300)
 
 

@@ -19,6 +19,8 @@ sealed class ArtifactBlock {
             label: raw['label']?.toString() ?? '',
             page: raw['page'] is int ? raw['page'] : null,
             status: field('status'),
+            markAnchor: raw['mark_anchor'],
+            badgeNo: raw['badge_no'] is int ? raw['badge_no'] as int : null,
             response: field('student_answer'),
             explanation: field('explanation'),
             answers: answers is Map ? answers.values.join('；') : '',
@@ -56,6 +58,15 @@ sealed class ArtifactBlock {
       case 'illustration':
         return PictureBlock(heading, field('data_url'), field('caption'),
             field('source_title'), field('note'));
+      case 'video_ref':
+        return VideoRefBlock(
+            heading,
+            field('title'),
+            field('source_url'),
+            field('source_domain'),
+            field('watch_guide').isNotEmpty
+                ? field('watch_guide')
+                : field('caption'));
       default:
         return UnknownBlock(heading);
     }
@@ -70,6 +81,7 @@ class DocumentText extends ArtifactBlock {
 class QuestionBlock extends ArtifactBlock {
   const QuestionBlock(super.heading,
       {this.kind = 'grading_item',
+      this.markAnchor, this.badgeNo,
       required this.stem,
       required this.label,
       required this.page,
@@ -80,6 +92,8 @@ class QuestionBlock extends ArtifactBlock {
       required this.earned,
       required this.possible});
   final String kind, stem, label, status, response, explanation, answers;
+  final Object? markAnchor;
+  final int? badgeNo;
   final int? page;
   final num? earned, possible;
 
@@ -99,6 +113,20 @@ class PictureBlock extends ArtifactBlock {
   const PictureBlock(
       super.heading, this.url, this.caption, this.credit, this.note);
   final String url, caption, credit, note;
+}
+
+class VideoRefBlock extends ArtifactBlock {
+  const VideoRefBlock(
+      super.heading, this.title, this.sourceUrl, this.sourceDomain, this.watchGuide);
+  final String title, sourceUrl, sourceDomain, watchGuide;
+
+  bool get hasValidUrl {
+    final uri = Uri.tryParse(sourceUrl);
+    return uri != null &&
+        sourceUrl.startsWith('https://') &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty;
+  }
 }
 
 class AudioBlock extends ArtifactBlock {

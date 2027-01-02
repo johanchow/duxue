@@ -121,10 +121,21 @@ def resolve_observation(db, owner, role, thread_id, observation):
     ):
         raise unavailable()
     manifest = stage_manifest(source.get("html_document") or "")
-    registry = manifest["controls"]
-    outputs = manifest.get("outputs", {})
+    teaching = source.get("teaching") or {}
+    registry = {**teaching.get("controls", {}), **manifest["controls"]}
+    outputs = {**teaching.get("outputs", {}), **manifest.get("outputs", {})}
+    position = {}
+    if observation.current_step is not None:
+        steps = teaching.get("questions", {}).get(observation.subquestion_id, [])
+        if observation.current_step >= len(steps):
+            raise HTTPException(422, "讲解位置无效")
+        position = observation.model_dump(
+            include={"view", "current_step", "subquestion_id", "progress"},
+            exclude_none=True,
+        )
+        position["step_text"] = steps[observation.current_step]["text"]
     if (
-        not (observation.parameters or observation.observations)
+        not (position or observation.parameters or observation.observations)
         or observation.observations.keys() - outputs.keys()
     ):
         raise HTTPException(422, "画面读数无效")
@@ -139,6 +150,7 @@ def resolve_observation(db, owner, role, thread_id, observation):
         "version": observation.version,
         "title": row.title[:120],
         "parameters": readings,
+        **position,
         "source": "untrusted_view_state",
     }
     if observation.observations:

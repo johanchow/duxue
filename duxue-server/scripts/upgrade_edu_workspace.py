@@ -26,15 +26,15 @@ MODEL_SLOTS: dict[str, tuple[tuple[str, int, int], tuple[str, int, int]]] = {
         ("qwen3.8-flash", 16384, 60000),
     ),
     "edu.creative-review": (
-        ("qwen3.7-plus-2026-05-26", 4096, 45000),
+        ("qwen3.7-plus", 4096, 45000),
         ("qwen3.8-flash", 4096, 45000),
     ),
     "edu.lesson-author": (
         ("deepseek-v4.1-flash-1017", 16384, 60000),
-        ("qwen3.7-plus-2026-05-26", 16384, 60000),
+        ("qwen3.7-plus", 16384, 60000),
     ),
     "edu.worksheet-page": (
-        ("qwen3.7-plus-2026-05-26", 8192, 45000),
+        ("qwen3.7-plus", 8192, 45000),
         ("qwen3.8-flash", 8192, 45000),
     ),
     "edu.answer-compare": (
@@ -50,7 +50,7 @@ MODEL_SLOTS: dict[str, tuple[tuple[str, int, int], tuple[str, int, int]]] = {
         ("qwen3.7-flash", 2048, 20000),
     ),
     "edu.general-agent": (
-        ("qwen3.7-plus-2026-05-26", 4096, 30000),
+        ("qwen3.7-plus", 4096, 30000),
         ("qwen3.8-flash", 4096, 30000),
     ),
 }

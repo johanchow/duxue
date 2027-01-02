@@ -133,6 +133,7 @@ class MentorCoursewareQueryService:
                 "runtime_libs": list(cur.runtime_libs),
                 "fallback_screenshot": cur.fallback_screenshot,
                 "fallback_summary": cur.fallback_summary,
+                **({"teaching": cur.teaching} if cur.teaching and cur.delivery_grade == "verified" else {}),
                 "delivery_grade": cur.delivery_grade,
                 "review_warnings": list(cur.review_warnings),
                 "review_notes": list(cur.review_notes),

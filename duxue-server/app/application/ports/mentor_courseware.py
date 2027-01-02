@@ -77,6 +77,7 @@ class HtmlSandboxCheckResult:
     frame_labels: tuple[str, ...] = ()
     text_preview: str = ""
     stage_checks: tuple[dict, ...] = ()
+    teaching: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +174,7 @@ class PedagogicalJudgePort(Protocol):
         previous_html: str | None = None,
         learning_actions: tuple[dict, ...] = (),
         stage_checks: tuple[dict, ...] = (),
+        teaching: dict | None = None,
         interaction_plan: dict | None = None,
     ) -> PedagogicalJudgeResult: ...
 

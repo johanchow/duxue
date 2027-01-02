@@ -14,9 +14,9 @@ from typing import Any, Literal
 
 from typing_extensions import Required, TypedDict
 
-from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 from app.agent_runtime.registry import ToolContext
 from app.agent_runtime.tool_definition import tool
+from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 from app.presentation.artifact import display_blocks
 
 RENDERER_VERSION = "duxue-export-v1"
@@ -229,9 +229,23 @@ def render_artifact_html(title: str, blocks: list[dict[str, Any]]) -> str:
             )
             parts.append(f"<figure class='diagram-block'>{body}{cap_html}</figure>")
         elif kind == "audio_asset":
-            title = html.escape(str(block.get("title") or "朗读音频"))
+            media_title = html.escape(str(block.get("title") or "朗读音频"))
             caption = html.escape(str(block.get("caption") or ""))
-            parts.append(f"<section><strong>{title}</strong><p>{caption}</p></section>")
+            parts.append(f"<section><strong>{media_title}</strong><p>{caption}</p></section>")
+        elif kind == "video_ref":
+            media_title = html.escape(str(block.get("title") or "参考视频"))
+            src_url = html.escape(str(block.get("source_url") or ""), quote=True)
+            domain = html.escape(str(block.get("source_domain") or ""))
+            guide = html.escape(str(block.get("watch_guide") or block.get("caption") or ""))
+            link_html = (
+                f"<p><a href='{src_url}'>{domain or src_url}</a></p>"
+                if src_url.startswith("https://")
+                else ""
+            )
+            guide_html = f"<p>{guide}</p>" if guide else ""
+            parts.append(
+                f"<section class='card'><strong>参考视频：{media_title}</strong>{guide_html}{link_html}</section>"
+            )
         elif kind in {"illustration", "photo", "image_asset"}:
             data_url = str(block.get("data_url") or "")
             caption = str(block.get("caption") or "")

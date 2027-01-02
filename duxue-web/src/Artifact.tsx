@@ -511,7 +511,7 @@ export function Artifact({
                 })()}
                 {htmlStage ? (
                   <MathStageHost key={resource.artifact_id + '/' + curVer?.version_no + '/' + data.state_revision}
-                    snapshotRef={snapshotRef} artifactId={resource.artifact_id} version={curVer?.version_no}
+                    teaching={curVer?.teaching} snapshotRef={snapshotRef} artifactId={resource.artifact_id} version={curVer?.version_no}
                     htmlStage={htmlStage} title={data.title || resource.title || '互动课件'}
                     screenshot={curVer?.fallback_screenshot} summary={curVer?.fallback_summary}
                     presentation={false}
@@ -618,13 +618,31 @@ export function Artifact({
             <div className={source ? 'review' : ''}>
               {source && (
                 <figure>
-                  <ImagePreview src={source + (page - 1)} alt={'作业原页 ' + page} />
+                  <ImagePreview src={source + (page - 1)} alt={'作业原页 ' + page}
+                    overlay={data.blocks?.map((item: Data, index: number) => {
+                      if (item.kind !== 'grading_item' || item.page !== page || !item.mark_anchor) return null;
+                      const symbol = ({correct: '✓', incorrect: '✗', partial: '△', needs_manual_review: '?'} as Record<string,string>)[item.status];
+                      if (!symbol) return null;
+                      const [x, y] = item.mark_anchor;
+                      return <span key={index} className="worksheet-pin" data-status={item.status}
+                        aria-label={item.label + ' · ' + verificationLabels[item.status]}
+                        style={{left: x * 100 + '%', top: y * 100 + '%'}}
+                      >{symbol}{item.badge_no}</span>;
+                    })} />
                   <figcaption>
                     <select aria-label="原卷页码" value={page} onChange={(event) => setPage(Number(event.target.value))}>
                       {Array.from({ length: data.page_count || Math.max(1, ...gradingItems.map((item) => item.page || 1)) }, (_, i) =>
                         <option key={i} value={i + 1}>第 {i + 1} 页</option>)}
                     </select>
                   </figcaption>
+                  {gradingItems.filter(item => item.page === page && item.status !== 'correct').map((item, index) => (
+                    <div key={index} className="worksheet-reason">
+                      <strong>#{item.badge_no} · {item.label}　{verificationLabels[item.status]}</strong>
+                      <Rich text={item.explanation} />
+                      {item.status !== 'needs_manual_review' && item.reference_answers &&
+                        <Rich text={pick('参考答案　', 'Reference answer　') + Object.values(item.reference_answers).join('；')} />}
+                    </div>
+                  ))}
                 </figure>
               )}
               <div>

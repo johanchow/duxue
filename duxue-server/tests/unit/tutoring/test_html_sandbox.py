@@ -327,3 +327,54 @@ def test_prerun_renders_repaired_js_latex_without_corrupted_commands():
     assert res.passed is True, f"unexpected errors: {res.errors}"
     for broken in ("ec{AC}", "imes", "heta", "dfrac", "cdot"):
         assert broken not in res.text_preview, f"found corrupted LaTeX token {broken!r} in {res.text_preview!r}"
+
+
+def test_three_real_webgl_orbit_reset_and_frame_sampling():
+    html = assemble_sandbox_html("<html><head></head><body></body></html>", runtime_libs=("three",))
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        page = browser.new_page()
+        page.set_content(html)
+        page.evaluate("""() => {
+          const r = MathStage3D.createRenderer();
+          r.setSize(160, 160);
+          document.body.append(r.domElement);
+          const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55,1,.1,20);
+          camera.position.z = 4;
+          scene.add(new THREE.Mesh(new THREE.BoxGeometry(2,1,1), new THREE.MeshNormalMaterial()));
+          window.orbit = MathStage3D.orbit(r, camera, () => r.render(scene,camera));
+          window.renderer = r;
+        }""")
+        assert page.evaluate("renderer.getContext().getContextAttributes().preserveDrawingBuffer")
+        assert page.evaluate("renderer.getContext().getContextAttributes().antialias")
+        assert page.evaluate("""() => {
+          const r = MathStage3D.createRenderer({antialias:false, preserveDrawingBuffer:false});
+          const attrs = r.getContext().getContextAttributes();
+          r.dispose();
+          return !attrs.antialias && !attrs.preserveDrawingBuffer;
+        }""")
+        assert page.evaluate("renderer.domElement.style.touchAction") == "none"
+        canvas = page.locator("canvas")
+        sample = """async c => {
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          return c.toDataURL().slice(0, 2000);
+        }"""
+        before = canvas.screenshot()
+        original = canvas.evaluate(sample)
+        page.mouse.move(60, 60)
+        page.mouse.down()
+        page.mouse.move(110, 80, steps=4)
+        page.mouse.up()
+        assert canvas.screenshot() != before
+        assert canvas.evaluate(sample) != original
+        page.evaluate("orbit.reset()")
+        assert canvas.screenshot() == before
+        page.evaluate("orbit.dispose()")
+        page.mouse.move(40, 50)
+        page.mouse.down()
+        page.mouse.move(120, 90)
+        page.mouse.up()
+        assert canvas.screenshot() == before
+        page.evaluate("renderer.dispose()")
+        assert page.evaluate("!THREE.__dxPatched")
+        browser.close()

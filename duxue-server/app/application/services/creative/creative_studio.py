@@ -10,7 +10,6 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 from app.agent_specs.creative_delivery import AUTHOR_INSTRUCTIONS, REVIEW_INSTRUCTIONS
 from app.agent_specs.education_workspace import CreativeDraft, DeliveryReview
 from app.application.services.creative.creative_photos import (
@@ -33,6 +32,7 @@ from app.application.tools.atomic.image_tools import (
     handle_media_edit_image,
 )
 from app.infrastructure.ai.components import complete_json_chat
+from app.infrastructure.media.subject_diagram import PARAMETRIC_GUIDE, render_parametric
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
@@ -156,6 +156,7 @@ def review_delivery(content, previous, title, blocks, images):
 
 def _validate_blocks(
     raw_blocks: list[dict[str, Any]],
+    *, searcher=None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     valid: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -278,6 +279,24 @@ def _validate_blocks(
                     "caption": str(block.get("caption") or "")[:200],
                 }
             )
+        elif kind == "video_ref":
+            ref = block.get("video_ref")
+            if searcher is None or not isinstance(ref, str):
+                errors.append(f"第 {idx} 块需要本轮视频检索返回的 video_ref")
+                continue
+            try:
+                url, title, domain = searcher.video(ref)
+            except ValueError:
+                errors.append(f"第 {idx} 块视频引用无效，请重新检索")
+                continue
+            valid.append({
+                "kind": "video_ref",
+                "video_ref": ref,
+                "title": title[:120],
+                "source_url": url,
+                "source_domain": domain,
+                "watch_guide": str(block.get("watch_guide") or "")[:400],
+            })
         else:
             text = str(block.get("text") or block.get("content") or "").strip()
             if text:
@@ -574,7 +593,7 @@ def build_creative_document(
             ):
                 errors.append("修订块 ID 重复或无效")
                 continue
-            valid, issues = _validate_blocks([raw])
+            valid, issues = _validate_blocks([raw], searcher=loop_extras.get("web_search"))
             errors.extend(issues)
             if valid:
                 key = key or str(uuid4())
@@ -703,6 +722,7 @@ def build_creative_document(
                 generated_assets[akey] = loop_generated_assets[akey]
 
         photo_drop_notes: list[str] = []
+        video_refs = {b.get("video_ref") for b in blocks if b["kind"] == "video_ref"}
         if photo_requests:
             photo_drop_notes = materialize_photos(
                 blocks,
@@ -720,7 +740,7 @@ def build_creative_document(
                 review=review_delivery,
                 prior_images=prior_images,
             ) or []
-        else:
+        if not photo_requests or video_refs:
             pending_illustrations = [
                 b["block_id"]
                 for b in blocks
@@ -733,17 +753,27 @@ def build_creative_document(
                 or (b.get("kind") == "illustration" and b.get("asset_key"))
                 for b in blocks
             )
-            if not (pending_illustrations and not has_materialized_visual):
+            if video_refs or not pending_illustrations or has_materialized_visual:
                 review_context = (
                     {**previous, "pending_illustration_ids": pending_illustrations}
                     if pending_illustrations
                     else previous
                 )
+                if video_refs:
+                    review_context = {
+                        **review_context,
+                        "video_review": "仅据标题与检索摘要核对教学相关性和导读依据。拒绝无关引用、虚构画面或时间点。",
+                        "video_candidates": [
+                            hit for result in loop_tool_results if result.get("tool_id") == "web.search"
+                            for hit in result["data"].get("results", [])
+                            if hit.get("video_ref") in video_refs and hit.get("video_ref")
+                        ],
+                    }
                 rejection = review_delivery(
                     content, review_context, draft.title, preview_blocks, images
                 )
                 if rejection:
-                    if target or origins:
+                    if target or origins or video_refs:
                         return None, rejection
                     last_candidate = (
                         draft.title,

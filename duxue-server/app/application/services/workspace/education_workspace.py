@@ -628,7 +628,11 @@ def run_main_step(
             "required_for_single_problem": ["problem_complexity"],
             "required_with_sprint_topic": ["off_sprint_topic"],
         }
+        from app.application.tools.atomic.search import WARD_VIDEO_NOTICE
+
         payload["ward_policy_instruction"] = (
+            f"学生需要搜索视频时请提示「{WARD_VIDEO_NOTICE}」不得通过普通网页或图片检索绕行，不提供视频外链。"
+            "学生请求互动演示或动画时仍优先使用课件，不要误判为视频搜索。"
             "当前用户为学生（ward）：若学生展示已写完作答的作业图片并要求核对对错、且当前提供了 check_written_page，"
             "直接调用 check_written_page 提交原图可见作答（不输出 JSON，也不路由到 edu.homework_tutoring）。"
             "不调用原生函数时，必须按以下规则填写 teaching_policy 并返回 JSON："
@@ -640,6 +644,14 @@ def run_main_step(
         payload["completed_steps"] = completed_steps
     if remaining_skill_budget is not None:
         payload["remaining_skill_budget"] = remaining_skill_budget
+    multi_review = (normalized_role == "ward" and len(keys) > 1 and locked_skill in (None, "edu.worksheet_review")
+                    and any(item["id"] == "edu.worksheet_review" for item in catalog)
+                    and {"math.compute", "image.inspect_crop"} <= set(general_tools))
+    if multi_review:
+        payload["ward_policy_instruction"] += (
+            "多图已作答作业要求整页核对时，直接返回 action=run_skill、skill=edu.worksheet_review、"
+            "teaching_policy=homework，后台将逐页核验。单题讲解仍选 edu.homework_tutoring。"
+        )
     if normalized_role == "ward" and len(keys) == 1 and any(item["id"] == "edu.worksheet_review" for item in catalog):
         from app.application.tools.registry import build_default_registries
         _, skills = build_default_registries()
@@ -702,6 +714,10 @@ def run_main_step(
 
             return ReadBatch((ReadCall(step.calls[0].id, "web.search", arguments),))
         step = MainAgentStep(action="call_read_tool", search=arguments, teaching_policy=policy)
+    if normalized_role == "ward" and step.action == "run_skill" and step.skill == "edu.worksheet_review" and len(keys) > 1:
+        if multi_review and step.finish_reason != "needs_clarification":
+            return step.model_copy(update={"teaching_policy": "homework"})
+        return MainAgentStep(action="run_skill", skill="edu.homework_tutoring", teaching_policy="homework")
     effective_policy = resolve_effective_teaching_policy(normalized_role, step.teaching_policy)
     if normalized_role == "ward" and effective_policy in {"homework", "pronunciation"}:
         # Code-locked Ward guardrail: homework/pronunciation can never bypass tutoring via direct respond.
@@ -1078,7 +1094,8 @@ def read_grading_page(request, page_no, image, *, retry_errors=False):
     items = []
     try:
         page = (
-            proposal("edu.worksheet-page", {**request, "page": page_no}, [image])
+            proposal("edu.worksheet-page", {**request, "page": page_no,
+                     "location_instruction": "每题给出含题面与作答的原图 bbox [左,上,右,下]，0..1 归一化；不确定位置留空。模糊题 legible=false。"}, [image])
             if image
             else None
         )
@@ -1087,9 +1104,12 @@ def read_grading_page(request, page_no, image, *, retry_errors=False):
             raise
         page = None
     if page:
+        from app.application.services.workspace.worksheet_regions import refine_questions
+
+        questions = refine_questions(image, page, proposal, {**request, "page": page_no})
         items.extend(
             {**q.model_dump(), "kind": "grading_item", "page": page_no}
-            for q in page.questions
+            for q in questions
         )
     if not page or not page.complete or not page.questions:
         items.append(

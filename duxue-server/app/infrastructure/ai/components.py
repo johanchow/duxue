@@ -319,6 +319,35 @@ def complete_json_chat(
     )
 
 
+_BENIGN_JSON_TAIL_MAX_CHARS = 120
+
+
+def _decode_single_json_with_benign_tail(
+    raw: str,
+    *,
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None = None,
+) -> dict[str, Any] | None:
+    """Decode a leading JSON object when only a short non-JSON tail follows it.
+
+    Fail closed whenever the tail contains another JSON object (`{` / `}`) or
+    exceeds `_BENIGN_JSON_TAIL_MAX_CHARS`, so multi-object drift or long trailing
+    commentary still triggers `json_parse_error`.
+    """
+    stripped = raw.lstrip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        obj, end = json.JSONDecoder(object_pairs_hook=object_pairs_hook).raw_decode(stripped)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    tail = stripped[end:].strip()
+    if not tail or "{" in tail or "}" in tail or len(tail) > _BENIGN_JSON_TAIL_MAX_CHARS:
+        return None
+    return obj
+
+
 def validate_json_completion(
     completion: ChatCompletionResult,
     *,
@@ -342,14 +371,22 @@ def validate_json_completion(
         )
 
         simple_review = MENTOR_REPAIR_ID not in load_definitions().units
+    pairs_hook = review_json_object if simple_review else None
     try:
-        payload = json.loads(completion.raw, object_pairs_hook=review_json_object if simple_review else None)
+        payload = json.loads(completion.raw, object_pairs_hook=pairs_hook)
     except ValueError as error:
-        raise _CompletionClassifiedError(
-            "json_parse_error",
-            "invalid_model_candidate",
-            detail=f"{type(error).__name__}: {error}",
-        ) from error
+        recovered = (
+            _decode_single_json_with_benign_tail(completion.raw, object_pairs_hook=pairs_hook)
+            if isinstance(error, json.JSONDecodeError) and error.msg == "Extra data"
+            else None
+        )
+        if recovered is None:
+            raise _CompletionClassifiedError(
+                "json_parse_error",
+                "invalid_model_candidate",
+                detail=f"{type(error).__name__}: {error}",
+            ) from error
+        payload = recovered
     if simple_review:
         payload = normalize_review_shape(payload)
 

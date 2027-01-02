@@ -10,6 +10,9 @@ from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import or_
 
+from app.application.commands.artifact_media_async import media_view
+from app.application.queries.materials import _owned, _snapshot, unavailable
+from app.application.queries.stage_observation import approved_for_study, owned_stage
 from app.application.tools.atomic.creative_tools import (
     render_mermaid,
     verify_svg_diagram,
@@ -17,9 +20,6 @@ from app.application.tools.atomic.creative_tools import (
 from app.application.tools.atomic.office_export import (
     _render_svg_to_png_bytes,
 )
-from app.application.commands.artifact_media_async import media_view
-from app.application.queries.materials import _owned, _snapshot, unavailable
-from app.application.queries.stage_observation import approved_for_study, owned_stage
 from app.infrastructure.media.diagram_cache import raster
 from app.infrastructure.persistence.models import InteractiveCourseware, now
 
@@ -222,10 +222,11 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage,
         )
     except (ValueError, OSError, TypeError) as exc:
         raise _stage_error(snapshot, "互动资源不可用") from exc
+    teaching = snapshot.get("teaching") if snapshot.get("delivery_grade") == "verified" else None
     # Approve the actual student runtime, including the CSP and bundled libraries.
     key = sha256(
         json.dumps(
-            [POLICY, str(actor.user_id), str(artifact_id), version, "stage", html],
+            [POLICY, str(actor.user_id), str(artifact_id), version, "stage", html, *([teaching] if teaching else [])],
             ensure_ascii=False,
         ).encode()
     ).hexdigest()
@@ -238,7 +239,7 @@ def _project_stage(actor, artifact_id, version, audience, mode, snapshot, stage,
         "audience": audience,
         "policy": POLICY,
         "title": "原理示意模型" if snapshot.get("verification_scope") == "principle_demo" else "互动演示",
-        "stage": {"id": key, "html": html},
+        "stage": {"id": key, "html": html, **({"teaching": teaching} if teaching else {})},
         "blocks": [],
         "warnings": [],
         "delivery_grade": "ready",

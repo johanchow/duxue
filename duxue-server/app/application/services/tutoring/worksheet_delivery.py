@@ -24,6 +24,30 @@ from app.infrastructure.ai.client import model_time_budget, remaining_model_time
 VISUAL_REVIEW_SECONDS = 16
 
 
+CHECK_HINTS = {
+    "unit": "检查单位是否统一，结果有没有写单位。",
+    "sign": "检查符号和正负号。",
+    "carry": "逐位检查进位和退位。",
+    "order": "检查括号和运算顺序。",
+    "steps": "检查是否漏写了必要步骤。",
+    "evidence": "对照材料，检查每个观点有没有依据。",
+    "scope": "重新读题，检查有没有漏答设问。",
+}
+
+
+def page_feedback(page, text, marks, receipt):
+    total, correct, incorrect = receipt
+    checked = correct + incorrect
+    summary = f"已核对 {checked} 题，{correct} 题正确。"
+    if total is None:
+        summary += "未确认整页是否都已覆盖。"
+    elif total > checked:
+        summary += f"还有 {total - checked} 题未能确认。"
+    if page.numbering == "reading_order":
+        summary += "按从上到下、同行从左到右编号。"
+    return {"text": text, "marks": marks, "summary": summary}
+
+
 class _Candidate(BaseModel):
     image_review: ImageReview
 
@@ -46,7 +70,7 @@ def recall_counts(counts):
         return f"上一页核对的 {total} 题全部正确。"
     result = f"上一页有 {correct} 题正确"
     if incorrect:
-        result += f"，{incorrect} 题有误"
+        result += f"，{incorrect} 题有误或需补充"
     if total is None:
         result += "，未确认整页是否都已核对"
     elif total > correct + incorrect:
@@ -54,7 +78,7 @@ def recall_counts(counts):
     return result + "。"
 
 
-def review_page(page, *, image, question, previous, engine, judge, receipt=None):
+def review_page(page, *, image, question, previous, engine, judge, receipt=None, marks=None):
     result = review_worksheet(
         page, image=image, question=question, engine=engine, judge=judge
     )
@@ -62,6 +86,8 @@ def review_page(page, *, image, question, previous, engine, judge, receipt=None)
         return None
     if receipt is not None:
         receipt.extend(result.receipt)
+    if marks is not None:
+        marks.extend(result.marks)
     return result.text
 
 
@@ -108,8 +134,8 @@ def review_worksheet(
                 kind="other",
                 task=r.task,
                 student_answer=r.submitted,
-                verdict=r.verdict,
-                basis=r.basis,
+                verdict="incorrect" if r.verdict == "partial" else r.verdict,
+                basis=("部分正确，必要步骤不完整。" + r.basis)[:300] if r.verdict == "partial" else r.basis,
             )
             for r in responses
         ],
@@ -137,6 +163,10 @@ def review_worksheet(
                 "delivery_mode": "fixed_rows",
                 "numbering": page.numbering,
                 "math_records": list(ledger.records.values()),
+                "partial_numbers": [r.number for r in responses if r.verdict == "partial"],
+                "locations": [{"number": pos.number, "bbox": pos.bbox, "hint": CHECK_HINTS.get(pos.check)}
+                              for pos in page.positions],
+                "location_review": "按题号核对位置和自检提示。partial_numbers 是未完全正确的题，其中部分正确且缺必要步骤才可批准。位置与原题不符、提示无依据时不批准该行。",
             },
             ensure_ascii=False,
         ),
@@ -188,18 +218,47 @@ def check_rows(
     text = _render_checked(rows, page, total, unreadable, counts)
     if not text:
         return WorksheetVerdict(verdict="unknown", reason_code="no_deliverable_rows")
+    from app.application.services.workspace.worksheet_regions import positioned, valid_box
+
+    positions = Counter(pos.number for pos in page.positions)
+    boxes = {pos.number: pos.bbox for pos in page.positions
+             if positions[pos.number] == 1 and valid_box(pos.bbox)}
+    hints = {pos.number: CHECK_HINTS[pos.check] for pos in page.positions
+             if pos.number in boxes and pos.check in CHECK_HINTS}
+    partial = {r.number for r in getattr(page, "responses", []) if r.verdict == "partial"}
+    marks = []
+    for q in rows:
+        number = int(q.location)
+        arithmetic = q._calculation_status in ("equal", "not_equal")
+        if q.kind == "unreadable":
+            status, hint = "unreadable", "请补拍这一题。"
+        elif arithmetic or (q.kind == "other" and q.verdict != "uncertain" and q.student_answer):
+            status = q.verdict
+            hint = "" if status == "correct" else (
+                "检查算式、运算顺序和每一步计算。" if arithmetic else "对照题目要求，逐项检查作答。"
+            )
+        else:
+            continue
+        if status == "incorrect" and number in partial:
+            status, hint = "partial", "部分正确，请补充必要步骤。"
+        elif status == "incorrect":
+            hint = hints.get(number, hint)
+        marks.append({"number": number, "status": status, "hint": hint, "bbox": boxes.get(number)})
     return WorksheetVerdict(
-        verdict="allow", reason_code="approved_rows", text=text, receipt=tuple(counts)
+        verdict="allow", reason_code="approved_rows", text=text, receipt=tuple(counts), marks=tuple(positioned(marks))
     )
 
 
 def _render_checked(rows, page, total, unreadable, receipt):
     """Only fixed labels and validated integers may reach the student."""
     lines = []
+    partial = {r.number for r in getattr(page, "responses", []) if r.verdict == "partial"}
     correct = 0
     for q in rows:
         if q.kind == "other" and q.verdict != "uncertain" and q.student_answer:
             label = "正确" if q.verdict == "correct" else "有误，请对照题目要求再检查"
+            if int(q.location) in partial:
+                label = "部分正确，请补充必要步骤"
             correct += int(q.verdict == "correct")
             lines.append(f"第 {int(q.location)} 题{label}。")
         elif q._calculation_status in ("equal", "not_equal"):
@@ -215,7 +274,11 @@ def _render_checked(rows, page, total, unreadable, receipt):
     if total is None:
         lines.append("只核对了以上作答，未确认整页是否都已覆盖。")
     elif pending:
-        lines.append(f"另有 {pending} 题还没核验。")
+        lines.append(
+            f"另有 {pending} 题还没核验。"
+            if unreadable
+            else f"另有 {pending} 题还没核验，如需继续检查请拉近重拍对应题目发给我。"
+        )
     if unreadable:
         lines.append("请补拍第 " + "、".join(map(str, unreadable)) + " 题。")
     text = "\n".join(lines)

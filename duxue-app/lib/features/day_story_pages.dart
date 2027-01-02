@@ -1,6 +1,7 @@
 import '../core/live_talk.dart';
 import 'live_talk_page.dart';
 import 'artifact/ward_stage_page.dart';
+import 'artifact/interactive_stage.dart' show StageReply;
 import 'material_picker.dart';
 import 'learning_contribution.dart';
 import '../shared/chat_image_source.dart';
@@ -33,6 +34,7 @@ import 'ward_creative_work.dart';
 import 'guardian_report_view.dart';
 import 'sprint_card.dart';
 import 'chat_image_viewer.dart';
+import '../shared/renderers/worksheet_marks.dart';
 import 'pronunciation_player.dart';
 import 'start_cue_card.dart';
 import '../shared/renderers/visual_block.dart';
@@ -304,6 +306,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     };
   }
 
+  Timer? _worksheetPoll;
   int _chatGeneration = 0;
   int _quietVersion = 0;
   ConversationTurn? _questionTiming;
@@ -373,6 +376,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
 
   @override
   void dispose() {
+    _worksheetPoll?.cancel();
     _questionTiming?.finish('cancelled');
     WidgetsBinding.instance.removeObserver(this);
     _chatScrollController.dispose();
@@ -1491,10 +1495,23 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
-  Future<void> _askStage(String thread, String question, Map<String,dynamic>? observation) async {
-    if (!mounted || thread != companionThreadId || _chatBusy) return;
-    Navigator.of(context).pop();
-    await _submitPlanInput(question, attachmentKeys: const [], fromStage: true, stageObservation: observation);
+  Future<StageReply?> _askStage(String thread, String question, Map<String,dynamic>? observation) async {
+    if (!mounted || thread != companionThreadId || _chatBusy) return null;
+    final command = _newCommandId();
+    await _submitPlanInput(question, commandId: command, attachmentKeys: const [],
+        fromStage: true, stageObservation: observation);
+    if (!mounted || thread != companionThreadId) return null;
+    for (final line in planMessages.reversed) {
+      if (line.commandId != command || line.label == '我' || line.threadId != thread) continue;
+      return StageReply(line.content, autoRead: _autoRead,
+          read: line.readable ? () async {
+            if (mounted && thread == companionThreadId && planMessages.contains(line)) {
+              await _readReply(line);
+            }
+          } : null,
+          stop: _stopSpeech);
+    }
+    return const StageReply('暂时没有可显示的回答，请回原对话查看。');
   }
 
   Future<void> _submitPlanInput(String text,
@@ -1538,7 +1555,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       if (identical(selected, _selections)) _selections = const [];
       _photoCommandId = result['command_id'] as String?;
       _photoLatency = photoTimer;
-      await _applyPlanTurnResult(result, speechGeneration: speechGeneration, timing: timing);
+      await _applyPlanTurnResult(result, speechGeneration: speechGeneration, timing: timing, fromStage: fromStage);
     } catch (error) {
       timing.fail(error);
       if (!mounted || generation != _chatGeneration) return;
@@ -1617,7 +1634,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
-  Future<void> _applyPlanTurnResult(Map<String, dynamic> result, {required int speechGeneration, ConversationTurn? timing}) async {
+  Future<void> _applyPlanTurnResult(Map<String, dynamic> result, {required int speechGeneration, ConversationTurn? timing, bool fromStage = false}) async {
     final generation = _chatGeneration;
     final interaction =
         Map<String, dynamic>.from(result['interaction'] as Map? ?? const {});
@@ -1664,7 +1681,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
       }
     });
     await _refreshTranscript(completesReply: true, timing: timing);
-    if (!mounted || !sprintForeground || !_autoRead || tab != 0 || !chatOpen ||
+    if (fromStage || !mounted || !sprintForeground || !_autoRead || tab != 0 || !chatOpen ||
         generation != _chatGeneration || speechGeneration != _speechGeneration) {
       return;
     }
@@ -1752,6 +1769,30 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         },
       );
 
+  Widget _worksheet(_ChatLine message, Map sheet) {
+    final pages = sheet['pages'] as List;
+    final sources = [...planMessages, ...historyMessages].where((m) =>
+      m.commandId == message.commandId && m.label == '我' && m.imageRefs.isNotEmpty);
+    final source = sources.firstOrNull;
+    List<WorksheetMark> marks(int i) => [
+      for (final row in pages[i]['marks'] as List) WorksheetMark.student(row as Map)
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (sheet['status'] == 'pending' || sheet['status'] == 'running')
+        LinearProgressIndicator(
+            value: pages.isEmpty ? null : pages.length / (sheet['total'] as int)),
+      for (var i = 0; i < pages.length; i++) ...[
+        if (sheet['total'] != 1) Text('第 ${i + 1} 页'),
+        if (source != null && i < source.imageRefs.length && marks(i).isNotEmpty) ...[
+          Text(pages[i]['summary'] as String? ?? ''),
+          WorksheetPage(key: ValueKey((source.id, i)),
+            load: () => _loadChatImage(source, i), marks: marks(i)),
+        ] else
+          Text(pages[i]['text'] as String),
+      ],
+    ]);
+  }
+
   Widget _chatMessage(_ChatLine message) => Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Column(
@@ -1762,7 +1803,8 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
             _ChatBubble(
                 key: message.id != null ? ValueKey('msg-${message.id}') : null,
                 label: message.label,
-                text: message.content,
+                text: message.interactionRef?['worksheet']?['total'] == 1
+                    ? '作业核对结果' : message.content,
                 images: message.images,
                 imageCount: message.imageRefs.length,
                 loadImage: message.imageRefs.isEmpty
@@ -1772,12 +1814,18 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
                     ? () => _photoVisible(message.commandId)
                     : null,
                 visual: message.visual),
+            if (message.interactionRef?['worksheet'] case final Map sheet)
+              _worksheet(message, sheet),
             if (message.interactionRef?['artifact_id'] case final String id)
               if (message.interactionRef?['artifact_type'] == 'interactive_courseware' &&
                   message.interactionRef?['version'] is int)
                 OutlinedButton.icon(icon: const Icon(Icons.explore), label: const Text('打开互动探索'),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                    WardStagePage(id: id, threadId: companionThreadId, onAsk: _askStage))))
+                  onPressed: () async {
+                    await _stopSpeech();
+                    if (!mounted) return;
+                    Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                      WardStagePage(id: id, threadId: companionThreadId, onAsk: _askStage)));
+                  })
               else
               OutlinedButton.icon(icon: const Icon(Icons.menu_book), label: const Text('打开绘本'),
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WardStoryPage(id: id)))),
@@ -1953,7 +2001,26 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     }
   }
 
+  void _scheduleWorksheetPoll(int generation) {
+    _worksheetPoll?.cancel();
+    if (!planMessages.any((m) => const {'pending','running'}.contains(
+        m.interactionRef?['worksheet']?['status']))) { return; }
+    _worksheetPoll = Timer(const Duration(seconds: 4), () async {
+      if (!mounted || generation != _chatGeneration) return;
+      if (_chatBusy || !sprintForeground || !chatOpen) {
+        _scheduleWorksheetPoll(generation);
+        return;
+      }
+      try {
+        await _refreshTranscript(poll: true);
+      } catch (_) {
+        if (mounted && generation == _chatGeneration) _scheduleWorksheetPoll(generation);
+      }
+    });
+  }
+
   Future<void> _refreshTranscript({
+    bool poll = false,
     bool completesReply = false,
     ConversationTurn? timing,
   }) async {
@@ -1970,6 +2037,10 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
     final version = transcript['thread_version'] as int?;
     final messages = transcript['messages'] as List? ?? const [];
     if (!mounted || generation != _chatGeneration) return;
+    if (poll && (_chatBusy || (version ?? 0) < (companionThreadVersion ?? 0))) {
+      _scheduleWorksheetPoll(generation);
+      return;
+    }
     final latestLines = messages.map(_parseChatLine).toList();
     final latestIds = <String>{
       for (final m in latestLines)
@@ -1997,6 +2068,7 @@ class _WardDayPageState extends ConsumerState<WardDayPage>
         pronunciationLessons = const [];
       }
     });
+    _scheduleWorksheetPoll(generation);
     timing?.finish('success');
     if (version != null && companionThreadId != null) {
       await ref

@@ -4,6 +4,7 @@ export const bridgeEvents = [
   'mathstage:heartbeat',
   'mathstage:error',
   'mathstage:selected',
+  'mathstage:interaction',
 ] as const;
 
 export type StageSelection = {
@@ -60,7 +61,17 @@ export function stageEvent(value: unknown) {
 
 // A fresh MessagePort binds a response to exactly one request and frame.
 // No global message listener, transcript, geometry or author-provided strings.
+export type TeachingPlan = {
+  questions: Record<string, { text: string; wait: boolean }[]>;
+  intro: string;
+  guides?: string[];
+};
+export type Step = { subquestionId: string; currentStep: number };
 export type StageValues = {
+  view?: 'walkthrough';
+  subquestion_id?: string;
+  current_step?: number;
+  progress?: number;
   parameters: Record<string, number>;
   observations?: Record<string, number | null>;
 };
@@ -85,6 +96,20 @@ export function stageParameters(value: unknown): StageValues | undefined {
   if (!valid(parameters, false) || (version === 2 && !valid(observations, true))) return;
   const result: StageValues = { parameters: parameters as StageValues['parameters'] };
   if (version === 2) result.observations = observations as StageValues['observations'];
+  const row = value as Record<string, unknown>;
+  if (['view', 'subquestionId', 'currentStep', 'progress'].some(k => k in row)) {
+    const pos = stepPosition(row);
+    if (!pos) return;
+    result.view = 'walkthrough';
+    result.subquestion_id = pos.subquestionId;
+    result.current_step = pos.currentStep;
+    if ('progress' in row) {
+      const p = row.progress;
+      if (typeof p !== 'number' || !(p >= 0 && p <= 1)) return;
+      result.progress = p;
+    }
+    return result;
+  }
   if (Object.keys(result.parameters).length || Object.keys(result.observations ?? {}).length) return result;
 }
 
@@ -120,4 +145,44 @@ export function injectMathStageCsp(html: string): string {
     return source.replace(/<html(?:\s[^>]*)?>/i, match => `${match}\n<head>${MATHSTAGE_CSP_META}</head>`);
   }
   return `${MATHSTAGE_CSP_META}\n${source}`;
+}
+
+function stepPosition(row: Record<string, unknown>): Step | undefined {
+  const { view, subquestionId, currentStep } = row;
+  if (view === 'walkthrough' && typeof subquestionId === 'string' &&
+      /^[\p{L}\p{N}_.:-]{1,64}$/u.test(subquestionId) &&
+      typeof currentStep === 'number' && Number.isInteger(currentStep) &&
+      currentStep >= 0 && currentStep < 64) return { subquestionId, currentStep };
+}
+
+type Control = { op: 'guide' } | { op: 'pause' } | { op: 'intro'; caption: string } | ({ op: 'gotoStep' } & Step);
+
+export function controlStage(frame: Window, request: Control): Promise<Step | number | true | undefined> {
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = (row?: Record<string, unknown>) => {
+      clearTimeout(timer);
+      port1.close();
+      if (row?.status !== 'applied') return resolve(undefined);
+      if (request.op === 'guide') {
+        const index = row.guideIndex;
+        return resolve(typeof index === 'number' && Number.isInteger(index) &&
+          index >= 0 && index < 32 ? index : undefined);
+      }
+      if (request.op === 'intro') return resolve(true);
+      const pos = stepPosition(row);
+      if (request.op === 'gotoStep' && (pos?.currentStep !== request.currentStep ||
+          pos.subquestionId !== request.subquestionId)) return resolve(undefined);
+      resolve(pos);
+    };
+    const timer = setTimeout(finish, 500);
+    port1.onmessage = e => finish(e.data);
+    port1.onmessageerror = () => finish();
+    try {
+      frame.postMessage({ type: 'mathstage:control', ...request }, '*', [port2]);
+    } catch {
+      port2.close();
+      finish();
+    }
+  });
 }

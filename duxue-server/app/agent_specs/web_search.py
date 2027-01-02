@@ -10,7 +10,7 @@ _TUTORING_SEARCH_SCHEMA = {
     "required": ["query", "mode", "learning_purpose"],
     "properties": {
         "query": {"type": "string", "minLength": 1, "maxLength": 200},
-        "mode": {"enum": ["web", "image"]},
+        "mode": {"enum": ["web", "image", "video"]},
         "learning_purpose": {"type": "string", "minLength": 1, "maxLength": 180},
         "count": {"type": "integer", "minimum": 1, "maximum": 10},
     },
